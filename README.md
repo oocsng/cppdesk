@@ -57,7 +57,7 @@ Get the latest build from [Releases](https://github.com/oocsng/cppdesk/releases/
 | Ubuntu / Debian | `cppdesk_<version>_amd64.deb` | `sudo apt install ./cppdesk_*.deb`; CppDesk then appears in the app menu. |
 | macOS 12.3+ | none yet | [Build from source](#building-from-source). |
 
-The Windows and Linux files are not code-signed, so Windows SmartScreen may warn about an unknown publisher. See [SECURITY.md](SECURITY.md) for how updates are verified.
+Releases are built in CI with GitHub build provenance attestations (`gh attestation verify`) and `SHA256SUMS.txt`. Windows binaries are currently unsigned pending SignPath Foundation onboarding, so Windows SmartScreen may warn about an unknown publisher. See [SECURITY.md](SECURITY.md) (including the Security Audit Map) and [docs/code-signing-policy.md](docs/code-signing-policy.md).
 
 ## Platform status
 

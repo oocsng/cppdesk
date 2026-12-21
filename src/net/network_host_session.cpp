@@ -1,0 +1,1918 @@
+#include "network_internal.hpp"
+#if defined(_WIN32)
+#include "../control/windows_service_manager.hpp"
+#endif
+#include "../capture/virtual_display_manager.hpp"
+#include "../capture/screen_blank_manager.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <deque>
+#include <filesystem>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace cppdesk {
+
+using namespace net_detail;
+
+namespace {
+
+void executeRemoteSystemAction(SystemActionType action) {
+    InputInjector::executeSystemAction(action);
+}
+
+} // namespace
+
+// ---------------- Host Session Server ----------------
+
+PendingIncomingRequest NetworkEngine::pendingIncomingRequest() const {
+    std::lock_guard<std::mutex> lock(approvalMutex_);
+    return pendingReq_;
+}
+
+void NetworkEngine::respondToIncomingRequest(bool accept, uint8_t permissions) {
+    {
+        std::lock_guard<std::mutex> lock(approvalMutex_);
+        if (!pendingReq_.active) return;
+        approvalDecided_ = true;
+        approvalAccepted_ = accept;
+        approvalPermissions_ = permissions;
+        pendingReq_.active = false;
+    }
+    approvalCv_.notify_all();
+}
+
+void NetworkEngine::setAutoAcceptIncoming(bool autoAccept, uint8_t defaultPerms) {
+    autoAcceptIncoming_.store(autoAccept);
+    autoAcceptPerms_.store(defaultPerms);
+}
+
+HostSessionStatus NetworkEngine::hostSessionStatus() const {
+    std::lock_guard<std::mutex> lock(hostStatusMutex_);
+    return hostStatus_;
+}
+
+void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
+    hostLivePermissions_.store(newPermissions);
+    {
+        std::lock_guard<std::mutex> lock(hostStatusMutex_);
+        hostStatus_.permissions = newPermissions;
+    }
+    ByteWriter w;
+    w.writeU8(newPermissions);
+    sendHostEncryptedPacket(PacketType::PERMISSION_UPDATE, 0, w.buffer().data(), w.buffer().size());
+
+    if ((newPermissions & PERM_INPUT) == 0) {
+        std::vector<uint32_t> revokedTunnels;
+        {
+            std::lock_guard<std::mutex> lk(tunnelMutex_);
+            for (const auto& kv : hostTunnels_) {
+                revokedTunnels.push_back(kv.first);
+            }
+        }
+        stopHostTerminal();
+        stopHostTunnelProxy();
+        for (uint32_t tid : revokedTunnels) {
+            TunnelCloseHeader tch{};
+            tch.tunnelId = tid;
+            tch.reasonCode = 2; // Forbidden
+            ByteWriter cw;
+            cw.writeBytes(&tch, sizeof(tch));
+            sendHostEncryptedPacket(PacketType::TUNNEL_CLOSE, 0, cw.buffer().data(), cw.buffer().size());
+        }
+    }
+}
+
+void NetworkEngine::disconnectHostClient() {
+    stopVoiceIntercom(SessionTarget::Host);
+    displayManager_.restoreResolution();
+    clipFileMgr_.reset();
+    uintptr_t cs = activeHostClientSock_.exchange(~uintptr_t(0));
+    if (cs != ~uintptr_t(0)) {
+        bool enc = hostEncrypted_.exchange(false);
+        if (enc) {
+            std::unique_lock<std::mutex> lock(hostCipherMutex_, std::try_to_lock);
+            if (lock.owns_lock() && hostCipher_.isInitialized()) {
+                sendFrame(cs, PacketType::DISCONNECT, 0, nullptr, 0, hostSendMutex_,
+                          &hostCipher_, &hostSendSeq_);
+            }
+        }
+        socket_t sock = toSocket(cs);
+        if (sock != INVALID_SOCKET_VAL) {
+            linger l{1, 0};
+            setsockopt(sock, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&l), sizeof(l));
+            // The host session thread exclusively owns closing clientSock after its worker threads join.
+            socket_shutdown(sock);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(hostSessionThreadMutex_);
+        if (hostSessionThread_.joinable()) {
+            if (std::this_thread::get_id() != hostSessionThread_.get_id()) {
+                hostSessionThread_.join();
+            }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(hostStatusMutex_);
+        hostStatus_ = HostSessionStatus{};
+    }
+}
+
+bool NetworkEngine::tryStartHostSession(uintptr_t clientSock, std::string clientIp) {
+    if (!running_.load()) return false;
+    uintptr_t expected = ~uintptr_t(0);
+    if (!activeHostClientSock_.compare_exchange_strong(expected, clientSock)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> slk(hostSessionThreadMutex_);
+    if (!running_.load()) {
+        uintptr_t cur = clientSock;
+        activeHostClientSock_.compare_exchange_strong(cur, ~uintptr_t(0));
+        return false;
+    }
+    try {
+        if (hostSessionThread_.joinable()) {
+            hostSessionThread_.join();
+        }
+        hostSessionThread_ = std::thread(&NetworkEngine::runHostSession, this, clientSock, std::move(clientIp));
+    } catch (...) {
+        uintptr_t cur = clientSock;
+        activeHostClientSock_.compare_exchange_strong(cur, ~uintptr_t(0));
+        return false;
+    }
+    return true;
+}
+
+void NetworkEngine::hostAcceptLoop() {
+    while (running_.load()) {
+        SOCKET ls = toWinSock(hostListenSock_.load());
+        if (ls == INVALID_SOCKET) break;
+
+        pollfd_t pfd{};
+        pfd.fd = ls;
+        pfd.events = POLLIN;
+        int pr = socketPoll(&pfd, 1, 150);
+        if (pr <= 0) continue;
+        if (!running_.load()) break;
+
+        sockaddr_in clientAddr{};
+        socklen_t addrLen = sizeof(clientAddr);
+        SOCKET cs = accept(ls, reinterpret_cast<sockaddr*>(&clientAddr), &addrLen);
+        if (cs == INVALID_SOCKET) {
+            if (!running_.load()) break;
+            continue;
+        }
+        setTcpNoDelay(cs);
+
+        char ipStr[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &clientAddr.sin_addr, ipStr, sizeof(ipStr));
+        std::string clientIp = ipStr;
+
+        uintptr_t clientSock = fromWinSock(cs);
+
+        // Enforce per-IP brute-force lockout before spawning session thread
+        if (isIpRateLimited(clientIp)) {
+            ByteWriter w;
+            w.writeU8(static_cast<uint8_t>(AuthResultCode::RateLimited));
+            w.writeU8(0);
+            w.writeString("Too many failed password attempts. Please wait 60 seconds.");
+            std::mutex m;
+            sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
+            shutdown(toWinSock(clientSock), SD_SEND);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            closeWinSock(clientSock);
+            continue;
+        }
+
+        if (!tryStartHostSession(clientSock, clientIp)) {
+            ByteWriter w;
+            w.writeU8(static_cast<uint8_t>(AuthResultCode::HostBusy));
+            w.writeU8(0);
+            w.writeString("Host is already in an active remote session.");
+            std::mutex m;
+            sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
+            shutdown(toWinSock(clientSock), SD_SEND);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            closeWinSock(clientSock);
+            continue;
+        }
+    }
+}
+
+void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
+    hostSessionGen_.fetch_add(1);
+    hostEncrypted_.store(false);
+
+    auto cleanup = [&]() {
+        stopHostAudioCapture();
+        voiceOpenFailed_.store(false);
+        if (hostMicLive_.exchange(false)) {   // the viewer's voice opened the microphone: it closes with the session
+            voiceIntercom_.stopCapture();
+            voiceIntercom_.stopPlayback();
+        }
+        hostPrivacyModeActive_.store(false);
+        ScreenBlankManager::instance().setEmergencyWakeCallback(nullptr);
+        ScreenBlankManager::instance().disengageBlanking();
+        ScreenBlankManager::wakeDisplays();
+        stopHostTerminal();
+        stopHostTunnelProxy();
+        whiteboardMgr_.hideHostOverlay();
+        whiteboardMgr_.clearAllStrokes();
+        displayManager_.restoreResolution();
+        InputInjector::releaseAllModifiers();
+        fileManager_.abortActiveTransfers();
+        hostEncrypted_.store(false);
+        {
+            std::lock_guard<std::mutex> lock(hostCipherMutex_);
+            hostCipher_.reset();
+            hostRecvCipher_.reset();
+            CryptoUtils::secureZero(hostSessionKey_.data(), hostSessionKey_.size());
+        }
+        {
+            uintptr_t expected = clientSock;
+            activeHostClientSock_.compare_exchange_strong(expected, ~uintptr_t(0));
+            closeWinSock(clientSock);
+        }
+        {
+            std::lock_guard<std::mutex> lock(approvalMutex_);
+            pendingReq_.active = false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(hostStatusMutex_);
+            hostStatus_ = HostSessionStatus{};
+        }
+        {
+            std::lock_guard<std::mutex> lk(peerVersionMutex_);
+            remotePeerAppVersion_.clear();
+        }
+        localIsOutdated_.store(false);
+        remoteIsOutdated_.store(false);
+        VirtualDisplayManager::instance().destroyAllSessionDisplays();
+    };
+
+    if (activeHostClientSock_.load() != clientSock || !running_.load()) {
+        cleanup();
+        return;
+    }
+
+    try {
+        // Apply 8-second handshake socket timeout to prevent half-open stalls
+        setSocketTimeoutMs(toWinSock(clientSock), 8000);
+
+        // Initialize Ephemeral ECDH (NIST P-256) for forward secrecy
+        EcdhKeyExchange hostEcdh;
+        if (!hostEcdh.initialize() || hostEcdh.localPublicKey().empty()) {
+            cleanup();
+            return;
+        }
+
+        // 1. Receive HELLO
+        FrameHeader hdr{};
+        std::vector<uint8_t> handshakePayload;
+        if (!recvFrame(clientSock, hdr, handshakePayload) || static_cast<PacketType>(hdr.type) != PacketType::HELLO) {
+            cleanup();
+            return;
+        }
+
+        ByteReader helloReader(handshakePayload);
+        uint16_t protoVer = helloReader.readU16();
+        uint64_t viewerId = helloReader.readU64();
+        std::string viewerHostname = helloReader.readString();
+        std::vector<uint8_t> viewerPubBlob;
+        if (helloReader.hasRemaining(2)) {
+            uint16_t pubLen = helloReader.readU16();
+            if (helloReader.hasRemaining(pubLen)) {
+                viewerPubBlob = helloReader.readBytesVector(pubLen);
+            }
+        }
+        std::string viewerAppVersion;
+        if (helloReader.hasRemaining(2)) {
+            viewerAppVersion = helloReader.readString();
+        }
+        {
+            std::lock_guard<std::mutex> lk(peerVersionMutex_);
+            remotePeerAppVersion_ = viewerAppVersion;
+        }
+        if (protoVer != PROTOCOL_VERSION || viewerPubBlob.empty()) {
+            cleanup();
+            return;
+        }
+
+        // 2. Send AUTH_CHALLENGE (including Host Ephemeral ECDH Public Key and PBKDF2 params)
+        std::array<uint8_t, 32> nonce{};
+        if (!CryptoUtils::randomBytes(nonce.data(), nonce.size())) {
+            cleanup();
+            return;
+        }
+        std::array<uint8_t, 16> challengeSalt{};
+        uint32_t challengeIterations = CryptoUtils::kDefaultPbkdf2Iterations;
+        identity_.getAuthKdfParams(challengeSalt, challengeIterations);
+
+        {
+            ByteWriter w;
+            w.writeU64(identity_.deskId());
+            w.writeString(identity_.wireName());
+            w.writeBytes(nonce.data(), nonce.size());
+            w.writeU8(identity_.unattendedEnabled() ? 1 : 0);
+            w.writeU16(static_cast<uint16_t>(hostEcdh.localPublicKey().size()));
+            if (!hostEcdh.localPublicKey().empty()) {
+                w.writeBytes(hostEcdh.localPublicKey().data(), hostEcdh.localPublicKey().size());
+            }
+            w.writeString(CPP_DESK_VERSION);
+            w.writeU8(AUTH_CAP_BOUND_RESPONSE | AUTH_CAP_PAIRING);
+            // Signed over this session (nonce + both ECDH keys) so a pinned viewer knows it reached the real PC.
+            const PairingKey& pk = identity_.pairingKey();
+            PairingKey::Signature hostSig{};
+            pk.sign(CryptoUtils::pairingTranscript('H', identity_.deskId(), viewerId, nonce,
+                                                   hostEcdh.localPublicKey(), viewerPubBlob), hostSig);
+            w.writeU8(identity_.settings().allowPairing ? PAIR_FLAG_ALLOW_NEW : 0);
+            w.writeU16(static_cast<uint16_t>(pk.publicKey().size()));
+            w.writeBytes(pk.publicKey().data(), pk.publicKey().size());
+            w.writeU16(static_cast<uint16_t>(hostSig.size()));
+            w.writeBytes(hostSig.data(), hostSig.size());
+            w.writeBytes(challengeSalt.data(), challengeSalt.size());
+            w.writeU32(challengeIterations);
+            if (!sendFrame(clientSock, PacketType::AUTH_CHALLENGE, 0, w.buffer().data(), w.buffer().size(), hostSendMutex_)) {
+                cleanup();
+                return;
+            }
+        }
+
+        // Derive ECDH session key and enable AES-256-GCM before receiving AUTH_RESPONSE, reboot tokens, or TOTP codes.
+        if (!hostEcdh.computeSharedSessionKey(
+                viewerPubBlob.data(), viewerPubBlob.size(),
+                identity_.deskId(), viewerId, nonce, hostSessionKey_) ||
+            !CryptoUtils::isUsableKey(hostSessionKey_)) {
+            cleanup();
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(hostCipherMutex_);
+            if (!hostCipher_.initialize(hostSessionKey_, /*isHost=*/true) ||
+                !hostRecvCipher_.initialize(hostSessionKey_, /*isHost=*/true)) {
+                cleanup();
+                return;
+            }
+            hostSendSeq_ = 0;
+            hostEncrypted_.store(true);
+        }
+        uint64_t hostRecvSeq = 0;
+
+        // 3. Receive AUTH_RESPONSE (encrypted)
+        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq) ||
+            static_cast<PacketType>(hdr.type) != PacketType::AUTH_RESPONSE) {
+            cleanup();
+            return;
+        }
+
+        ByteReader authReader(handshakePayload);
+        uint8_t hasPassword = authReader.readU8();
+        std::array<uint8_t, 32> clientDigest{};
+        authReader.readBytes(clientDigest.data(), clientDigest.size());
+        PairingKey::Signature viewerSig{};
+        const bool sigPresent = hasPassword == AUTH_MODE_PAIRED &&
+            authReader.hasRemaining(2 + viewerSig.size()) && authReader.readU16() == viewerSig.size();
+        if (sigPresent) authReader.readBytes(viewerSig.data(), viewerSig.size());
+        const auto viewerPicture = readWirePicture(authReader);   // after the mode fields; 1.0 viewers send none
+
+        // Relayed sessions share clientIp == "Relay-Bridge", so they share one lockout. viewerId is chosen by the
+        // peer, so keying on it would let an attacker dodge the lockout with a fresh id per guess.
+        const std::string& rateKey = clientIp;
+
+        bool accepted = false;
+        bool pairedLogin = false;
+        uint8_t grantedPerms = PERM_ALL;
+        AuthResultCode resultCode = AuthResultCode::RejectedByUser;
+        std::string resultMsg;
+
+        if (isIpRateLimited(rateKey)) {
+            accepted = false;
+            resultCode = AuthResultCode::RateLimited;
+            resultMsg = "Too many failed password attempts. Locked for 60s.";
+        } else if (hasPassword == AUTH_MODE_REBOOT_TOKEN) {
+            std::string tokenHex = CryptoUtils::toHex(clientDigest.data(), clientDigest.size());
+#if defined(_WIN32)
+            if (WindowsServiceManager::validateAndConsumeRebootToken(tokenHex, viewerId)) {
+#else
+            if (false) {
+#endif
+                recordAuthResultForIp(rateKey, true);
+                accepted = true;
+                grantedPerms = PERM_ALL;
+                resultCode = AuthResultCode::Accepted;
+                resultMsg = "Authenticated via Reboot Resume Token";
+            } else {
+                recordAuthResultForIp(rateKey, false);
+                accepted = false;
+                resultCode = AuthResultCode::InvalidPassword;
+                resultMsg = "Invalid or expired reboot resume token";
+            }
+            CryptoUtils::secureZero(tokenHex.data(), tokenHex.size());
+        } else if (hasPassword == AUTH_MODE_PAIRED) {
+            // Must stay before the password branch: a paired login never falls through to password checks.
+            const auto peer = identity_.findPairedViewer(viewerId);
+            const bool pairedOk = sigPresent && peer && !viewerPubBlob.empty() &&
+                PairingKey::verify(peer->publicKey,
+                                   CryptoUtils::pairingTranscript('V', identity_.deskId(), viewerId, nonce,
+                                                                  hostEcdh.localPublicKey(), viewerPubBlob),
+                                   viewerSig);
+            recordAuthResultForIp(rateKey, pairedOk);
+            if (pairedOk) {
+                accepted = true;
+                pairedLogin = true;
+                grantedPerms = identity_.settings().defaultPermissions;
+                resultCode = AuthResultCode::Accepted;
+                resultMsg = "Authenticated via pairing";
+            } else {
+                accepted = false;
+                resultCode = AuthResultCode::InvalidPassword;
+                resultMsg = "This PC is not paired with the host.";
+            }
+        } else if (hasPassword == AUTH_MODE_PASSWORD_BOUND) {
+            // Unbound password mode 1 is removed; only ECDH-bound PBKDF2 digests are accepted.
+            const bool digestOk = identity_.verifyChallengeResponse(
+                viewerId, nonce, clientDigest, hostSessionKey_, challengeSalt, challengeIterations);
+            if (digestOk) {
+                // Unattended password verified successfully!
+                if (identity_.settings().totpEnabled && identity_.totpManager().isConfigured()) {
+                    // Host requires Two-Factor Authentication (encrypted over active AES-GCM session)
+                    bool totpVerified = false;
+                    int totpAttempts = 0;
+                    const int maxTotpAttempts = 3;
+
+                    // Send initial AUTH_RESULT with TotpRequired (encrypted)
+                    {
+                        ByteWriter w;
+                        w.writeU8(static_cast<uint8_t>(AuthResultCode::TotpRequired));
+                        w.writeU8(0);
+                        w.writeString("Two-Factor Authentication Required");
+                        if (!sendHostEncryptedPacket(PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size())) {
+                            cleanup();
+                            return;
+                        }
+                    }
+
+                    // Set 45-second socket timeout for TOTP verification
+                    setSocketTimeoutMs(toWinSock(clientSock), 45000);
+
+                    while (totpAttempts < maxTotpAttempts && running_.load()) {
+                        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq)) {
+                            recordAuthResultForIp(rateKey, false);
+                            cleanup();
+                            return;
+                        }
+                        if (static_cast<PacketType>(hdr.type) != PacketType::TOTP_VERIFY) {
+                            recordAuthResultForIp(rateKey, false);
+                            cleanup();
+                            return;
+                        }
+
+                        ByteReader totpReader(handshakePayload);
+                        std::string codeStr = totpReader.readString();
+                        uint64_t currentUnixTime = static_cast<uint64_t>(std::time(nullptr));
+
+                        if (identity_.totpManager().verifyCode(codeStr, currentUnixTime, 1)) {
+                            totpVerified = true;
+                            break;
+                        } else {
+                            totpAttempts++;
+                            recordAuthResultForIp(rateKey, false);
+                            if (isIpRateLimited(rateKey)) {
+                                break;
+                            }
+                            if (totpAttempts < maxTotpAttempts) {
+                                ByteWriter w;
+                                w.writeU8(static_cast<uint8_t>(AuthResultCode::TotpInvalid));
+                                w.writeU8(0);
+                                w.writeString("Invalid Two-Factor Authentication Code. Please try again.");
+                                if (!sendHostEncryptedPacket(PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size())) {
+                                    cleanup();
+                                    return;
+                                }
+                            }
+                        }
+                    }
+
+                    if (totpVerified) {
+                        recordAuthResultForIp(rateKey, true);
+                        accepted = true;
+                        grantedPerms = identity_.settings().defaultPermissions;
+                        resultCode = AuthResultCode::Accepted;
+                        resultMsg = "Authenticated via Unattended Password and TOTP 2FA";
+                    } else {
+                        accepted = false;
+                        resultCode = isIpRateLimited(rateKey) ? AuthResultCode::RateLimited : AuthResultCode::InvalidPassword;
+                        resultMsg = (resultCode == AuthResultCode::RateLimited)
+                            ? "Too many failed authentication attempts. Locked for 60s."
+                            : "Two-Factor Authentication failed (exceeded attempts or invalid code)";
+                    }
+                } else {
+                    // Standard unattended access without 2FA
+                    recordAuthResultForIp(rateKey, true);
+                    accepted = true;
+                    grantedPerms = identity_.settings().defaultPermissions;
+                    resultCode = AuthResultCode::Accepted;
+                    resultMsg = "Authenticated via Encrypted Challenge-Response";
+                }
+            } else {
+                recordAuthResultForIp(rateKey, false);
+                accepted = false;
+                resultCode = isIpRateLimited(rateKey) ? AuthResultCode::RateLimited : AuthResultCode::InvalidPassword;
+                resultMsg = (resultCode == AuthResultCode::RateLimited)
+                    ? "Too many failed password attempts. Locked for 60s."
+                    : "Invalid Unattended or Session Password";
+            }
+        } else if (hasPassword != AUTH_MODE_NONE) {
+            recordAuthResultForIp(rateKey, false);
+            accepted = false;
+            resultCode = AuthResultCode::ProtocolError;
+            resultMsg = "Unsupported authentication mode";
+        } else if (autoAcceptIncoming_.load() || identity_.settings().autoAcceptIncoming) {
+            accepted = true;
+            grantedPerms = identity_.settings().defaultPermissions;
+            resultCode = AuthResultCode::Accepted;
+            resultMsg = "Accepted automatically";
+        } else {
+            // Interactive approval via UI popup modal!
+            setSocketTimeoutMs(toWinSock(clientSock), 0);
+            sendHostEncryptedPacket(PacketType::AUTH_WAITING, 0, nullptr, 0);
+
+            {
+                std::lock_guard<std::mutex> lock(approvalMutex_);
+                pendingReq_.active = true;
+                pendingReq_.callerDeskId = viewerId;
+                pendingReq_.callerHostname = viewerHostname;
+                pendingReq_.callerIp = clientIp;
+                pendingReq_.proposedPermissions = identity_.settings().defaultPermissions;
+                pendingReq_.callerPicture = viewerPicture.value_or(std::vector<uint8_t>{});
+                approvalDecided_ = false;
+                approvalAccepted_ = false;
+                approvalPermissions_ = identity_.settings().defaultPermissions;
+            }
+
+            {
+                std::unique_lock<std::mutex> lock(approvalMutex_);
+                approvalCv_.wait_for(lock, std::chrono::seconds(45), [&]() {
+                    return approvalDecided_ || !running_.load() || activeHostClientSock_.load() == ~uintptr_t(0);
+                });
+                pendingReq_.active = false;
+                if (approvalDecided_ && approvalAccepted_) {
+                    accepted = true;
+                    grantedPerms = approvalPermissions_;
+                    resultCode = AuthResultCode::Accepted;
+                    resultMsg = "Accepted by Host user";
+                } else {
+                    accepted = false;
+                    resultCode = AuthResultCode::RejectedByUser;
+                    resultMsg = "Connection declined or timed out";
+                }
+            }
+        }
+
+        // 4. Send AUTH_RESULT (encrypted)
+        {
+            ByteWriter w;
+            w.writeU8(static_cast<uint8_t>(resultCode));
+            w.writeU8(grantedPerms);
+            w.writeString(resultMsg);
+            if (!sendHostEncryptedPacket(PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size())) {
+                cleanup();
+                return;
+            }
+        }
+
+        if (!accepted) {
+            shutdown(toWinSock(clientSock), SD_SEND);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            cleanup();
+            return;
+        }
+
+        // Clear handshake timeout; AES-256-GCM session cipher is already active.
+        setSocketTimeoutMs(toWinSock(clientSock), 0);
+        setSocketSendTimeoutMs(toWinSock(clientSock), 10000);
+        std::string sasFingerprint = CryptoUtils::sessionFingerprintHex(hostSessionKey_);
+
+        hostLivePermissions_.store(grantedPerms);
+        {
+            std::lock_guard<std::mutex> lock(hostStatusMutex_);
+            hostStatus_.active = true;
+            hostStatus_.viewerDeskId = viewerId;
+            hostStatus_.viewerHostname = viewerHostname;
+            hostStatus_.viewerIp = clientIp;
+            hostStatus_.permissions = grantedPerms;
+            hostStatus_.connectedSinceTickMs = nowTickMs();
+            hostStatus_.securityFingerprint = sasFingerprint;
+            hostStatus_.viewerAppVersion = viewerAppVersion;
+            hostStatus_.paired = pairedLogin;
+        }
+        if (viewerPicture) storePeerPicture(viewerId, *viewerPicture);
+        {
+            ByteWriter w;
+            writeWirePicture(w, ownPicture());
+            sendHostEncryptedPacket(PacketType::PROFILE_PICTURE, 0, w.buffer().data(), w.buffer().size());
+        }
+
+        // Auto-provision virtual display if host is headless
+        if (identity_.settings().autoVirtualDisplay && VirtualDisplayManager::isHostHeadless()) {
+            VirtualDisplayManager::instance().ensureHeadlessDisplay(1920, 1080, 60);
+        }
+
+        // Register emergency wake callback for local physical interruptions
+        ScreenBlankManager::instance().setEmergencyWakeCallback([this]() {
+            hostPrivacyModeActive_.store(false);
+            PrivacyModeConfigPayload ack{};
+            ack.enable = 0;
+            ack.acknowledge = 1;
+            ack.blankMode = static_cast<uint8_t>(ScreenBlankManager::instance().currentBlankMode());
+            ByteWriter w;
+            w.writeBytes(&ack, sizeof(ack));
+            sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, w.buffer().data(), w.buffer().size());
+        });
+
+        // 5. Initialize ScreenCapturer & send encrypted VIDEO_CONFIG
+        ScreenCapturer capturer;
+        capturer.setAutoHeadless(identity_.settings().autoVirtualDisplay);
+        capturer.setRestoreToken(shareHub_.restoreToken());
+        uint64_t appliedCloakGen = privacyCloakGen_.load(std::memory_order_acquire);
+        applyPrivacyCloakConfig(capturer.privacyCloak());
+#if defined(__APPLE__)
+        // The screen stream carries the Mac's sound; a source supplied by a test replaces it.
+        if (!sourceFactory_) capturer.setSoundSink([this](const int16_t* pcm, size_t frames) { sendHostSoundChunk(pcm, frames); });
+#endif
+        shareHub_.setNotice({});   // the last session's notice is old news
+        struct ShareNoticeReset {   // the notice belongs to this session, except a share that was refused or ended: the host keeps seeing why
+            wayland::ShareHub& hub;
+            ~ShareNoticeReset() { if (!wayland::isShareEnd(hub.notice().state)) hub.setNotice({}); }
+        } shareNoticeReset{shareHub_};
+        auto monitors = capturer.enumerateMonitors();
+        capturer.selectMonitor(0);
+
+        auto sendVideoConfig = [&]() -> bool {
+            MonitorDesc cur = capturer.currentMonitor();
+            ByteWriter w;
+            w.writeI32(cur.index);
+            w.writeI32(cur.width);
+            w.writeI32(cur.height);
+            w.writeU16(static_cast<uint16_t>(monitors.size()));
+            for (const auto& m : monitors) {
+                w.writeI32(m.index);
+                w.writeI32(m.x);
+                w.writeI32(m.y);
+                w.writeI32(m.width);
+                w.writeI32(m.height);
+                w.writeU8(m.isPrimary ? 1 : 0);
+                w.writeString(m.name);
+                w.writeU8(m.isVirtual ? 1 : 0);
+                w.writeU32(m.virtualId);
+            }
+            return sendHostEncryptedPacket(PacketType::VIDEO_CONFIG, 0, w.buffer().data(), w.buffer().size());
+        };
+
+        auto broadcastMonitorList = [&]() -> bool {
+            monitors = capturer.enumerateMonitors();
+            std::vector<uint8_t> monPayload;
+            serializeMonitorList(monitors, monPayload);
+            return sendHostEncryptedPacket(PacketType::MONITOR_LIST, 0, monPayload.data(), monPayload.size());
+        };
+
+        if (!sendVideoConfig()) {
+            cleanup();
+            return;
+        }
+
+        hostAudioSuspended_.store(false);   // a new session starts with sound, whatever the last viewer chose
+        startHostAudioCapture();
+        if (grantedPerms & PERM_INPUT) {
+            startHostTerminal(false);
+            startHostTunnelProxy();
+        }
+
+        std::atomic<bool> sessionAlive{true};
+        std::atomic<uint8_t> requestedQuality{static_cast<uint8_t>(identity_.settings().defaultQuality)};
+        std::atomic<uint8_t> requestedTargetFps{clampTargetFps(identity_.settings().targetFps)};
+        std::atomic<bool> adaptiveFpsEnabled{identity_.settings().adaptiveFps};
+        std::atomic<uint32_t> hostMeasuredRttMs{0};
+        std::atomic<int> requestedMonitor{0};
+        std::atomic<bool> forceKeyframeFlag{true};
+        std::atomic<float> avgSendMs{4.0f};
+        MonitorDesc currentMonDesc = capturer.currentMonitor();
+        std::mutex monDescMutex;
+
+        struct HostOutboxItem {
+            PacketType type;
+            uint8_t flags;
+            std::vector<uint8_t> payload;
+            bool isVideoTile = false;
+        };
+
+        std::mutex outboxMutex;
+        std::condition_variable outboxCv;
+        std::deque<HostOutboxItem> outbox;
+        size_t outboxBytes = 0;
+        std::vector<std::vector<uint8_t>> outboxBufferPool; // Recycled payload buffers
+        uint64_t totalBytesSent = 0;
+        constexpr size_t MAX_OUTBOX_ITEMS = 256;
+        constexpr size_t MAX_OUTBOX_BYTES = 16 * 1024 * 1024;
+
+        auto enqueueHostPacketMove = [&](PacketType pt, uint8_t flags, std::vector<uint8_t>&& payload, bool isVideo) {
+            std::lock_guard<std::mutex> lk(outboxMutex);
+            if (!sessionAlive.load()) return;
+            const bool coalescableTelemetry =
+                (pt == PacketType::PERFORMANCE_HUD_METRICS || pt == PacketType::CURSOR_UPDATE);
+            if (isVideo) {
+                for (auto it = outbox.begin(); it != outbox.end(); ++it) {
+                    if (it->isVideoTile) {
+                        outboxBytes -= it->payload.size();
+                        outbox.erase(it);
+                        break;
+                    }
+                }
+            } else if (coalescableTelemetry) {
+                for (auto it = outbox.begin(); it != outbox.end(); ++it) {
+                    if (it->type == pt) {
+                        outboxBytes -= it->payload.size();
+                        outbox.erase(it);
+                        break;
+                    }
+                }
+            }
+            if (outbox.size() >= MAX_OUTBOX_ITEMS || outboxBytes + payload.size() > MAX_OUTBOX_BYTES) {
+                if (isVideo || coalescableTelemetry) {
+                    return;
+                }
+                // Non-droppable packets cannot queue further; peer is stalled, tear down the session.
+                sessionAlive.store(false);
+                outboxCv.notify_all();
+                return;
+            }
+            outboxBytes += payload.size();
+            outbox.push_back({ pt, flags, std::move(payload), isVideo });
+            outboxCv.notify_one();
+        };
+
+        auto enqueueHostPacketRaw = [&](PacketType pt, uint8_t flags, const void* data, size_t size, bool isVideo) {
+            std::vector<uint8_t> payload;
+            {
+                std::lock_guard<std::mutex> lk(outboxMutex);
+                if (!outboxBufferPool.empty()) {
+                    payload = std::move(outboxBufferPool.back());
+                    outboxBufferPool.pop_back();
+                }
+            }
+            payload.resize(size);
+            if (size > 0 && data) {
+                std::memcpy(payload.data(), data, size);
+            }
+            enqueueHostPacketMove(pt, flags, std::move(payload), isVideo);
+        };
+
+        auto enqueueHostPacket = [&](PacketType pt, uint8_t flags, const std::vector<uint8_t>& payload, bool isVideo) {
+            enqueueHostPacketRaw(pt, flags, payload.data(), payload.size(), isVideo);
+        };
+
+        auto sendPacketHelper = [&](PacketType pt, const std::vector<uint8_t>& buf) -> bool {
+            enqueueHostPacket(pt, 0, buf, false);
+            return true;
+        };
+
+        // Stage 3: Dedicated Network Send Worker Thread (Option 3A)
+        std::thread sendWorkerThread([&]() {
+            while (sessionAlive.load() && running_.load()) {
+                HostOutboxItem item;
+                {
+                    std::unique_lock<std::mutex> lock(outboxMutex);
+                    outboxCv.wait(lock, [&]() {
+                        return !sessionAlive.load() || !running_.load() || !outbox.empty();
+                    });
+                    if (!sessionAlive.load() || !running_.load()) break;
+                    item = std::move(outbox.front());
+                    outboxBytes -= item.payload.size();
+                    outbox.pop_front();
+                }
+
+                uint64_t sendT0 = nowTickMs();
+                if (!sendHostEncryptedPacket(item.type, item.flags, item.payload.data(), item.payload.size())) {
+                    sessionAlive.store(false);
+                    break;
+                }
+
+                totalBytesSent += item.payload.size();
+
+                if (item.isVideoTile) {
+                    float sendDur = static_cast<float>(nowTickMs() - sendT0);
+                    float cur = avgSendMs.load();
+                    avgSendMs.store(cur * 0.78f + sendDur * 0.22f);
+                }
+
+                // Recycle payload buffer back to outboxBufferPool to avoid heap allocator thrashing
+                if (item.payload.capacity() >= 256) {
+                    item.payload.clear();
+                    std::lock_guard<std::mutex> lock(outboxMutex);
+                    if (outboxBufferPool.size() < 4) {
+                        outboxBufferPool.push_back(std::move(item.payload));
+                    }
+                }
+            }
+        });
+
+        // Spawn reader thread for low-latency encrypted input/control handling on Host
+        std::thread readerThread([&]() {
+            FrameHeader rhdr{};
+            std::vector<uint8_t> rpay;
+            while (sessionAlive.load() && running_.load()) {
+                if (!recvFrame(clientSock, rhdr, rpay, &hostRecvCipher_, &hostRecvSeq)) {
+                    sessionAlive.store(false);
+                    break;
+                }
+
+                PacketType rpt = static_cast<PacketType>(rhdr.type);
+                uint8_t perms = hostLivePermissions_.load();
+
+                try {
+                    ByteReader r(rpay);
+                    switch (rpt) {
+                        case PacketType::PING: {
+                            uint64_t ts = r.readU64();
+                            if (r.hasRemaining(4)) {
+                                hostMeasuredRttMs.store(r.readU32());
+                            }
+                            sendHostEncryptedPacket(PacketType::PONG, 0, &ts, sizeof(ts));
+                            break;
+                        }
+                        case PacketType::INPUT_MOUSE_MOVE: {
+                            if (perms & PERM_INPUT) {
+                                float nx = r.readF32();
+                                float ny = r.readF32();
+                                MonitorDesc md;
+                                {
+                                    std::lock_guard<std::mutex> ml(monDescMutex);
+                                    md = currentMonDesc;
+                                }
+                                InputInjector::injectMouseMove(nx, ny, md);
+                            }
+                            break;
+                        }
+                        case PacketType::INPUT_MOUSE_BUTTON: {
+                            if (perms & PERM_INPUT) {
+                                uint8_t btn = r.readU8();
+                                uint8_t isDown = r.readU8();
+                                float nx = r.readF32();
+                                float ny = r.readF32();
+                                MonitorDesc md;
+                                {
+                                    std::lock_guard<std::mutex> ml(monDescMutex);
+                                    md = currentMonDesc;
+                                }
+                                InputInjector::injectMouseButton(static_cast<MouseButtonId>(btn), isDown != 0, nx, ny, md);
+                            }
+                            break;
+                        }
+                        case PacketType::INPUT_MOUSE_WHEEL: {
+                            if (perms & PERM_INPUT) {
+                                int32_t dy = r.readI32();
+                                int32_t dx = r.readI32();
+                                InputInjector::injectMouseWheel(dy, dx);
+                            }
+                            break;
+                        }
+                        case PacketType::INPUT_KEY_EVENT: {
+                            if (perms & PERM_INPUT) {
+                                uint16_t vk = r.readU16();
+                                uint16_t sc = r.readU16();
+                                uint8_t isDown = r.readU8();
+                                uint8_t isExt = r.readU8();
+                                std::lock_guard<std::mutex> sinkLock(hostKeySinkMutex_);
+                                if (hostKeySink_) hostKeySink_(vk, isDown != 0);
+                                else InputInjector::injectKeyEvent(vk, sc, isDown != 0, isExt != 0);
+                            }
+                            break;
+                        }
+                        case PacketType::INPUT_RELEASE_ALL: {
+                            if (perms & PERM_INPUT) {
+                                std::lock_guard<std::mutex> sinkLock(hostKeySinkMutex_);
+                                if (hostKeySink_) hostKeySink_(0, false);
+                                else InputInjector::releaseAllModifiers();
+                            }
+                            break;
+                        }
+                        case PacketType::SYSTEM_ACTION: {
+                            if (perms & PERM_INPUT) {
+                                uint8_t act = r.readU8();
+                                executeRemoteSystemAction(static_cast<SystemActionType>(act));
+                            }
+                            break;
+                        }
+                        case PacketType::REMOTE_REBOOT_REQUEST: {
+                            RemoteRebootRequestPayload req{};
+                            if ((perms & PERM_INPUT) && deserializeRemoteRebootRequest(r.currentPtr(), r.remaining(), req)) {
+#if defined(_WIN32)
+                                std::string token = WindowsServiceManager::generateRebootTokenHex();
+                                WindowsServiceManager::saveRebootToken(token, viewerId, 600);
+
+                                RemoteRebootConfirmPayload confirm{};
+                                confirm.accepted = true;
+                                confirm.countdownSeconds = req.countdownSeconds;
+                                confirm.resumeTokenHex = token;
+                                confirm.message = "Host reboot scheduled";
+
+                                std::vector<uint8_t> cBuf;
+                                serializeRemoteRebootConfirm(confirm, cBuf);
+                                sendHostEncryptedPacket(PacketType::REMOTE_REBOOT_CONFIRM, 0, cBuf.data(), cBuf.size());
+
+                                WindowsServiceManager::initiateHostReboot(req.countdownSeconds, req.rebootMode != 0);
+#else
+                                RemoteRebootConfirmPayload failConfirm{};
+                                failConfirm.accepted = false;
+                                failConfirm.message = "Remote reboot not supported on this platform";
+                                std::vector<uint8_t> cBuf;
+                                serializeRemoteRebootConfirm(failConfirm, cBuf);
+                                sendHostEncryptedPacket(PacketType::REMOTE_REBOOT_CONFIRM, 0, cBuf.data(), cBuf.size());
+#endif
+                            } else {
+                                RemoteRebootConfirmPayload failConfirm{};
+                                failConfirm.accepted = false;
+                                failConfirm.message = "Permission denied or invalid payload";
+                                std::vector<uint8_t> cBuf;
+                                serializeRemoteRebootConfirm(failConfirm, cBuf);
+                                sendHostEncryptedPacket(PacketType::REMOTE_REBOOT_CONFIRM, 0, cBuf.data(), cBuf.size());
+                            }
+                            break;
+                        }
+                        case PacketType::VIRTUAL_DISPLAY_CMD: {
+                            VirtualDisplayCmdPayload cmd{};
+                            if (deserializeVirtualDisplayCmd(rpay.data(), rpay.size(), cmd)) {
+                                VirtualDisplayStatusPayload status{};
+                                status.displayId = cmd.displayId;
+                                status.width = cmd.width;
+                                status.height = cmd.height;
+                                status.refreshRate = cmd.refreshRate;
+                                status.isVirtual = 1;
+                                status.isHeadlessFallback = 0;
+                                status.driverBackend = 0;
+
+                                if ((perms & PERM_INPUT) == 0) {
+                                    status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::PermissionDenied);
+                                    status.message = "Input permission required for virtual display control";
+                                    std::vector<uint8_t> stBytes;
+                                    serializeVirtualDisplayStatus(status, stBytes);
+                                    sendHostEncryptedPacket(PacketType::VIRTUAL_DISPLAY_STATUS, 0, stBytes.data(), stBytes.size());
+                                    break;
+                                }
+
+                                if (cmd.cmd == static_cast<uint8_t>(VirtualDisplayCmdType::Create)) {
+                                    uint32_t newId = 0;
+                                    bool ok = VirtualDisplayManager::instance().createVirtualDisplay(
+                                        cmd.width, cmd.height, cmd.refreshRate,
+                                        (cmd.flags & 0x01) != 0,
+                                        &newId
+                                    );
+                                    if (ok) {
+                                        status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::Success);
+                                        status.displayId = newId;
+                                        VirtualDisplayInfo vinfo;
+                                        if (VirtualDisplayManager::instance().getDisplayInfo(newId, vinfo)) {
+                                            status.driverBackend = static_cast<uint8_t>(vinfo.backend);
+                                            status.width = vinfo.width;
+                                            status.height = vinfo.height;
+                                            status.refreshRate = vinfo.refreshRate;
+                                        }
+                                        status.message = "Virtual display created successfully";
+                                    } else {
+                                        status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::FailedGeneric);
+                                        status.message = "Failed to create virtual display surface";
+                                    }
+                                } else if (cmd.cmd == static_cast<uint8_t>(VirtualDisplayCmdType::Destroy)) {
+                                    bool ok = VirtualDisplayManager::instance().destroyVirtualDisplay(cmd.displayId);
+                                    if (ok) {
+                                        status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::Success);
+                                        status.message = "Virtual display destroyed";
+                                        if (capturer.currentMonitor().virtualId == cmd.displayId) {
+                                            requestedMonitor.store(0);
+                                            forceKeyframeFlag.store(true);
+                                        }
+                                    } else {
+                                        status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::NotFound);
+                                        status.message = "Virtual display not found";
+                                    }
+                                } else if (cmd.cmd == static_cast<uint8_t>(VirtualDisplayCmdType::SetMode)) {
+                                    bool ok = VirtualDisplayManager::instance().setVirtualDisplayMode(
+                                        cmd.displayId, cmd.width, cmd.height, cmd.refreshRate
+                                    );
+                                    if (ok) {
+                                        status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::Success);
+                                        status.message = "Virtual display mode updated";
+                                        if (capturer.currentMonitor().virtualId == cmd.displayId) {
+                                            forceKeyframeFlag.store(true);
+                                        }
+                                    } else {
+                                        status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::NotFound);
+                                        status.message = "Virtual display not found";
+                                    }
+                                }
+
+                                std::vector<uint8_t> stBytes;
+                                serializeVirtualDisplayStatus(status, stBytes);
+                                sendHostEncryptedPacket(PacketType::VIRTUAL_DISPLAY_STATUS, 0, stBytes.data(), stBytes.size());
+                                broadcastMonitorList();
+                            }
+                            break;
+                        }
+                        case PacketType::MONITOR_SELECT: {
+                            int32_t monIdx = r.readI32();
+                            if (monIdx >= -1) {
+                                requestedMonitor.store(monIdx);
+                                forceKeyframeFlag.store(true);
+                            }
+                            break;
+                        }
+                        case PacketType::QUALITY_UPDATE: {
+                            uint8_t q = r.readU8();
+                            uint8_t fps = r.readU8();
+                            uint8_t adap = r.readU8();
+                            requestedQuality.store(q > 3 ? 0 : q);
+                            if (fps > 0) requestedTargetFps.store(clampTargetFps(fps));
+                            adaptiveFpsEnabled.store(adap != 0);
+                            forceKeyframeFlag.store(true);
+                            break;
+                        }
+                        case PacketType::VIDEO_CONTROL_REQ: {
+                            uint8_t q = r.readU8();
+                            int32_t monIdx = r.readI32();
+                            uint8_t reqKf = r.readU8();
+                            requestedQuality.store(q > 3 ? 0 : q);
+                            if (monIdx >= -1) requestedMonitor.store(monIdx);
+                            if (reqKf != 0) forceKeyframeFlag.store(true);
+                            if (r.hasRemaining(1)) {
+                                uint8_t fpsReq = r.readU8();
+                                if (fpsReq > 0) requestedTargetFps.store(clampTargetFps(fpsReq));
+                            }
+                            if (r.hasRemaining(1)) {
+                                uint8_t adapReq = r.readU8();
+                                adaptiveFpsEnabled.store(adapReq != 0);
+                            }
+                            break;
+                        }
+                        case PacketType::CLIPBOARD_TEXT: {
+                            if (perms & PERM_CLIPBOARD) {
+                                std::string txt = r.readString();
+                                if (clipboardSyncEnabled_.load()) {
+                                    clipboardManager_.applyRemoteClipboard(txt);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::CLIPBOARD_FILE_LIST: {
+                            if (perms & PERM_CLIPBOARD) {
+                                uint32_t tid = 0;
+                                std::vector<VirtualFileEntry> files;
+                                if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
+                                    clipFileMgr_.handleRemoteFileList(tid, files, [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
+                                        enqueueHostPacket(t, 0, p, false);
+                                        return true;
+                                    });
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::CLIPBOARD_FILE_REQUEST: {
+                            if (perms & PERM_CLIPBOARD) {
+                                if (r.hasRemaining(sizeof(ClipboardFileRequestHeader))) {
+                                    ClipboardFileRequestHeader reqHdr{};
+                                    r.readBytes(&reqHdr, sizeof(reqHdr));
+                                    clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
+                                        [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
+                                            enqueueHostPacket(t, 0, p, false);
+                                            return true;
+                                        });
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::CLIPBOARD_FILE_CHUNK: {
+                            if (perms & PERM_CLIPBOARD) {
+                                if (r.hasRemaining(sizeof(ClipboardFileChunkHeader))) {
+                                    ClipboardFileChunkHeader chkHdr{};
+                                    r.readBytes(&chkHdr, sizeof(chkHdr));
+                                    if (r.hasRemaining(chkHdr.dataLength)) {
+                                        clipFileMgr_.handleFileChunk(chkHdr.transferId, chkHdr.fileIndex, chkHdr.offset,
+                                            r.currentPtr(), chkHdr.dataLength, chkHdr.sha256);
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::CLIPBOARD_FILE_CANCEL: {
+                            if (perms & PERM_CLIPBOARD) {
+                                if (r.hasRemaining(sizeof(ClipboardFileCancelHeader))) {
+                                    ClipboardFileCancelHeader cnlHdr{};
+                                    r.readBytes(&cnlHdr, sizeof(cnlHdr));
+                                    clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_OFFER: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                uint32_t tid = r.readU32();
+                                uint64_t fsz = r.readU64();
+                                std::string fname = r.readString();
+                                FileOfferTarget targetHint = FileOfferTarget::DefaultDownloads;
+                                float dropNx = 0.0f, dropNy = 0.0f;
+                                if (r.hasRemaining(1)) {
+                                    targetHint = static_cast<FileOfferTarget>(r.readU8());
+                                }
+                                if (r.hasRemaining(8)) {
+                                    dropNx = r.readF32();
+                                    dropNy = r.readF32();
+                                }
+                                std::filesystem::path dropFolder;
+#if defined(_WIN32)
+                                // A canvas drop: find the Explorer folder or desktop under the drop point on the streamed monitor
+                                if (targetHint == FileOfferTarget::Desktop && std::isfinite(dropNx) && std::isfinite(dropNy)) {
+                                    MonitorDesc md;
+                                    {
+                                        std::lock_guard<std::mutex> ml(monDescMutex);
+                                        md = currentMonDesc;
+                                    }
+                                    const int sx = static_cast<int>(std::lround(md.x + std::clamp(dropNx, 0.0f, 1.0f) * std::max(1, md.width - 1)));
+                                    const int sy = static_cast<int>(std::lround(md.y + std::clamp(dropNy, 0.0f, 1.0f) * std::max(1, md.height - 1)));
+                                    dropFolder = resolveDropFolder(sx, sy).value_or(std::filesystem::path{});
+                                }
+#else
+                                (void)targetHint; (void)dropNx; (void)dropNy;   // folder detection is Windows-only
+#endif
+                                fileManager_.handleFileOffer(tid, fsz, fname, dropFolder);
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_CHUNK: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                uint32_t tid = r.readU32();
+                                uint64_t off = r.readU64();
+                                uint32_t clen = r.readU32();
+                                if (r.hasRemaining(clen)) {
+                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_COMPLETE: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                uint32_t tid = r.readU32();
+                                std::string sha = r.readString();
+                                fileManager_.handleFileComplete(tid, sha);
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_CANCEL: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                uint32_t tid = r.readU32();
+                                fileManager_.handleFileCancel(tid);
+                            }
+                            break;
+                        }
+                        case PacketType::CHAT_MESSAGE: {
+                            std::string sender = r.readString();
+                            std::string msg = r.readString();
+                            if (!msg.empty()) {
+                                {
+                                    std::lock_guard<std::mutex> cl(chatMutex_);
+                                    appendChatMessageLocked({ sender, msg, false, nowTickMs() });
+                                }
+                                unreadChatCount_.fetch_add(1);
+                            }
+                            break;
+                        }
+                        case PacketType::CHAT_MEDIA_MESSAGE: {
+                            ChatMediaPayload p{};
+                            if (deserializeChatMedia(rpay.data(), rpay.size(), p) &&
+                                p.jpegData.size() <= 2 * 1024 * 1024) {
+                                {
+                                    std::lock_guard<std::mutex> cl(chatMutex_);
+                                    appendChatMessageLocked({ p.senderName, p.captionText, false, p.timestampMs, true, std::move(p.jpegData), p.imgWidth, p.imgHeight });
+                                }
+                                unreadChatCount_.fetch_add(1);
+                            }
+                            break;
+                        }
+                        case PacketType::PRIVACY_MODE_TOGGLE: {
+                            if (perms & PERM_INPUT) {
+                                if (r.hasRemaining(sizeof(PrivacyModeConfigPayload))) {
+                                    PrivacyModeConfigPayload cp{};
+                                    r.readBytes(&cp, sizeof(cp));
+                                    cp.customNotice[sizeof(cp.customNotice) - 1] = '\0';
+                                    cp.brandName[sizeof(cp.brandName) - 1] = '\0';
+                                    ScreenBlankMode bm = static_cast<ScreenBlankMode>(cp.blankMode);
+                                    setHostPrivacyMode(cp.enable != 0, cp.customNotice, cp.brandName, cp.showDeskId != 0, bm);
+
+                                    PrivacyModeConfigPayload ack{};
+                                    ack.enable = isHostPrivacyModeActive() ? 1 : 0;
+                                    ack.acknowledge = 1;
+                                    ack.showDeskId = cp.showDeskId;
+                                    ack.blankMode = static_cast<uint8_t>(ScreenBlankManager::instance().currentBlankMode());
+                                    std::snprintf(ack.customNotice, sizeof(ack.customNotice), "%s", cp.customNotice);
+                                    std::snprintf(ack.brandName, sizeof(ack.brandName), "%s", cp.brandName);
+                                    ByteWriter w;
+                                    w.writeBytes(&ack, sizeof(ack));
+                                    sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, w.buffer().data(), w.buffer().size());
+                                } else if (r.hasRemaining(sizeof(PrivacyModePayload))) {
+                                    PrivacyModePayload p{};
+                                    r.readBytes(&p, sizeof(p));
+                                    setHostPrivacyMode(p.enable != 0);
+
+                                    PrivacyModePayload ack{};
+                                    ack.enable = isHostPrivacyModeActive() ? 1 : 0;
+                                    ack.acknowledge = 1;
+                                    ByteWriter w;
+                                    w.writeBytes(&ack, sizeof(ack));
+                                    sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, w.buffer().data(), w.buffer().size());
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::AUDIO_CONTROL: {
+                            // Only decides whether this viewer is sent sound, so it needs no permission.
+                            if (r.hasRemaining(sizeof(AudioControlPayload))) {
+                                AudioControlPayload p{};
+                                r.readBytes(&p, sizeof(p));
+                                hostAudioSuspended_.store(p.isMuted != 0);
+                            }
+                            break;
+                        }
+                        case PacketType::VOICE_INTERCOM_CHUNK: {
+                            if (perms & PERM_INPUT) {
+                                handleIncomingVoiceChunk(rpay.data(), rpay.size(), SessionTarget::Host);
+                            }
+                            break;
+                        }
+                        case PacketType::TUNNEL_OPEN: {
+                            if (r.hasRemaining(sizeof(TunnelOpenHeader))) {
+                                TunnelOpenHeader toh{};
+                                r.readBytes(&toh, sizeof(toh));
+
+                                bool permitted = (perms & PERM_INPUT) != 0;
+                                bool duplicateId = false;
+                                bool ok = false;
+                                if (permitted) {
+                                    bool atLimit = false;
+                                    {
+                                        std::lock_guard<std::mutex> lk(tunnelMutex_);
+                                        auto it = hostTunnels_.find(toh.tunnelId);
+                                        if (it != hostTunnels_.end() && !it->second.closeRequested) {
+                                            duplicateId = true;
+                                        } else if (hostTunnels_.size() >= MAX_ACTIVE_TUNNELS) {
+                                            atLimit = true;
+                                        }
+                                    }
+                                    if (!duplicateId && !atLimit) {
+                                        if (!hostTunnelActive_.load()) {
+                                            startHostTunnelProxy();
+                                        }
+                                        SOCKET ts = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+                                        if (ts != INVALID_SOCKET) {
+                                            socket_set_nonblocking(ts, true);
+                                            socket_set_nosigpipe(ts);
+                                            sockaddr_in targetAddr{};
+                                            targetAddr.sin_family = AF_INET;
+                                            targetAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                                            targetAddr.sin_port = htons(toh.targetPort);
+                                            int rc = connect(ts, reinterpret_cast<sockaddr*>(&targetAddr), sizeof(targetAddr));
+                                            const bool inProgress = (rc == SOCKET_ERROR && socket_is_wouldblock(socket_errno()));
+                                            if (rc == 0 || inProgress) {
+                                                std::lock_guard<std::mutex> lk(tunnelMutex_);
+                                                auto it = hostTunnels_.find(toh.tunnelId);
+                                                if (it != hostTunnels_.end()) {
+                                                    duplicateId = true;
+                                                    socket_close(ts);
+                                                } else if (hostTunnels_.size() >= MAX_ACTIVE_TUNNELS) {
+                                                    socket_close(ts);
+                                                } else {
+                                                    ActiveTunnel at;
+                                                    at.tunnelId = toh.tunnelId;
+                                                    at.ruleId = 0;
+                                                    at.sock = ts;
+                                                    at.targetPort = toh.targetPort;
+                                                    at.connecting = inProgress;
+                                                    at.connectStartMs = nowTickMs();
+                                                    hostTunnels_.emplace(toh.tunnelId, std::move(at));
+                                                    ok = true;
+                                                }
+                                            } else {
+                                                socket_close(ts);
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!ok && !duplicateId) {
+                                    TunnelCloseHeader tch{};
+                                    tch.tunnelId = toh.tunnelId;
+                                    tch.reasonCode = permitted ? 1 : 2; // Refused / Forbidden
+                                    ByteWriter w;
+                                    w.writeBytes(&tch, sizeof(tch));
+                                    sendHostEncryptedPacket(PacketType::TUNNEL_CLOSE, 0, w.buffer().data(), w.buffer().size());
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::TUNNEL_DATA: {
+                            if (perms & PERM_INPUT) {
+                                if (r.hasRemaining(sizeof(TunnelDataHeader))) {
+                                    TunnelDataHeader tdh{};
+                                    r.readBytes(&tdh, sizeof(tdh));
+                                    if (r.hasRemaining(tdh.dataLen)) {
+                                        size_t sentNow = 0;
+                                        std::lock_guard<std::mutex> lk(tunnelMutex_);
+                                        auto it = hostTunnels_.find(tdh.tunnelId);
+                                        if (it != hostTunnels_.end()) {
+                                            enqueueTunnelWriteLocked(it->second, r.currentPtr(), tdh.dataLen, sentNow);
+                                        }
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::TUNNEL_CLOSE: {
+                            if (r.hasRemaining(sizeof(TunnelCloseHeader))) {
+                                TunnelCloseHeader tch{};
+                                r.readBytes(&tch, sizeof(tch));
+                                std::lock_guard<std::mutex> lk(tunnelMutex_);
+                                auto it = hostTunnels_.find(tch.tunnelId);
+                                if (it != hostTunnels_.end()) {
+                                    it->second.closeRequested = true;
+                                    socket_shutdown(it->second.sock);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::TERMINAL_DATA: {
+                            if (perms & PERM_INPUT) {
+                                if (r.hasRemaining(sizeof(TerminalDataHeader))) {
+                                    TerminalDataHeader tdh{};
+                                    r.readBytes(&tdh, sizeof(tdh));
+                                    if (tdh.streamKind == static_cast<uint8_t>(TerminalStreamKind::StdinInput)) {
+                                        if (r.hasRemaining(tdh.textLen)) {
+                                            if (!hostTerminalActive_.load()) {
+                                                startHostTerminal(false);
+                                            }
+                                            std::string input(reinterpret_cast<const char*>(r.currentPtr()), tdh.textLen);
+                                            injectHostTerminalStdin(input);
+                                        }
+                                    } else if (tdh.streamKind == static_cast<uint8_t>(TerminalStreamKind::ResetShell)) {
+                                        startHostTerminal(false);
+                                    } else if (tdh.streamKind == static_cast<uint8_t>(TerminalStreamKind::SwitchShell)) {
+                                        startHostTerminal(true);
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::WHITEBOARD_PACKET: {
+                            if (perms & PERM_INPUT) {
+                                AnnotationStroke stroke{};
+                                if (WhiteboardManager::deserializeStroke(r.currentPtr(), r.remaining(), stroke)) {
+                                    whiteboardMgr_.showHostOverlay();
+                                    whiteboardMgr_.applyRemoteStroke(stroke);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::DIAGNOSTICS_REQ: {
+                            if ((perms & PERM_INPUT) == 0) { hostDiagnosticsStreamActive_.store(false); break; }
+                            uint8_t act = r.readU8();
+                            hostDiagnosticsStreamActive_.store(act != 0);
+                            if (act != 0) {
+                                auto diag = sampleHostDiagnostics();
+                                std::vector<uint8_t> payload;
+                                serializeSystemDiagnostics(diag, payload);
+                                sendHostEncryptedPacket(PacketType::SYSTEM_DIAGNOSTICS, FLAG_ENCRYPTED, payload.data(), payload.size());
+                            }
+                            break;
+                        }
+                        case PacketType::PROCESS_KILL: {
+                            uint32_t pid = r.readU32();
+                            if (executeProcessKill(pid, perms)) {
+                                auto diag = sampleHostDiagnostics();
+                                std::vector<uint8_t> payload;
+                                serializeSystemDiagnostics(diag, payload);
+                                sendHostEncryptedPacket(PacketType::SYSTEM_DIAGNOSTICS, FLAG_ENCRYPTED, payload.data(), payload.size());
+                            }
+                            break;
+                        }
+                        case PacketType::PROCESS_LAUNCH_REQ: {
+                            ProcessLaunchReqPayload req;
+                            if (deserializeProcessLaunchReq(rpay.data(), rpay.size(), req)) {
+                                ProcessLaunchRespPayload resp;
+                                resp.launchId = req.launchId;
+                                uint32_t outPid = 0;
+                                std::string outErr;
+                                bool ok = executeProcessLaunch(req.commandLine, req.workingDir, perms, outPid, outErr);
+                                resp.success = ok ? 1 : 0;
+                                resp.pid = outPid;
+                                resp.statusMessage = ok ? ("Launched PID " + std::to_string(outPid)) : outErr;
+                                std::vector<uint8_t> respBuf;
+                                serializeProcessLaunchResp(resp, respBuf);
+                                sendPacketHelper(PacketType::PROCESS_LAUNCH_RESP, respBuf);
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_BROWSER_LIST_REQ: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                FileBrowserListReqPayload req;
+                                if (deserializeFileBrowserListReq(rpay.data(), rpay.size(), req)) {
+                                    FileBrowserListRespPayload resp;
+                                    resp.requestId = req.requestId;
+                                    std::string outCanon, outErr;
+                                    bool ok = RemoteFileBrowserManager::listLocalDirectory(req.path, resp.entries, outCanon, outErr);
+                                    resp.statusCode = ok ? 0 : 1;
+                                    resp.currentPath = outCanon;
+                                    resp.errorMessage = outErr;
+                                    std::vector<uint8_t> respBuf;
+                                    serializeFileBrowserListResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::FILE_BROWSER_LIST_RESP, respBuf);
+                                }
+                            } else {
+                                // Answer a denied request so the viewer's pane does not wait on it forever.
+                                FileBrowserListReqPayload req;
+                                if (deserializeFileBrowserListReq(rpay.data(), rpay.size(), req)) {
+                                    FileBrowserListRespPayload resp;
+                                    resp.requestId = req.requestId;
+                                    resp.statusCode = 1;
+                                    resp.currentPath = req.path;
+                                    resp.errorMessage = "File access is not permitted for this session";
+                                    std::vector<uint8_t> respBuf;
+                                    serializeFileBrowserListResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::FILE_BROWSER_LIST_RESP, respBuf);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_BROWSER_ACTION_REQ: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                FileBrowserActionReqPayload req;
+                                if (deserializeFileBrowserActionReq(rpay.data(), rpay.size(), req)) {
+                                    FileBrowserActionRespPayload resp;
+                                    resp.actionId = req.actionId;
+                                    resp.actionType = req.actionType;
+                                    std::string outErr;
+                                    bool ok = false;
+                                    if (req.actionType == 1) { // CreateDir
+                                        ok = RemoteFileBrowserManager::createLocalDirectory(req.targetPath, outErr);
+                                    } else if (req.actionType == 2) { // Delete
+                                        ok = RemoteFileBrowserManager::deleteLocalItem(req.targetPath, outErr);
+                                    } else if (req.actionType == 3) { // Rename
+                                        ok = RemoteFileBrowserManager::renameLocalItem(req.targetPath, req.newOrDestName, outErr);
+                                    }
+                                    resp.statusCode = ok ? 0 : 1;
+                                    resp.message = ok ? "Success" : outErr;
+                                    std::vector<uint8_t> respBuf;
+                                    serializeFileBrowserActionResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::FILE_BROWSER_ACTION_RESP, respBuf);
+                                }
+                            } else {
+                                FileBrowserActionReqPayload req;
+                                if (deserializeFileBrowserActionReq(rpay.data(), rpay.size(), req)) {
+                                    FileBrowserActionRespPayload resp;
+                                    resp.actionId = req.actionId;
+                                    resp.actionType = req.actionType;
+                                    resp.statusCode = 1;
+                                    resp.message = "File access is not permitted for this session";
+                                    std::vector<uint8_t> respBuf;
+                                    serializeFileBrowserActionResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::FILE_BROWSER_ACTION_RESP, respBuf);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::FILE_BROWSER_DOWNLOAD_REQ: {
+                            FileBrowserDownloadReqPayload req;
+                            if (deserializeFileBrowserDownloadReq(rpay.data(), rpay.size(), req)) {
+                                FileBrowserActionRespPayload resp;
+                                resp.actionId = req.requestId;
+                                resp.actionType = 0;
+                                resp.statusCode = 1;
+                                if (!(perms & PERM_FILE_TRANSFER)) {
+                                    resp.message = "File access is not permitted for this session";
+                                } else {
+#if defined(_WIN32)
+                                    std::filesystem::path dlPath(utf8ToWide(req.remoteFilePath));
+#else
+                                    std::filesystem::path dlPath(req.remoteFilePath);
+#endif
+                                    uint32_t tid = fileManager_.startOutgoingFile(dlPath, [&](PacketType pt, const std::vector<uint8_t>& pbuf) {
+                                        return sendPacketHelper(pt, pbuf);
+                                    });
+                                    if (tid != 0) resp.statusCode = 0;
+                                    else resp.message = "Cannot send '" + req.remoteFilePath + "' (not a regular file, too large, or unreadable)";
+                                }
+                                // Success is signalled by the FILE_OFFER itself; only failures need an answer.
+                                if (resp.statusCode != 0) {
+                                    std::vector<uint8_t> respBuf;
+                                    serializeFileBrowserActionResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::FILE_BROWSER_ACTION_RESP, respBuf);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::RESOLUTION_CHANGE_REQ: {
+                            handleIncomingResolutionChangeReq(r.currentPtr(), r.remaining(), perms);
+                            break;
+                        }
+                        case PacketType::SYNC_SCAN_REQ: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                SyncScanReqPayload req;
+                                if (deserializeSyncScanReq(rpay.data(), rpay.size(), req)) {
+                                    SyncScanRespPayload resp;
+                                    fileSyncMgr_.handleScanReqHost(req, resp);
+                                    std::vector<uint8_t> respBuf;
+                                    serializeSyncScanResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::SYNC_SCAN_RESP, respBuf);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::SYNC_HASH_REQ: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                SyncHashReqPayload req;
+                                if (deserializeSyncHashReq(rpay.data(), rpay.size(), req)) {
+                                    SyncHashRespPayload resp;
+                                    fileSyncMgr_.handleHashReqHost(req, resp);
+                                    std::vector<uint8_t> respBuf;
+                                    serializeSyncHashResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::SYNC_HASH_RESP, respBuf);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::SYNC_DELTA_BLOCK: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                SyncDeltaBlockPayload block;
+                                if (deserializeSyncDeltaBlock(rpay.data(), rpay.size(), block)) {
+                                    fileSyncMgr_.handleDeltaBlock(block);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::SYNC_ACTION_REQ: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                SyncActionReqPayload req;
+                                if (deserializeSyncActionReq(rpay.data(), rpay.size(), req)) {
+                                    SyncActionRespPayload resp;
+                                    fileSyncMgr_.handleActionReq(req, resp);
+                                    std::vector<uint8_t> respBuf;
+                                    serializeSyncActionResp(resp, respBuf);
+                                    sendPacketHelper(PacketType::SYNC_ACTION_RESP, respBuf);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::SYNC_STATUS_UPDATE: {
+                            if (perms & PERM_FILE_TRANSFER) {
+                                SyncStatusUpdatePayload status;
+                                if (deserializeSyncStatusUpdate(rpay.data(), rpay.size(), status)) {
+                                    fileSyncMgr_.handleStatusUpdate(status);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::VERSION_UPGRADE_NOTICE: {
+                            VersionUpgradeNoticePayload notice;
+                            if (deserializeVersionUpgradeNotice(rpay.data(), rpay.size(), notice)) {
+                                std::function<void(const VersionUpgradeNoticePayload&)> cb;
+                                {
+                                    std::lock_guard<std::mutex> lk(peerVersionMutex_);
+                                    cb = onVersionUpgradeNotice_;
+                                }
+                                if (cb) {
+                                    cb(notice);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::SCRATCHPAD_UPDATE: {
+                            ScratchpadUpdatePayload pad{};
+                            if (deserializeScratchpadUpdate(rpay.data(), rpay.size(), pad)) {
+                                if (scratchpadMgr_.handleRemoteUpdate(pad)) {
+                                    std::function<void(const ScratchpadUpdatePayload&)> cb;
+                                    {
+                                        std::lock_guard<std::mutex> lk(scratchpadCbMutex_);
+                                        cb = onScratchpadUpdate_;
+                                    }
+                                    if (cb) cb(pad);
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::COMMAND_PALETTE_EXEC: {
+                            if (perms & PERM_INPUT) {
+                                CommandPaletteExecPayload execReq{};
+                                if (deserializeCommandPaletteExec(rpay.data(), rpay.size(), execReq)) {
+                                    uint32_t cmdId = execReq.commandId;
+                                    uint64_t sessionGen = hostSessionGen_.load();
+                                    std::string runCmd = execReq.customCommand.empty() ? execReq.commandKey : execReq.customCommand;
+                                    commandPaletteMgr_.executeAsync(runCmd, [this, cmdId, sessionGen](int32_t exitCode, const std::string& output) {
+                                        if (!running_.load() || hostSessionGen_.load() != sessionGen) {
+                                            return;
+                                        }
+                                        CommandPaletteOutputPayload outPayload{};
+                                        outPayload.commandId = cmdId;
+                                        outPayload.exitCode = exitCode;
+                                        outPayload.isCompleted = true;
+                                        outPayload.stdoutData = output;
+                                        std::vector<uint8_t> outBuf;
+                                        serializeCommandPaletteOutput(outPayload, outBuf);
+                                        sendHostEncryptedPacket(PacketType::COMMAND_PALETTE_OUTPUT, FLAG_ENCRYPTED, outBuf.data(), outBuf.size());
+                                    });
+                                }
+                            }
+                            break;
+                        }
+                        case PacketType::PAIR_REQUEST: {
+                            // Reached only after login. The viewer offers its key + proof of possession;
+                            // view-only or reduced-permission viewers cannot escalate via pairing.
+                            PairingKey::PublicKey viewerKey{};
+                            PairingKey::Signature popSig{};
+                            std::string viewerName;
+                            bool wellFormed = false;
+                            try {
+                                wellFormed = r.readU16() == viewerKey.size() && r.hasRemaining(viewerKey.size());
+                                if (wellFormed) {
+                                    r.readBytes(viewerKey.data(), viewerKey.size());
+                                    viewerName = r.readString();
+                                    wellFormed = viewerName.size() <= 255 &&
+                                                 r.hasRemaining(2) &&
+                                                 r.readU16() == popSig.size() &&
+                                                 r.hasRemaining(popSig.size());
+                                    if (wellFormed) {
+                                        r.readBytes(popSig.data(), popSig.size());
+                                    }
+                                }
+                            } catch (...) { wellFormed = false; }
+                            std::array<uint8_t, 32> sessionKeyCopy{};
+                            {
+                                std::lock_guard<std::mutex> lock(hostCipherMutex_);
+                                sessionKeyCopy = hostSessionKey_;
+                            }
+                            const bool popValid = wellFormed &&
+                                CryptoUtils::isUsableKey(sessionKeyCopy) &&
+                                PairingKey::verify(viewerKey, pairPopDigest(sessionKeyCopy, viewerId, viewerKey), popSig);
+                            CryptoUtils::secureZero(sessionKeyCopy.data(), sessionKeyCopy.size());
+
+                            const bool allowed = identity_.settings().allowPairing;   // checked now, not at login
+                            const uint8_t requiredPerms = static_cast<uint8_t>(identity_.settings().defaultPermissions | PERM_INPUT);
+                            const bool hasPerms = (perms & requiredPerms) == requiredPerms;
+                            // viewerId is only a claim in a password login: it must not overwrite another PC's pinned key.
+                            const auto existing = identity_.findPairedViewer(viewerId);
+                            const bool replacesOtherKey = popValid && !pairedLogin && existing && existing->publicKey != viewerKey;
+                            const bool accept = popValid && hasPerms && allowed && !replacesOtherKey;
+                            if (accept) {
+                                identity_.addPairedViewer({viewerId, viewerName, viewerKey, static_cast<uint64_t>(std::time(nullptr))});
+                            }
+                            ByteWriter pw;
+                            pw.writeU8(accept ? 1 : 0);
+                            if (accept) {
+                                const auto& hostKey = identity_.pairingKey().publicKey();
+                                pw.writeU16(static_cast<uint16_t>(hostKey.size()));
+                                pw.writeBytes(hostKey.data(), hostKey.size());
+                            } else {
+                                pw.writeU16(0);
+                            }
+                            pw.writeString(accept ? "Paired" : (!allowed ? "This PC is not accepting new pairings."
+                                : !hasPerms ? "Insufficient session permissions to pair."
+                                : replacesOtherKey ? "Already paired; forget it on the host first." : "Invalid pairing request."));
+                            enqueueHostPacket(PacketType::PAIR_RESULT, 0, pw.buffer(), false);
+                            break;
+                        }
+                        case PacketType::PROFILE_PICTURE:
+                            if (auto pic = readWirePicture(r)) storePeerPicture(viewerId, *pic);
+                            break;
+                        case PacketType::DISCONNECT:
+                            sessionAlive.store(false);
+                            break;
+                        default:
+                            break;
+                    }
+                } catch (...) {}
+            }
+        });
+
+        struct ScopedThreadJoiner {
+            std::thread& t;
+            ~ScopedThreadJoiner() {
+                if (t.joinable()) {
+                    try { t.join(); } catch (...) {}
+                }
+            }
+        };
+        ScopedThreadJoiner joinSend(sendWorkerThread);
+        ScopedThreadJoiner joinReader(readerThread);
+
+        // Main capture & streaming loop with 15 / 30 / 60 FPS pacing + Automatic Network Congestion FPS Drop
+        uint64_t lastClipboardCheck = 0;
+        uint64_t lastDiagnosticsSend = 0;
+        uint64_t lastHudSend = 0;
+        CursorState prevCursor{};
+        std::vector<EncodedTile> dirtyTiles;
+        dirtyTiles.reserve(64);
+
+        while (sessionAlive.load() && running_.load() && activeHostClientSock_.load() != ~uintptr_t(0)) {
+            uint64_t frameStart = nowTickMs();
+
+            if (hostDiagnosticsStreamActive_.load()) {
+                if (frameStart - lastDiagnosticsSend >= 1500) {
+                    lastDiagnosticsSend = frameStart;
+                    auto diag = sampleHostDiagnostics();
+                    std::vector<uint8_t> payload;
+                    serializeSystemDiagnostics(diag, payload);
+                    sendHostEncryptedPacket(PacketType::SYSTEM_DIAGNOSTICS, FLAG_ENCRYPTED, payload.data(), payload.size());
+                }
+            }
+
+            int targetMon = requestedMonitor.load();
+            if (targetMon != capturer.currentMonitorIndex()) {
+                capturer.selectMonitor(targetMon);
+                {
+                    std::lock_guard<std::mutex> ml(monDescMutex);
+                    currentMonDesc = capturer.currentMonitor();
+                }
+                sendVideoConfig();
+                forceKeyframeFlag.store(true);
+            }
+
+            uint8_t userFps = requestedTargetFps.load();
+            bool adaptiveOn = adaptiveFpsEnabled.load();
+            uint8_t effectiveFps = computeAdaptiveFpsCap(userFps, adaptiveOn, hostMeasuredRttMs.load(), avgSendMs.load());
+
+            QualityPreset preset = static_cast<QualityPreset>(requestedQuality.load());
+            if (adaptiveOn && effectiveFps == 15 && userFps > 15 && preset == QualityPreset::Ultra) {
+                preset = QualityPreset::Balanced;
+            }
+            bool wantKf = forceKeyframeFlag.exchange(false);
+
+            dirtyTiles.clear();
+            bool isKf = false;
+            CursorState curState{};
+
+            const uint64_t curCloakGen = privacyCloakGen_.load(std::memory_order_acquire);
+            if (curCloakGen != appliedCloakGen) {
+                appliedCloakGen = curCloakGen;
+                applyPrivacyCloakConfig(capturer.privacyCloak());
+            }
+            const bool gotFrame = capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
+            shareHub_.setNotice(capturer.shareNotice());
+            if (std::string shareToken; capturer.takeRestoreTokenChange(shareToken)) shareHub_.pushToken(shareToken);
+            if (const wayland::ShareNotice ended = capturer.shareNotice(); wayland::isShareEnd(ended.state)) {
+                // Refused, or ended on this desktop: tell the viewer why and end the session. A viewer that is merely
+                // cut off would reconnect and ask this desktop's question again.
+                ByteWriter bye;
+                bye.writeString(wayland::endMessageForViewer(ended.state));
+                sendHostEncryptedPacket(PacketType::DISCONNECT, 0, bye.buffer().data(), bye.buffer().size());
+                break;
+            }
+            if (gotFrame) {
+                // Detect dynamic desktop resolution change mid-session
+                if (capturer.frameWidth() != currentMonDesc.width || capturer.frameHeight() != currentMonDesc.height) {
+                    {
+                        std::lock_guard<std::mutex> ml(monDescMutex);
+                        currentMonDesc = capturer.currentMonitor();
+                        currentMonDesc.width = capturer.frameWidth();
+                        currentMonDesc.height = capturer.frameHeight();
+                    }
+                    sendVideoConfig();
+                }
+
+                if (!dirtyTiles.empty()) {
+                    size_t estCap = 6;
+                    for (const auto& t : dirtyTiles) {
+                        estCap += sizeof(TileHeader) + t.data.size();
+                    }
+                    std::vector<uint8_t> recycledBuf;
+                    {
+                        std::lock_guard<std::mutex> lk(outboxMutex);
+                        if (!outboxBufferPool.empty()) {
+                            recycledBuf = std::move(outboxBufferPool.back());
+                            outboxBufferPool.pop_back();
+                        }
+                    }
+                    ByteWriter w(std::move(recycledBuf));
+                    w.reserve(estCap);
+                    w.writeU16(static_cast<uint16_t>(capturer.frameWidth()));
+                    w.writeU16(static_cast<uint16_t>(capturer.frameHeight()));
+                    w.writeU16(static_cast<uint16_t>(dirtyTiles.size()));
+                    for (const auto& t : dirtyTiles) {
+                        TileHeader th{};
+                        th.x = t.x;
+                        th.y = t.y;
+                        th.width = t.width;
+                        th.height = t.height;
+                        th.encoding = static_cast<uint8_t>(t.encoding);
+                        th.dataSize = static_cast<uint32_t>(t.data.size());
+                        w.writeBytes(&th, sizeof(th));
+                        if (!t.data.empty()) {
+                            w.writeBytes(t.data.data(), t.data.size());
+                        }
+                    }
+                    uint8_t flags = isKf ? FLAG_KEYFRAME : FLAG_NONE;
+                    enqueueHostPacketMove(PacketType::VIDEO_FRAME_TILES, flags, w.takeBuffer(), true);
+
+                    // Send real-time Performance HUD telemetry (throttled to 250ms)
+                    if (frameStart - lastHudSend >= 250) {
+                        lastHudSend = frameStart;
+                        PerformanceHudPayload hudPayload;
+                        hudPayload.captureLatencyMs = capturer.lastCaptureLatencyMs();
+                        hudPayload.encodeLatencyMs = capturer.lastEncodeLatencyMs();
+                        hudPayload.dirtyTilesCount = static_cast<uint32_t>(std::min<size_t>(dirtyTiles.size(), 0xFFFFFFFFULL));
+                        size_t rawBytes = 0;
+                        size_t compBytes = 0;
+                        for (const auto& t : dirtyTiles) {
+                            rawBytes += static_cast<size_t>(t.width) * t.height * 4;
+                            compBytes += t.data.size();
+                        }
+                        hudPayload.compressionRatio = (compBytes > 0) ? (static_cast<float>(rawBytes) / static_cast<float>(compBytes)) : 1.0f;
+                        hudPayload.hostFps = static_cast<float>(effectiveFps);
+                        std::vector<uint8_t> hudBytes;
+                        serializePerformanceHud(hudPayload, hudBytes);
+                        enqueueHostPacketMove(PacketType::PERFORMANCE_HUD_METRICS, 0, std::move(hudBytes), false);
+                    }
+                } else {
+                    float cur = avgSendMs.load();
+                    avgSendMs.store(cur * 0.92f);
+                }
+
+                if (std::abs(curState.normX - prevCursor.normX) > 0.001f ||
+                    std::abs(curState.normY - prevCursor.normY) > 0.001f ||
+                    curState.visible != prevCursor.visible) {
+                    prevCursor = curState;
+                    CursorUpdatePacket cp{ curState.normX, curState.normY, static_cast<uint8_t>(curState.visible ? 1 : 0) };
+                    enqueueHostPacketRaw(PacketType::CURSOR_UPDATE, 0, &cp, sizeof(cp), false);
+                }
+            }
+
+            if (hostLivePermissions_.load() & PERM_FILE_TRANSFER) {
+                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4);
+            }
+
+            if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
+                lastClipboardCheck = frameStart;
+                std::string newClip;
+                if (clipboardManager_.pollLocalChange(newClip)) {
+                    ByteWriter clipW;
+                    clipW.writeString(newClip);
+                    enqueueHostPacketMove(PacketType::CLIPBOARD_TEXT, 0, clipW.takeBuffer(), false);
+                }
+                clipFileMgr_.pollLocalClipboardFiles([&enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
+                    enqueueHostPacket(t, 0, p, false);
+                    return true;
+                });
+            }
+
+            fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
+
+            uint64_t elapsed = nowTickMs() - frameStart;
+            uint64_t targetInterval = (effectiveFps >= 60) ? 16 :
+                                      (effectiveFps >= 45) ? 22 :
+                                      (effectiveFps >= 30) ? 33 : 66;
+            if (elapsed < targetInterval) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(targetInterval - elapsed));
+            }
+        }
+
+        sessionAlive.store(false);
+        hostEncrypted_.store(false);
+        outboxCv.notify_all();
+        // Wake readerThread and sendWorkerThread without closing yet; cleanup() closes clientSock once after joins.
+        {
+            uintptr_t expected = clientSock;
+            activeHostClientSock_.compare_exchange_strong(expected, ~uintptr_t(0));
+            socket_shutdown(toSocket(clientSock));
+        }
+        if (sendWorkerThread.joinable()) {
+            try { sendWorkerThread.join(); } catch (...) {}
+        }
+        if (readerThread.joinable()) {
+            try { readerThread.join(); } catch (...) {}
+        }
+
+        if (identity_.settings().lockWorkstationOnDisconnect) {
+#if defined(_WIN32)
+            LockWorkStation();
+#endif
+        }
+    } catch (...) {}
+
+    cleanup();
+}
+
+} // namespace cppdesk

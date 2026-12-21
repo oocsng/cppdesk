@@ -17,6 +17,11 @@ set(CORE_SOURCES
     src/core/totp_manager.cpp
     src/core/qr_matrix.cpp
     src/net/network_engine.cpp
+    src/net/network_relay.cpp
+    src/net/network_host_session.cpp
+    src/net/network_viewer_session.cpp
+    src/net/network_media_privacy.cpp
+    src/net/network_terminal_tunnel.cpp
     src/net/fleet_manager.cpp
     src/net/updater.cpp
     src/capture/screen_capture.cpp

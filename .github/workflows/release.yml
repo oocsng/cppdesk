@@ -1,19 +1,100 @@
 name: Release
 
-# Builds the Linux downloads (AppImage and .deb) for a version tag and attaches them to its GitHub release.
-# Run it by hand on a branch to try the packaging without uploading anything.
+# Builds Windows (CppDesk.exe) and Linux (AppImage and .deb) downloads for a version tag,
+# attests build provenance, optionally signs Windows binaries via SignPath, and publishes them
+# to the matching GitHub release. Run it by hand on a branch to test builds without uploading.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
-# Building and testing need no write access; only the upload job gets it.
+# Building and testing need no write access; jobs request only the scopes they need.
 permissions:
   contents: read
 
 jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zstd
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $content = Get-Content -Raw CMakeLists.txt
+          if ($content -notmatch 'project\(CppDesk VERSION ([0-9.]+)') {
+            throw "Could not find project(CppDesk VERSION ...) in CMakeLists.txt"
+          }
+          $version = $Matches[1]
+          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($tagVersion -ne $version) {
+            throw "Tag version $tagVersion does not match CMakeLists.txt version $version"
+          }
+      - name: Build and test
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP\msys64\ucrt64\bin;$env:PATH"
+          ./build.ps1 -Test -BuildRelay
+      - name: Verify CppDesk.exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'CppDesk.exe')) {
+            throw "Expected CppDesk.exe to be built"
+          }
+      # Required for SignPath Trusted Build System; artifact name/id are passed to the signing request.
+      - name: Upload unsigned Windows binary
+        id: upload-windows-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned
+          path: CppDesk.exe
+      - name: Sign Windows binary with SignPath
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: cppdesk
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload-windows-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-out
+      - name: Replace CppDesk.exe with signed binary
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: Copy-Item -Force 'signed-out/CppDesk.exe' 'CppDesk.exe'
+      # Asset must stay named CppDesk.exe; src/net/updater.cpp matches name == "CppDesk.exe" and verifies SHA-256 digest.
+      - name: Upload Windows release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: CppDesk.exe
+      - name: Attest Windows binary provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: CppDesk.exe
+
   build:
     runs-on: ubuntu-22.04   # oldest supported glibc, so the downloads also run on older distros
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       CC: gcc-12
       CXX: g++-12
@@ -48,6 +129,13 @@ jobs:
           sudo apt-get install -y "./out/cppdesk_${VERSION}_amd64.deb"
           cppdesk --ui-snapshot /tmp/deb
           test "$(ls /tmp/deb/*.png | wc -l)" -eq 61
+      - name: Attest Linux packages provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/CppDesk-x86_64.AppImage
+            out/cppdesk_*_amd64.deb
       - uses: actions/upload-artifact@v4
         with:
           name: linux-packages
@@ -81,23 +169,38 @@ jobs:
           test "$(ls /tmp/deb/*.png | wc -l)" -eq 61
 
   upload:
-    needs: [build, packages-on-clean-system]
+    needs: [build-windows, build, packages-on-clean-system]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: windows-release
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
           name: linux-packages
-          path: out
+          path: dist
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum CppDesk.exe CppDesk-x86_64.AppImage cppdesk_*_amd64.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Attest SHA256SUMS.txt provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/SHA256SUMS.txt
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The release is created by hand with the Windows build; give that up to 10 minutes.
-          for i in $(seq 60); do
-            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && break
-            sleep 10
-          done
-          gh release upload "$GITHUB_REF_NAME" out/* --clobber --repo "$GITHUB_REPOSITORY"
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "CppDesk ${GITHUB_REF_NAME#v}" \
+              --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
