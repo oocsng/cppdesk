@@ -909,7 +909,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         });
         std::mutex syncMutex;
         std::deque<std::pair<PacketType, std::vector<uint8_t>>> syncQueue;
-        constexpr size_t MAX_SYNC_QUEUE = 64;
+        constexpr size_t MAX_SYNC_QUEUE = 128;   // a viewer keeps less than this on its way (MAX_UNANSWERED_BYTES)
         std::thread syncThread([&]() {
             while (sessionAlive.load() && running_.load()) {
                 std::pair<PacketType, std::vector<uint8_t>> item;
@@ -923,7 +923,6 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         haveItem = true;
                     }
                 }
-                syncCv.notify_all();
                 try {
                     const bool allowed = (hostLivePermissions_.load() & PERM_FILE_TRANSFER) != 0;
                     const std::string folder = allowed ? identity_.settings().syncFolder : std::string();
@@ -1662,10 +1661,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         case PacketType::SYNC_DELTA_BLOCK:
                         case PacketType::SYNC_ACTION_REQ: {
                             if (!FileSyncManager::hostTakes(rpt, rpay.size(), (perms & PERM_FILE_TRANSFER) != 0)) break;
-                            std::unique_lock<std::mutex> lock(syncMutex);
-                            while (syncQueue.size() >= MAX_SYNC_QUEUE && sessionAlive.load() && running_.load()) {
-                                syncCv.wait_for(lock, std::chrono::milliseconds(100));
-                            }
+                            std::lock_guard<std::mutex> lock(syncMutex);
+                            if (syncQueue.size() >= MAX_SYNC_QUEUE) break;   // never wait here: input and pings come next
                             syncQueue.emplace_back(rpt, rpay);
                             syncCv.notify_all();
                             break;

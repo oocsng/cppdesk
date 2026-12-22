@@ -81,7 +81,7 @@ struct SyncMetrics {
     uint32_t modCount = 0;
     uint32_t matchCount = 0;
     uint32_t delCount = 0;
-    uint32_t skippedCount = 0;      // links, devices, unusable names, and a file facing a folder
+    uint32_t skippedCount = 0;      // links, devices, unusable names, a file facing a folder, names that differ only in capitals
     uint64_t bytesToTransfer = 0;
 };
 
@@ -212,7 +212,9 @@ public:
     // Incoming Packet Handlers
     bool handleHashResp(const SyncHashRespPayload& resp);
     // done (optional) is filled when this block finished its file, or made it fail
-    bool handleDeltaBlock(const SyncDeltaBlockPayload& block, SyncActionRespPayload* done = nullptr);
+    // stillCopying (optional) is called now and then while the old file is copied, which can take minutes
+    bool handleDeltaBlock(const SyncDeltaBlockPayload& block, SyncActionRespPayload* done = nullptr,
+                          const std::function<void()>& stillCopying = nullptr);
     bool handleStatusUpdate(const SyncStatusUpdatePayload& status);
     bool handleActionReq(const SyncActionReqPayload& req, SyncActionRespPayload& resp);
     bool handleActionResp(const SyncActionRespPayload& resp);
@@ -288,10 +290,11 @@ private:
     void dropPlanLocked();
     void itemDoneLocked(uint32_t id, bool ok, const std::string& why);
     void itemFailedLocked(const std::string& path, const std::string& why);
-    void startDeletesLocked();
+    void deleteSomeLocked();
     std::string createDirInsideLocked(const std::string& normPath);
     std::string deleteInsideLocked(const std::string& normPath, bool isDir, const SyncExpect& expect);
-    bool applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why, std::unique_lock<std::mutex>& lock);
+    bool applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why, std::unique_lock<std::mutex>& lock,
+                               const std::function<void()>& stillCopying);
     void removePartFilesLocked();
 
     mutable std::mutex mutex_;
@@ -319,6 +322,8 @@ private:
     bool remoteScanOk_ = false;
     uint32_t localSkipped_ = 0;
     uint32_t remoteSkipped_ = 0;
+    bool localIgnoresCase_ = true;
+    bool remoteIgnoresCase_ = true;
 
     // Telemetry tracking
     uint64_t transferredBytes_ = 0;
@@ -341,7 +346,10 @@ private:
     std::deque<PendingAction> pendingActions_;
     std::deque<OutgoingFileTask> outgoingFiles_;
     std::unordered_map<uint32_t, SyncActionReqPayload> awaiting_;   // viewer: sent, and the host has not said how it went
-    std::vector<SyncDiffItem> pendingDeletes_;                      // viewer: run last, and only if every copy worked
+    std::vector<SyncDiffItem> pendingDeletes_;                      // viewer: run last, from the back, and only if every copy worked
+    bool deleting_ = false;                                         // every copy worked, so the deletes have begun
+    uint64_t unansweredBytes_ = 0;    // viewer: file data the host has not worked through yet
+    uint64_t workedBytes_ = 0;        // host: file data worked through and not yet reported
 
     // Incoming Staging
     std::unordered_map<uint32_t, IncomingStagingFile> incomingFiles_;

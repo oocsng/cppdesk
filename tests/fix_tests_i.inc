@@ -434,6 +434,15 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
         TEST_ASSERT(fixIWait([&] { return !arriving.hasActiveTransfers() && !fs::exists(base / "h_in" / "big.bin.part"); }, 3000));
         link.msPer64K = 0;
         TEST_ASSERT(fixIWait([&] { return fixIStatus(viewerNet.fileTransferManager(), id, true) == TransferStatus::Failed; }, 15000));
+        // One accepted at the very moment the permission went away: the end of that file finds and refuses it
+        TEST_ASSERT(!arriving.hasActiveTransfers());
+        arriving.handleFileOffer(9001, 1000, "late.bin", {}, [](PacketType, const std::vector<uint8_t>&) { return true; }, SessionTarget::Host);
+        TEST_ASSERT(arriving.hasActiveTransfers());
+        ByteWriter complete;
+        complete.writeU32(9001);
+        complete.writeString("");
+        TEST_ASSERT(viewerNet.sendViewerPacketForTest(PacketType::FILE_COMPLETE, complete.takeBuffer()));
+        TEST_ASSERT(fixIWait([&] { return !arriving.hasActiveTransfers(); }, 5000));
         hostNet.updateHostSessionPermissions(PERM_ALL);
         TEST_ASSERT(fixIWait(connected, 5000));
     }

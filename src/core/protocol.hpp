@@ -1223,7 +1223,8 @@ struct SyncFileEntry {
     std::string relativePath;  // Normalized canonical path with forward slashes (e.g. "bin/app.exe")
     uint64_t sizeBytes = 0;    // File size in bytes (0 for directories)
     uint64_t mtimeSec = 0;     // Unix epoch modification timestamp
-    uint8_t isDirectory = 0;   // 1 = directory, 0 = regular file, 2 = there but never synced (link, device)
+    uint8_t isDirectory = 0;   // 1 = directory, 0 = regular file, 2 = there but never synced (link, device),
+                               // 3 = directory that holds an item left out for its name
 };
 
 constexpr uint8_t SYNC_SCAN_FLAG_CHECKED = 0x04; // The viewer plans only from complete scans; v1.0.x viewers never set it
@@ -1250,6 +1251,7 @@ struct SyncScanRespPayload {
     uint8_t syncVersion = 1;   // Trailing field: a v1.0.x host sends none and is read as 0
     std::string message;       // Why the scan was refused or failed, for the viewer's user
     uint32_t skippedCount = 0; // Items whose names cannot be synced (not listed in entries)
+    uint8_t ignoresCase = 1;   // "a" and "A" are one file on the disk that was scanned
 };
 
 struct SyncHashReqPayload {
@@ -1281,7 +1283,7 @@ struct SyncDeltaBlockPayload {
 struct SyncStatusUpdatePayload {
     uint32_t syncId = 0;
     uint8_t syncState = 0;       // 0=Idle, 1=Scanning, 2=DiffReady, 3=Syncing, 4=Completed, 5=Failed, 6=Cancelled
-    uint64_t transferredBytes = 0;
+    uint64_t transferredBytes = 0;   // While Syncing: file data the host has worked through since it last said so
     uint64_t totalBytes = 0;
     uint32_t currentFileIndex = 0;
     uint32_t totalFiles = 0;
@@ -1373,6 +1375,7 @@ inline void serializeSyncScanResp(const SyncScanRespPayload& p, std::vector<uint
     w.writeU8(p.syncVersion);
     w.writeString(p.message);
     w.writeU32(p.skippedCount);
+    w.writeU8(p.ignoresCase);
     out = w.takeBuffer();
 }
 
@@ -1400,6 +1403,7 @@ inline bool deserializeSyncScanResp(const uint8_t* data, size_t size, SyncScanRe
             out.syncVersion = r.readU8();
             out.message = r.readString();
             out.skippedCount = r.readU32();
+            out.ignoresCase = r.readU8();
         }
         return true;
     } catch (...) {

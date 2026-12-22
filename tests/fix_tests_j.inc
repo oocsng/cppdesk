@@ -8,6 +8,7 @@
 #include <sstream>
 #include <thread>
 #if !defined(_WIN32)
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -715,7 +716,7 @@ SyncActionRespPayload act(FileSyncManager& host, SyncActionType type, const std:
     return a;
 }
 
-// Folders whose names differ only in capital letters: on a disk that ignores case neither may stand in for the other
+// Names that differ only in capital letters: on a disk that ignores case the pair is left alone and the rest still syncs
 void namesDifferingInCase() {
     std::cout << "  [J] names that differ in capital letters" << std::endl;
     for (const SyncMode mode : { SyncMode::PushMirror, SyncMode::PullMirror }) {
@@ -726,17 +727,23 @@ void namesDifferingInCase() {
             fs::create_directories(from / "Photos");
             if (!empty) put(from / "Photos" / "new.txt", "new");
             put(to / "photos" / "old.txt", "old");
+            put(from / "Readme.txt", "new words");
+            put(to / "README.txt", "old");
+            put(from / "z.txt", "z");
+            put(to / "extra.txt", "x");
             const bool ignoresCase = fs::exists(to / "PHOTOS");
             Wire w;
             w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
             w.preview(base / "local", mode, true);
+            const uint32_t skipped = w.viewer.metrics().skippedCount;
             TEST_ASSERT(w.viewer.startSync());
             w.run();
             const SyncStatus s = w.viewer.status();
             if (ignoresCase) {
-                TEST_ASSERT(s.state == SyncState::Failed && has(s.errorMessage, "Photos") && has(s.errorMessage, "capital letters"));
-                TEST_ASSERT(s.deletedCount == 0);
-                TEST_ASSERT(tree(to) == (std::map<std::string, std::string>{ { "photos", "<dir>" }, { "photos/old.txt", "old" } }));
+                TEST_ASSERT(s.state == SyncState::Completed && skipped == 2);
+                TEST_ASSERT(s.copiedCount == 1 && s.deletedCount == 1 && s.failedCount == 0);
+                TEST_ASSERT(tree(to) == (std::map<std::string, std::string>{
+                    { "photos", "<dir>" }, { "photos/old.txt", "old" }, { "README.txt", "old" }, { "z.txt", "z" } }));
             } else {
                 TEST_ASSERT(s.state == SyncState::Completed && tree(to) == tree(from));
             }
@@ -746,7 +753,294 @@ void namesDifferingInCase() {
     }
 }
 
+// What counts is the disk that is written to, which the host reports for its own
+void caseMattersAtTheTarget() {
+    std::cout << "  [J] the host's disk decides about capital letters" << std::endl;
+    const fs::path base = freshDir("case2");
+    put(base / "local" / "Photos" / "x.txt", "x");
+    put(base / "local" / "only.txt", "o");
+    for (const uint8_t ignoresCase : { uint8_t(1), uint8_t(0) }) {
+        FileSyncManager viewer;
+        const uint32_t id = viewer.beginPreview((base / "local").string(), "", SyncMode::PushMirror, true);
+        SyncScanRespPayload resp;
+        resp.scanId = id;
+        resp.ignoresCase = ignoresCase;
+        resp.entries = { { "gone.txt", 1, 1, 0 }, { "photos", 0, 1, 1 }, { "photos/y.txt", 1, 1, 0 } };
+        std::vector<uint8_t> buf;
+        serializeSyncScanResp(resp, buf);
+        SyncScanRespPayload arrived;
+        TEST_ASSERT(deserializeSyncScanResp(buf.data(), buf.size(), arrived));
+        viewer.handleScanResp(arrived);
+        viewer.runLocalScan(id);
+        const SyncMetrics m = viewer.metrics();
+        if (ignoresCase) TEST_ASSERT(m.newCount == 1 && m.delCount == 1 && m.skippedCount == 1);
+        else TEST_ASSERT(m.newCount == 3 && m.delCount == 3 && m.skippedCount == 0);
+    }
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// A synced folder that is itself a link, on either side: it is opened by following it, the items in it are not
+void rootIsALink() {
+    std::cout << "  [J] a synced folder that is itself a link" << std::endl;
+    for (const SyncMode mode : { SyncMode::PushMirror, SyncMode::PullMirror }) {
+        const fs::path base = freshDir("linkroot");
+        TEST_ASSERT(linkDir(base / "local", base / "l") && linkDir(base / "shared", base / "s"));
+        const fs::path from = base / (mode == SyncMode::PushMirror ? "local" : "shared");
+        const fs::path to = base / (mode == SyncMode::PushMirror ? "shared" : "local");
+        put(from / "n" / "new.txt", "new");
+        put(from / "doc.txt", "newer words");
+        put(to / "doc.txt", "old");
+        shiftTime(to / "doc.txt", -500);
+        put(to / "extra.txt", "x");
+        put(to / "old" / "one.txt", "1");
+        Wire w;
+        w.host.setHostFolder((base / "s").string(), "", w.sendToViewer);
+        w.preview(base / "l", mode, true);
+        TEST_ASSERT(w.viewer.startSync());
+        w.run();
+        const SyncStatus s = w.viewer.status();
+        TEST_ASSERT(s.state == SyncState::Completed && s.copiedCount == 2 && s.deletedCount == 3 && s.failedCount == 0);
+        TEST_ASSERT(tree(to) == tree(from) && tree(from).size() == 3);
+        std::error_code ec;
+        fs::remove(base / "l", ec);
+        fs::remove(base / "s", ec);
+        fs::remove_all(base, ec);
+    }
+}
+
+// A folder with something in it that sync skips cannot go, so it is not offered; what can go still goes
+void foldersHoldingSkippedNamesStay() {
+    std::cout << "  [J] folders that hold a skipped name" << std::endl;
+    for (const SyncMode mode : { SyncMode::PushMirror, SyncMode::PullMirror }) {
+        const fs::path base = freshDir("holds");
+        const fs::path to = base / (mode == SyncMode::PushMirror ? "shared" : "local");
+        put(to / "dir" / "in" / "x..y", "odd");
+        put(to / "dir" / "in" / "a.txt", "a");
+        put(to / "dir" / "b.txt", "b");
+        put(to / "other" / "c.txt", "c");
+        Wire w;
+        w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+        w.preview(base / "local", mode, true);
+        TEST_ASSERT(w.viewer.metrics().delCount == 4 && w.viewer.metrics().skippedCount == 1);
+        TEST_ASSERT(w.viewer.startSync());
+        w.run();
+        const SyncStatus s = w.viewer.status();
+        TEST_ASSERT(s.state == SyncState::Completed && s.deletedCount == 4 && s.failedCount == 0);
+        TEST_ASSERT(tree(to) == (std::map<std::string, std::string>{ { "dir", "<dir>" }, { "dir/in", "<dir>" }, { "dir/in/x..y", "odd" } }));
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+}
+
+// Deletes on this desk go a few per turn of the session loop, and stopping between turns is reported as it is
+void deletesComeInPortions() {
+    std::cout << "  [J] deletes in portions" << std::endl;
+    enum class End { Run, Cancel, OneFails };
+    for (const End end : { End::Run, End::Cancel, End::OneFails }) {
+        const fs::path base = freshDir("portions");
+        const fs::path local = base / "local";
+        for (int i = 0; i < 99; ++i) put(local / "d" / ("f" + std::to_string(i)), "x");
+        put(local / "odd.txt", "x");
+        put(base / "shared" / "a.txt", "alpha");
+        Wire w;
+        w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+        w.preview(local, SyncMode::PullMirror, true);
+        TEST_ASSERT(w.viewer.metrics().delCount == 101 && w.viewer.startSync());
+        if (end == End::OneFails) put(local / "odd.txt", "edited after the preview");
+        uint32_t most = 0;
+        for (int i = 0; i < 400 && w.viewer.syncState() == SyncState::Syncing; ++i) {
+            const uint32_t before = w.viewer.status().deletedCount;
+            w.step();
+            most = std::max(most, w.viewer.status().deletedCount - before);
+            if (end == End::Cancel && most > 0) {
+                TEST_ASSERT(w.viewer.syncState() == SyncState::Syncing);
+                w.viewer.cancelSync();
+            }
+        }
+        const SyncStatus s = w.viewer.status();
+        TEST_ASSERT(most > 0 && most <= 20);
+        TEST_ASSERT(s.copiedCount == 1);
+        if (end == End::Run) {
+            TEST_ASSERT(s.state == SyncState::Completed && s.deletedCount == 101 && tree(local).size() == 1);
+        } else if (end == End::Cancel) {
+            const auto left = tree(local).size();                        // a.txt came, and what is not deleted yet
+            TEST_ASSERT(s.state == SyncState::Cancelled && s.deletedCount == 102 - left && left > 50);
+            for (int i = 0; i < 5; ++i) w.step();
+            TEST_ASSERT(tree(local).size() == left);
+        } else {
+            TEST_ASSERT(s.state == SyncState::Failed && s.failedCount == 1 && s.deletedCount == 100);
+            TEST_ASSERT(has(s.errorMessage, "odd.txt") && !has(s.errorMessage, "Nothing was deleted"));
+            TEST_ASSERT(tree(local).size() == 2);
+        }
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+    Pair p("portions2");                                                 // the connection ends in the middle
+    for (int i = 0; i < 800; ++i) put(p.local / ("f" + std::to_string(i)), "x");
+    TEST_ASSERT(p.preview(SyncMode::PullMirror, true) == SyncState::DiffReady);
+    TEST_ASSERT(p.start(SyncMode::PullMirror, true));
+    TEST_ASSERT(waitFor([&] { return p.status().deletedCount > 0; }, 5000));
+    p.host.disconnectHostClient();
+    const SyncStatus s = p.finish();
+    TEST_ASSERT(s.state == SyncState::Failed && has(s.errorMessage, "connection"));
+    const auto left = tree(p.local).size();
+    TEST_ASSERT(left > 0 && s.deletedCount == 800 - left);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    TEST_ASSERT(tree(p.local).size() == left);
+}
+
+// A slow host: the viewer keeps only so much file data on its way, and the host shows that it is still at work
+void blocksWaitForTheHost() {
+    std::cout << "  [J] file data waits for a slow host" << std::endl;
+    const fs::path base = freshDir("window");
+    const size_t block = FileSyncManager::SYNC_BLOCK_SIZE;
+    std::string text(200 * block, 'b');
+    put(base / "shared" / "big.bin", text);
+    std::fill(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(160 * block), 'c');
+    put(base / "local" / "big.bin", text);
+    shiftTime(base / "shared" / "big.bin", -500);
+    Wire w;
+    w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+    w.preview(base / "local", SyncMode::PushMirror, false);
+    TEST_ASSERT(w.viewer.startSync());
+    w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+    w.deliverToHost();
+    w.deliverToViewer();                                                 // the host's hashes are in
+    for (int i = 0; i < 200; ++i) w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+    TEST_ASSERT(!w.toHost.empty() && w.toHost.size() <= 64);
+    int calls = 0;
+    bool told = false;
+    w.host.setKeepGoing([&] {                                            // asked while the old file is being copied
+        if (++calls == 1) std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        if (calls == 2) told = !w.toViewer.empty() && w.toViewer[0].first == PacketType::SYNC_STATUS_UPDATE;
+        return true;
+    });
+    w.deliverToHost();
+    TEST_ASSERT(calls > 1 && told);
+    w.deliverToViewer();
+    w.run();
+    TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && get(base / "shared" / "big.bin") == text);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// The host's reader takes input whatever the sync worker is busy with, and drops an oversized packet unread
+void readerNeverWaits() {
+    std::cout << "  [J] the host reads on while sync is busy" << std::endl;
+    Pair p("reader");
+    put(p.shared / "big.bin", "x");
+    fs::resize_file(p.shared / "big.bin", 64u * 1024 * 1024);
+    FileSyncManager& viewer = p.viewer.fileSyncManager();
+
+    std::vector<uint8_t> buf;
+    serializeSyncScanReq({ viewer.beginPreview(p.local.string(), "", SyncMode::PushMirror, false), "", 0x01 | SYNC_SCAN_FLAG_CHECKED }, buf);
+    std::vector<uint8_t> padded = buf;
+    padded.resize(200 * 1024);
+    TEST_ASSERT(p.viewer.sendViewerPacketForTest(PacketType::SYNC_SCAN_REQ, padded));
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    TEST_ASSERT(viewer.remoteEntries().empty());
+    TEST_ASSERT(p.viewer.sendViewerPacketForTest(PacketType::SYNC_SCAN_REQ, buf));
+    TEST_ASSERT(waitFor([&] { return viewer.remoteEntries().size() == 1; }, 5000));
+
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<std::array<uint8_t, 32>> hashes;
+    TEST_ASSERT(FileSyncManager::computeBlockHashes((p.shared / "big.bin").string(), 64u * 1024 * 1024, hashes));
+    const auto one = std::chrono::steady_clock::now() - t0;
+    for (uint32_t i = 1; i <= 100; ++i) {                                // more work than the host used to queue
+        SyncHashReqPayload h;
+        h.syncId = 9;
+        h.fileId = i;
+        h.relativePath = "big.bin";
+        serializeSyncHashReq(h, buf);
+        TEST_ASSERT(p.viewer.sendViewerPacketForTest(PacketType::SYNC_HASH_REQ, buf));
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    TEST_ASSERT(p.viewer.sendChatMessage("still there?"));
+    TEST_ASSERT(waitFor([&] { return p.host.unreadChatCount() > 0; }, 60000));
+    const auto took = std::chrono::steady_clock::now() - t1;
+    std::cout << "  [J] one hash " << std::chrono::duration_cast<std::chrono::milliseconds>(one).count() << " ms, message read after "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(took).count() << " ms" << std::endl;
+    TEST_ASSERT(took < one * 12);
+    p.viewer.disconnectViewer();
+}
+
+#if !defined(_WIN32)
+// The staging file holds what the user's file will hold, so others may not read it either
+void privateFilesStayPrivate() {
+    std::cout << "  [J] staging files of private files" << std::endl;
+    const mode_t oldMask = umask(022);
+    for (const bool partly : { true, false }) {
+        const fs::path base = freshDir("private");
+        const size_t half = 10 * FileSyncManager::SYNC_BLOCK_SIZE;
+        const std::string text = std::string(half, 'n') + std::string(half, 's');
+        put(base / "local" / "secret.bin", text);
+        put(base / "local" / "new.txt", "new");
+        const fs::path secret = base / "shared" / "secret.bin";
+        put(secret, partly ? std::string(half, 'o') + std::string(half, 's') : "old");
+        shiftTime(secret, -500);
+        const fs::perms mine = fs::perms::owner_read | fs::perms::owner_write;
+        fs::permissions(secret, mine);
+        Wire w;
+        w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+        w.preview(base / "local", SyncMode::PushMirror, false);
+        int seen = 0;
+        bool open = false;
+        auto look = [&] {
+            std::error_code ec;
+            const fs::file_status st = fs::status(base / "shared" / "secret.bin.part", ec);
+            if (!fs::is_regular_file(st)) return true;
+            ++seen;
+            if (st.permissions() != mine) open = true;
+            return true;
+        };
+        w.host.setKeepGoing(look);
+        TEST_ASSERT(w.viewer.startSync());
+        for (int i = 0; i < 400 && w.viewer.syncState() == SyncState::Syncing; ++i) { w.step(); look(); }
+        TEST_ASSERT(seen > 0 && !open);
+        TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && get(secret) == text);
+        TEST_ASSERT(fs::status(secret).permissions() == mine);
+        TEST_ASSERT(fs::status(base / "shared" / "new.txt").permissions() == fs::status(base / "local" / "new.txt").permissions());
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+    umask(oldMask);
+}
+#endif
+
 #if defined(_WIN32)
+// Another file takes the item's name while it is being checked and deleted: that file is never the one that goes
+void swapDuringDelete() {
+    std::cout << "  [J] a file swapped in during a delete" << std::endl;
+    const fs::path base = freshDir("swap");
+    const fs::path extra = base / "shared" / "extra.txt", other = base / "other.txt";
+    FileSyncManager host;
+    host.setLocalRoot((base / "shared").string());
+    int lost = 0, deleted = 0;
+    for (int i = 0; i < 500; ++i) {
+        put(extra, "x");
+        put(other, "precious");
+        const uint64_t mtime = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::file_clock::to_sys(fs::last_write_time(extra)).time_since_epoch()).count());
+        std::atomic<bool> go{ false };
+        std::thread swap([&] {
+            while (!go.load()) {}
+            const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(i * 5);
+            while (std::chrono::steady_clock::now() < until) {}
+            MoveFileExW(other.c_str(), extra.c_str(), MOVEFILE_REPLACE_EXISTING);
+        });
+        go.store(true);
+        if (act(host, SyncActionType::DeleteFile, "extra.txt", { 1, 1, 1, mtime }).statusCode == 0) ++deleted;
+        swap.join();
+        if (get(extra) != "precious" && get(other) != "precious") ++lost;
+    }
+    std::cout << "  [J] " << deleted << " of 500 deletes came before the swap, " << lost << " deleted the wrong file" << std::endl;
+    TEST_ASSERT(lost == 0 && deleted > 0);
+    host.reset();
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
 // The \\?\ form takes a name as it is, so it can end in a dot or a space
 std::wstring rawPath(const fs::path& p) { return L"\\\\?\\" + fs::path(p).make_preferred().wstring(); }
 void putRaw(const fs::path& p, const std::string& text) {
@@ -1070,10 +1364,19 @@ void testFixesJ() {
     fixj::oldPeers();
     fixj::hostileAndBrokenPeers();
     fixj::namesDifferingInCase();
+    fixj::caseMattersAtTheTarget();
+    fixj::rootIsALink();
+    fixj::foldersHoldingSkippedNamesStay();
 #if defined(_WIN32)
     fixj::namesThatOpenAnotherFile();
+    fixj::swapDuringDelete();
+#else
+    fixj::privateFilesStayPrivate();
 #endif
     fixj::longWorkCanStopAndDoesNotBlock();
+    fixj::blocksWaitForTheHost();
+    fixj::readerNeverWaits();
+    fixj::deletesComeInPortions();
     fixj::copiesBothWays();
     fixj::deletesOnlyWhatWasPreviewed();
     fixj::changesAfterPreviewAreKept();
