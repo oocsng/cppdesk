@@ -13111,9 +13111,9 @@ void testOsAssignedPorts() {
 #include "fix_tests_e.inc"
 #include "fix_tests_f.inc"
 #include "fix_tests_g.inc"
+#include "fix_tests_h.inc"
 #include "fix_tests_i.inc"
 #include "fix_tests_j.inc"
-#include "fix_tests_h.inc"
 #include "fix_tests_k.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.

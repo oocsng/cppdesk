@@ -312,6 +312,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         {
             std::lock_guard<std::mutex> lk(peerVersionMutex_);
             remotePeerAppVersion_.clear();
+            viewerTakesLongText_.store(false);
         }
         localIsOutdated_.store(false);
         remoteIsOutdated_.store(false);
@@ -360,6 +361,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         {
             std::lock_guard<std::mutex> lk(peerVersionMutex_);
             remotePeerAppVersion_ = viewerAppVersion;
+            viewerTakesLongText_.store(peerTakesLongClipboardText(viewerAppVersion));
         }
         if (protoVer != PROTOCOL_VERSION || viewerPubBlob.empty()) {
             cleanup();
@@ -1201,7 +1203,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         }
                         case PacketType::CLIPBOARD_TEXT: {
                             if (perms & PERM_CLIPBOARD) {
-                                std::string txt = r.readString();
+                                std::string txt = readClipboardText(r);
                                 if (clipboardSyncEnabled_.load()) {
                                     clipboardManager_.applyRemoteClipboard(txt);
                                 }
@@ -1977,9 +1979,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
                 lastClipboardCheck = frameStart;
                 std::string newClip;
-                if (clipboardManager_.pollLocalChange(newClip)) {
+                if (clipboardManager_.pollLocalChange(newClip) && peerCanTakeText(newClip, viewerTakesLongText_)) {
                     ByteWriter clipW;
-                    clipW.writeString(newClip);
+                    writeClipboardText(clipW, newClip);
                     enqueueHostPacketMove(PacketType::CLIPBOARD_TEXT, 0, clipW.takeBuffer(), false);
                 }
                 clipFileMgr_.pollLocalClipboardFiles([&enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {

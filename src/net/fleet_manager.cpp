@@ -134,11 +134,12 @@ void FleetManager::pushClipboardToAll() {
         if (auto* e = connected(*m)) e->pushLocalClipboardNow();
 }
 
-bool FleetManager::takeTextTooLong() {
-    bool any = false;
+TextNotSent FleetManager::takeTextNotSent() {
+    TextNotSent why = TextNotSent::No;
     for (const auto& m : snapshot())
-        if (m->engine && m->engine->clipboardManager().takeTextTooLong()) any = true;
-    return any;
+        if (m->engine)
+            if (const auto w = m->engine->clipboardManager().takeTextNotSent(); w != TextNotSent::No) why = w;
+    return why;
 }
 
 size_t FleetManager::sendFileToAll(const std::string& path) {
