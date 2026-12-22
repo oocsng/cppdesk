@@ -780,6 +780,117 @@ void caseMattersAtTheTarget() {
     fs::remove_all(base, ec);
 }
 
+// Makes an empty folder tell capitals apart. Linux disks do; Windows can be asked to, folder by folder.
+bool tellCapitalsApart(const fs::path& dir) {
+#if defined(_WIN32)
+    HANDLE h = CreateFileW(dir.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    ULONG on = 1;
+    if (h != INVALID_HANDLE_VALUE) {
+        SetFileInformationByHandle(h, static_cast<FILE_INFO_BY_HANDLE_CLASS>(23), &on, sizeof(on));   // FileCaseSensitiveInfo
+        CloseHandle(h);
+    }
+#endif
+    put(dir / "probe", "1");
+    std::error_code ec;
+    const bool apart = !fs::exists(dir / "PROBE", ec);
+    fs::remove(dir / "probe", ec);
+    return apart;
+}
+
+// A target with no name in it to test: its disk is still told apart from one that ignores case
+void caseOfAnEmptyTarget() {
+    std::cout << "  [J] capital letters and an empty target" << std::endl;
+    for (const char* name : { "Target", "123", "link" }) {
+        for (const bool wanted : { false, true }) {
+            const fs::path base = freshDir("emptycase");
+            fs::path root = base / name;
+            const fs::path real = has(name, "link") ? base / "456" : root;
+            fs::create_directories(real);
+            const bool apart = wanted ? tellCapitalsApart(real) : !fs::exists(base / "SHARED");
+            if (real != root) TEST_ASSERT(linkDir(real, root));
+            put(real / "1.2", "no letter in this name");
+            FileSyncManager host;
+            host.setLocalRoot(root.string());
+            SyncScanRespPayload scan;
+            TEST_ASSERT(host.handleScanReqHost({ 1, "", 0x01 | SYNC_SCAN_FLAG_CHECKED }, scan) && scan.entries.size() == 1);
+            TEST_ASSERT(scan.ignoresCase == (apart ? 0 : 1));
+            std::error_code ec;
+            if (real != root) fs::remove(root, ec);
+            fs::remove_all(base, ec);
+        }
+    }
+    for (const SyncMode mode : { SyncMode::PushMirror, SyncMode::PullMirror }) {   // the first sync brings everything
+        const fs::path base = freshDir("firstcase");
+        const fs::path from = base / (mode == SyncMode::PushMirror ? "local" : "shared");
+        const fs::path to = base / (mode == SyncMode::PushMirror ? "shared" : "local");
+        if (tellCapitalsApart(from) && tellCapitalsApart(to)) {
+            put(from / "Makefile", "one");
+            put(from / "makefile", "two");
+            put(from / "Sub" / "x.txt", "x");
+            put(from / "sub" / "y.txt", "y");
+            Wire w;
+            w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+            w.preview(base / "local", mode, true);
+            TEST_ASSERT(w.viewer.metrics().skippedCount == 0);
+            w.viewer.startSync();
+            w.run();
+            TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && tree(to) == tree(from) && tree(from).size() == 6);
+        } else {
+            std::cout << "  [J] this disk cannot tell capitals apart: that part was not tested" << std::endl;
+        }
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+}
+
+// A path longer than any desk can list comes from a hostile host: left out and counted, before it can use up the memory
+void absurdlyLongPaths() {
+    std::cout << "  [J] very long paths" << std::endl;
+    std::string deep = "a";
+    while (deep.size() < 65000) deep += "/a";
+    const fs::path base = freshDir("deep");
+    FileSyncManager viewer;
+    const uint32_t id = viewer.beginPreview((base / "local").string(), "", SyncMode::PushMirror, true);
+    SyncScanRespPayload resp;
+    resp.scanId = id;
+    resp.entries = { { deep + "2", 0, 1, 2 }, { deep + "3", 0, 1, 3 }, { "gone.txt", 1, 1, 0 }, { std::string(4096, 'n'), 1, 1, 0 } };
+    viewer.handleScanResp(resp);
+    viewer.runLocalScan(id);
+    TEST_ASSERT(viewer.remoteEntries().size() == 2 && viewer.metrics().skippedCount == 2 && viewer.metrics().delCount == 2);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// Reading a big old file on a slow disk is not silence: the host says that it is still at work
+void hashingHostIsNotSilent() {
+    std::cout << "  [J] a host that hashes slowly" << std::endl;
+    const fs::path base = freshDir("slowhash");
+    put(base / "local" / "big.bin", std::string(6 * FileSyncManager::SYNC_BLOCK_SIZE, 'n'));
+    put(base / "shared" / "big.bin", std::string(6 * FileSyncManager::SYNC_BLOCK_SIZE, 'o'));
+    shiftTime(base / "shared" / "big.bin", -500);
+    Wire w;
+    w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+    w.preview(base / "local", SyncMode::PushMirror, false);
+    TEST_ASSERT(w.viewer.startSync());
+    int calls = 0;
+    w.host.setKeepGoing([&] {
+        if (++calls == 1) std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        return true;
+    });
+    w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+    w.deliverToHost();
+    TEST_ASSERT(calls == 6 && w.toViewer.size() == 2 && w.toViewer.back().first == PacketType::SYNC_HASH_RESP);
+    SyncStatusUpdatePayload s;
+    TEST_ASSERT(w.toViewer.front().first == PacketType::SYNC_STATUS_UPDATE &&
+                deserializeSyncStatusUpdate(w.toViewer.front().second.data(), w.toViewer.front().second.size(), s));
+    TEST_ASSERT(s.syncState == static_cast<uint8_t>(SyncState::Syncing) && w.viewer.handleStatusUpdate(s));
+    w.run();
+    TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && tree(base / "shared") == tree(base / "local"));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
 // A synced folder that is itself a link, on either side: it is opened by following it, the items in it are not
 void rootIsALink() {
     std::cout << "  [J] a synced folder that is itself a link" << std::endl;
@@ -1393,6 +1504,15 @@ void drawerShowsTheRealState() {
     ops = frame();
     TEST_ASSERT(has(ops, "Sync complete") && has(ops, "1 copied") && has(ops, "1 deleted") && has(ops, "0 failed"));
     TEST_ASSERT(tree(p.shared) == tree(p.local));
+    TEST_ASSERT(!has(ops, "skipped"));
+
+    put(p.local / "x..y", "a name sync cannot use");                     // what was left out is said at the end too
+    put(p.local / "b.txt", "beta");
+    TEST_ASSERT(click("Preview changes"));
+    TEST_ASSERT(waitFor([&] { return p.status().state == SyncState::DiffReady; }, 10000));
+    TEST_ASSERT(has(frame(), "(1 skipped)") && click("Start sync"));
+    TEST_ASSERT(p.finish().state == SyncState::Completed);
+    TEST_ASSERT(has(frame(), "|Sync complete (1 skipped)"));
 
     AppSettings hs = p.hostId.settings();
     hs.syncFolder = "";
@@ -1449,6 +1569,9 @@ void testFixesJ() {
     fixj::hostileAndBrokenPeers();
     fixj::namesDifferingInCase();
     fixj::caseMattersAtTheTarget();
+    fixj::caseOfAnEmptyTarget();
+    fixj::absurdlyLongPaths();
+    fixj::hashingHostIsNotSilent();
     fixj::rootIsALink();
     fixj::foldersHoldingSkippedNamesStay();
 #if defined(_WIN32)

@@ -73,6 +73,7 @@ struct SyncStatus {
     uint32_t    copiedCount = 0;    // files
     uint32_t    deletedCount = 0;   // files and folders
     uint32_t    failedCount = 0;
+    uint32_t    skippedCount = 0;   // left out of the plan that was started
 };
 
 struct SyncMetrics {
@@ -98,6 +99,7 @@ struct SyncTelemetry {
     uint32_t    copiedCount = 0;
     uint32_t    deletedCount = 0;
     uint32_t    failedCount = 0;
+    uint32_t    skippedCount = 0;
 };
 
 class FileSyncManager {
@@ -169,6 +171,7 @@ public:
         s.copiedCount = t.copiedCount;
         s.deletedCount = t.deletedCount;
         s.failedCount = t.failedCount;
+        s.skippedCount = t.skippedCount;
         return s;
     }
     std::vector<SyncDiffItem> diffItems() const;
@@ -221,7 +224,7 @@ public:
 
     // Host-Side Handlers
     bool handleScanReqHost(const SyncScanReqPayload& req, SyncScanRespPayload& resp);
-    bool handleHashReqHost(const SyncHashReqPayload& req, SyncHashRespPayload& resp);
+    bool handleHashReqHost(const SyncHashReqPayload& req, SyncHashRespPayload& resp, const std::function<void()>& stillHashing = nullptr);
 
     // Staging and Queue Helpers
     void registerIncomingFile(uint32_t fileId, const std::string& relativePath, uint64_t totalSize, uint64_t mtimeSec);
@@ -335,6 +338,7 @@ private:
     uint32_t copiedCount_ = 0;
     uint32_t deletedCount_ = 0;
     uint32_t failedCount_ = 0;
+    uint32_t skippedCount_ = 0;
     std::string firstFailure_;
     uint64_t lastPeerTickMs_ = 0;
     uint64_t syncStartTickMs_ = 0;

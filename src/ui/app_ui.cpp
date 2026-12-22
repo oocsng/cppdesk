@@ -5511,9 +5511,9 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
         case SyncState::Cancelled: stateStr = "Sync cancelled"; break;
         default: stateStr = "Ready"; break;
     }
-    if (status.state == SyncState::DiffReady && plan.skippedCount > 0) {
-        stateStr += " (" + std::to_string(plan.skippedCount) + " skipped)";
-    }
+    const uint32_t skipped = status.state == SyncState::DiffReady ? plan.skippedCount :
+                             status.state == SyncState::Completed ? status.skippedCount : 0;
+    if (skipped > 0) stateStr += " (" + std::to_string(skipped) + " skipped)";
 
     ui::Color statusCol = (status.state == SyncState::Completed) ? COL_SUCCESS :
                              (status.state == SyncState::Failed) ? COL_DANGER :

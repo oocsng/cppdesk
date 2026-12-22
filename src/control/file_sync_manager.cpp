@@ -36,6 +36,7 @@ constexpr uint32_t MAX_BLOCKS_PER_FILE =
     static_cast<uint32_t>(MAX_SYNC_FILE_BYTES / FileSyncManager::SYNC_BLOCK_SIZE);
 constexpr size_t MAX_SYNC_ENTRIES = 100000;
 constexpr size_t MAX_SCAN_BYTES = 8 * 1024 * 1024;   // one reply; the host's send queue holds 16 MB
+constexpr size_t MAX_ITEM_PATH_BYTES = 4096;          // no desk can list a longer one: Windows stops at 260, Linux at 4096
 constexpr size_t MAX_OUTSTANDING_ITEMS = 32;
 constexpr size_t MAX_HOST_FILE_REQUESTS = 256;
 constexpr uint64_t PEER_TIMEOUT_MS = 120000;
@@ -279,13 +280,41 @@ std::string peerText(std::string s) {
     return s;
 }
 
+std::string swapCase(std::string s) {
+    for (char& c : s) if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) c ^= 0x20;
+    return s;
+}
+
+// Whether a disk takes "a" for "A", for a folder with no name in it to test. True when that cannot be told.
+bool folderIgnoresCase(const std::filesystem::path& root) {
+#if defined(_WIN32)
+    // Windows keeps this per folder. 23 is FileCaseSensitiveInfo, which not every header has; Windows before 1803 fails.
+    const HANDLE h = CreateFileW(root.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    ULONG flags = 0;
+    const bool known = GetFileInformationByHandleEx(h, static_cast<FILE_INFO_BY_HANDLE_CLASS>(23), &flags, sizeof(flags)) != 0;
+    CloseHandle(h);
+    return !known || (flags & 1) == 0;
+#else
+    // The folder's own name, or that of the nearest folder above it on the same disk that has a letter
+    std::error_code ec;
+    for (std::filesystem::path p = std::filesystem::canonical(root, ec); !ec && p.has_relative_path(); p = p.parent_path()) {
+        struct stat self{}, above{};
+        if (stat(p.c_str(), &self) != 0 || stat(p.parent_path().c_str(), &above) != 0 || self.st_dev != above.st_dev) return true;
+        const std::string name = p.filename().string(), other = swapCase(name);
+        if (other != name) return std::filesystem::equivalent(p, p.parent_path() / other, ec);
+    }
+    return true;
+#endif
+}
+
 // Lists everything under root. False, with a reason, unless every folder and file could be read: a partial list
 // would make the missing part look deleted.
 bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out, uint32_t& skipped, bool& ignoresCase, std::string& why,
               const std::function<bool()>& keepGoing) {
     out.clear();
     skipped = 0;
-    ignoresCase = true;   // unless the first name with a letter in it shows otherwise
     bool caseKnown = false;
     std::unordered_set<std::string> holders;
     std::error_code ec;
@@ -323,8 +352,8 @@ bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out
             continue;
         }
         if (plain && !caseKnown) {
-            std::string other = fromFsPath(entry.path().filename());
-            for (char& c : other) if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { c ^= 0x20; caseKnown = true; }
+            const std::string name = fromFsPath(entry.path().filename()), other = swapCase(name);
+            caseKnown = other != name;
             if (caseKnown) ignoresCase = std::filesystem::equivalent(entry.path(), entry.path().parent_path() / toFsPath(other), entryEc);
         }
         if (!plain) {
@@ -347,6 +376,7 @@ bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out
         why = "cannot read \"" + last + "\"";
         return false;
     }
+    if (!caseKnown) ignoresCase = folderIgnoresCase(root);
     for (auto& e : out) if (holders.count(e.relativePath)) e.isDirectory = 3;
     std::sort(out.begin(), out.end(), [](const SyncFileEntry& a, const SyncFileEntry& b) {
         return a.relativePath < b.relativePath;
@@ -552,6 +582,7 @@ SyncTelemetry FileSyncManager::telemetry() const {
     t.copiedCount = copiedCount_;
     t.deletedCount = deletedCount_;
     t.failedCount = failedCount_;
+    t.skippedCount = skippedCount_;
     return t;
 }
 
@@ -685,7 +716,8 @@ void FileSyncManager::handleScanResp(const SyncScanRespPayload& resp) {
     remoteSkipped_ = resp.skippedCount;
     remoteIgnoresCase_ = resp.ignoresCase != 0;
     for (const auto& entry : resp.entries) {
-        if (entry.relativePath.empty() || normalizePath(entry.relativePath) != entry.relativePath) ++remoteSkipped_;
+        if (entry.relativePath.empty() || entry.relativePath.size() > MAX_ITEM_PATH_BYTES ||
+            normalizePath(entry.relativePath) != entry.relativePath) ++remoteSkipped_;
         else remoteEntries_.push_back(entry);
     }
     remoteScanOk_ = true;
@@ -728,9 +760,11 @@ void FileSyncManager::generateDiffPlan() {
 
     // A link or device on either side, or a file facing a folder: leave it and everything below it alone.
     std::unordered_set<std::string> blocked, holdsBlocked;
-    auto keepParents = [&holdsBlocked](const std::string& path) {
+    auto keepParents = [&holdsBlocked, &allPaths](const std::string& path) {
         for (size_t s = path.rfind('/'); s != std::string::npos && s > 0; s = path.rfind('/', s - 1)) {
-            holdsBlocked.insert(path.substr(0, s));
+            // Every scan lists the folders above an item; storing others would let a made-up path use up the memory
+            const std::string parent = path.substr(0, s);
+            if (!allPaths.count(parent) || !holdsBlocked.insert(parent).second) break;
         }
     };
     for (const auto& kv : allPaths) {
@@ -962,6 +996,7 @@ bool FileSyncManager::startSync() {
     currentFileIndex_ = 0;
     totalFiles_ = metrics_.newCount + metrics_.modCount + metrics_.delCount;
     copiedCount_ = deletedCount_ = failedCount_ = 0;
+    skippedCount_ = metrics_.skippedCount;
     firstFailure_.clear();
     syncStartTickMs_ = GetTickCount64();
     lastTelemetryTickMs_ = syncStartTickMs_;
@@ -1982,7 +2017,7 @@ bool FileSyncManager::handleScanReqHost(const SyncScanReqPayload& req, SyncScanR
     return true;
 }
 
-bool FileSyncManager::handleHashReqHost(const SyncHashReqPayload& req, SyncHashRespPayload& resp) {
+bool FileSyncManager::handleHashReqHost(const SyncHashReqPayload& req, SyncHashRespPayload& resp, const std::function<void()>& stillHashing) {
     resp.syncId = req.syncId;
     resp.fileId = req.fileId;
     resp.targetFileSize = 0;
@@ -2009,7 +2044,10 @@ bool FileSyncManager::handleHashReqHost(const SyncHashReqPayload& req, SyncHashR
     if (!statFile(full, sz, mtime) || sz > MAX_SYNC_FILE_BYTES) {
         return true;   // nothing usable there: the viewer sends the whole file
     }
-    if (computeBlockHashes(fromFsPath(full), sz, resp.blockHashes, keepGoing_)) {
+    if (computeBlockHashes(fromFsPath(full), sz, resp.blockHashes, [&]() {
+            if (stillHashing) stillHashing();
+            return !keepGoing_ || keepGoing_();
+        })) {
         resp.targetFileSize = sz;
     } else {
         resp.blockHashes.clear();
@@ -2074,6 +2112,18 @@ void FileSyncManager::serveHost(PacketType type, const std::vector<uint8_t>& pay
         serializeSyncActionResp(resp, buf);
         send(PacketType::SYNC_ACTION_RESP, buf);
     };
+    // The viewer sends on only as this says how much is behind, and gives up on a host that says nothing
+    uint64_t toldMs = GetTickCount64();
+    auto report = [&](uint32_t syncId) {
+        SyncStatusUpdatePayload status;
+        status.syncId = syncId;
+        status.syncState = static_cast<uint8_t>(SyncState::Syncing);
+        status.transferredBytes = std::exchange(workedBytes_, 0);
+        serializeSyncStatusUpdate(status, buf);
+        send(PacketType::SYNC_STATUS_UPDATE, buf);
+        toldMs = GetTickCount64();
+    };
+    auto reportEachSecond = [&](uint32_t syncId) { if (GetTickCount64() - toldMs >= 1000) report(syncId); };
 
     switch (type) {
         case PacketType::SYNC_SCAN_REQ: {
@@ -2100,7 +2150,7 @@ void FileSyncManager::serveHost(PacketType type, const std::vector<uint8_t>& pay
             SyncHashReqPayload req;
             if (!deserializeSyncHashReq(payload.data(), payload.size(), req) || !allowed(req.syncId)) return;
             SyncHashRespPayload resp;
-            if (handleHashReqHost(req, resp)) {
+            if (handleHashReqHost(req, resp, [&]() { reportEachSecond(req.syncId); })) {
                 serializeSyncHashResp(resp, buf);
                 send(PacketType::SYNC_HASH_RESP, buf);
             } else {
@@ -2111,22 +2161,11 @@ void FileSyncManager::serveHost(PacketType type, const std::vector<uint8_t>& pay
         case PacketType::SYNC_DELTA_BLOCK: {
             SyncDeltaBlockPayload block;
             if (!deserializeSyncDeltaBlock(payload.data(), payload.size(), block) || !allowed(block.syncId)) return;
-            // The viewer sends on only as this says how much is behind, and gives up on a host that says nothing
-            uint64_t toldMs = GetTickCount64();
-            auto report = [&]() {
-                SyncStatusUpdatePayload status;
-                status.syncId = block.syncId;
-                status.syncState = static_cast<uint8_t>(SyncState::Syncing);
-                status.transferredBytes = std::exchange(workedBytes_, 0);
-                serializeSyncStatusUpdate(status, buf);
-                send(PacketType::SYNC_STATUS_UPDATE, buf);
-                toldMs = GetTickCount64();
-            };
             SyncActionRespPayload done;
-            handleDeltaBlock(block, &done, [&]() { if (GetTickCount64() - toldMs >= 1000) report(); });
+            handleDeltaBlock(block, &done, [&]() { reportEachSecond(block.syncId); });
             if (done.actionType != 0) sendActionResp(done);
             workedBytes_ += block.blockData.size();
-            if (workedBytes_ >= REPORT_BYTES) report();
+            if (workedBytes_ >= REPORT_BYTES) report(block.syncId);
             break;
         }
         case PacketType::SYNC_ACTION_REQ: {
