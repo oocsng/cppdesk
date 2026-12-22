@@ -1324,8 +1324,8 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 4);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.0.1");
-    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010001);
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.0.2");
+    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010002);
 
     // 2. Semantic Version Triad Parsing
     int maj = 0, min = 0, pat = 0;
@@ -2289,6 +2289,13 @@ void testSelfHostedRelayAndStunDiagnostics() {
         TEST_ASSERT(idReload.settings().stunServer == "stun1.l.google.com:19302");
         TEST_ASSERT(idReload.settings().relayMode == 1);
         TEST_ASSERT(idReload.relayServerAddress() == "relay.mycustomserver.net:50999");
+
+        // A cleared STUN server must stay cleared after a restart.
+        s.stunServer = "";
+        idReload.updateSettings(s);
+        IdentityManager idCleared(99);
+        idCleared.loadOrCreate();
+        TEST_ASSERT(idCleared.settings().stunServer.empty());
     }
 
     // 2. TCP Relay Probe (online vs offline)
