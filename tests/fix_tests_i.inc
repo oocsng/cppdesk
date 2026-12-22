@@ -674,10 +674,20 @@ void testFixesI_LongClipboardPieces() {
     TEST_ASSERT(givenUp());
     TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "copied on the other desk");
 
-    // Sent by hand: every piece at once, and the loop does not send the text a second time
+    // Sent by hand: every piece at once, and the loop does not send the text a second time. It may have begun to when it
+    // looked at the clipboard between the copy and the push: one piece more, and the text still arrives whole.
     TEST_ASSERT(fixICopyText(longText('t')));
     auto pushed = std::async(std::launch::async, [&] { return net.pushLocalClipboardNow(); });
-    TEST_ASSERT(pieces(4000) == kPieces);
+    ClipboardTextAssembler assembler;
+    int sent = 0, whole = 0;
+    v.waitFor(PacketType::CLIPBOARD_TEXT, 4000, [&](const std::vector<uint8_t>& p) {
+        ByteReader r(p);
+        ++sent;
+        if (assembler.read(r) == longText('t')) ++whole;
+        return false;
+    });
+    TEST_ASSERT(sent == kPieces || sent == kPieces + 1);
+    TEST_ASSERT(whole == 1);
     TEST_ASSERT(pushed.get());
     ClipboardManager::setClipboardUtf8("");
 }
@@ -746,12 +756,16 @@ void testFixesI_Clipboard(const std::filesystem::path& base) {
         TEST_ASSERT(read(piece(total, 0, 4, z)).empty());
         TEST_ASSERT(read(piece(total, at, 3, b)).empty());
         TEST_ASSERT(read(piece(total, at, 4, b)) == z + b);
-        // a short text drops an unfinished long one
+        // a piece of an older text that arrives late does not disturb the newer one
+        TEST_ASSERT(read(piece(total, 0, 6, z)).empty());
         TEST_ASSERT(read(piece(total, 0, 5, a)).empty());
+        TEST_ASSERT(read(piece(total, at, 6, b)) == z + b);
+        // a short text drops an unfinished long one
+        TEST_ASSERT(read(piece(total, 0, 7, a)).empty());
         ByteWriter shortText;
         shortText.writeString("short");
         TEST_ASSERT(read(shortText.takeBuffer()) == "short");
-        TEST_ASSERT(read(piece(total, at, 5, b)).empty());
+        TEST_ASSERT(read(piece(total, at, 7, b)).empty());
     }
 
     // net 6: text over 1 MB is kept back and reported once; the longest that fits goes out whole

@@ -732,6 +732,7 @@ public:
         const size_t n = r.remaining();
         if (total <= MAX_SHORT_CLIPBOARD_TEXT || total > MAX_CLIPBOARD_TEXT || n == 0 || n > FILE_CHUNK_SIZE) return {};
         if (offset == 0) {
+            if (total_ != 0 && static_cast<int32_t>(id - id_) < 0) return {};   // an older text's first piece that came late
             id_ = id;
             total_ = total;
             held_.clear();
