@@ -193,7 +193,6 @@ nav a:hover { text-decoration: underline; text-decoration-color: var(--orange); 
     @keyframes shot-grow { from { transform: scale(0.6); } }
   }
 }
-.promo { margin-top: 1.5rem; }
 
 /* ---- 5 / 7. Window decks ---- */
 .deck { margin-top: clamp(2rem, 4vw, 3rem); display: grid; gap: clamp(1.25rem, 2.5vw, 2rem); grid-template-columns: repeat(12, 1fr); }
