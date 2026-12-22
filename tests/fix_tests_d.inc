@@ -156,7 +156,9 @@ void testFixesD() {
                     auto blk = std::move(deltaBlocks.front());
                     deltaBlocks.erase(deltaBlocks.begin());
                     // #8: Host adopted viewer's syncId in handleHashReqHost even with distinct startup times
-                    TEST_ASSERT(host.handleDeltaBlock(blk));
+                    SyncActionRespPayload done{};
+                    TEST_ASSERT(host.handleDeltaBlock(blk, &done));
+                    if (done.actionId != 0) viewer.handleActionResp(done);
                 }
             }
             TEST_ASSERT(viewer.syncState() == SyncState::Completed);

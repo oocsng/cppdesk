@@ -13059,6 +13059,7 @@ void testOsAssignedPorts() {
 #include "fix_tests_f.inc"
 #include "fix_tests_g.inc"
 #include "fix_tests_i.inc"
+#include "fix_tests_j.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -13925,6 +13926,7 @@ int main(int argc, char** argv) {
         testFixesF(); std::cout << "Fix tests F done\n" << std::flush;
         testFixesG(); std::cout << "Fix tests G done\n" << std::flush;
         testFixesI(); std::cout << "Fix tests I done\n" << std::flush;
+        testFixesJ(); std::cout << "Fix tests J done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

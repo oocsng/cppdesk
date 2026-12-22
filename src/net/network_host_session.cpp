@@ -829,6 +829,38 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
         });
 
+        // Folder sync has its own worker, so a long scan or hash never holds up input. This manager belongs to the
+        // session: it knows only settings().syncFolder, never a folder this desk picked as a viewer.
+        FileSyncManager hostSyncMgr;
+        std::mutex syncMutex;
+        std::condition_variable syncCv;
+        std::deque<std::pair<PacketType, std::vector<uint8_t>>> syncQueue;
+        constexpr size_t MAX_SYNC_QUEUE = 64;
+        std::thread syncThread([&]() {
+            while (sessionAlive.load() && running_.load()) {
+                std::pair<PacketType, std::vector<uint8_t>> item;
+                bool haveItem = false;
+                {
+                    std::unique_lock<std::mutex> lock(syncMutex);
+                    syncCv.wait_for(lock, std::chrono::milliseconds(100), [&]() { return !sessionAlive.load() || !syncQueue.empty(); });
+                    if (!syncQueue.empty()) {
+                        item = std::move(syncQueue.front());
+                        syncQueue.pop_front();
+                        haveItem = true;
+                    }
+                }
+                syncCv.notify_all();
+                try {
+                    const bool allowed = (hostLivePermissions_.load() & PERM_FILE_TRANSFER) != 0;
+                    const std::string folder = allowed ? identity_.settings().syncFolder : std::string();
+                    hostSyncMgr.setHostFolder(folder,
+                        !allowed ? "The other desk does not allow file transfers." :
+                        folder.empty() ? "The other desk has not chosen a shared sync folder." : "", sendPacketHelper);
+                    if (haveItem) hostSyncMgr.serveHost(item.first, item.second, sendPacketHelper);
+                } catch (...) {}
+            }
+        });
+
         // Spawn reader thread for low-latency encrypted input/control handling on Host
         std::thread readerThread([&]() {
             FrameHeader rhdr{};
@@ -1536,61 +1568,16 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             handleIncomingResolutionChangeReq(r.currentPtr(), r.remaining(), perms);
                             break;
                         }
-                        case PacketType::SYNC_SCAN_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
-                                SyncScanReqPayload req;
-                                if (deserializeSyncScanReq(rpay.data(), rpay.size(), req)) {
-                                    SyncScanRespPayload resp;
-                                    fileSyncMgr_.handleScanReqHost(req, resp);
-                                    std::vector<uint8_t> respBuf;
-                                    serializeSyncScanResp(resp, respBuf);
-                                    sendPacketHelper(PacketType::SYNC_SCAN_RESP, respBuf);
-                                }
-                            }
-                            break;
-                        }
-                        case PacketType::SYNC_HASH_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
-                                SyncHashReqPayload req;
-                                if (deserializeSyncHashReq(rpay.data(), rpay.size(), req)) {
-                                    SyncHashRespPayload resp;
-                                    fileSyncMgr_.handleHashReqHost(req, resp);
-                                    std::vector<uint8_t> respBuf;
-                                    serializeSyncHashResp(resp, respBuf);
-                                    sendPacketHelper(PacketType::SYNC_HASH_RESP, respBuf);
-                                }
-                            }
-                            break;
-                        }
-                        case PacketType::SYNC_DELTA_BLOCK: {
-                            if (perms & PERM_FILE_TRANSFER) {
-                                SyncDeltaBlockPayload block;
-                                if (deserializeSyncDeltaBlock(rpay.data(), rpay.size(), block)) {
-                                    fileSyncMgr_.handleDeltaBlock(block);
-                                }
-                            }
-                            break;
-                        }
+                        case PacketType::SYNC_SCAN_REQ:
+                        case PacketType::SYNC_HASH_REQ:
+                        case PacketType::SYNC_DELTA_BLOCK:
                         case PacketType::SYNC_ACTION_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
-                                SyncActionReqPayload req;
-                                if (deserializeSyncActionReq(rpay.data(), rpay.size(), req)) {
-                                    SyncActionRespPayload resp;
-                                    fileSyncMgr_.handleActionReq(req, resp);
-                                    std::vector<uint8_t> respBuf;
-                                    serializeSyncActionResp(resp, respBuf);
-                                    sendPacketHelper(PacketType::SYNC_ACTION_RESP, respBuf);
-                                }
+                            std::unique_lock<std::mutex> lock(syncMutex);
+                            while (syncQueue.size() >= MAX_SYNC_QUEUE && sessionAlive.load() && running_.load()) {
+                                syncCv.wait_for(lock, std::chrono::milliseconds(100));
                             }
-                            break;
-                        }
-                        case PacketType::SYNC_STATUS_UPDATE: {
-                            if (perms & PERM_FILE_TRANSFER) {
-                                SyncStatusUpdatePayload status;
-                                if (deserializeSyncStatusUpdate(rpay.data(), rpay.size(), status)) {
-                                    fileSyncMgr_.handleStatusUpdate(status);
-                                }
-                            }
+                            syncQueue.emplace_back(rpt, rpay);
+                            syncCv.notify_all();
                             break;
                         }
                         case PacketType::VERSION_UPGRADE_NOTICE: {
@@ -1875,6 +1862,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
             const bool maySendFiles = outboxHasRoom && (hostLivePermissions_.load() & PERM_FILE_TRANSFER);
             fileManager_.pumpOutgoingChunks(sendPacketHelper, maySendFiles ? 4 : 0, SessionTarget::Host);
+            if (maySendFiles) hostSyncMgr.pumpOutgoingSync(sendPacketHelper, 4);
 
             if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
                 lastClipboardCheck = frameStart;
@@ -1889,8 +1877,6 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     return true;
                 }, SessionTarget::Host);
             }
-
-            if (outboxHasRoom) fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
 
             uint64_t elapsed = nowTickMs() - frameStart;
             uint64_t targetInterval = (effectiveFps >= 60) ? 16 :
@@ -1916,6 +1902,11 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         if (readerThread.joinable()) {
             try { readerThread.join(); } catch (...) {}
         }
+        syncCv.notify_all();
+        if (syncThread.joinable()) {
+            try { syncThread.join(); } catch (...) {}
+        }
+        hostSyncMgr.reset();   // removes unfinished temporary files
 
         if (identity_.settings().lockWorkstationOnDisconnect) {
 #if defined(_WIN32)

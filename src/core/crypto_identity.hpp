@@ -42,6 +42,7 @@ struct AppSettings {
     bool          enableNotificationSounds = true;       // Audio chime on incoming alerts
     bool          minimizeToTray = false;                // Minimize window to Windows Notification Area
     std::string   receiveDir = "";                       // Folder for received files (UTF-8); empty = built-in default
+    std::string   syncFolder = "";                       // The only folder peers may sync with (UTF-8); empty = folder sync is refused
 
     // Self-Hosted Relay & STUN Configuration
     std::string   relayServer = "127.0.0.1:50999";

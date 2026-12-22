@@ -418,10 +418,12 @@ public:
     void setOnCommandPaletteOutputCallback(std::function<void(const CommandPaletteOutputPayload&)> cb);
     bool sendCommandPaletteExec(const std::string& commandLine, uint32_t execId = 0);
 
-    bool requestRemoteScan(const std::string& remotePath, SessionTarget target = SessionTarget::Auto);
+    bool requestRemoteScan(const std::string& remotePath, SessionTarget target = SessionTarget::Viewer);
     bool requestRemoteBlockHashes(const std::string& relativePath, SessionTarget target = SessionTarget::Auto);
+    // Scans both folders and builds the plan that startFolderSync runs. False (state Failed) when it cannot begin.
+    bool previewFolderSync(const std::string& localPath, const std::string& remotePath, SyncMode mode, bool purge);
     bool startFolderSync(const std::string& localPath, const std::string& remotePath, SyncMode mode, bool purge = false);
-    void cancelFolderSync(SessionTarget target = SessionTarget::Auto);
+    void cancelFolderSync(SessionTarget target = SessionTarget::Viewer);
 
     // Audio streaming controls (v2.1.0)
     void setAudioVolume(int percent);
@@ -589,6 +591,7 @@ private:
     // Encrypted send helpers for active sessions
     bool sendHostEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
     bool sendViewerEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
+    void sendSyncAbort(SessionTarget target);
     bool sendToSessionTarget(SessionTarget target, PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
     void appendChatMessageLocked(ChatMessageEntry&& entry);
 
@@ -861,8 +864,10 @@ private:
     uint64_t                                   rebootResumeDeskId_ = 0;
     std::string                                rebootResumeTargetInput_;
 
-    // Remote File Synchronization & Folder Mirroring
+    // Remote File Synchronization & Folder Mirroring (viewer side; a host session has its own manager)
     FileSyncManager                            fileSyncMgr_;
+    std::mutex                                 syncScanMutex_;
+    std::thread                                syncScanThread_;
 
     // Peer Version Tracking & Compatibility
     mutable std::mutex                         peerVersionMutex_;

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <filesystem>
 #include <fstream>
 #include <atomic>
@@ -32,7 +33,6 @@ enum class SyncState : uint8_t {
     Idle         = 0,
     Scanning     = 1,
     DiffReady    = 2,
-    Comparing    = 2,
     Syncing      = 3,
     Transferring = 3,
     Completed    = 4,
@@ -70,6 +70,9 @@ struct SyncStatus {
     double      bytesPerSec = 0.0;
     std::string currentFileName;
     std::string errorMessage;
+    uint32_t    copiedCount = 0;    // files
+    uint32_t    deletedCount = 0;   // files and folders
+    uint32_t    failedCount = 0;
 };
 
 struct SyncMetrics {
@@ -78,6 +81,7 @@ struct SyncMetrics {
     uint32_t modCount = 0;
     uint32_t matchCount = 0;
     uint32_t delCount = 0;
+    uint32_t skippedCount = 0;      // links, devices, unusable names, and a file facing a folder
     uint64_t bytesToTransfer = 0;
 };
 
@@ -91,6 +95,9 @@ struct SyncTelemetry {
     uint32_t    totalFiles = 0;
     std::string currentFileName;
     std::string errorMessage;
+    uint32_t    copiedCount = 0;
+    uint32_t    deletedCount = 0;
+    uint32_t    failedCount = 0;
 };
 
 class FileSyncManager {
@@ -158,15 +165,13 @@ public:
         s.bytesPerSec = t.speedBps;
         s.currentFileName = t.currentFileName;
         s.errorMessage = t.errorMessage;
+        s.copiedCount = t.copiedCount;
+        s.deletedCount = t.deletedCount;
+        s.failedCount = t.failedCount;
         return s;
     }
     std::vector<SyncDiffItem> diffItems() const;
     std::vector<SyncDiffItem> currentDiffPlan() const { return diffItems(); }
-
-    bool requestScan(const std::string& path) {
-        setLocalRoot(path);
-        return startLocalScan();
-    }
 
     // Scanning & Differential Planning
     bool startLocalScan();
@@ -179,6 +184,19 @@ public:
 
     void generateDiffPlan();
 
+    // Viewer: one preview is one local scan plus one remote scan. The plan exists only once both completed.
+    uint32_t beginPreview(const std::string& localRoot, const std::string& remoteRoot, SyncMode mode, bool purge);
+    uint32_t previewId() const;
+    bool runLocalScan(uint32_t previewId);
+    bool planMatches(const std::string& localRoot, const std::string& remoteRoot, SyncMode mode, bool purge) const;
+    void invalidatePlan();
+    void failSync(const std::string& why);      // ends a running preview or sync, and drops a finished plan
+    bool checkTimeout(uint64_t nowMs);          // true when it just gave up on a silent peer
+
+    // Host: the only folder a peer may touch (empty = none) and why sync is refused, if it is
+    void setHostFolder(const std::string& folder, const std::string& refusal, const SendPacketFn& send);
+    void serveHost(PacketType type, const std::vector<uint8_t>& payload, const SendPacketFn& send);
+
     // Sync Execution Control
     bool startSync();
     void cancelSync();
@@ -189,7 +207,8 @@ public:
 
     // Incoming Packet Handlers
     bool handleHashResp(const SyncHashRespPayload& resp);
-    bool handleDeltaBlock(const SyncDeltaBlockPayload& block);
+    // done (optional) is filled when this block finished its file, or made it fail
+    bool handleDeltaBlock(const SyncDeltaBlockPayload& block, SyncActionRespPayload* done = nullptr);
     bool handleStatusUpdate(const SyncStatusUpdatePayload& status);
     bool handleActionReq(const SyncActionReqPayload& req, SyncActionRespPayload& resp);
     bool handleActionResp(const SyncActionRespPayload& resp);
@@ -220,6 +239,13 @@ private:
         bool hashesRequested = false;
         bool hashesReceived = false;
         bool scanDone = false;
+        SyncExpect target;            // what the preview saw at the destination
+        bool verifySource = false;    // totalSize and mtimeSec are the source's own, so a change can be noticed
+    };
+
+    struct PendingAction {
+        SyncActionReqPayload req;
+        SyncExpect localTarget;       // RequestFile: what the preview saw at the path on this side
     };
 
     struct IncomingStagingFile {
@@ -235,6 +261,7 @@ private:
         uint32_t receivedBlocks = 0;
         std::vector<bool> blockReceived;
         bool initialized = false;
+        SyncExpect target;
     };
 
     static bool computeDirtyBlockIndices(
@@ -250,13 +277,24 @@ private:
         uint64_t mtimeSec,
         uint32_t syncId = 0);
     std::string resolveTargetRoot() const;
-    void cancelSyncLocked();
+    std::optional<std::filesystem::path> resolveInsideLocked(const std::string& normPath) const;
+    void stopLocked(SyncState state, const std::string& why);
+    void dropPlanLocked();
+    void itemDoneLocked(uint32_t id, bool ok, const std::string& why);
+    void itemFailedLocked(const std::string& path, const std::string& why);
+    void startDeletesLocked();
+    std::string deleteInsideLocked(const std::string& normPath, bool isDir, const SyncExpect& expect);
+    bool applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why);
     void removePartFilesLocked();
 
     mutable std::mutex mutex_;
     std::string localRoot_;
     std::string remoteRoot_;
     std::string stagingRootOverride_;
+    std::string hostSubdir_;          // host: the folder the viewer scanned, inside localRoot_
+    std::string hostRefusal_;
+    bool hostServed_ = false;         // host: a scan by this viewer succeeded for the current folder
+    uint32_t refusedSyncId_ = 0;
     SyncMode mode_ = SyncMode::PushMirror;
     bool mirrorPurge_ = false;
     SyncState state_ = SyncState::Idle;
@@ -268,6 +306,11 @@ private:
     std::vector<SyncFileEntry> remoteEntries_;
     std::vector<SyncDiffItem> diffItems_;
     SyncMetrics metrics_;
+    uint32_t previewId_ = 0;
+    bool localScanOk_ = false;
+    bool remoteScanOk_ = false;
+    uint32_t localSkipped_ = 0;
+    uint32_t remoteSkipped_ = 0;
 
     // Telemetry tracking
     uint64_t transferredBytes_ = 0;
@@ -276,18 +319,24 @@ private:
     uint32_t totalFiles_ = 0;
     std::string currentFileName_;
     std::string errorMessage_;
+    uint32_t copiedCount_ = 0;
+    uint32_t deletedCount_ = 0;
+    uint32_t failedCount_ = 0;
+    std::string firstFailure_;
+    uint64_t lastPeerTickMs_ = 0;
     uint64_t syncStartTickMs_ = 0;
     uint64_t lastTelemetryTickMs_ = 0;
     double lastSpeedBps_ = 0.0;
     double smoothedBps_ = 0.0;
 
     // Outgoing Queues
-    std::deque<SyncActionReqPayload> pendingActions_;
+    std::deque<PendingAction> pendingActions_;
     std::deque<OutgoingFileTask> outgoingFiles_;
+    std::unordered_map<uint32_t, SyncActionReqPayload> awaiting_;   // viewer: sent, and the host has not said how it went
+    std::vector<SyncDiffItem> pendingDeletes_;                      // viewer: run last, and only if every copy worked
 
     // Incoming Staging
     std::unordered_map<uint32_t, IncomingStagingFile> incomingFiles_;
-    std::unordered_map<std::string, uint32_t> pathToFileIdMap_;
 };
 
 } // namespace cppdesk

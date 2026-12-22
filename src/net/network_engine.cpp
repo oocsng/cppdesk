@@ -507,6 +507,11 @@ void NetworkEngine::stop() {
         }
         try { if (diagThread.joinable()) diagThread.join(); } catch (...) {}
     }
+    fileSyncMgr_.reset();   // ends a running scan
+    {
+        std::lock_guard<std::mutex> lk(syncScanMutex_);
+        if (syncScanThread_.joinable()) syncScanThread_.join();
+    }
     commandPaletteMgr_.shutdown();
 }
 
@@ -1074,9 +1079,9 @@ bool NetworkEngine::pushLocalClipboardNow() {
 bool NetworkEngine::requestRemoteScan(const std::string& remotePath, SessionTarget target) {
     fileSyncMgr_.setRemoteRoot(remotePath);
     SyncScanReqPayload req;
-    req.scanId = static_cast<uint32_t>(GetTickCount64());
+    req.scanId = fileSyncMgr_.previewId();
     req.rootPath = remotePath;
-    req.flags = 0x01; // Recursive
+    req.flags = 0x01 | SYNC_SCAN_FLAG_CHECKED; // Recursive
     std::vector<uint8_t> buf;
     serializeSyncScanReq(req, buf);
     return sendToSessionTarget(target, PacketType::SYNC_SCAN_REQ, 0, buf.data(), buf.size());
@@ -1092,16 +1097,44 @@ bool NetworkEngine::requestRemoteBlockHashes(const std::string& relativePath, Se
     return sendToSessionTarget(target, PacketType::SYNC_HASH_REQ, 0, buf.data(), buf.size());
 }
 
+bool NetworkEngine::previewFolderSync(const std::string& localPath, const std::string& remotePath, SyncMode mode, bool purge) {
+    const uint32_t id = fileSyncMgr_.beginPreview(localPath, remotePath, mode, purge);
+    if (id == 0) return false;   // a sync is running
+    const ViewerSessionStats stats = viewerStats();
+    if (stats.state != ViewerConnectionState::Connected) {
+        fileSyncMgr_.failSync("Connect to a desk first.");
+        return false;
+    }
+    if ((stats.grantedPermissions & PERM_FILE_TRANSFER) == 0) {
+        fileSyncMgr_.failSync("The other desk does not allow file transfers.");
+        return false;
+    }
+    if (!requestRemoteScan(remotePath)) {
+        fileSyncMgr_.failSync("The connection ended.");
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(syncScanMutex_);
+    if (syncScanThread_.joinable()) syncScanThread_.join();   // quick: beginPreview stopped the older scan
+    syncScanThread_ = std::thread([this, id]() { fileSyncMgr_.runLocalScan(id); });
+    return true;
+}
+
 bool NetworkEngine::startFolderSync(const std::string& localPath, const std::string& remotePath, SyncMode mode, bool purge) {
-    fileSyncMgr_.setLocalRoot(localPath);
-    fileSyncMgr_.setRemoteRoot(remotePath);
-    fileSyncMgr_.setSyncMode(mode);
-    fileSyncMgr_.setMirrorPurge(purge);
+    if (!fileSyncMgr_.planMatches(localPath, remotePath, mode, purge)) {
+        fileSyncMgr_.invalidatePlan();
+        return false;
+    }
     return fileSyncMgr_.startSync();
 }
 
 void NetworkEngine::cancelFolderSync(SessionTarget target) {
+    const SyncState state = fileSyncMgr_.syncState();
+    if (state != SyncState::Scanning && state != SyncState::Syncing) return;
     fileSyncMgr_.cancelSync();
+    sendSyncAbort(target);
+}
+
+void NetworkEngine::sendSyncAbort(SessionTarget target) {
     SyncActionReqPayload req;
     req.actionId = static_cast<uint32_t>(GetTickCount64());
     req.actionType = static_cast<uint8_t>(SyncActionType::AbortSync);

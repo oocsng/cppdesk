@@ -73,7 +73,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 
 - Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication with GDI fallback on Windows, ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low Bandwidth 15 FPS, Balanced 30 FPS, High Bandwidth 45 FPS, Very High 60 FPS).
 - Multi-session management: Tabbed interface for controlling multiple remote machines at once, with live ping indicators and unread chat counters.
-- File transfer and directory sync: Drag-and-drop file delivery with chunked progress tracking, SHA-256 integrity checks, and background bidirectional folder mirroring.
+- File transfer and folder sync: Drag-and-drop file delivery with chunked progress tracking and SHA-256 integrity checks. Folder sync pushes, pulls or merges both ways, and shows every copy and delete in a preview before you start. It is off until the other desk chooses a shared sync folder under Settings > Permissions, and it needs CppDesk newer than v1.0.2 on both desks.
 - Audio and voice intercom: Full-duplex microphone chat with live VU meters, device selection dropdowns, and remote system loopback sound streaming.
 - Session recording and instant rewind: Record a session to an uncompressed AVI file with an integrated in-app player (the files grow fast and recording stops at 4 GiB, so it suits short clips), or scrub backwards through a rolling frame cache without interrupting the connection.
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (`Ctrl+Shift+P`).

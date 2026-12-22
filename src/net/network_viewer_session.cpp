@@ -952,6 +952,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
                 fileManager_.pumpOutgoingChunks(sendPacketHelper, 4, SessionTarget::Viewer);
                 fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
+                if (fileSyncMgr_.checkTimeout(GetTickCount64())) sendSyncAbort(SessionTarget::Viewer);
 
                 SOCKET ws = toWinSock(vSock);
                 if (ws == INVALID_SOCKET) {
@@ -1299,6 +1300,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         }
                         case PacketType::PERMISSION_UPDATE: {
                             uint8_t newPerms = r.readU8();
+                            if ((newPerms & PERM_FILE_TRANSFER) == 0) {
+                                fileSyncMgr_.failSync("The other desk does not allow file transfers.");
+                            }
                             std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                             viewerStats_.grantedPermissions = newPerms;
                             break;
@@ -1674,6 +1678,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
         } catch (...) {}
 
+        fileSyncMgr_.failSync("The connection ended.");
         viewerEncrypted_.store(false);
         viewerSock_.store(~uintptr_t(0));
         closeWinSock(activeVSock);

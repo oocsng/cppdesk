@@ -404,6 +404,7 @@ private:
     void initiateConnection();
     void openSendFileDialog();
     void openPickFolderDialog(std::string& outPath);
+    std::string keepTail(std::string path, float maxW);
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
     void refreshSystemServiceCache();
@@ -788,9 +789,6 @@ private:
     std::mutex               pendingNetEventsMutex_;
     PendingPeerMismatch      pendingPeerMismatch_;
     std::vector<std::string> pendingUpgradeNotices_;
-
-    std::atomic<bool>        localSyncScanRunning_{false};
-    std::thread              localSyncScanThread_;
 
     // Remote Reboot & Reconnect Modal (v3.2.0)
     bool                    showRebootConfirmModal_ = false;
