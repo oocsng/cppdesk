@@ -6727,6 +6727,7 @@ void AppUi::drawPairOfferModal(float width, float height, float modalProgress) {
 
 void AppUi::drawLinkConnectModal(float width, float height, float modalProgress) {
     if (!showLinkConnectModal_ && modalProgress <= 0.01f) return;
+    if (linkConnectShownMs_ == 0) linkConnectShownMs_ = shell_->nowMs();
 
     float alpha = std::clamp(modalProgress, 0.0f, 1.0f);
     fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(28, 24, 20, 0.52f * alpha));
@@ -6767,6 +6768,7 @@ void AppUi::drawLinkConnectModal(float width, float height, float modalProgress)
     drawButton("link_connect_yes", connectBtn, "Connect to desk",
                COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
                    if (!showLinkConnectModal_) return;   // still fading out after an answer
+                   if (shell_->nowMs() - linkConnectShownMs_ < 500) return;   // a click meant for what was here before
                    showLinkConnectModal_ = false;
                    connectTo(linkConnectId_);
                }, ui::FontRole::Small);
@@ -9572,12 +9574,12 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
     }
 
-    if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas && remoteInputEnabled_ && !anyModalActive()) {
+    // Key-ups always reach the PCs, so a modal opening mid-keystroke never leaves a key held on them
+    if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas && remoteInputEnabled_ && (!isDown || !anyModalActive())) {
         flushPendingMouseMove();
         network_.sendKeyEvent(vk, scan, isDown, isExtended);
     }
 
-    // Key-ups always reach the PCs, so a modal opening mid-keystroke never leaves a key held on them
     if (activeTab_ == ActiveTab::Fleet && (!isDown || !anyModalActive())) {
         if (fleetTypeAll_) {
             // Ctrl+V pastes this PC's clipboard everywhere: each PC gets the text before the V arrives
@@ -10840,7 +10842,9 @@ void AppUi::startAutoConnect() {
 
 void AppUi::connectTo(const std::string& deskId) {
     remoteIdInput_ = deskId;
-    remotePasswordInput_.clear();   // whatever is typed there was meant for another desk
+    // Whatever is typed there was meant for another desk; an open tab for this one knows its password
+    const SessionTab* tab = sessionTabs_.findTabByDeskId(CryptoUtils::parseDeskId(deskId));
+    remotePasswordInput_ = tab ? tab->password : "";
     initiateConnection();
 }
 
@@ -10848,6 +10852,7 @@ void AppUi::askToConnect(const std::string& deskId) {
     if (deskId.size() != 9 || deskId != std::to_string(CryptoUtils::parseDeskId(deskId))) return;
     if (showLinkConnectModal_) return;   // a second request must not change the ID the user is about to accept
     linkConnectId_ = deskId;
+    linkConnectShownMs_ = 0;
     showLinkConnectModal_ = true;
     shell_->invalidate();
 }

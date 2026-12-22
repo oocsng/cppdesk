@@ -227,14 +227,13 @@ bool SessionRecordingPlayer::open(const std::string& filePath) {
         frameHeight_ = 0;
     }
 
+    uint32_t rate = 0;
     if (streamHeader_.dwScale > 0 && streamHeader_.dwRate > 0) {
-        fps_ = static_cast<int>(streamHeader_.dwRate / streamHeader_.dwScale);
+        rate = streamHeader_.dwRate / streamHeader_.dwScale;
     } else if (mainHeader_.dwMicroSecPerFrame > 0) {
-        fps_ = static_cast<int>(1000000ULL / mainHeader_.dwMicroSecPerFrame);
-    } else {
-        fps_ = 30;
+        rate = 1000000U / mainHeader_.dwMicroSecPerFrame;
     }
-    if (fps_ <= 0) fps_ = 30;
+    fps_ = rate == 0 ? 30 : static_cast<int>(std::min(rate, 1000U));   // a frame time of 0 would be divided by
 
     uint64_t frameDurationUs = (mainHeader_.dwMicroSecPerFrame > 0)
         ? mainHeader_.dwMicroSecPerFrame
@@ -242,7 +241,8 @@ bool SessionRecordingPlayer::open(const std::string& filePath) {
 
     // 4. Index Offset Disambiguation
     if (!rawIndexEntries.empty()) {
-        enum class OffsetMode { RelativeToMoviData, Absolute, RelativeToMoviList };
+        // The standard counts from the word 'movi'; recordings up to v1.0.2 count from the first chunk
+        enum class OffsetMode { RelativeToMoviTag, RelativeToMoviData, Absolute, RelativeToMoviList };
         OffsetMode detectedMode = OffsetMode::RelativeToMoviData;
 
         for (const auto& entry : rawIndexEntries) {
@@ -262,7 +262,10 @@ bool SessionRecordingPlayer::open(const std::string& filePath) {
                     return (tag == entry.ckid);
                 };
 
-                if (moviDataOffset_ > 0 && testCandidate(candA)) {
+                if (moviDataOffset_ >= 4 && testCandidate(candA - 4)) {
+                    detectedMode = OffsetMode::RelativeToMoviTag;
+                    break;
+                } else if (moviDataOffset_ > 0 && testCandidate(candA)) {
                     detectedMode = OffsetMode::RelativeToMoviData;
                     break;
                 } else if (testCandidate(candB)) {
@@ -280,6 +283,9 @@ bool SessionRecordingPlayer::open(const std::string& filePath) {
             if (entry.ckid == FOURCC_00dc || entry.ckid == FOURCC_00db) {
                 uint64_t chunkStart = 0;
                 switch (detectedMode) {
+                    case OffsetMode::RelativeToMoviTag:
+                        chunkStart = moviDataOffset_ - 4 + entry.offset;
+                        break;
                     case OffsetMode::RelativeToMoviData:
                         chunkStart = moviDataOffset_ + entry.offset;
                         break;
@@ -523,6 +529,10 @@ bool SessionRecordingPlayer::decodeFramePayload(
 }
 
 bool SessionRecordingPlayer::seekToFrame(uint32_t frameIndex) {
+    return showFrame(frameIndex, nullptr);
+}
+
+bool SessionRecordingPlayer::showFrame(uint32_t frameIndex, const uint32_t* seeksBefore) {
     if (frames_.empty()) return false;
     if (frameIndex >= totalFrames_) {
         frameIndex = totalFrames_ - 1;
@@ -537,47 +547,49 @@ bool SessionRecordingPlayer::seekToFrame(uint32_t frameIndex) {
     }
 
     std::function<void()> cb;
-    bool shown = false;
+    bool shown = false, ok = true;
     std::vector<uint8_t> payload;
+    auto moveHere = [&]() {   // needs frameMutex_; false: the user went elsewhere while this picture was decoded
+        if (seeksBefore && *seeksBefore != userSeeks_.load()) return false;
+        if (!seeksBefore) ++userSeeks_;
+        currentFrameIndex_.store(frameIndex);
+        hasNewFrame_.store(true);
+        cb = onFrameReadyCallback_;
+        return true;
+    };
     {
         std::lock_guard<std::mutex> lock(frameMutex_);
         if (!fileStream_.is_open()) return false;
         // A repeat of the picture already shown needs no decoding
         shown = !currentFrameBgra_.empty() && frames_[currentFrameIndex_.load()].filePayloadPos == fi.filePayloadPos;
         if (shown) {
-            currentFrameIndex_.store(frameIndex);
-            hasNewFrame_.store(true);
-            cb = onFrameReadyCallback_;
+            if (!moveHere()) return true;
         } else {
             payload.resize(fi.payloadSize);
             fileStream_.clear();
             fileStream_.seekg(fi.filePayloadPos);
             fileStream_.read(reinterpret_cast<char*>(payload.data()), fi.payloadSize);
-            if (!fileStream_.good() || fileStream_.gcount() != static_cast<std::streamsize>(fi.payloadSize)) {
-                return false;
-            }
+            ok = fileStream_.good() && fileStream_.gcount() == static_cast<std::streamsize>(fi.payloadSize);
         }
     }
     if (!shown) {
         // Decode without the lock: a large JPEG takes about 20 ms and the UI needs the lock to draw
         std::vector<uint8_t> picture;
         int w = 0, h = 0;
-        if (!decodeFramePayload(payload.data(), payload.size(), picture, w, h)) {
-            return false;
-        }
+        ok = ok && decodeFramePayload(payload.data(), payload.size(), picture, w, h);
         std::lock_guard<std::mutex> lock(frameMutex_);
-        currentFrameBgra_ = std::move(picture);
-        frameWidth_ = w;
-        frameHeight_ = h;
-        currentFrameIndex_.store(frameIndex);
-        hasNewFrame_.store(true);
-        cb = onFrameReadyCallback_;
+        if (!moveHere()) return true;
+        if (ok) {   // a damaged picture leaves the one before it on screen, and the player moves on
+            currentFrameBgra_ = std::move(picture);
+            frameWidth_ = w;
+            frameHeight_ = h;
+        }
     }
 
     if (cb) {
         cb();
     }
-    return true;
+    return ok;
 }
 
 bool SessionRecordingPlayer::seekToTimestampUs(uint64_t timestampUs) {
@@ -687,6 +699,7 @@ void SessionRecordingPlayer::playbackWorkerLoop() {
         const uint32_t skipped = late > interval ? static_cast<uint32_t>(late / interval) : 0;
         nextTick += interval * (skipped + 1);
 
+        const uint32_t seeks = userSeeks_.load();   // before the position, so a seek in between is noticed
         uint32_t cur = currentFrameIndex_.load();
         uint32_t next = cur + 1;
         if (next < totalFrames_) next += std::min(skipped, totalFrames_ - 1 - next);
@@ -694,11 +707,8 @@ void SessionRecordingPlayer::playbackWorkerLoop() {
             isPlaying_.store(false);
         } else {
             lock.unlock();
-            bool ok = seekToFrame(next);
+            showFrame(next, &seeks);
             lock.lock();
-            if (!ok) {
-                isPlaying_.store(false);
-            }
         }
 
         playbackCv_.wait_until(lock, nextTick, [this]() {
@@ -945,7 +955,7 @@ bool SessionRecordingPlayer::trimClip(const std::string& outputPath, uint32_t st
             AviIndexEntry entry{};
             entry.ckid = ckid;
             entry.flags = fi.isKeyframe ? 0x00000010 : 0;
-            entry.offset = newChunkStart - newMoviDataOffset;
+            entry.offset = newChunkStart - newMoviDataOffset + 4;
             entry.size = ckSize;
             newIndexEntries.push_back(entry);
         }

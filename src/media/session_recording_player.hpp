@@ -113,6 +113,8 @@ public:
 
 private:
     void appendRepeatedFrame(uint64_t frameDurationUs);
+    // seeksBefore: userSeeks_ when the playback chose this frame, null for a seek by the user. False: it did not decode.
+    bool showFrame(uint32_t frameIndex, const uint32_t* seeksBefore);
     void playbackWorkerLoop();
     void startPlaybackThread();
     void stopPlaybackThread();
@@ -141,6 +143,7 @@ private:
     mutable std::mutex frameMutex_;
     std::vector<uint8_t> currentFrameBgra_;
     std::atomic<uint32_t> currentFrameIndex_{0};
+    std::atomic<uint32_t> userSeeks_{0};
     std::atomic<bool> hasNewFrame_{false};
     std::function<void()> onFrameReadyCallback_;
 

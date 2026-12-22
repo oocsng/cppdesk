@@ -696,6 +696,7 @@ private:
     float                   linkConnectModalAnimT_ = 0.0f;
     float                   linkConnectModalAnimVel_ = 0.0f;
     std::string             linkConnectId_;
+    uint64_t                linkConnectShownMs_ = 0;   // 0 until the question is first drawn
 
     // Pairing offer: asked once per connection (pairOfferShown_), "Not now" closes it until the next connection
     bool                    showPairOfferModal_ = false;

@@ -3,6 +3,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <algorithm>
 #include <cstring>
@@ -15,7 +17,9 @@ constexpr uint64_t kMaxAviFileBytes = 0xFFFFFFF0ULL;
 constexpr uint64_t kMaxRecorderFrameBytes = 256ULL * 1024ULL * 1024ULL;
 constexpr uint32_t kFourccMjpg = 0x47504A4D;   // 'MJPG'
 constexpr int kJpegQuality = 90;               // small text stays crisp; 85 shows halos around it
-constexpr size_t kMaxQueuedFrames = 8;         // a raw 1080p frame is 8 MB
+constexpr size_t kMaxQueuedFrames = 8;
+constexpr size_t kMaxQueuedBytes = 64ULL * 1024ULL * 1024ULL;   // 8 raw 1080p frames or 2 in 4K; stopping waits for them
+constexpr uint64_t kRepeatsPerWrite = 1024;
 } // namespace
 
 SessionRecorder::SessionRecorder() = default;
@@ -61,6 +65,7 @@ bool SessionRecorder::openRecording(const std::string& outputPath, int width, in
         width_ = width;
         height_ = height;
         fps_ = fps;
+        maxQueued_ = std::clamp<size_t>(kMaxQueuedBytes / static_cast<size_t>(frameBytes64), 2, kMaxQueuedFrames);
         workerStopping_.store(false);
     }
 
@@ -132,11 +137,11 @@ bool SessionRecorder::enqueue(QueuedFrame& item, bool waitForRoom) {
         std::unique_lock<std::mutex> lock(queueMutex_);
         if (waitForRoom) {
             queueCv_.wait(lock, [&]() {
-                return frameQueue_.size() < kMaxQueuedFrames || !recording_.load() || workerStopping_.load();
+                return frameQueue_.size() < maxQueued_ || !recording_.load() || workerStopping_.load();
             });
         }
         if (!recording_.load() || workerStopping_.load()) return false;
-        if (frameQueue_.size() >= kMaxQueuedFrames) {
+        if (frameQueue_.size() >= maxQueued_) {
             droppedFrames_++;
             return false;
         }
@@ -338,15 +343,19 @@ void SessionRecorder::updateAviHeadersOnClose() {
     file_.close();
 }
 
-bool SessionRecorder::writeChunk(const uint8_t* data, uint32_t size) {
+bool SessionRecorder::writeChunk(const uint8_t* data, uint32_t size, uint32_t count) {
     const std::streampos pos = file_.tellp();
     if (pos < 0) {
         endFromWorker(writeFailed_);
         return false;
     }
     const uint64_t pos64 = static_cast<uint64_t>(pos);
-    const uint64_t projectedIdxBytes = 8ULL + (static_cast<uint64_t>(indexEntries_.size()) + 1ULL) * sizeof(AviIndexEntry);
-    if (pos64 + 8ULL + size + (size & 1U) + projectedIdxBytes > maxFileBytes_) {
+    const uint64_t projectedIdxBytes = 8ULL + (static_cast<uint64_t>(indexEntries_.size()) + count) * sizeof(AviIndexEntry);
+    if (pos64 + count * (8ULL + size + (size & 1U)) + projectedIdxBytes > maxFileBytes_) {
+        if (count > 1) {   // fill this file up one by one
+            while (count-- > 0) if (!writeChunk(data, size)) return false;
+            return true;
+        }
         if (indexEntries_.empty() || !startNextPart()) {
             endFromWorker(writeFailed_);
             return false;
@@ -355,10 +364,12 @@ bool SessionRecorder::writeChunk(const uint8_t* data, uint32_t size) {
         return size > 0 ? writeChunk(data, size) : writeChunk(jpeg_.data(), static_cast<uint32_t>(jpeg_.size()));
     }
 
-    file_.write("00dc", 4);
-    file_.write(reinterpret_cast<const char*>(&size), 4);
-    if (size > 0) file_.write(reinterpret_cast<const char*>(data), size);
-    if (size & 1U) file_.put('\0');   // RIFF chunks start on even offsets
+    for (uint32_t i = 0; i < count; ++i) {
+        file_.write("00dc", 4);
+        file_.write(reinterpret_cast<const char*>(&size), 4);
+        if (size > 0) file_.write(reinterpret_cast<const char*>(data), size);
+        if (size & 1U) file_.put('\0');   // RIFF chunks start on even offsets
+    }
     file_.flush();                     // or a full disk would only show up after later chunks
     if (!file_.good()) {
         // Cut the half-written chunk off, so the index can take its place even on a full disk.
@@ -376,12 +387,15 @@ bool SessionRecorder::writeChunk(const uint8_t* data, uint32_t size) {
     AviIndexEntry entry{};
     entry.ckid = 0x63643030; // '00dc'
     entry.flags = size > 0 ? 0x00000010 : 0; // AVIIF_KEYFRAME
-    entry.offset = static_cast<uint32_t>(pos64) - moviDataOffset_;
+    entry.offset = static_cast<uint32_t>(pos64) - moviDataOffset_ + 4;   // counted from the word 'movi', so the first is 4
     entry.size = size;
-    indexEntries_.push_back(entry);
+    for (uint32_t i = 0; i < count; ++i) {
+        indexEntries_.push_back(entry);
+        entry.offset += 8;   // only empty chunks are written several at a time
+    }
 
-    frameCount_++;
-    bytesWritten_ += 8ULL + size;
+    frameCount_ += count;
+    bytesWritten_ += count * (8ULL + size);
     return true;
 }
 
@@ -417,7 +431,7 @@ void SessionRecorder::endFromWorker(std::atomic<bool>& reason) {
 
 void SessionRecorder::workerLoop() {
     while (true) {
-        QueuedFrame item;
+        std::vector<QueuedFrame> items;
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
             queueCv_.wait(lock, [this]() {
@@ -427,22 +441,33 @@ void SessionRecorder::workerLoop() {
             if (frameQueue_.empty()) {
                 break;
             }
-            item = std::move(frameQueue_.front());
-            frameQueue_.pop();
+            while (!frameQueue_.empty() && items.size() < 2) {
+                items.push_back(std::move(frameQueue_.front()));
+                frameQueue_.pop();
+            }
             queueCv_.notify_one();
         }
 
-        for (uint64_t i = 0; i < item.repeatsBefore; ++i) {
-            if (!writeChunk(nullptr, 0)) return;
-        }
-        if (item.bgra.empty()) continue;
+        // One picture takes 44 ms in 4K, so when a second one waits it is encoded at the same time
+        auto encode = [this](const QueuedFrame& f) { return TileCodec::encodeJpeg(f.bgra.data(), width_, height_, kJpegQuality); };
+        std::future<std::vector<uint8_t>> second;
+        if (items.size() > 1 && !items[1].bgra.empty()) second = std::async(encode, std::cref(items[1]));
 
-        jpeg_ = TileCodec::encodeJpeg(item.bgra.data(), width_, height_, kJpegQuality);
-        if (jpeg_.empty()) {
-            endFromWorker(writeFailed_);
-            return;
+        for (const QueuedFrame& item : items) {
+            for (uint64_t left = item.repeatsBefore; left > 0;) {
+                const uint64_t n = std::min(left, kRepeatsPerWrite);
+                if (!writeChunk(nullptr, 0, static_cast<uint32_t>(n))) return;
+                left -= n;
+            }
+            if (item.bgra.empty()) continue;
+
+            jpeg_ = &item == &items[0] ? encode(item) : second.get();
+            if (jpeg_.empty()) {
+                endFromWorker(writeFailed_);
+                return;
+            }
+            if (!writeChunk(jpeg_.data(), static_cast<uint32_t>(jpeg_.size()))) return;
         }
-        if (!writeChunk(jpeg_.data(), static_cast<uint32_t>(jpeg_.size()))) return;
     }
 }
 

@@ -173,6 +173,18 @@ void testRecorderWriteErrorK(const std::filesystem::path& dir) {
     TEST_ASSERT(!rec.writeFailed());
 }
 
+std::vector<uint32_t> indexOffsetsK(const std::string& avi) {
+    std::vector<uint32_t> out;
+    const size_t idx = avi.rfind("idx1");
+    for (size_t at = idx + 16; idx != std::string::npos && at + 8 <= avi.size(); at += sizeof(AviIndexEntry)) {
+        uint32_t offset = 0;
+        std::memcpy(&offset, &avi[at], 4);
+        out.push_back(offset);
+    }
+    if (out.empty()) out.push_back(0);
+    return out;
+}
+
 void testRecorderJpegK(const std::filesystem::path& dir) {
     constexpr int W = 641, H = 360, N = 12;
     const auto path = dir / "jpeg.avi";
@@ -194,7 +206,7 @@ void testRecorderJpegK(const std::filesystem::path& dir) {
     for (size_t at = idx + 8; idx != std::string::npos && at + sizeof(AviIndexEntry) <= data.size(); at += sizeof(AviIndexEntry)) {
         AviIndexEntry e{};
         std::memcpy(&e, &data[at], sizeof(e));
-        TEST_ASSERT(e.offset % 2 == 0 && data.compare(movi + 4 + e.offset, 4, "00dc") == 0);
+        TEST_ASSERT(e.offset % 2 == 0 && data.compare(movi + e.offset, 4, "00dc") == 0);   // counted from the word 'movi'
     }
 
     SessionRecordingPlayer player;
@@ -214,6 +226,21 @@ void testRecorderJpegK(const std::filesystem::path& dir) {
     TEST_ASSERT(clip.totalFrames() == 4);
     TEST_ASSERT(pictureK(clip, 0) == fifth);
     TEST_ASSERT(pictureK(clip, 3) == pictureK(player, 8));
+    TEST_ASSERT(indexOffsetsK(readFileK(dir / "jpeg_clip.avi")).front() == 4);
+
+    // Recordings up to v1.0.2 count from the first chunk, and some programs from the start of the file
+    for (const uint32_t shift : { uint32_t(-4), static_cast<uint32_t>(movi) }) {
+        std::string other = data;
+        for (size_t at = idx + 8 + 8; idx != std::string::npos && at + 4 <= other.size(); at += sizeof(AviIndexEntry)) {
+            uint32_t offset = 0;
+            std::memcpy(&offset, &data[at], 4);
+            offset += shift;
+            std::memcpy(&other[at], &offset, 4);
+        }
+        std::ofstream(dir / "jpeg_base.avi", std::ios::binary) << other;
+        TEST_ASSERT(clip.open((dir / "jpeg_base.avi").string()));
+        TEST_ASSERT(clip.totalFrames() == N && pictureK(clip, 5) == fifth);
+    }
 
     // A crash in the middle of the last picture leaves the others
     std::string cut = data.substr(0, idx == std::string::npos ? 0 : idx - 100);
@@ -285,6 +312,139 @@ void testPlayerSkipsWhenBehindK(const std::filesystem::path& dir) {
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     std::cout << "[FIX-K] 2000 ms of 1080p video at 4x played in " << ms << " ms\n";
     TEST_ASSERT(ms >= 450 && ms <= 800);
+}
+
+// Where the user clicks on the timeline is where the player goes, also while a picture is being decoded for the playback.
+void testSeekWhilePlayingK(const std::filesystem::path& dir) {
+    const auto path = dir / "seek.avi";
+    {
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording(path.string(), 1920, 1080, 30));
+        const auto a = busyFrameK(1920, 1080, 1), b = busyFrameK(1920, 1080, 2);
+        for (int i = 0; i < 100; ++i) rec.pushFrame((i % 2 ? a : b).data(), 1920, 1080);
+    }
+    SessionRecordingPlayer player;
+    TEST_ASSERT(player.open(path.string()));
+    TEST_ASSERT(player.totalFrames() == 100);
+    int lostPlaying = 0, lostPaused = 0;
+    auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    for (int i = 0; i < 24; ++i) {
+        const bool pauseFirst = i % 2 == 1;
+        player.pause();
+        wait(40);
+        player.seekToFrame(5);
+        player.play();
+        wait(70 + i * 7 % 33);
+        if (pauseFirst) player.pause();
+        player.seekToFrame(80);
+        wait(60);
+        const uint32_t at = player.currentFrameIndex();
+        if (pauseFirst) lostPaused += at != 80;
+        else lostPlaying += at < 80;
+    }
+    std::cout << "[FIX-K] seeks lost: " << lostPlaying << " of 12 while playing, " << lostPaused << " of 12 after a pause\n";
+    TEST_ASSERT(lostPlaying == 0 && lostPaused == 0);
+}
+
+// Header values are only as good as the file they come from.
+void testPlayerHostileFrameRateK(const std::filesystem::path& dir) {
+    {
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording((dir / "rate.avi").string(), 16, 16, 30));
+        for (int i = 0; i < 30; ++i) rec.pushFrame(solidFrameK(16, 16, static_cast<uint8_t>(i)).data(), 16, 16);
+    }
+    const std::string data = readFileK(dir / "rate.avi");
+    // { microseconds per frame, scale, rate }
+    const uint32_t cases[][3] = { { 33333, 1, 2000000000u }, { 33333, 1, 0xFFFFFFFFu }, { 33333, 1, 1000001u }, { 1, 0, 0 },
+                                  { 0, 0, 0 }, { 0xFFFFFFFFu, 0xFFFFFFFFu, 1 } };
+    for (const auto& c : cases) {
+        std::string bad = data;
+        std::memcpy(&bad[32], &c[0], 4);
+        std::memcpy(&bad[128], &c[1], 8);
+        bad.resize(bad.rfind("idx1"));   // the scan divides by it as well
+        std::ofstream(dir / "rate_bad.avi", std::ios::binary) << bad;
+        SessionRecordingPlayer player;
+        TEST_ASSERT(player.open((dir / "rate_bad.avi").string()));
+        TEST_ASSERT(player.fps() >= 1 && player.fps() <= 1000);
+        if (player.fps() > 1000) continue;   // playing it would end the test program
+        player.setSpeed(4.0f);
+        player.play();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        TEST_ASSERT(player.seekToFrame(29) && player.currentTimestampUs() > 0);
+    }
+}
+
+// One picture that does not decode is passed, by the playback and by the step buttons.
+void testPlayerDamagedPictureK(const std::filesystem::path& dir) {
+    {
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording((dir / "damaged.avi").string(), 64, 64, 30));
+        for (int i = 0; i < 20; ++i) rec.pushFrame(busyFrameK(64, 64, i).data(), 64, 64);
+    }
+    std::string data = readFileK(dir / "damaged.avi");
+    const uint32_t tenth = indexOffsetsK(data).size() == 20 ? indexOffsetsK(data)[10] - indexOffsetsK(data)[0] : 0;
+    TEST_ASSERT(tenth > 0);
+    std::memset(&data[data.find("movi") + 4 + tenth + 8], 0, 4);
+    std::ofstream(dir / "damaged.avi", std::ios::binary) << data;
+
+    SessionRecordingPlayer player;
+    TEST_ASSERT(player.open((dir / "damaged.avi").string()));
+    const auto ninth = pictureK(player, 9);
+    TEST_ASSERT(!player.stepFrame(1));
+    TEST_ASSERT(player.currentFrameIndex() == 10);
+    std::vector<uint8_t> shown;
+    int w = 0, h = 0;
+    player.copyCurrentFrameBgra(shown, w, h);
+    TEST_ASSERT(shown == ninth && w == 64 && h == 64);
+    TEST_ASSERT(player.stepFrame(1) && player.currentFrameIndex() == 11);
+
+    player.seekToFrame(0);
+    player.play();
+    for (int i = 0; i < 400 && player.isPlaying(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    TEST_ASSERT(player.currentFrameIndex() == 19);
+}
+
+// Stopping runs on the UI thread, so it may take neither the length of a still period nor a long line of 4K pictures.
+void testRecorderStopsQuicklyK(const std::filesystem::path& dir) {
+    using Clock = std::chrono::steady_clock;
+    auto msSince = [](Clock::time_point t) { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t).count(); };
+    {
+        uint64_t now = 1000;
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording((dir / "day.avi").string(), 64, 64, 30, [&now] { return now; }));
+        rec.pushFrame(solidFrameK(64, 64, 9).data(), 64, 64);
+        now += 8ull * 3600 * 1000;
+        const auto t = Clock::now();
+        rec.stopRecording();
+        const auto ms = msSince(t);
+        std::cout << "[FIX-K] stop after 8 still hours: " << ms << " ms\n";
+        TEST_ASSERT(ms < 700);
+        SessionRecordingPlayer player;
+        TEST_ASSERT(player.open((dir / "day.avi").string()));
+        TEST_ASSERT(player.totalFrames() == 8u * 3600 * 30);
+    }
+    {
+        constexpr int W = 3840, H = 2160;
+        const auto a = busyFrameK(W, H, 1), b = busyFrameK(W, H, 2);
+        TileCodec::encodeJpeg(a.data(), W, H, 90);
+        auto t = Clock::now();
+        TileCodec::encodeJpeg(b.data(), W, H, 90);
+        const auto one = msSince(t);
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording((dir / "uhd.avi").string(), W, H, 30, &SessionRecorder::steadyNowMs));
+        for (t = Clock::now(); rec.droppedFrames() == 0 && msSince(t) < 5000;) {   // until no more fit
+            rec.pushFrame((rec.recordedFrames() % 2 ? a : b).data(), W, H);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        t = Clock::now();
+        rec.stopRecording();
+        const auto ms = msSince(t);
+        std::cout << "[FIX-K] 4K: one picture " << one << " ms, stop with a full queue " << ms << " ms\n";
+        TEST_ASSERT(ms < one * 5 + 50);
+        SessionRecordingPlayer player;
+        TEST_ASSERT(player.open((dir / "uhd.avi").string()));
+        TEST_ASSERT(player.seekToFrame(player.totalFrames() - 1));
+    }
 }
 
 void testRecorderRealTimeK(const std::filesystem::path& dir) {
@@ -457,6 +617,30 @@ void testLinkCannotAddArgumentsK() {
     TEST_ASSERT(!fromLink);
 }
 
+// The same trick against the other options: a link must not start an update, a relay server or anything else.
+void testStartupOptionsK() {
+    const StartupOptions o = ShortcutManager::parseStartupOptions({ L"--instance", L"7", L"--relay-server", L"1234", L"cppdesk://401115368",
+        L"--update-target", L"C:\\evil.exe", L"--wait-pid", L"5", L"--instance", L"9", L"--relay-server", L"99", L"--ui-snapshot", L"dir",
+        L"--record", L"--service-run", L"--service-stop", L"--daemon", L"--connect", L"999888777" });
+    TEST_ASSERT(o.instanceId == 7 && o.relayServer && o.relayPort == 1234);
+    TEST_ASSERT(o.fromLink && o.connectTarget == "401115368");
+    TEST_ASSERT(o.updateTarget.empty() && o.updateWaitPid == 0 && o.uiSnapshotDir.empty() && !o.uiSnapshotRecord);
+    TEST_ASSERT(!o.serviceRun && !o.serviceControl && !o.hostOnly);
+    const StartupOptions bad = ShortcutManager::parseStartupOptions({ L"cppdesk://40111536\u0138", L"--connect", L"401115368" });
+    TEST_ASSERT(bad.fromLink && bad.connectTarget.empty());
+
+    const StartupOptions u = ShortcutManager::parseStartupOptions({ L"--update-target", L"C:\\a b.exe", L"--wait-pid", L"4294967295" });
+    TEST_ASSERT(u.updateTarget == L"C:\\a b.exe" && u.updateWaitPid == 4294967295ul && !u.fromLink && u.instanceId == 1);
+    const StartupOptions s = ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--record", L"--relay-server", L"--daemon", L"--instance", L"x" });
+    TEST_ASSERT(s.uiSnapshotDir == L"out" && s.uiSnapshotRecord && s.relayServer && s.relayPort == 0 && s.hostOnly && s.instanceId == 1);
+    TEST_ASSERT(ShortcutManager::parseStartupOptions({ L"--service-run" }).serviceRun && ShortcutManager::parseStartupOptions({ L"--service-stop" }).serviceControl);
+
+    auto target = [](std::vector<std::wstring> args) { return ShortcutManager::parseStartupOptions(args).connectTarget; };
+    TEST_ASSERT(target({ L"--connect", L"401 115 368" }) == "401115368" && target({ L"-c", L"401115368" }) == "401115368");
+    TEST_ASSERT(target({ L"--connect=401115368", L"--connect", L"999888777" }) == "401115368");
+    TEST_ASSERT(target({ L"--connect", L"192.168.1.5" }) == "192.168.1.5" && target({ L"-c", L"nas" }).empty() && target({ L"--connect" }).empty());
+}
+
 void testAskToConnectK() {
     IdentityManager id(4971);
     id.loadOrCreate();
@@ -496,6 +680,13 @@ void testAskToConnectK() {
         TEST_ASSERT(app.sessionTabsForTest().tabCount() == 0);
 
         app.askToConnect("401115368");
+        shell.clock += 60000;   // the wait counts from when the question is on screen, not from when it was asked
+        TEST_ASSERT(clickTextK(app, "Connect to desk"));         // a click that was meant for what was here before
+        TEST_ASSERT(app.sessionTabsForTest().tabCount() == 0);
+        shell.clock += 499;
+        TEST_ASSERT(clickTextK(app, "Connect to desk"));
+        TEST_ASSERT(app.sessionTabsForTest().tabCount() == 0 && drawK(app).find(kAskK) != std::string::npos);
+        shell.clock += 1;
         TEST_ASSERT(clickTextK(app, "Connect to desk"));
         TEST_ASSERT(app.sessionTabsForTest().tabCount() == 1);
         if (app.sessionTabsForTest().tabCount() == 1) {
@@ -506,6 +697,62 @@ void testAskToConnectK() {
     net.disconnectViewer();
     std::error_code ec;
     std::filesystem::remove(id.configFilePath(), ec);
+}
+
+// A link or shortcut to a desk with an open tab goes back to that tab and leaves it its password.
+void testLinkKeepsTabPasswordK() {
+    IdentityManager id(4973);
+    id.loadOrCreate();
+    AppSettings s = id.settings();
+    s.relayServer = "127.0.0.1:9";
+    id.updateSettings(s);
+    NetworkEngine net(id);
+    FakeShell shell;
+    {
+        AppUi app(id, net, shell, "");
+        app.onText("401115368");
+        app.onText("\t");
+        app.onText("hunter2");
+        app.onText("\r");
+        TEST_ASSERT(app.sessionTabsForTest().tabCount() == 1);
+        app.askToConnect("401115368");
+        drawK(app);
+        shell.clock += 1000;
+        TEST_ASSERT(clickTextK(app, "Connect to desk"));
+        TEST_ASSERT(drawK(app).find(kAskK) == std::string::npos);
+        TEST_ASSERT(app.sessionTabsForTest().tabCount() == 1);
+        for (const auto& tab : app.sessionTabsForTest().tabs()) TEST_ASSERT(tab.password == "hunter2");
+    }
+    net.disconnectViewer();
+    std::error_code ec;
+    std::filesystem::remove(id.configFilePath(), ec);
+}
+
+// A key held while a question opens is let go on the remote PC; nothing new is typed there meanwhile.
+void testKeyUpReachesRemoteBehindQuestionK() {
+    fixj::Pair p("keys");
+    std::mutex m;
+    std::vector<std::pair<uint16_t, bool>> keys;
+    p.host.setHostKeySinkForTest([&](uint16_t vk, bool down) {
+        std::lock_guard<std::mutex> lock(m);
+        if (vk == 'A' || vk == 'B') keys.emplace_back(vk, down);
+    });
+    FakeShell shell;
+    {
+        AppUi app(p.viewerId, p.viewer, shell, "");
+        app.switchTabForTest(ActiveTab::RemoteSession);
+        drawK(app);
+        app.onKey(KeyEvent{ 'A', 0x1E, true, false });
+        app.askToConnect("401115368");
+        TEST_ASSERT(drawK(app).find(kAskK) != std::string::npos);
+        app.onKey(KeyEvent{ 'B', 0x30, true, false });
+        app.onKey(KeyEvent{ 'A', 0x1E, false, false });
+        const std::vector<std::pair<uint16_t, bool>> want{ { 'A', true }, { 'A', false } };
+        fixj::waitFor([&] { std::lock_guard<std::mutex> lock(m); return keys.size() >= want.size(); }, 3000);
+        std::lock_guard<std::mutex> lock(m);
+        TEST_ASSERT(keys == want);
+    }
+    p.host.setHostKeySinkForTest(nullptr);
 }
 
 #if defined(_WIN32)
@@ -594,10 +841,17 @@ void testFixesK() {
     testRecorderKeepsEveryPictureK(dir);
     testPlayerSkipsWhenBehindK(dir);
     testPlayerKeepsTimeK(dir);
+    testSeekWhilePlayingK(dir);
+    testPlayerHostileFrameRateK(dir);
+    testPlayerDamagedPictureK(dir);
+    testRecorderStopsQuicklyK(dir);
     testRecordingNonAsciiPathK(dir);
     testDeskIdFromLinkK();
     testLinkCannotAddArgumentsK();
+    testStartupOptionsK();
     testAskToConnectK();
+    testLinkKeepsTabPasswordK();
+    testKeyUpReachesRemoteBehindQuestionK();
     testConnectRequestTransportK(dir);
 
     std::filesystem::remove_all(dir, ec);

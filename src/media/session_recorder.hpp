@@ -118,7 +118,7 @@ private:
     bool enqueue(QueuedFrame& item, bool waitForRoom);     // false: not taken, the item is unchanged
     bool startNextPart();
     uint64_t currentSlot() const;
-    bool writeChunk(const uint8_t* data, uint32_t size);   // false: the recording ended here
+    bool writeChunk(const uint8_t* data, uint32_t size, uint32_t count = 1);   // false: the recording ended here
     void endFromWorker(std::atomic<bool>& reason);
     std::string nextPartPath() const;
     void writeAviHeaders(int width, int height, int fps);
@@ -155,6 +155,7 @@ private:
     mutable std::mutex              queueMutex_;
     std::condition_variable         queueCv_;
     std::queue<QueuedFrame>         frameQueue_;
+    size_t                          maxQueued_{0};
     std::vector<uint8_t>            jpeg_;              // worker only: the last picture stored
 };
 

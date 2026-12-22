@@ -470,6 +470,8 @@ bool CppDeskWindow::create(HINSTANCE hInstance, int nCmdShow) {
 
     applyWindowThemeAttribute();
     DragAcceptFiles(hwnd_, TRUE);
+    // When this copy runs as administrator, a link opened by the normal user must still reach it
+    ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
 
     {
         auto notif = std::make_unique<NotificationManager>();
@@ -850,7 +852,10 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_COPYDATA: {   // from a second copy of the app, or from any other program
-            const std::string deskId = ShortcutManager::readConnectRequest(reinterpret_cast<const COPYDATASTRUCT*>(lParam));
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            // A normal copy cannot show the window of an elevated one itself
+            if (data && data->dwData == ShortcutManager::kConnectRequest) shell_->setWindowPresence(ui::WindowPresence::Shown);
+            const std::string deskId = ShortcutManager::readConnectRequest(data);
             if (deskId.empty()) return FALSE;
             app_->askToConnect(deskId);
             return TRUE;

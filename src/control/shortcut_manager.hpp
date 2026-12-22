@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32)
 struct HWND__;
@@ -9,8 +11,27 @@ struct tagCOPYDATASTRUCT;
 
 namespace cppdesk {
 
+// What the command line asks for.
+struct StartupOptions {
+    int           instanceId = 1;
+    bool          serviceControl = false;   // --service-install, -uninstall, -start or -stop
+    bool          serviceRun = false;
+    bool          hostOnly = false;
+    bool          relayServer = false;
+    uint16_t      relayPort = 0;            // 0 = the default
+    bool          uiSnapshotRecord = false;
+    std::wstring  uiSnapshotDir;
+    std::wstring  updateTarget;
+    unsigned long updateWaitPid = 0;
+    std::string   connectTarget;            // a 9-digit desk ID, or whatever else followed --connect
+    bool          fromLink = false;         // a cppdesk:// link named it, so the user must confirm
+};
+
 class ShortcutManager {
 public:
+    // Reads the arguments after the program name, up to the first link (see isLinkArgument).
+    static StartupOptions parseStartupOptions(const std::vector<std::wstring>& args);
+
     // Creates a Windows .lnk shortcut on the current user's desktop
     static bool createDesktopShortcut(const std::string& deskId, const std::string& customAlias = "");
 
