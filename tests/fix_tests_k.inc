@@ -17,6 +17,41 @@ uintmax_t fileSizeK(const std::filesystem::path& p) {
     return std::filesystem::file_size(p, ec);   // the largest value when there is no file
 }
 
+// A detailed picture that differs for every number: text-like blocks on a gradient.
+std::vector<uint8_t> busyFrameK(int w, int h, int number) {
+    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            uint8_t* p = px.data() + (static_cast<size_t>(y) * w + x) * 4;
+            const int sx = x + number * 7;
+            const bool ink = ((sx / 3) * 2654435761u ^ (y / 3) * 40503u) >> 13 & 1u;
+            p[0] = p[1] = p[2] = static_cast<uint8_t>(ink ? 30 : 160 + (sx + y) % 80);
+            p[3] = 255;
+        }
+    }
+    return px;
+}
+
+// Average difference per color byte, or 255 when the sizes differ.
+double differenceK(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    if (a.empty() || a.size() != b.size()) return 255.0;
+    uint64_t sum = 0;
+    for (size_t i = 0; i < a.size(); ++i) sum += static_cast<uint64_t>(std::abs(int(a[i]) - int(b[i])));
+    return static_cast<double>(sum) / static_cast<double>(a.size());
+}
+
+std::vector<uint8_t> pictureK(SessionRecordingPlayer& player, uint32_t frame) {
+    std::vector<uint8_t> bgra;
+    int w = 0, h = 0;
+    if (player.seekToFrame(frame)) player.copyCurrentFrameBgra(bgra, w, h);
+    return bgra;
+}
+
+std::string readFileK(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 // The shade (blue channel) of the picture shown at a time, or -1.
 int shadeAtK(SessionRecordingPlayer& player, uint64_t timeUs) {
     std::vector<uint8_t> bgra;
@@ -115,28 +150,141 @@ void testRecorderWriteErrorK(const std::filesystem::path& dir) {
     SessionRecorder rec;
     TEST_ASSERT(rec.startRecording(path.string(), 64, 64));
     {
-        FullDiskK full(path, 100000);   // room for the headers and six frames
+        FullDiskK full(path, 100000);   // room for the headers and at least six frames
         TEST_ASSERT(full.ok);
-        const auto frame = solidFrameK(64, 64, 30);
-        for (int i = 0; i < 200 && rec.isRecording(); ++i) {
-            rec.pushFrame(frame.data(), 64, 64);
+        for (int i = 0; i < 400 && rec.isRecording(); ++i) {
+            rec.pushFrame(busyFrameK(64, 64, i).data(), 64, 64);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         TEST_ASSERT(!rec.isRecording());
         TEST_ASSERT(rec.writeFailed());
-        TEST_ASSERT(!rec.stoppedAtSizeLimit());
         rec.stopRecording();
     }
-    TEST_ASSERT(rec.recordedFrames() == 6);
+    const uint32_t stored = static_cast<uint32_t>(rec.recordedFrames());
+    TEST_ASSERT(stored >= 6);
 
     SessionRecordingPlayer player;   // what fitted is still a playable file
     TEST_ASSERT(player.open(path.string()));
-    TEST_ASSERT(player.totalFrames() == 6);
-    TEST_ASSERT(player.seekToFrame(5));
+    TEST_ASSERT(player.totalFrames() == stored);
+    TEST_ASSERT(player.seekToFrame(stored - 1));
     player.close();
 
     TEST_ASSERT(rec.startRecording(path.string(), 64, 64));   // the next recording starts clean
     TEST_ASSERT(!rec.writeFailed());
+}
+
+void testRecorderJpegK(const std::filesystem::path& dir) {
+    constexpr int W = 641, H = 360, N = 12;
+    const auto path = dir / "jpeg.avi";
+    {
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording(path.string(), W, H, 30));
+        for (int i = 0; i < N; ++i) rec.pushFrame(busyFrameK(W, H, i).data(), W, H);
+        rec.stopRecording();
+        TEST_ASSERT(rec.recordedFrames() == N && rec.droppedFrames() == 0);
+    }
+    const std::string data = readFileK(path);
+    TEST_ASSERT(data.size() < static_cast<size_t>(W) * H * 4 * N / 4);
+    TEST_ASSERT(data.compare(112, 4, "MJPG") == 0);   // stream header
+    TEST_ASSERT(data.compare(188, 4, "MJPG") == 0);   // picture format
+
+    // Every index entry must lead to its chunk, on an even offset as RIFF demands
+    const size_t idx = data.rfind("idx1"), movi = data.find("movi");
+    TEST_ASSERT(idx != std::string::npos && data.size() == idx + 8 + N * sizeof(AviIndexEntry));
+    for (size_t at = idx + 8; idx != std::string::npos && at + sizeof(AviIndexEntry) <= data.size(); at += sizeof(AviIndexEntry)) {
+        AviIndexEntry e{};
+        std::memcpy(&e, &data[at], sizeof(e));
+        TEST_ASSERT(e.offset % 2 == 0 && data.compare(movi + 4 + e.offset, 4, "00dc") == 0);
+    }
+
+    SessionRecordingPlayer player;
+    TEST_ASSERT(player.open(path.string()));
+    TEST_ASSERT(player.totalFrames() == N && player.frameWidth() == W && player.frameHeight() == H);
+    TEST_ASSERT(differenceK(pictureK(player, 0), busyFrameK(W, H, 0)) < 5.0);
+    TEST_ASSERT(differenceK(pictureK(player, N - 1), busyFrameK(W, H, N - 1)) < 5.0);
+
+    const auto fifth = pictureK(player, 5);
+    TEST_ASSERT(player.exportSnapshotBmp((dir / "jpeg.bmp").string()));
+    const std::string bmp = readFileK(dir / "jpeg.bmp");
+    TEST_ASSERT(bmp.size() == 54 + fifth.size() && std::memcmp(bmp.data() + 54, fifth.data(), fifth.size()) == 0);
+
+    TEST_ASSERT(player.trimClip((dir / "jpeg_clip.avi").string(), 5, 8));
+    SessionRecordingPlayer clip;
+    TEST_ASSERT(clip.open((dir / "jpeg_clip.avi").string()));
+    TEST_ASSERT(clip.totalFrames() == 4);
+    TEST_ASSERT(pictureK(clip, 0) == fifth);
+    TEST_ASSERT(pictureK(clip, 3) == pictureK(player, 8));
+
+    // A crash in the middle of the last picture leaves the others
+    std::string cut = data.substr(0, idx == std::string::npos ? 0 : idx - 100);
+    if (cut.size() > 144) {
+        std::memset(&cut[48], 0, 4);
+        std::memset(&cut[140], 0, 4);
+    }
+    std::ofstream(dir / "jpeg_crash.avi", std::ios::binary) << cut;
+    TEST_ASSERT(clip.open((dir / "jpeg_crash.avi").string()));
+    TEST_ASSERT(clip.totalFrames() == N - 1);
+    TEST_ASSERT(pictureK(clip, 5) == fifth);
+}
+
+// Close to the size limit the recording goes on in a new file, and no picture and no time is lost.
+void testRecorderSizeLimitK(const std::filesystem::path& dir) {
+    constexpr uint64_t kLimit = 200000;
+    uint64_t now = 1000;
+    SessionRecorder rec;
+    rec.setMaxFileBytesForTest(kLimit);
+    TEST_ASSERT(rec.startRecording((dir / "limit.avi").string(), 128, 96, 30, [&now] { return now; }));
+    int newFiles = 0;
+    for (int i = 0; i < 60; ++i) {
+        newFiles += rec.pushFrame(busyFrameK(128, 96, i).data(), 128, 96);
+        now += 100;                                                  // each picture stays for three frames
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));   // the file is written in the background
+    }
+    TEST_ASSERT(rec.isRecording());
+    TEST_ASSERT(!rec.writeFailed());
+    TEST_ASSERT(newFiles >= 1);
+    rec.stopRecording();
+
+    uint64_t totalUs = 0;
+    int parts = 0;
+    uint32_t atFrame = 0;
+    bool same = true;
+    for (int part = 1; part < 50; ++part) {
+        const auto path = dir / (part == 1 ? std::string("limit.avi") : "limit_" + std::to_string(part) + ".avi");
+        if (!std::filesystem::exists(path)) break;
+        ++parts;
+        TEST_ASSERT(fileSizeK(path) <= kLimit);
+        SessionRecordingPlayer player;
+        TEST_ASSERT(player.open(path.string()));
+        totalUs += player.durationUs();
+        for (uint32_t f = 0; f < player.totalFrames(); ++f, ++atFrame)
+            same = same && differenceK(pictureK(player, f), busyFrameK(128, 96, static_cast<int>(atFrame / 3))) < 8.0;
+    }
+    TEST_ASSERT(parts >= 2);
+    TEST_ASSERT(nearK(totalUs, 6000000, 100000));
+    TEST_ASSERT(same);
+}
+
+// Pictures that take longer to decode than they last must be skipped, not played in slow motion.
+void testPlayerSkipsWhenBehindK(const std::filesystem::path& dir) {
+    const auto path = dir / "heavy.avi";
+    {
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording(path.string(), 1920, 1080, 30));
+        const auto a = busyFrameK(1920, 1080, 1), b = busyFrameK(1920, 1080, 2);
+        for (int i = 0; i < 61; ++i) rec.pushFrame((i % 2 ? a : b).data(), 1920, 1080);
+    }
+    SessionRecordingPlayer player;
+    TEST_ASSERT(player.open(path.string()));
+    TEST_ASSERT(player.totalFrames() == 61);
+    player.setSpeed(4.0f);
+    const auto start = std::chrono::steady_clock::now();
+    player.play();
+    while (player.currentFrameIndex() < 60 && std::chrono::steady_clock::now() - start < std::chrono::seconds(20))
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    std::cout << "[FIX-K] 2000 ms of 1080p video at 4x played in " << ms << " ms\n";
+    TEST_ASSERT(ms >= 450 && ms <= 800);
 }
 
 void testRecorderRealTimeK(const std::filesystem::path& dir) {
@@ -207,6 +355,32 @@ void testRecorderRealTimeK(const std::filesystem::path& dir) {
     TEST_ASSERT(shadeAtK(player, 2900000) == 120);
 }
 
+// A steady 30 fps session keeps every picture, although its millisecond times are not exact multiples of 1/30 s.
+void testRecorderKeepsEveryPictureK(const std::filesystem::path& dir) {
+    const auto path = dir / "steady.avi";
+    uint64_t now = 0;
+    {
+        SessionRecorder rec;
+        TEST_ASSERT(rec.startRecording(path.string(), 32, 32, 30, [&now] { return now; }));
+        for (int i = 0; i < 60; ++i) {
+            now = static_cast<uint64_t>(i) * 1000 / 30;
+            rec.pushFrame(solidFrameK(32, 32, static_cast<uint8_t>(i * 4)).data(), 32, 32);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        now = 2000;
+        rec.stopRecording();
+    }
+    SessionRecordingPlayer player;
+    TEST_ASSERT(player.open(path.string()));
+    TEST_ASSERT(player.totalFrames() == 60);
+    int kept = 0;
+    for (uint32_t f = 0; f < player.totalFrames(); ++f) {
+        const auto px = pictureK(player, f);
+        kept += !px.empty() && std::abs(px[0] - static_cast<int>(f) * 4) <= 1;
+    }
+    TEST_ASSERT(kept == 60);
+}
+
 void testPlayerKeepsTimeK(const std::filesystem::path& dir) {
     const auto path = dir / "play.avi";
     {
@@ -258,6 +432,29 @@ void testDeskIdFromLinkK() {
     // Nothing but the ID may reach the digits: these used to be squeezed into some other desk's ID
     TEST_ASSERT(ShortcutManager::parseStartupConnectTarget(L"CppDesk.exe \"cppdesk://1234?x=56789\"").empty());
     TEST_ASSERT(ShortcutManager::parseStartupConnectTarget(L"CppDesk.exe cppdesk://40111536\u0138").empty());
+}
+
+// The URL handler runs "CppDesk.exe" "<link>", so a quote inside the link ends the argument early.
+void testLinkCannotAddArgumentsK() {
+    bool fromLink = false;
+    auto parse = [&fromLink](const std::wstring& link) {
+        fromLink = false;
+        return ShortcutManager::parseStartupConnectTarget(L"\"C:\\Program Files\\CppDesk.exe\" \"" + link + L"\"", &fromLink);
+    };
+    TEST_ASSERT(parse(L"cppdesk://401115368") == "401115368" && fromLink);
+    TEST_ASSERT(parse(L"cppdesk://401115368\" --connect \"999888777") == "401115368" && fromLink);
+    for (const wchar_t* bad : { L"cppdesk://x\" --connect \"401115368", L"cppdesk://x\" -c 401115368 \"", L"cppdesk:\" \"--connect=401115368",
+                                L"CPPDESK://x\" --connect \"401115368", L" cppdesk:x\" --connect \"401115368",
+                                L"cppdesk://x\" \"cppdesk://401115368" }) {
+        TEST_ASSERT(parse(bad).empty() && fromLink);
+    }
+    for (const wchar_t* link : { L"cppdesk://401115368", L"CppDesk:x", L" cppdesk:" }) TEST_ASSERT(ShortcutManager::isLinkArgument(link));
+    for (const wchar_t* other : { L"--connect", L"--update-target", L"401115368", L"" }) TEST_ASSERT(!ShortcutManager::isLinkArgument(other));
+
+    // The app's own shortcuts and a typed --connect name the desk themselves
+    fromLink = true;
+    TEST_ASSERT(ShortcutManager::parseStartupConnectTarget(L"CppDesk.exe --connect 401115368", &fromLink) == "401115368");
+    TEST_ASSERT(!fromLink);
 }
 
 void testAskToConnectK() {
@@ -391,10 +588,15 @@ void testFixesK() {
 
     testRecorderSizeChangeK(dir);
     testRecorderWriteErrorK(dir);
+    testRecorderJpegK(dir);
+    testRecorderSizeLimitK(dir);
     testRecorderRealTimeK(dir);
+    testRecorderKeepsEveryPictureK(dir);
+    testPlayerSkipsWhenBehindK(dir);
     testPlayerKeepsTimeK(dir);
     testRecordingNonAsciiPathK(dir);
     testDeskIdFromLinkK();
+    testLinkCannotAddArgumentsK();
     testAskToConnectK();
     testConnectRequestTransportK(dir);
 

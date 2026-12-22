@@ -20,8 +20,13 @@ public:
     // Register or unregister cppdesk:// URL protocol in HKCU
     static bool setUriProtocolRegistered(bool enable);
 
-    // Parses a raw command line string or URI into a clean 9-digit desk ID if present
-    static std::string parseStartupConnectTarget(const std::wstring& cmdLine);
+    // Parses a raw command line string or URI into a clean 9-digit desk ID if present. fromLink: a cppdesk:// link
+    // named it, so the user must confirm before anything connects.
+    static std::string parseStartupConnectTarget(const std::wstring& cmdLine, bool* fromLink = nullptr);
+
+    // True for the argument the URL handler passes. A link can hold a quote and so add arguments of its own:
+    // nothing on the command line from this one on may be read as an option.
+    static bool isLinkArgument(const std::wstring& arg);
 
     // The 9-digit desk ID of a cppdesk:// link, or "" when the link holds anything besides one
     static std::string deskIdFromLink(const std::string& link);

@@ -359,6 +359,7 @@ void testFixesE() {
         TEST_ASSERT(rec.recordedFrames() == 1);
 
         // #58: Player must decode both frames as BGRA, NOT fail as corrupt MJPEG
+        TEST_ASSERT(writeOldRecording(recPath1, 16, 16, 30, { frame, frame }));
         SessionRecordingPlayer player;
         std::atomic<int> cbCount{0};
         player.setOnFrameReady([&]() { ++cbCount; });

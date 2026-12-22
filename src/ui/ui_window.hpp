@@ -72,6 +72,7 @@ public:
     static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::wstring& outDir,
                               bool record = false);
     int messageLoop();
+    void requestConnect(const std::string& deskId) { app_->askToConnect(deskId); }
     bool relaunchRequested() const { return relaunchRequested_; }
 
 private:

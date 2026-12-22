@@ -74,6 +74,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
     if (argv) {
         for (int i = 1; i < argc; ++i) {
             std::wstring arg = argv[i];
+            if (cppdesk::ShortcutManager::isLinkArgument(arg)) break;   // the rest came with the link
             if (arg == L"--service-install" || arg == L"--service-uninstall" ||
                 arg == L"--service-start" || arg == L"--service-stop" || arg == L"--service-run") {
                 // Windows background service mode is not supported (ServiceMain stub disabled).
@@ -177,14 +178,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
     cppdesk::NetworkEngine network(identity);
     network.start();
 
-    std::string autoConnectTarget = cppdesk::ShortcutManager::parseStartupConnectTarget(GetCommandLineW());
-    cppdesk::CppDeskWindow window(identity, network, autoConnectTarget);
+    bool fromLink = false;
+    const std::string connectTarget = cppdesk::ShortcutManager::parseStartupConnectTarget(GetCommandLineW(), &fromLink);
+    cppdesk::CppDeskWindow window(identity, network, fromLink ? "" : connectTarget);
     if (!window.create(hInstance, nCmdShow)) {
         network.stop();
         if (hMutex) CloseHandle(hMutex);
         OleUninitialize();
         return 1;
     }
+    if (fromLink) window.requestConnect(connectTarget);   // any web page can open a link, so ask first
 
     int exitCode = window.messageLoop();
     const bool shouldRelaunch = window.relaunchRequested();
@@ -237,9 +240,14 @@ int main(int argc, char* argv[]) {
     uint16_t relayPort = cppdesk::DEFAULT_RELAY_PORT;
     std::string connectTarget;
     std::string uiSnapshotDir;
+    bool fromLink = false;
+    auto isLink = [](const std::string& arg) {
+        return cppdesk::ShortcutManager::isLinkArgument(std::wstring(arg.begin(), arg.end()));
+    };
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
+        if (isLink(arg)) break;   // the rest came with the link
         if (arg == "--ui-snapshot" && i + 1 < argc) {
             uiSnapshotDir = argv[++i];
         } else if (arg == "--instance" && i + 1 < argc) {
@@ -272,8 +280,10 @@ int main(int argc, char* argv[]) {
             candidate = argv[++i];
         } else if (arg.rfind("--connect=", 0) == 0) {
             candidate = arg.substr(10);
-        } else if (arg.rfind("cppdesk://", 0) == 0) {
-            candidate = cppdesk::ShortcutManager::deskIdFromLink(arg);
+        } else if (isLink(arg)) {
+            fromLink = true;
+            connectTarget = cppdesk::ShortcutManager::deskIdFromLink(arg);
+            break;
         }
         if (!candidate.empty()) {
             const std::string clean = cppdesk::ShortcutManager::sanitizeDeskId(candidate);
@@ -360,7 +370,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    cppdesk::CppDeskWindow window(identity, network, connectTarget);
+    cppdesk::CppDeskWindow window(identity, network, fromLink ? "" : connectTarget);
     if (!window.create()) {
         std::cerr << "Failed to create CppDesk window.\n";
         network.stop();
@@ -370,6 +380,7 @@ int main(int argc, char* argv[]) {
         }
         return 1;
     }
+    if (fromLink) window.requestConnect(connectTarget);   // any web page can open a link, so ask first
 
 #if defined(__linux__) || defined(__APPLE__)
     // The signal handler only sets a flag; close the window from here so Ctrl+C and SIGTERM end the app.

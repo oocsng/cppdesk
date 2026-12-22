@@ -2587,7 +2587,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         if (frameBufferW_ > 0 && frameBufferH_ > 0 && canvas_) {
             if (sessionRecorder_.isRecording()) {
                 if (sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_)) {
-                    showToast("Remote screen size changed: recording continues in a new file");
+                    showToast("Recording continues in a new file");
                 }
             }
             uint64_t nowTick = shell_->nowMs();
@@ -10462,14 +10462,13 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
-    if (sessionRecorder_.stoppedAtSizeLimit() || sessionRecorder_.writeFailed()) {
-        if (!recordingLimitReported_) {
-            recordingLimitReported_ = true;
-            if (sessionRecorder_.writeFailed()) showToast("Recording stopped: the file could not be written. Is the disk full?", true);
-            else showToast("Recording stopped and saved: the AVI file reached its 4 GB limit", true);
+    if (sessionRecorder_.writeFailed()) {
+        if (!recordingFailureReported_) {
+            recordingFailureReported_ = true;
+            showToast("Recording stopped: the file could not be written. Is the disk full?", true);
         }
     } else {
-        recordingLimitReported_ = false;
+        recordingFailureReported_ = false;
     }
     {
         bool doneReady = false;

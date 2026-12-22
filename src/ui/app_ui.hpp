@@ -762,7 +762,7 @@ private:
     float                   updateModalAnimT_ = 0.0f;
     float                   updateModalAnimVel_ = 0.0f;
     bool                    isCheckingUpdates_ = false;
-    bool                    recordingLimitReported_ = false;
+    bool                    recordingFailureReported_ = false;
     std::string             updateStatusText_ = std::string("Version v") + CPP_DESK_VERSION + " (Up to date)";
     UpdateInfo              latestUpdateInfo_{};
     float                   startupUpdateCheckTimer_ = 2.0f;

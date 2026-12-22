@@ -279,7 +279,14 @@ std::string ShortcutManager::readConnectRequest(int inbox) {
 }
 #endif
 
-std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLine) {
+bool ShortcutManager::isLinkArgument(const std::wstring& arg) {
+    std::wstring lower = arg;
+    for (wchar_t& c : lower) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+    return lower.find(L"cppdesk:") != std::wstring::npos;
+}
+
+std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLine, bool* fromLink) {
+    if (fromLink) *fromLink = false;
     if (cmdLine.empty()) {
         return "";
     }
@@ -342,11 +349,12 @@ std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLi
                 targetId = clean;
                 break;
             }
-        } else if (arg.rfind(L"cppdesk://", 0) == 0) {
+        } else if (i > 0 && isLinkArgument(arg)) {
+            if (fromLink) *fromLink = true;
             std::string link;
             for (wchar_t c : arg) link += c < 128 ? static_cast<char>(c) : '?';
             targetId = deskIdFromLink(link);
-            if (!targetId.empty()) break;
+            break;
         }
     }
 

@@ -536,22 +536,37 @@ bool SessionRecordingPlayer::seekToFrame(uint32_t frameIndex) {
         return false;
     }
 
-    std::vector<uint8_t> payload(fi.payloadSize);
     std::function<void()> cb;
+    bool shown = false;
+    std::vector<uint8_t> payload;
     {
         std::lock_guard<std::mutex> lock(frameMutex_);
         if (!fileStream_.is_open()) return false;
-        fileStream_.clear();
-        fileStream_.seekg(fi.filePayloadPos);
-        fileStream_.read(reinterpret_cast<char*>(payload.data()), fi.payloadSize);
-        if (!fileStream_.good() || fileStream_.gcount() != static_cast<std::streamsize>(fi.payloadSize)) {
-            return false;
+        // A repeat of the picture already shown needs no decoding
+        shown = !currentFrameBgra_.empty() && frames_[currentFrameIndex_.load()].filePayloadPos == fi.filePayloadPos;
+        if (shown) {
+            currentFrameIndex_.store(frameIndex);
+            hasNewFrame_.store(true);
+            cb = onFrameReadyCallback_;
+        } else {
+            payload.resize(fi.payloadSize);
+            fileStream_.clear();
+            fileStream_.seekg(fi.filePayloadPos);
+            fileStream_.read(reinterpret_cast<char*>(payload.data()), fi.payloadSize);
+            if (!fileStream_.good() || fileStream_.gcount() != static_cast<std::streamsize>(fi.payloadSize)) {
+                return false;
+            }
         }
-
+    }
+    if (!shown) {
+        // Decode without the lock: a large JPEG takes about 20 ms and the UI needs the lock to draw
+        std::vector<uint8_t> picture;
         int w = 0, h = 0;
-        if (!decodeFramePayload(payload.data(), fi.payloadSize, currentFrameBgra_, w, h)) {
+        if (!decodeFramePayload(payload.data(), payload.size(), picture, w, h)) {
             return false;
         }
+        std::lock_guard<std::mutex> lock(frameMutex_);
+        currentFrameBgra_ = std::move(picture);
         frameWidth_ = w;
         frameHeight_ = h;
         currentFrameIndex_.store(frameIndex);
@@ -653,9 +668,12 @@ void SessionRecordingPlayer::playbackWorkerLoop() {
     auto nextTick = std::chrono::steady_clock::now();
     while (!workerStopping_.load()) {
         std::unique_lock<std::mutex> lock(playbackMutex_);
-        playbackCv_.wait(lock, [this]() {
-            return isPlaying_.load() || workerStopping_.load();
-        });
+        if (!isPlaying_.load()) {
+            playbackCv_.wait(lock, [this]() {
+                return isPlaying_.load() || workerStopping_.load();
+            });
+            nextTick = std::chrono::steady_clock::now();
+        }
 
         if (workerStopping_.load()) break;
 
@@ -664,12 +682,14 @@ void SessionRecordingPlayer::playbackWorkerLoop() {
         const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double>(1.0 / curFps / spd));
         // Count from the planned time, not from now: late wake-ups would add up and slow the playback down.
-        const auto now = std::chrono::steady_clock::now();
-        if (nextTick + interval < now) nextTick = now;
-        nextTick += interval;
+        // Frames whose time has already passed are skipped, so slow decoding does not turn into slow motion.
+        const auto late = std::chrono::steady_clock::now() - nextTick;
+        const uint32_t skipped = late > interval ? static_cast<uint32_t>(late / interval) : 0;
+        nextTick += interval * (skipped + 1);
 
         uint32_t cur = currentFrameIndex_.load();
         uint32_t next = cur + 1;
+        if (next < totalFrames_) next += std::min(skipped, totalFrames_ - 1 - next);
         if (next >= totalFrames_) {
             isPlaying_.store(false);
         } else {
