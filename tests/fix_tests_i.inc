@@ -409,17 +409,58 @@ void testFixesI_Clipboard(const std::filesystem::path& base) {
         auto poll = [&] {
             mgr.pollLocalClipboardFiles([&](PacketType t, const std::vector<uint8_t>&) { offers += t == PacketType::CLIPBOARD_FILE_LIST; return true; });
         };
+        // Another program may hold the clipboard for a moment, so poll as the session does until the offer goes out.
+        auto pollUntil = [&](int wanted) {
+            for (int i = 0; i < 50 && offers < wanted; ++i) {
+                poll();
+                if (offers < wanted) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        };
         TEST_ASSERT(fixICopyFile((base / "a" / "same.txt").wstring()));
-        poll();
+        pollUntil(1);
         TEST_ASSERT(offers == 1);
         ClipboardManager::setClipboardUtf8("something else");
         poll();
         TEST_ASSERT(fixICopyFile((base / "a" / "same.txt").wstring()));
-        poll();
+        pollUntil(2);
         TEST_ASSERT(offers == 2);
         TEST_ASSERT(fixICopyFile((base / "b" / "same.txt").wstring()));
-        poll();
+        pollUntil(3);
         TEST_ASSERT(offers == 3);
+
+        // A copy made while another program holds the clipboard open is offered once that program lets go.
+        auto whileHeld = [](const std::function<void()>& body) {
+            std::promise<bool> held;
+            std::promise<void> release;
+            std::thread holder([&] {
+                // Opened for a window: with none, Windows lets other threads of this process open it too.
+                HWND owner = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+                bool open = false;
+                for (int i = 0; i < 100 && !(open = OpenClipboard(owner) != 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                held.set_value(open);
+                release.get_future().wait();
+                if (open) CloseClipboard();
+                DestroyWindow(owner);
+            });
+            TEST_ASSERT(held.get_future().get());
+            body();
+            release.set_value();
+            holder.join();
+        };
+        TEST_ASSERT(fixICopyFile((base / "a" / "same.txt").wstring()));
+        whileHeld([&] { poll(); TEST_ASSERT(offers == 3); });
+        pollUntil(4);
+        TEST_ASSERT(offers == 4);
+
+        ClipboardManager text;
+        std::string got;
+        TEST_ASSERT(ClipboardManager::setClipboardUtf8("copied while busy"));
+        whileHeld([&] { TEST_ASSERT(!text.pollLocalChange(got)); });
+        for (int i = 0; i < 50 && got.empty(); ++i) {
+            text.pollLocalChange(got);
+            if (got.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        TEST_ASSERT(got == "copied while busy");
         ClipboardManager::setClipboardUtf8("");
     }
 #endif

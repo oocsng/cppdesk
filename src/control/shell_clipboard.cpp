@@ -137,11 +137,14 @@ UINT ShellClipboard::getPreferredDropEffectFormat() {
     return cf;
 }
 
-bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths) {
+bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths, bool* outBusy) {
     outFiles.clear();
     outFullPaths.clear();
     if (!IsClipboardFormatAvailable(CF_HDROP)) return false;
-    if (!OpenClipboard(nullptr)) return false;
+    if (!OpenClipboard(nullptr)) {
+        if (outBusy) *outBusy = true;
+        return false;
+    }
 
     HANDLE hDrop = GetClipboardData(CF_HDROP);
     if (!hDrop) {

@@ -36,8 +36,8 @@ public:
     static UINT getFileContentsFormat();
     static UINT getPreferredDropEffectFormat();
 
-    // Query physical files currently on local clipboard (CF_HDROP)
-    static bool getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths);
+    // Query physical files currently on local clipboard (CF_HDROP). outBusy: another program has the clipboard open.
+    static bool getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths, bool* outBusy = nullptr);
 
     // Set virtual files on local clipboard via COM IDataObject
     // outGeneration receives the offer's number, for clearClipboardIfCurrent.

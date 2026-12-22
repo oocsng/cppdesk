@@ -570,6 +570,7 @@ bool ClipboardManager::pollLocalChange(std::string& outNewText) {
     lastSeqNumber_ = seq;
 
     std::string txt = getClipboardUtf8();
+    if (txt.empty() && IsClipboardFormatAvailable(CF_UNICODETEXT)) lastSeqNumber_ = 0;   // busy: look again next time
     return acceptLocalTextLocked(txt, outNewText);
 }
 
@@ -1795,10 +1796,16 @@ bool ClipboardFileTransferManager::pollLocalClipboardFiles(const SendPacketFn& s
     std::vector<VirtualFileEntry> files;
     std::vector<std::wstring> fullPaths;
     lock.unlock();
+#if defined(_WIN32)
+    bool busy = false;
+    const bool haveFiles = ShellClipboard::getLocalClipboardFiles(files, fullPaths, &busy);
+#else
     const bool haveFiles = ShellClipboard::getLocalClipboardFiles(files, fullPaths);
+#endif
     lock.lock();
     if (!haveFiles) {
 #if defined(_WIN32)
+        if (busy) lastSequenceNumber_ = 0;   // look again next time, or this copy would never be offered
         if (IsClipboardFormatAvailable(CF_HDROP)) return false;   // still files, only unreadable just now
 #endif
         state_->outgoing.manifestHash.clear();   // the same files copied again are a new copy
