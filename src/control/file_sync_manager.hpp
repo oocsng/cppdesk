@@ -117,7 +117,8 @@ public:
         scanLocalDirectory(rootPath, entries);
         return entries;
     }
-    static bool computeBlockHashes(const std::string& fullPath, uint64_t fileSize, std::vector<std::array<uint8_t, 32>>& outHashes);
+    static bool computeBlockHashes(const std::string& fullPath, uint64_t fileSize, std::vector<std::array<uint8_t, 32>>& outHashes,
+                                   const std::function<bool()>& keepGoing = nullptr);
     static std::vector<std::array<uint8_t, 32>> calculateBlockHashes(const std::string& fullPath, size_t blockSize = SYNC_BLOCK_SIZE) {
         (void)blockSize;
         std::vector<std::array<uint8_t, 32>> hashes;
@@ -196,6 +197,9 @@ public:
     // Host: the only folder a peer may touch (empty = none) and why sync is refused, if it is
     void setHostFolder(const std::string& folder, const std::string& refusal, const SendPacketFn& send);
     void serveHost(PacketType type, const std::vector<uint8_t>& payload, const SendPacketFn& send);
+    static bool hostTakes(PacketType type, size_t payloadBytes, bool permitted);   // asked before a packet is queued
+    // Asked during long scans, hashes and copies, which end early on false. Set it before the first packet is served.
+    void setKeepGoing(std::function<bool()> keepGoing) { keepGoing_ = std::move(keepGoing); }
 
     // Sync Execution Control
     bool startSync();
@@ -238,6 +242,7 @@ private:
         size_t dirtyCursor = 0;
         bool hashesRequested = false;
         bool hashesReceived = false;
+        uint32_t scanCursor = 0;      // blocks compared with the target so far
         bool scanDone = false;
         SyncExpect target;            // what the preview saw at the destination
         bool verifySource = false;    // totalSize and mtimeSec are the source's own, so a change can be noticed
@@ -267,7 +272,8 @@ private:
     static bool computeDirtyBlockIndices(
         const std::filesystem::path& fullSourcePath,
         uint64_t totalSize,
-        uint64_t targetFileSize,
+        uint32_t firstBlock,
+        uint32_t blockCount,
         const std::vector<std::array<uint8_t, 32>>& targetHashes,
         std::vector<uint32_t>& outDirtyIndices);
     void registerIncomingFileLocked(
@@ -283,11 +289,13 @@ private:
     void itemDoneLocked(uint32_t id, bool ok, const std::string& why);
     void itemFailedLocked(const std::string& path, const std::string& why);
     void startDeletesLocked();
+    std::string createDirInsideLocked(const std::string& normPath);
     std::string deleteInsideLocked(const std::string& normPath, bool isDir, const SyncExpect& expect);
-    bool applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why);
+    bool applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why, std::unique_lock<std::mutex>& lock);
     void removePartFilesLocked();
 
     mutable std::mutex mutex_;
+    std::function<bool()> keepGoing_;
     std::string localRoot_;
     std::string remoteRoot_;
     std::string stagingRootOverride_;

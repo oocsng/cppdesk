@@ -884,6 +884,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         // Folder sync has its own worker, so a long scan or hash never holds up input. This manager belongs to the
         // session: it knows only settings().syncFolder, never a folder this desk picked as a viewer.
         FileSyncManager hostSyncMgr;
+        hostSyncMgr.setKeepGoing([&]() {
+            return sessionAlive.load() && running_.load() && (hostLivePermissions_.load() & PERM_FILE_TRANSFER) != 0;
+        });
         std::mutex syncMutex;
         std::deque<std::pair<PacketType, std::vector<uint8_t>>> syncQueue;
         constexpr size_t MAX_SYNC_QUEUE = 64;
@@ -1638,6 +1641,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         case PacketType::SYNC_HASH_REQ:
                         case PacketType::SYNC_DELTA_BLOCK:
                         case PacketType::SYNC_ACTION_REQ: {
+                            if (!FileSyncManager::hostTakes(rpt, rpay.size(), (perms & PERM_FILE_TRANSFER) != 0)) break;
                             std::unique_lock<std::mutex> lock(syncMutex);
                             while (syncQueue.size() >= MAX_SYNC_QUEUE && sessionAlive.load() && running_.load()) {
                                 syncCv.wait_for(lock, std::chrono::milliseconds(100));

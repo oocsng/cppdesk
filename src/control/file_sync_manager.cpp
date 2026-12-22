@@ -20,7 +20,9 @@
 #include <unordered_set>
 #if !defined(_WIN32)
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace cppdesk {
@@ -36,6 +38,9 @@ constexpr size_t MAX_OUTSTANDING_ITEMS = 32;
 constexpr size_t MAX_HOST_FILE_REQUESTS = 256;
 constexpr uint64_t PEER_TIMEOUT_MS = 120000;
 constexpr const char* OLD_PEER_MESSAGE = "The other desk runs an older CppDesk that cannot sync folders safely. Update it and try again.";
+constexpr size_t MAX_HOST_PACKET = 128 * 1024;       // a block, or a path of up to 64 KB, with its header
+constexpr uint32_t COMPARE_BLOCKS_PER_PUMP = 128;    // 8 MB: the viewer's session loop has pictures to draw too
+constexpr const char* OUTSIDE_MESSAGE = "it is not inside the synced folder, or exists with different capital letters";
 constexpr const char* CHANGED_MESSAGE = "it changed after the preview, or exists with different capital letters";
 
 uint32_t generateSyncId() {
@@ -151,6 +156,60 @@ bool isPathInside(const std::filesystem::path& childPath,
 #endif
 }
 
+// The path an item really has on disk: on Windows "foo." opens "foo" and "LONGNA~1" opens "Long name", and a disk
+// that ignores case opens "photos" for "Photos". Empty when it cannot be told.
+std::filesystem::path realPath(const std::filesystem::path& p) {
+#if defined(_WIN32)
+    const HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring name(MAX_PATH, L'\0');
+    DWORD n = GetFinalPathNameByHandleW(h, name.data(), static_cast<DWORD>(name.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_NONE);
+    if (n > name.size()) {
+        name.resize(n);
+        n = GetFinalPathNameByHandleW(h, name.data(), n, FILE_NAME_NORMALIZED | VOLUME_NAME_NONE);
+    }
+    CloseHandle(h);
+    if (n >= name.size()) return {};
+    name.resize(n);
+    return name;
+#elif defined(__APPLE__)
+    const int fd = open(p.c_str(), O_EVTONLY | O_SYMLINK);
+    if (fd < 0) return {};
+    char name[PATH_MAX] = {};
+    const bool ok = fcntl(fd, F_GETPATH, name) == 0;
+    close(fd);
+    return ok ? std::filesystem::path(name) : std::filesystem::path();
+#else
+    return p;
+#endif
+}
+
+// False when rel, or as much of it as exists, opens an item that its folder lists under another name
+bool opensItself(const std::filesystem::path& base, std::string rel) {
+    std::error_code ec;
+    while (!std::filesystem::exists(std::filesystem::symlink_status(base / toFsPath(rel), ec))) {
+        const size_t slash = rel.rfind('/');
+        if (slash == std::string::npos) return true;
+        rel.resize(slash);
+    }
+    const std::filesystem::path real = realPath(base);
+    return !real.empty() && realPath(base / toFsPath(rel)) == real / toFsPath(rel);
+}
+
+bool copyFile(const std::filesystem::path& from, const std::filesystem::path& to, const std::function<bool()>& keepGoing) {
+    std::ifstream is(from, std::ios::binary);
+    std::ofstream os(to, std::ios::binary | std::ios::trunc);
+    std::vector<char> buffer(1024 * 1024);
+    while (is && os) {
+        if (keepGoing && !keepGoing()) return false;
+        is.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        os.write(buffer.data(), is.gcount());
+    }
+    os.close();
+    return is.eof() && os.good();
+}
+
 uint64_t toUnixSeconds(std::filesystem::file_time_type t) {
     auto sec = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(t).time_since_epoch()).count();
     return (sec > 0) ? static_cast<uint64_t>(sec) : 0ULL;
@@ -210,7 +269,8 @@ bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out
             return false;
         }
         const auto& entry = *it;
-        std::string raw = fromFsPath(entry.path().lexically_relative(root));
+        const std::filesystem::path rel = entry.path().lexically_relative(root);
+        std::string raw = fromFsPath(rel);
 #if defined(_WIN32)
         std::replace(raw.begin(), raw.end(), '\\', '/');
 #endif
@@ -222,7 +282,7 @@ bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out
         if (!plain) it.disable_recursion_pending();
         SyncFileEntry e;
         e.relativePath = FileSyncManager::normalizePath(raw);
-        if (e.relativePath != raw) {   // the other side could not name it, so leave it out and say so
+        if (e.relativePath != raw || toFsPath(raw) != rel) {   // the other side could not name it, so leave it out and say so
             ++skipped;
             it.disable_recursion_pending();
             it.increment(ec);
@@ -297,7 +357,8 @@ std::string FileSyncManager::normalizePath(const std::string& p) {
         size_t slash = result.find('/', segStart);
         size_t segEnd = (slash == std::string::npos) ? result.size() : slash;
         std::string seg = result.substr(segStart, segEnd - segStart);
-        if (seg == "." || seg == "..") return "";
+        // "." and "..", and names that open another item on Windows, which drops a dot or space at the end
+        if (!seg.empty() && (seg.back() == '.' || seg.back() == ' ')) return "";
         if (slash == std::string::npos) break;
         segStart = slash + 1;
     }
@@ -316,7 +377,8 @@ bool FileSyncManager::scanLocalDirectory(const std::string& rootPath, std::vecto
 bool FileSyncManager::computeBlockHashes(
     const std::string& fullPath,
     uint64_t fileSize,
-    std::vector<std::array<uint8_t, 32>>& outHashes)
+    std::vector<std::array<uint8_t, 32>>& outHashes,
+    const std::function<bool()>& keepGoing)
 {
     outHashes.clear();
     if (fileSize == 0) return true;
@@ -332,6 +394,7 @@ bool FileSyncManager::computeBlockHashes(
     uint64_t remaining = fileSize;
 
     while (remaining > 0 && is) {
+        if (keepGoing && !keepGoing()) return false;
         size_t toRead = static_cast<size_t>(std::min<uint64_t>(SYNC_BLOCK_SIZE, remaining));
         is.read(reinterpret_cast<char*>(buffer.data()), toRead);
         std::streamsize bytesRead = is.gcount();
@@ -576,14 +639,11 @@ void FileSyncManager::handleScanResp(const SyncScanRespPayload& resp) {
     }
     remoteEntries_.clear();
     remoteEntries_.reserve(resp.entries.size());
-    for (const auto& entry : resp.entries) {
-        std::string norm = normalizePath(entry.relativePath);
-        if (norm.empty()) continue;
-        SyncFileEntry clean = entry;
-        clean.relativePath = std::move(norm);
-        remoteEntries_.push_back(std::move(clean));
-    }
     remoteSkipped_ = resp.skippedCount;
+    for (const auto& entry : resp.entries) {
+        if (entry.relativePath.empty() || normalizePath(entry.relativePath) != entry.relativePath) ++remoteSkipped_;
+        else remoteEntries_.push_back(entry);
+    }
     remoteScanOk_ = true;
 }
 
@@ -802,7 +862,7 @@ std::optional<std::filesystem::path> FileSyncManager::resolveInsideLocked(const 
     std::error_code ec;
     if (!std::filesystem::is_directory(rootP / toFsPath(hostSubdir_), ec)) return std::nullopt;
     std::filesystem::path full = rootP / toFsPath(hostSubdir_) / toFsPath(normPath);
-    if (!isPathInside(full, rootP, false)) return std::nullopt;
+    if (!isPathInside(full, rootP, false) || !opensItself(rootP / toFsPath(hostSubdir_), normPath)) return std::nullopt;
     return full;
 }
 
@@ -855,11 +915,9 @@ bool FileSyncManager::startSync() {
         } else if (!toRemote && !toLocal) {
             continue;
         } else if (item.isDirectory && toLocal) {
-            std::error_code ec;
-            const auto full = resolveInsideLocked(item.relativePath);
-            if (full) std::filesystem::create_directories(*full, ec);
-            if (!full || ec) itemFailedLocked(item.relativePath, "the folder could not be created");
-            else currentFileIndex_++;
+            const std::string why = createDirInsideLocked(item.relativePath);
+            if (why.empty()) currentFileIndex_++;
+            else itemFailedLocked(item.relativePath, why);
         } else if (item.isDirectory) {
             PendingAction act;
             act.req.actionId = nextFileId_++;
@@ -957,16 +1015,42 @@ void FileSyncManager::startDeletesLocked() {
     pendingDeletes_.clear();
 }
 
+std::string FileSyncManager::createDirInsideLocked(const std::string& normPath) {
+    const auto full = resolveInsideLocked(normPath);
+    if (!full) return OUTSIDE_MESSAGE;
+    std::error_code ec;
+    std::filesystem::create_directories(*full, ec);
+    // Looked at again: Windows can report success for a name like NUL and make nothing
+    if (ec || !std::filesystem::is_directory(*full, ec) || !resolveInsideLocked(normPath)) return "the folder could not be created";
+    return "";
+}
+
 // Deletes one previewed item. A folder goes only when it is empty, so nothing the preview did not list is lost.
 std::string FileSyncManager::deleteInsideLocked(const std::string& normPath, bool isDir, const SyncExpect& expect) {
     const auto full = resolveInsideLocked(normPath);
-    if (!full) return "it is not inside the synced folder";
+    if (!full) return OUTSIDE_MESSAGE;
     std::error_code ec;
+#if defined(_WIN32)
+    // While this handle is open nothing can take the item's place, so what is checked below is what goes
+    struct Handle { HANDLE h; ~Handle() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } } item{
+        CreateFileW(full->c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr) };
+    if (!resolveInsideLocked(normPath)) return CHANGED_MESSAGE;
+#endif
     if (isDir ? !std::filesystem::is_directory(std::filesystem::symlink_status(*full, ec))
               : (!expect.known || !expect.exists || !matchesExpect(*full, expect))) {
         return CHANGED_MESSAGE;
     }
-    if (!std::filesystem::remove(*full, ec) || ec) {
+#if defined(_WIN32)
+    FILE_DISPOSITION_INFO_EX now{ FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS };   // as DeleteFile does
+    FILE_DISPOSITION_INFO onClose{ TRUE };                                                                  // disks without that
+    const bool removed = item.h != INVALID_HANDLE_VALUE &&
+        (SetFileInformationByHandle(item.h, FileDispositionInfoEx, &now, sizeof(now)) ||
+         SetFileInformationByHandle(item.h, FileDispositionInfo, &onClose, sizeof(onClose)));
+#else
+    const bool removed = std::filesystem::remove(*full, ec) && !ec;
+#endif
+    if (!removed) {
         return isDir ? "the folder still has items in it, or is in use" : "it could not be deleted";
     }
     return "";
@@ -1013,54 +1097,34 @@ void FileSyncManager::reset() {
     currentFileName_.clear();
 }
 
+// Adds the blocks in the given range that differ from the target's; targetHashes holds the target's for that range
 bool FileSyncManager::computeDirtyBlockIndices(
     const std::filesystem::path& fullSourcePath,
     uint64_t totalSize,
-    uint64_t targetFileSize,
+    uint32_t firstBlock,
+    uint32_t blockCount,
     const std::vector<std::array<uint8_t, 32>>& targetHashes,
     std::vector<uint32_t>& outDirtyIndices)
 {
     outDirtyIndices.clear();
-    if (totalSize == 0) {
-        outDirtyIndices.push_back(0);
-        return true;
-    }
     if (totalSize > MAX_SYNC_FILE_BYTES) return false;
-    if (targetFileSize == 0 && targetHashes.empty()) {   // nothing to compare with: send it all, without hashing it first
-        outDirtyIndices.resize(static_cast<size_t>((totalSize + SYNC_BLOCK_SIZE - 1) / SYNC_BLOCK_SIZE));
-        std::iota(outDirtyIndices.begin(), outDirtyIndices.end(), 0u);
+    if (totalSize == 0 || targetHashes.empty()) {   // nothing to compare with: send it all, without hashing it first
+        outDirtyIndices.resize(blockCount);
+        std::iota(outDirtyIndices.begin(), outDirtyIndices.end(), firstBlock);
         return true;
     }
 
     std::ifstream is(fullSourcePath, std::ios::binary);
-    if (!is.is_open()) return false;
-
+    is.seekg(static_cast<std::streamoff>(firstBlock) * static_cast<std::streamoff>(SYNC_BLOCK_SIZE), std::ios::beg);
     std::vector<uint8_t> buffer(SYNC_BLOCK_SIZE);
-    uint64_t remaining = totalSize;
-    uint32_t blockIdx = 0;
-
-    while (remaining > 0 && is) {
-        size_t toRead = static_cast<size_t>(std::min<uint64_t>(SYNC_BLOCK_SIZE, remaining));
-        is.read(reinterpret_cast<char*>(buffer.data()), toRead);
-        std::streamsize bytesRead = is.gcount();
-        if (bytesRead <= 0) return false;
-
-        auto hash = CryptoUtils::sha256(buffer.data(), static_cast<size_t>(bytesRead));
-        bool identical = (blockIdx < targetHashes.size() && hash == targetHashes[blockIdx]);
-        if (!identical) {
-            outDirtyIndices.push_back(blockIdx);
+    for (uint32_t i = 0; i < blockCount; ++i) {
+        const uint64_t offset = static_cast<uint64_t>(firstBlock + i) * SYNC_BLOCK_SIZE;
+        const size_t toRead = static_cast<size_t>(std::min<uint64_t>(SYNC_BLOCK_SIZE, totalSize - offset));
+        is.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(toRead));
+        if (is.gcount() != static_cast<std::streamsize>(toRead)) return false;
+        if (i >= targetHashes.size() || CryptoUtils::sha256(buffer.data(), toRead) != targetHashes[i]) {
+            outDirtyIndices.push_back(firstBlock + i);
         }
-
-        remaining -= static_cast<uint64_t>(bytesRead);
-        blockIdx++;
-    }
-    if (remaining > 0) return false;
-
-    // If the file shrank but all remaining blocks matched the prefix of targetHashes,
-    // force one block so the receiver truncates the target file to totalSize.
-    if (outDirtyIndices.empty() &&
-        ((targetFileSize > 0 && targetFileSize != totalSize) || targetHashes.size() > blockIdx)) {
-        outDirtyIndices.push_back(blockIdx > 0 ? blockIdx - 1 : 0);
     }
     return true;
 }
@@ -1125,7 +1189,8 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
         SyncHashReqPayload hashReq;
         std::filesystem::path sourcePath;
         uint64_t totalSize = 0;
-        uint64_t targetFileSize = 0;
+        uint32_t compareFirst = 0;
+        uint32_t compareCount = 0;
         uint32_t fileId = 0;
         uint32_t syncId = 0;
         uint32_t blockIdx = 0;
@@ -1161,8 +1226,13 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
                 fileId = fileTask.fileId;
                 sourcePath = fileTask.fullSourcePath;
                 totalSize = fileTask.totalSize;
-                targetFileSize = fileTask.targetFileSize;
-                targetHashes = fileTask.targetHashes;
+                compareFirst = fileTask.scanCursor;
+                compareCount = fileTask.totalBlocks - compareFirst;
+                if (compareFirst < fileTask.targetHashes.size()) {   // past its end every block is new
+                    compareCount = std::min(compareCount, COMPARE_BLOCKS_PER_PUMP);
+                    const auto from = fileTask.targetHashes.begin() + compareFirst;
+                    targetHashes.assign(from, from + std::min<size_t>(compareCount, fileTask.targetHashes.size() - compareFirst));
+                }
                 step = Step::ScanDirty;
             } else if (fileTask.dirtyCursor < fileTask.dirtyIndices.size()) {
                 syncId = activeSyncId_;
@@ -1192,7 +1262,7 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
 
         if (step == Step::ScanDirty) {
             std::vector<uint32_t> dirty;
-            bool ok = computeDirtyBlockIndices(sourcePath, totalSize, targetFileSize, targetHashes, dirty);
+            bool ok = computeDirtyBlockIndices(sourcePath, totalSize, compareFirst, compareCount, targetHashes, dirty);
             if (!ok) {
                 if (!skipFile(fileId, "it could not be read")) return sendFailed();
                 continue;
@@ -1202,11 +1272,18 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
                 break;
             }
             auto& fileTask = outgoingFiles_.front();
-            if (dirty.empty() && fileTask.verifySource) dirty.push_back(fileTask.totalBlocks - 1);   // same bytes: one block carries the new time
-            fileTask.dirtyIndices = std::move(dirty);
+            fileTask.dirtyIndices.insert(fileTask.dirtyIndices.end(), dirty.begin(), dirty.end());
+            fileTask.scanCursor += compareCount;
+            currentFileName_ = fileTask.relativePath;
+            lastPeerTickMs_ = GetTickCount64();   // comparing a big file is not the peer's silence
+            if (fileTask.scanCursor < fileTask.totalBlocks) break;   // the rest on later turns
+            // Same bytes: one block still carries the new time, or cuts a longer target to size
+            if (fileTask.dirtyIndices.empty() && (fileTask.verifySource || fileTask.targetHashes.size() > fileTask.totalBlocks ||
+                (fileTask.targetFileSize > 0 && fileTask.targetFileSize != fileTask.totalSize))) {
+                fileTask.dirtyIndices.push_back(fileTask.totalBlocks - 1);
+            }
             fileTask.dirtyCursor = 0;
             fileTask.scanDone = true;
-            currentFileName_ = fileTask.relativePath;
             if (fileTask.dirtyIndices.empty()) {
                 outgoingFiles_.pop_front();
             }
@@ -1388,10 +1465,10 @@ void FileSyncManager::queueOutgoingFile(
 }
 
 bool FileSyncManager::handleDeltaBlock(const SyncDeltaBlockPayload& block, SyncActionRespPayload* done) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
     bool finished = false;
     std::string why;
-    const bool ok = applyDeltaBlockLocked(block, finished, why);
+    const bool ok = applyDeltaBlockLocked(block, finished, why, lock);
     lastPeerTickMs_ = GetTickCount64();
     if (ok && awaiting_.count(block.fileId)) transferredBytes_ += block.blockData.size();
     if (!finished && why.empty()) return ok;
@@ -1414,7 +1491,7 @@ bool FileSyncManager::handleDeltaBlock(const SyncDeltaBlockPayload& block, SyncA
 }
 
 // why stays empty when the block is merely not ours or malformed; a reason means its file cannot be finished
-bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why) {
+bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, bool& finished, std::string& why, std::unique_lock<std::mutex>& lock) {
     if (state_ != SyncState::Syncing) return false;
     if (block.syncId == 0) return false;
     if (activeSyncId_ == 0) {
@@ -1472,7 +1549,7 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
 
         const auto target = resolveInsideLocked(in.relativePath);
         if (!target) {
-            why = "it is not inside the synced folder";
+            why = OUTSIDE_MESSAGE;
             return false;
         }
         const std::filesystem::path targetP = *target;
@@ -1496,7 +1573,7 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
         }
         // Re-verify containment after directory creation in case of symlink swap
         if (!resolveInsideLocked(in.relativePath)) {
-            why = "it is not inside the synced folder";
+            why = OUTSIDE_MESSAGE;
             return false;
         }
 
@@ -1506,8 +1583,16 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
         // The old file is only needed as a base when some of its blocks stay
         const uint32_t fileBlocks = (in.totalSize > 0) ? static_cast<uint32_t>((in.totalSize + SYNC_BLOCK_SIZE - 1) / SYNC_BLOCK_SIZE) : 1;
         if (in.totalBlocks < fileBlocks && std::filesystem::is_regular_file(targetP, ec)) {
-            std::filesystem::copy_file(targetP, in.partFullPath, std::filesystem::copy_options::overwrite_existing, ec);
-            if (ec) {
+            // Up to 2 GB: not under the lock, which the picture loop takes too
+            lock.unlock();
+            const bool copied = copyFile(targetP, partP, keepGoing_);
+            lock.lock();
+            it = incomingFiles_.find(block.fileId);
+            if (it == incomingFiles_.end() || it->second.partFullPath != partP) {   // the sync was stopped meanwhile
+                std::filesystem::remove(partP, ec);
+                return false;
+            }
+            if (!copied) {
                 why = "its temporary file could not be written";
                 return false;
             }
@@ -1593,9 +1678,10 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
 
         bool renamed = false;
 #if defined(_WIN32)
-        if (MoveFileExW(in.partFullPath.c_str(), in.targetFullPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        const DWORD replace = (in.target.known && !in.target.exists) ? 0 : MOVEFILE_REPLACE_EXISTING;
+        if (MoveFileExW(in.partFullPath.c_str(), in.targetFullPath.c_str(), replace)) {
             renamed = true;
-        } else {
+        } else if (replace != 0) {
             std::filesystem::rename(in.partFullPath, in.targetFullPath, ec);
             renamed = !ec;
         }
@@ -1671,7 +1757,7 @@ bool FileSyncManager::handleActionReq(const SyncActionReqPayload& req, SyncActio
     }
 
     std::string norm = normalizePath(req.targetPath);
-    if (norm.empty()) {
+    if (norm.empty() || norm != req.targetPath) {
         resp.statusCode = 1;
         resp.message = "Invalid path";
         return false;
@@ -1680,17 +1766,17 @@ bool FileSyncManager::handleActionReq(const SyncActionReqPayload& req, SyncActio
     const auto inside = resolveInsideLocked(norm);
     if (!inside) {
         resp.statusCode = 2; // AccessDenied
-        resp.message = "it is not inside the shared sync folder";
+        resp.message = OUTSIDE_MESSAGE;
         return false;
     }
     const std::filesystem::path full = *inside;
-    std::error_code ec;
 
     switch (static_cast<SyncActionType>(req.actionType)) {
-        case SyncActionType::CreateDir:
-            std::filesystem::create_directories(full, ec);
-            if (ec) { resp.statusCode = 1; resp.message = "the folder could not be created"; }
+        case SyncActionType::CreateDir: {
+            const std::string why = createDirInsideLocked(norm);
+            if (!why.empty()) { resp.statusCode = 1; resp.message = why; }
             break;
+        }
         case SyncActionType::DeleteFile:
         case SyncActionType::DeleteDir: {
             const std::string why = deleteInsideLocked(norm, static_cast<SyncActionType>(req.actionType) == SyncActionType::DeleteDir, req.expect);
@@ -1795,7 +1881,7 @@ bool FileSyncManager::handleScanReqHost(const SyncScanReqPayload& req, SyncScanR
         return refuse(1, "That folder does not exist in the other desk's shared sync folder.");
     }
     std::string why;
-    if (!scanTree(scanP, resp.entries, resp.skippedCount, why, nullptr)) {
+    if (!scanTree(scanP, resp.entries, resp.skippedCount, why, keepGoing_)) {
         return refuse(3, "The other desk could not read its shared sync folder: " + why + ".");
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1817,7 +1903,7 @@ bool FileSyncManager::handleHashReqHost(const SyncHashReqPayload& req, SyncHashR
         std::lock_guard<std::mutex> lock(mutex_);
         const std::string norm = normalizePath(req.relativePath);
         const auto inside = resolveInsideLocked(norm);
-        if (!inside) return false;
+        if (!inside || norm != req.relativePath) return false;
         full = *inside;
         if (req.syncId != 0) {
             activeSyncId_ = req.syncId;
@@ -1832,7 +1918,7 @@ bool FileSyncManager::handleHashReqHost(const SyncHashReqPayload& req, SyncHashR
     if (!statFile(full, sz, mtime) || sz > MAX_SYNC_FILE_BYTES) {
         return true;   // nothing usable there: the viewer sends the whole file
     }
-    if (computeBlockHashes(fromFsPath(full), sz, resp.blockHashes)) {
+    if (computeBlockHashes(fromFsPath(full), sz, resp.blockHashes, keepGoing_)) {
         resp.targetFileSize = sz;
     } else {
         resp.blockHashes.clear();
@@ -1866,6 +1952,11 @@ void FileSyncManager::setHostFolder(const std::string& folder, const std::string
         hostServed_ = false;
     }
     if (endedSync != 0) sendSyncRefusal(endedSync, refusal.empty() ? NEW_PREVIEW_MESSAGE : refusal, send);
+}
+
+bool FileSyncManager::hostTakes(PacketType type, size_t payloadBytes, bool permitted) {
+    // Without permission a request still goes on, to be refused; file data has nothing to wait for
+    return payloadBytes <= MAX_HOST_PACKET && (permitted || type != PacketType::SYNC_DELTA_BLOCK);
 }
 
 void FileSyncManager::serveHost(PacketType type, const std::vector<uint8_t>& payload, const SendPacketFn& send) {
@@ -1922,7 +2013,7 @@ void FileSyncManager::serveHost(PacketType type, const std::vector<uint8_t>& pay
                 serializeSyncHashResp(resp, buf);
                 send(PacketType::SYNC_HASH_RESP, buf);
             } else {
-                sendActionResp({ req.fileId, static_cast<uint8_t>(SyncActionType::FileDone), 2, "it is not inside the shared sync folder" });
+                sendActionResp({ req.fileId, static_cast<uint8_t>(SyncActionType::FileDone), 2, OUTSIDE_MESSAGE });
             }
             break;
         }

@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <set>
 #include <sstream>
@@ -493,6 +494,17 @@ void planNeedsTwoCompleteScans() {
         TEST_ASSERT(w2.viewer.syncState() == SyncState::Failed && !w2.viewer.startSync());
         fs::permissions(shared / "locked", fs::perms::owner_all);
     }
+#else
+    {   // a folder that cannot be read is not an empty folder
+        put(shared / "locked" / "inside.txt", "1");
+        const std::string locked = "\"" + (shared / "locked").string() + "\"";
+        std::system(("icacls " + locked + " /deny *S-1-1-0:(RD) >nul 2>nul").c_str());
+        Wire w;
+        w.host.setHostFolder(shared.string(), "", w.sendToViewer);
+        w.preview(local, SyncMode::PullMirror, true);
+        TEST_ASSERT(w.viewer.syncState() == SyncState::Failed && has(w.viewer.status().errorMessage, "locked") && !w.viewer.startSync());
+        std::system(("icacls " + locked + " /reset >nul 2>nul").c_str());
+    }
 #endif
     {   // Start without a preview does nothing at all
         FileSyncManager m;
@@ -689,6 +701,263 @@ void hostileAndBrokenPeers() {
     fs::remove_all(base, ec);
 }
 
+void sameTime(const fs::path& from, const fs::path& to) { fs::last_write_time(to, fs::last_write_time(from)); }
+
+SyncActionRespPayload act(FileSyncManager& host, SyncActionType type, const std::string& path, const SyncExpect& expect = {}) {
+    SyncActionReqPayload q;
+    q.actionId = 11;
+    q.syncId = 9;
+    q.actionType = static_cast<uint8_t>(type);
+    q.targetPath = path;
+    q.expect = expect;
+    SyncActionRespPayload a;
+    host.handleActionReq(q, a);
+    return a;
+}
+
+// Folders whose names differ only in capital letters: on a disk that ignores case neither may stand in for the other
+void namesDifferingInCase() {
+    std::cout << "  [J] names that differ in capital letters" << std::endl;
+    for (const SyncMode mode : { SyncMode::PushMirror, SyncMode::PullMirror }) {
+        for (const bool empty : { true, false }) {
+            const fs::path base = freshDir("case");
+            const fs::path from = base / (mode == SyncMode::PushMirror ? "local" : "shared");
+            const fs::path to = base / (mode == SyncMode::PushMirror ? "shared" : "local");
+            fs::create_directories(from / "Photos");
+            if (!empty) put(from / "Photos" / "new.txt", "new");
+            put(to / "photos" / "old.txt", "old");
+            const bool ignoresCase = fs::exists(to / "PHOTOS");
+            Wire w;
+            w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+            w.preview(base / "local", mode, true);
+            TEST_ASSERT(w.viewer.startSync());
+            w.run();
+            const SyncStatus s = w.viewer.status();
+            if (ignoresCase) {
+                TEST_ASSERT(s.state == SyncState::Failed && has(s.errorMessage, "Photos") && has(s.errorMessage, "capital letters"));
+                TEST_ASSERT(s.deletedCount == 0);
+                TEST_ASSERT(tree(to) == (std::map<std::string, std::string>{ { "photos", "<dir>" }, { "photos/old.txt", "old" } }));
+            } else {
+                TEST_ASSERT(s.state == SyncState::Completed && tree(to) == tree(from));
+            }
+            std::error_code ec;
+            fs::remove_all(base, ec);
+        }
+    }
+}
+
+#if defined(_WIN32)
+// The \\?\ form takes a name as it is, so it can end in a dot or a space
+std::wstring rawPath(const fs::path& p) { return L"\\\\?\\" + fs::path(p).make_preferred().wstring(); }
+void putRaw(const fs::path& p, const std::string& text) {
+    HANDLE h = CreateFileW(rawPath(p).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    TEST_ASSERT(h != INVALID_HANDLE_VALUE);
+    DWORD n = 0;
+    WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &n, nullptr);
+    CloseHandle(h);
+}
+bool rawExists(const fs::path& p) { return GetFileAttributesW(rawPath(p).c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Two listed names can open one file ("foo." opens "foo"): nothing may be deleted or replaced through the wrong one
+void namesThatOpenAnotherFile() {
+    std::cout << "  [J] names that open another file" << std::endl;
+    for (const SyncMode mode : { SyncMode::PushMirror, SyncMode::PullMirror }) {
+        const fs::path base = freshDir("alias");
+        const fs::path from = base / (mode == SyncMode::PushMirror ? "local" : "shared");
+        const fs::path to = base / (mode == SyncMode::PushMirror ? "shared" : "local");
+        for (const char* same : { "foo", "bar", "dir/x.txt" }) {
+            put(from / same, "keep me");
+            put(to / same, "keep me");
+            sameTime(from / same, to / same);
+        }
+        putRaw(to / "foo.", "odd");
+        putRaw(to / "bar ", "odd");
+        TEST_ASSERT(CreateDirectoryW(rawPath(to / "dir.").c_str(), nullptr) != 0);
+        putRaw(to / "dir." / "x.txt", "odd");
+        Wire w;
+        w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+        w.preview(base / "local", mode, true);
+        TEST_ASSERT(w.viewer.metrics().delCount == 0 && w.viewer.metrics().skippedCount == 3);
+        TEST_ASSERT(w.viewer.startSync());
+        w.run();
+        TEST_ASSERT(w.viewer.status().deletedCount == 0);
+        TEST_ASSERT(get(to / "foo") == "keep me" && get(to / "bar") == "keep me" && get(to / "dir" / "x.txt") == "keep me");
+        TEST_ASSERT(rawExists(to / "foo.") && rawExists(to / "bar ") && rawExists(to / "dir." / "x.txt"));
+        for (const wchar_t* odd : { L"foo.", L"bar ", L"dir.\\x.txt" }) DeleteFileW(rawPath(to / odd).c_str());
+        RemoveDirectoryW(rawPath(to / "dir.").c_str());
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+
+    // Straight at the host, with what the preview would have seen: only the item's own name may reach it
+    const fs::path base = freshDir("alias2");
+    const fs::path shared = base / "shared";
+    const fs::path file = shared / "LongFileName.txt", folder = shared / "LongFolderName";
+    put(file, "precious");
+    fs::create_directories(folder);
+    FileSyncManager host;
+    host.setLocalRoot(shared.string());
+    const uint64_t size = fs::file_size(file);
+    const uint64_t mtime = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::file_clock::to_sys(fs::last_write_time(file)).time_since_epoch()).count());
+    const SyncExpect seen{ 1, 1, size, mtime };
+    auto shortName = [](const fs::path& p) {
+        wchar_t buf[MAX_PATH] = {};
+        GetShortPathNameW(p.c_str(), buf, MAX_PATH);
+        return fs::path(buf).filename().string();
+    };
+    std::vector<std::string> fileNames = { "LONGFILENAME.TXT", "LongFileName.txt.", "LongFileName.txt " };
+    std::vector<std::string> folderNames = { "LONGFOLDERNAME", "LongFolderName.", "LongFolderName " };
+    if (shortName(file) != "LongFileName.txt") {
+        fileNames.push_back(shortName(file));
+        folderNames.push_back(shortName(folder));
+    } else {
+        std::cout << "  [J] this disk makes no 8.3 names: that part was not tested" << std::endl;
+    }
+    for (const std::string& name : fileNames) {
+        TEST_ASSERT(act(host, SyncActionType::DeleteFile, name, seen).statusCode != 0);
+        TEST_ASSERT(get(file) == "precious");
+        put(file, "precious");
+        fs::last_write_time(file, std::chrono::file_clock::from_sys(std::chrono::sys_seconds(std::chrono::seconds(mtime))));
+        TEST_ASSERT(act(host, SyncActionType::RequestFile, name, seen).statusCode != 0);
+
+        SyncHashReqPayload h;
+        h.syncId = 9;
+        h.fileId = 12;
+        h.relativePath = name;
+        h.target = seen;
+        SyncHashRespPayload ha;
+        host.handleHashReqHost(h, ha);
+        SyncDeltaBlockPayload b;
+        b.syncId = 9;
+        b.fileId = 12;
+        b.totalFileSize = 4;
+        b.totalBlocks = 1;
+        b.blockData = { 'e', 'v', 'i', 'l' };
+        b.blockHash = CryptoUtils::sha256(b.blockData.data(), b.blockData.size());
+        TEST_ASSERT(!host.handleDeltaBlock(b));
+        TEST_ASSERT(get(file) == "precious");
+        put(file, "precious");
+        fs::last_write_time(file, std::chrono::file_clock::from_sys(std::chrono::sys_seconds(std::chrono::seconds(mtime))));
+    }
+    for (const std::string& name : folderNames) {
+        TEST_ASSERT(act(host, SyncActionType::CreateDir, name).statusCode != 0);
+        TEST_ASSERT(act(host, SyncActionType::CreateDir, name + "/inner").statusCode != 0 && !fs::exists(folder / "inner"));
+        TEST_ASSERT(act(host, SyncActionType::DeleteDir, name).statusCode != 0 && fs::exists(folder));
+        fs::create_directories(folder);
+    }
+    for (const char* name : { "made.", "made ", "made./x", "LongFolderName/NUL" }) {
+        TEST_ASSERT(act(host, SyncActionType::CreateDir, name).statusCode != 0 || fs::is_directory(shared / name));
+    }
+    TEST_ASSERT(!fs::exists(shared / "made"));
+
+    // By its own name everything still works
+    TEST_ASSERT(act(host, SyncActionType::RequestFile, "LongFileName.txt", seen).statusCode == 0);
+    TEST_ASSERT(act(host, SyncActionType::DeleteFile, "LongFileName.txt", seen).statusCode == 0 && !fs::exists(file));
+    std::error_code ec;
+    fs::remove_all(folder / "NUL", ec);
+    TEST_ASSERT(act(host, SyncActionType::DeleteDir, "LongFolderName").statusCode == 0 && !fs::exists(folder));
+    host.reset();
+    fs::remove_all(base, ec);
+}
+#endif
+
+// The host's long jobs end when its session does, and a big changed file holds up neither side
+void longWorkCanStopAndDoesNotBlock() {
+    std::cout << "  [J] long scans, hashes and copies" << std::endl;
+    {
+        const fs::path base = freshDir("stop");
+        const fs::path shared = base / "shared";
+        for (int i = 0; i < 300; ++i) put(shared / ("f" + std::to_string(i)), "x");
+        put(shared / "huge.bin", "x");
+        fs::resize_file(shared / "huge.bin", 32u * 1024 * 1024);
+        FileSyncManager host;
+        host.setLocalRoot(shared.string());
+        int calls = 0;
+        host.setKeepGoing([&] { return ++calls < 20; });
+        SyncScanRespPayload scan;
+        TEST_ASSERT(!host.handleScanReqHost({ 1, "", 0x01 | SYNC_SCAN_FLAG_CHECKED }, scan) && scan.entries.empty());
+        TEST_ASSERT(calls == 20);
+        calls = 0;
+        SyncHashReqPayload h;
+        h.syncId = 9;
+        h.fileId = 3;
+        h.relativePath = "huge.bin";
+        SyncHashRespPayload ha;
+        host.handleHashReqHost(h, ha);
+        TEST_ASSERT(calls == 20 && ha.blockHashes.empty());
+        host.reset();
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+    for (const bool stop : { false, true }) {
+        const fs::path base = freshDir("bigchange");
+        const fs::path local = base / "local" / "big.bin", shared = base / "shared" / "big.bin";
+        std::string text(40u * 1024 * 1024, 'b');
+        put(shared, text);
+        text.back() = 'c';                                               // only the last block differs
+        put(local, text);
+        shiftTime(shared, -500);
+        Wire w;
+        w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+        w.preview(base / "local", SyncMode::PushMirror, false);
+        TEST_ASSERT(w.viewer.startSync());
+        w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+        w.deliverToHost();
+        w.deliverToViewer();                                             // the host's hashes are in
+        w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+        TEST_ASSERT(w.toHost.empty() && w.viewer.syncState() == SyncState::Syncing);   // one turn compares only a part
+        for (int i = 0; i < 400 && w.toHost.empty(); ++i) w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+        TEST_ASSERT(w.toHost.size() == 1 && w.toHost[0].first == PacketType::SYNC_DELTA_BLOCK);
+
+        int calls = 0;
+        bool free = false;
+        std::future<void> other;
+        w.host.setKeepGoing([&] {                                        // asked while the old file is being copied
+            if (++calls == 1) {
+                other = std::async(std::launch::async, [&] { w.host.status(); });
+                free = other.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+            }
+            return !stop;
+        });
+        w.deliverToHost();
+        TEST_ASSERT(calls > 0 && free);
+        w.deliverToViewer();
+        w.run();
+        TEST_ASSERT(w.viewer.syncState() == (stop ? SyncState::Failed : SyncState::Completed));
+        TEST_ASSERT((get(shared) == text) == !stop);
+        TEST_ASSERT(tree(base / "shared").size() == 1);
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+    {   // the same through a real session: disconnecting does not wait for a 2 GB hash
+        Pair p("hashstop");
+        const uint64_t bytes = 2047ull * 1024 * 1024;
+        put(p.shared / "huge.bin", "x");
+        fs::resize_file(p.shared / "huge.bin", bytes);
+        put(p.local / "huge.bin", "small");
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<std::array<uint8_t, 32>> hashes;
+        TEST_ASSERT(FileSyncManager::computeBlockHashes((p.shared / "huge.bin").string(), bytes, hashes));
+        const auto whole = std::chrono::steady_clock::now() - t0;
+        TEST_ASSERT(p.preview(SyncMode::PushMirror, false) == SyncState::DiffReady);
+        TEST_ASSERT(p.start(SyncMode::PushMirror, false));
+        std::this_thread::sleep_for(whole / 10);
+        const auto t1 = std::chrono::steady_clock::now();
+        p.host.disconnectHostClient();
+        const auto took = std::chrono::steady_clock::now() - t1;
+        std::cout << "  [J] whole hash " << std::chrono::duration_cast<std::chrono::milliseconds>(whole).count() << " ms, disconnect "
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(took).count() << " ms" << std::endl;
+        TEST_ASSERT(took < whole / 2);
+        p.viewer.disconnectViewer();
+    }
+    // What the host's reader may queue: no packet larger than a block with its header, and no file data without permission
+    for (const PacketType t : { PacketType::SYNC_SCAN_REQ, PacketType::SYNC_HASH_REQ, PacketType::SYNC_DELTA_BLOCK, PacketType::SYNC_ACTION_REQ }) {
+        TEST_ASSERT(FileSyncManager::hostTakes(t, 70000, true) && !FileSyncManager::hostTakes(t, 32u * 1024 * 1024, true));
+        TEST_ASSERT(FileSyncManager::hostTakes(t, 100, false) == (t != PacketType::SYNC_DELTA_BLOCK));
+    }
+}
+
 class PickShell : public FakeShell {
 public:
     std::optional<std::string> folder;
@@ -800,6 +1069,11 @@ void testFixesJ() {
     fixj::planNeedsTwoCompleteScans();
     fixj::oldPeers();
     fixj::hostileAndBrokenPeers();
+    fixj::namesDifferingInCase();
+#if defined(_WIN32)
+    fixj::namesThatOpenAnotherFile();
+#endif
+    fixj::longWorkCanStopAndDoesNotBlock();
     fixj::copiesBothWays();
     fixj::deletesOnlyWhatWasPreviewed();
     fixj::changesAfterPreviewAreKept();
