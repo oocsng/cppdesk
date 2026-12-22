@@ -10,7 +10,7 @@ We provide security updates and patches for the following versions:
 
 We strongly recommend always running the latest stable release to receive security enhancements, crypto hardening, and critical protocol updates.
 
-From the first release after v1.0.1, release binaries are built only in GitHub Actions (`.github/workflows/release.yml`) from tagged commits on `oocsng/cppdesk` and published with SLSA build provenance attestations (`actions/attest-build-provenance`) and `SHA256SUMS.txt`. v1.0.1 and earlier have neither, and their `CppDesk.exe` was built by the maintainer and uploaded by hand. Windows auto-updates are downloaded over HTTPS and checked against the SHA-256 digest from GitHub Releases metadata. No binaries are code-signed.
+From the first release after v1.0.1, release binaries are built only in GitHub Actions (`.github/workflows/release.yml`) from tagged commits on `oocsng/cppdesk` and published with SLSA build provenance attestations (`actions/attest-build-provenance`) and `SHA256SUMS.txt`. v1.0.1 and earlier have neither, and their `CppDesk.exe` was built by the maintainer and uploaded by hand. In-app updates (Windows and Linux) are downloaded over HTTPS and checked against the SHA-256 digest from GitHub Releases metadata. No binaries are code-signed.
 
 ## Reporting a Vulnerability
 
@@ -69,7 +69,11 @@ Get-FileHash CppDesk.exe -Algorithm SHA256
 
 On Windows, `src/net/updater.cpp` queries `api.github.com` over HTTPS (`WINHTTP_FLAG_SECURE`), extracts the `CppDesk.exe` asset from GitHub Releases metadata, and requires a valid `sha256:` `digest` before starting any download. It rejects non-HTTPS URLs, refuses HTTPS-to-HTTP redirects (`WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP`), caps the API JSON response at 2 MB and the binary at 256 MB, and downloads into an owner-only staging directory (`%LOCALAPPDATA%\CppDesk\updates`, falling back to `%TEMP%\CppDesk_updates`, with SDDL `D:P(A;OICI;FA;;;OW)`). While holding an exclusive file handle so no other process can swap the file mid-check, it verifies the SHA-256 digest and PE headers (`IMAGE_DOS_SIGNATURE` and `IMAGE_NT_SIGNATURE`), deleting the staged file if any check fails.
 
-On Linux and macOS, CppDesk only checks for a new version; it never downloads or installs one. The check runs the system's `curl` program (HTTPS only, including redirects, ignoring `~/.curlrc`, with a 30-second limit and the same 2 MB cap). If a newer release exists, the app shows a button that opens its GitHub page in your browser. Without `curl` the check fails and nothing else changes.
+On Linux and macOS, the check runs the system's `curl` program (HTTPS only, including redirects, ignoring `~/.curlrc`, with a 30-second limit and the same 2 MB cap). Without `curl` the check fails and nothing else changes.
+
+On Linux, `src/net/linux_updater.cpp` updates the AppImage and the installed .deb when you press the update button. It downloads the matching release file with `curl` under the same HTTPS rules and a 256 MB cap, and keeps it in memory until its size and SHA-256 digest match the GitHub Releases metadata; a file that fails is never written to disk. The AppImage is replaced in one step, so it is always either the old version or the new one. The .deb is written to a new folder only your account can open and installed with `pkexec apt-get install`, which asks for an administrator password. Until `apt-get` has read the .deb, another program already running under your account could replace it. A copy you built yourself, an AppImage in a folder you cannot write to, and a .deb install without `pkexec` get a button that opens the release page instead.
+
+On macOS, CppDesk never downloads or installs an update; the button opens the release page in your browser.
 
 ### Automated Security Scans
 
@@ -84,7 +88,7 @@ CppDesk sends network traffic only to these **4** destinations:
 1. **Your local network, for discovery** (`src/net/network_engine.cpp`). While the app runs, it sends a UDP broadcast every 1.5 seconds so other desks can find it. The broadcast holds the 9-digit desk ID, your display name, the computer name and the listening port. It is not encrypted, and there is no setting to turn it off.
 2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
 3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test & Ping** in **Settings > Network & Relay**, where you can also change or clear it (choosing the **LAN** preset clears it).
-4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Only Windows downloads and installs updates.
+4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp` and `src/net/linux_updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Windows and Linux download an update only when you press the update button; macOS never does.
 
 The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
 
@@ -110,7 +114,7 @@ Use this table to focus a manual or automated security review on every sensitive
 | File transfer, directory sync & clipboard | `src/control/file_sync_manager.cpp`, `src/control/remote_file_browser.cpp`, `src/control/clipboard_file_manager.cpp`, `src/control/shell_clipboard.cpp`, `src/control/x11_clipboard.cpp`, `src/control/mac_clipboard.mm` |
 | Audio & voice intercom | `src/net/network_media_privacy.cpp`, `src/media/voice_intercom.cpp`, `src/media/system_audio.cpp`, `src/media/pulse_stream.cpp` |
 | Windows service persistence | `src/control/windows_service_manager.cpp` |
-| Auto-updater | `src/net/updater.cpp` |
+| Auto-updater | `src/net/updater.cpp`, `src/net/linux_updater.cpp` |
 
 ## Quick Self-Audit & Build from Source
 
@@ -121,7 +125,7 @@ To spot-check outbound endpoints and inspect the security-critical files above:
 rg -n "https?://|stun\.|api\.github\.com|oocsng" src relay-dotnet
 
 # Check updater hardening
-rg -n "REDIRECT_POLICY|sha256|validatePe|SDDL_REVISION_1" src/net/updater.cpp
+rg -n "REDIRECT_POLICY|sha256|validatePe|SDDL_REVISION_1|proto-redir" src/net/updater.cpp src/net/linux_updater.cpp
 ```
 
 Build and test directly from source:
