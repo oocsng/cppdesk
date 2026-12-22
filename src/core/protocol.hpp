@@ -16,8 +16,8 @@ namespace cppdesk {
 constexpr uint32_t PROTOCOL_MAGIC   = 0x43505044; // "CPPD" (CppDesk packet magic)
 constexpr uint32_t RELAY_MAGIC      = 0x4344534B; // "CDSK" (CppDesk relay magic)
 constexpr uint16_t PROTOCOL_VERSION = 4;
-constexpr const char* CPP_DESK_VERSION = "1.0.3";
-constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010003;
+constexpr const char* CPP_DESK_VERSION = "1.0.4";
+constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010004;
 
 struct SemanticVersion {
     int major = 0;
@@ -69,6 +69,13 @@ constexpr uint16_t DEFAULT_RELAY_PORT     = 50999;
 constexpr size_t MAX_PACKET_PAYLOAD_SIZE = 32 * 1024 * 1024; // 32 MB safety cap
 constexpr size_t FILE_CHUNK_SIZE         = 64 * 1024;        // 64 KB per file chunk
 constexpr int    TILE_SIZE               = 64;               // 64x64 dirty-tile grid
+constexpr size_t MAX_CLIPBOARD_TEXT       = 1024 * 1024;     // copied text longer than this is not synced
+constexpr size_t MAX_SHORT_CLIPBOARD_TEXT = 65535;           // what every version reads
+
+// v1.0.3 and older read the long form of CLIPBOARD_TEXT as empty text and ignore it
+inline bool peerTakesLongClipboardText(const std::string& appVersion) {
+    return SemanticVersion::parse(appVersion) >= SemanticVersion{ 1, 0, 4 };
+}
 
 enum class PacketType : uint8_t {
     // Handshake & Authentication
@@ -681,6 +688,27 @@ private:
     size_t         size_;
     size_t         pos_;
 };
+
+// CLIPBOARD_TEXT. Short text: u16 length, bytes. Long text: u16 0, u32 length, bytes.
+inline void writeClipboardText(ByteWriter& w, const std::string& text) {
+    if (text.size() <= MAX_SHORT_CLIPBOARD_TEXT) {
+        w.writeString(text);
+        return;
+    }
+    w.writeU16(0);
+    w.writeU32(static_cast<uint32_t>(text.size()));
+    w.writeBytes(text.data(), text.size());
+}
+
+// Empty when a long header does not match what follows it
+inline std::string readClipboardText(ByteReader& r) {
+    std::string text = r.readString();
+    if (!text.empty() || !r.hasRemaining(4)) return text;
+    const uint32_t len = r.readU32();
+    if (len > MAX_CLIPBOARD_TEXT || len != r.remaining()) return text;
+    text.assign(reinterpret_cast<const char*>(r.currentPtr()), len);
+    return text;
+}
 
 struct ProcessTelemetryItem {
     uint32_t pid = 0;

@@ -530,6 +530,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             {
                 std::lock_guard<std::mutex> lk(peerVersionMutex_);
                 remotePeerAppVersion_ = hostAppVersion;
+                hostTakesLongText_.store(peerTakesLongClipboardText(hostAppVersion));
             }
             // Missing capability byte or missing AUTH_CAP_BOUND_RESPONSE must fail closed, never downgrade.
             if (!chalReader.hasRemaining(1)) {
@@ -950,9 +951,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     sendViewerEncryptedPacket(PacketType::PING, 0, &pp, sizeof(pp));
 
                     std::string newClip;
-                    if (clipboardSyncEnabled_.load() && clipboardManager_.pollLocalChange(newClip)) {
+                    if (clipboardSyncEnabled_.load() && clipboardManager_.pollLocalChange(newClip) &&
+                        peerCanTakeText(newClip, hostTakesLongText_)) {
                         ByteWriter cw;
-                        cw.writeString(newClip);
+                        writeClipboardText(cw, newClip);
                         sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, cw.buffer().data(), cw.buffer().size());
                     }
                     if (clipboardSyncEnabled_.load()) {
@@ -1345,7 +1347,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             break;
                         }
                         case PacketType::CLIPBOARD_TEXT: {
-                            std::string txt = r.readString();
+                            std::string txt = readClipboardText(r);
                             if (clipboardSyncEnabled_.load()) {
                                 clipboardManager_.applyRemoteClipboard(txt);
                             }
@@ -1707,6 +1709,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         {
             std::lock_guard<std::mutex> lk(peerVersionMutex_);
             remotePeerAppVersion_.clear();
+            hostTakesLongText_.store(false);
         }
         localIsOutdated_.store(false);
         remoteIsOutdated_.store(false);

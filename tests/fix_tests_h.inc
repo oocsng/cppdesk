@@ -42,7 +42,8 @@ struct FixHWire {
     }
 
     // Logs in as a viewer without a password on a host that accepts everyone, or with a reboot token.
-    bool loginAsViewer(uint16_t port, uint64_t viewerId = 400000001ULL, int rcvBuf = 0, const std::string& tokenHex = {}) {
+    bool loginAsViewer(uint16_t port, uint64_t viewerId = 400000001ULL, int rcvBuf = 0, const std::string& tokenHex = {},
+                       const std::string& version = CPP_DESK_VERSION) {
         socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (rcvBuf) setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf), sizeof(rcvBuf));
         sockaddr_in a{};
@@ -60,7 +61,7 @@ struct FixHWire {
         hello.writeString("FixHViewer");
         hello.writeU16(static_cast<uint16_t>(pub.size()));
         hello.writeBytes(pub.data(), pub.size());
-        hello.writeString(CPP_DESK_VERSION);
+        hello.writeString(version);
         FrameHeader h{};
         std::vector<uint8_t> p;
         if (!NetworkEngine::sendFrame(sock, PacketType::HELLO, 0, hello.buffer().data(), hello.buffer().size(), mu)) return false;

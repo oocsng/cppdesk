@@ -301,7 +301,7 @@ static std::string classifyClipboardText(const std::string& text) {
 }
 
 void ClipboardHistoryManager::addItem(const std::string& text, bool isFromRemote) {
-    if (text.empty()) return;
+    if (text.empty() || text.size() > 256 * 1024) return;   // 50 huge items would pile up in memory
     bool allWs = std::all_of(text.begin(), text.end(), [](char c) {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     });
@@ -636,14 +636,14 @@ void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
 
 bool ClipboardManager::acceptLocalTextLocked(std::string& text, std::string& outNewText) {
     if (text.empty()) return false;
-    const bool tooLong = text.size() > kMaxSyncTextBytes;
+    const bool tooLong = text.size() > MAX_CLIPBOARD_TEXT;
     // Polled several times a second outside Windows, so text of any length gets the cheap hash once it is too long to send.
     std::string h = tooLong ? std::to_string(std::hash<std::string>{}(text)) : CryptoUtils::sha256Hex(text);
     if (h == lastAppliedHash_) return false;
     lastAppliedHash_ = std::move(h);
-    if (text.size() <= 256 * 1024) history_.addItem(text, false);
+    history_.addItem(text, false);
     if (tooLong) {
-        noteTextTooLong();
+        noteTextNotSent(TextNotSent::TooLong);
         return false;
     }
     outNewText = std::move(text);

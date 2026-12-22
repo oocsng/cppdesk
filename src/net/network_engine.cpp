@@ -1070,21 +1070,32 @@ bool NetworkEngine::cancelFileTransfer(uint32_t transferId, SessionTarget target
 bool NetworkEngine::pushLocalClipboardNow() {
     std::string txt = ClipboardManager::getClipboardUtf8();
     if (txt.empty()) return true;
-    if (txt.size() > ClipboardManager::kMaxSyncTextBytes) {
-        clipboardManager_.noteTextTooLong();
+    if (txt.size() > MAX_CLIPBOARD_TEXT) {
+        clipboardManager_.noteTextNotSent(TextNotSent::TooLong);
         return false;
     }
 
     ByteWriter w;
-    w.writeString(txt);
+    writeClipboardText(w, txt);
 
+    bool allTookIt = true;
     if (viewerSock_.load() != ~uintptr_t(0)) {
-        sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
+        if (peerCanTakeText(txt, hostTakesLongText_)) {
+            sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
+        } else allTookIt = false;
     }
     if (activeHostClientSock_.load() != ~uintptr_t(0)) {
-        sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
+        if (peerCanTakeText(txt, viewerTakesLongText_)) {
+            sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
+        } else allTookIt = false;
     }
-    return true;
+    return allTookIt;
+}
+
+bool NetworkEngine::peerCanTakeText(const std::string& text, const std::atomic<bool>& peerTakesLongText) {
+    if (text.size() <= MAX_SHORT_CLIPBOARD_TEXT || peerTakesLongText.load()) return true;
+    clipboardManager_.noteTextNotSent(TextNotSent::PeerOutdated);
+    return false;
 }
 
 bool NetworkEngine::requestRemoteScan(const std::string& remotePath, SessionTarget target) {
