@@ -84,6 +84,7 @@ void NetworkEngine::disconnectViewer() {
             }
         }
     }
+    cancelAutoReconnection();   // a reboot token is for the host just left, never for the next one dialled
     shutdownViewerAudioPlayback();
     stopViewerTunnelMultiplexer();
     {
@@ -631,6 +632,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 sasFingerprint = CryptoUtils::sessionFingerprintHex(viewerSessionKey_);
             }
             uint64_t viewerRecvSeq = 0;
+            bool sentRebootToken = false;
 
             // 3. Compute & send AUTH_RESPONSE (encrypted)
             {
@@ -638,7 +640,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 std::string tokenCopy;
                 {
                     std::lock_guard<std::mutex> lock(rebootTokenMutex_);
-                    if (autoReconnectingWithToken_.load()) {
+                    if (autoReconnectingWithToken_.load() && remoteId == rebootResumeDeskId_) {
                         tokenCopy = rebootResumeToken_;
                     }
                 }
@@ -661,6 +663,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     w.writeBytes(sig.data(), sig.size());
                 } else if (!tokenCopy.empty()) {
                     w.writeU8(AUTH_MODE_REBOOT_TOKEN);
+                    sentRebootToken = true;
                     auto tokenBytes = CryptoUtils::fromHex(tokenCopy);
                     if (tokenBytes.size() == 32) {
                         w.writeBytes(tokenBytes.data(), 32);
@@ -779,6 +782,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
 
                     if (code != AuthResultCode::Accepted) {
+                        if (sentRebootToken && code == AuthResultCode::InvalidPassword) {
+                            autoReconnectingWithToken_.store(false);   // it will not work later either: the password is next
+                        }
                         if (!isReconnecting) {
                             setStatus(ViewerConnectionState::Error, msg.empty() ? "Authentication rejected." : msg);
                         }
@@ -790,6 +796,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);
 
+                    cancelAutoReconnection();   // before "Connected" shows, so it cannot wipe a reboot asked for right after
                     int activeMonIdx = 0;
                     {
                         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
@@ -873,19 +880,19 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
         } else {
             bool recovered = false;
-            uint32_t maxAttempts = autoReconnectingWithToken_.load() ? 40 : 3;
+            uint32_t maxAttempts = rebootPending_.load() ? 40 : 3;
             for (uint32_t attempt = 1; attempt <= maxAttempts && viewerActive_.load() && running_.load(); ++attempt) {
                 {
                     std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                     viewerStats_.state = ViewerConnectionState::Reconnecting;
                     viewerStats_.reconnectAttempt = attempt;
-                    if (rebootPending_.load() || autoReconnectingWithToken_.load()) {
+                    if (rebootPending_.load()) {
                         viewerStats_.statusMessage = "Host rebooting... Waiting for reconnect (" + std::to_string(attempt) + "/" + std::to_string(maxAttempts) + ")...";
                     } else {
                         viewerStats_.statusMessage = "Connection lost. Reconnecting (attempt " + std::to_string(attempt) + "/3)...";
                     }
                 }
-                uint32_t backoffMs = autoReconnectingWithToken_.load() ? 2500 : ((attempt == 1) ? 1000 : (attempt == 2) ? 3000 : 5000);
+                uint32_t backoffMs = rebootPending_.load() ? 2500 : ((attempt == 1) ? 1000 : (attempt == 2) ? 3000 : 5000);
                 for (uint32_t waited = 0; waited < backoffMs && viewerActive_.load() && running_.load(); waited += 100) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
@@ -893,8 +900,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
                 if (doConnectAndAuth(true)) {
                     recovered = true;
-                    autoReconnectingWithToken_.store(false);
-                    rebootPending_.store(false);
                     break;
                 }
             }
@@ -1228,12 +1233,18 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         }
                         case PacketType::REMOTE_REBOOT_CONFIRM: {
                             RemoteRebootConfirmPayload c{};
-                            if (deserializeRemoteRebootConfirm(payload.data(), payload.size(), c) && c.accepted) {
+                            if (deserializeRemoteRebootConfirm(payload.data(), payload.size(), c) &&
+                                rebootRequested_.exchange(false) && c.accepted) {
+                                uint64_t hostDeskId = 0;
+                                {
+                                    std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+                                    hostDeskId = viewerStats_.remoteDeskId;
+                                }
                                 std::lock_guard<std::mutex> lock(rebootTokenMutex_);
                                 rebootResumeToken_ = c.resumeTokenHex;
-                                rebootResumeDeskId_ = targetDeskId;
+                                rebootResumeDeskId_ = hostDeskId;
                                 rebootResumeTargetInput_ = targetInput;
-                                autoReconnectingWithToken_.store(true);
+                                autoReconnectingWithToken_.store(!c.resumeTokenHex.empty());
                                 rebootPending_.store(true);
                                 rebootCountdown_.store(c.countdownSeconds);
                             }
@@ -1499,8 +1510,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                                 auto it = viewerTunnels_.find(tch.tunnelId);
                                 if (it != viewerTunnels_.end()) {
-                                    it->second.closeRequested = true;
-                                    socket_shutdown(it->second.sock);
+                                    it->second.closeAfterFlush = true;
                                 }
                             }
                             break;

@@ -2892,7 +2892,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
     } else {
         renderedCanvasRect_ = {};
-        if (network_.isAutoReconnectingWithToken()) {
+        if (network_.isRebootPending()) {
             float bannerW = 440.0f;
             float bannerH = 150.0f;
             UiRect bannerRect = { stageRect.centerX() - bannerW * 0.5f,
@@ -2907,7 +2907,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
             drawText("Host Restarting...", { bannerRect.left + 20.0f, bannerRect.top + 42.0f, bannerRect.right - 20.0f, bannerRect.top + 68.0f },
                      ui::FontRole::Heading, COL_HUD_TEXT, ui::HAlign::Center);
 
-            std::string subText = "Auto-reconnecting with security token...\nWaiting for remote system to come back online.";
+            std::string subText = "Auto-reconnecting...\nWaiting for remote system to come back online.";
             drawText(subText, { bannerRect.left + 20.0f, bannerRect.top + 70.0f, bannerRect.right - 20.0f, bannerRect.bottom - 46.0f },
                      ui::FontRole::Small, COL_HUD_TEXT_SECONDARY, ui::HAlign::Center);
 

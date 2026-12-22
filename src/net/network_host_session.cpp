@@ -34,6 +34,18 @@ void executeRemoteSystemAction(SystemActionType action) {
 
 } // namespace
 
+#if defined(_WIN32)
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds) {
+    RemoteRebootConfirmPayload confirm{};
+    confirm.accepted = true;
+    confirm.countdownSeconds = countdownSeconds;
+    confirm.resumeTokenHex = WindowsServiceManager::generateRebootTokenHex();
+    if (!WindowsServiceManager::saveRebootToken(confirm.resumeTokenHex, viewerId, 600)) confirm.resumeTokenHex.clear();
+    confirm.message = "Host reboot scheduled";
+    return confirm;
+}
+#endif
+
 // ---------------- Host Session Server ----------------
 
 PendingIncomingRequest NetworkEngine::pendingIncomingRequest() const {
@@ -74,6 +86,13 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
     sendHostEncryptedPacket(PacketType::PERMISSION_UPDATE, 0, w.buffer().data(), w.buffer().size());
 
     if ((newPermissions & PERM_INPUT) == 0) {
+        if (hostMicLive_.load()) stopVoiceIntercom(SessionTarget::Host);
+        {
+            // The viewer's own key-up and button-up are refused from here on.
+            std::lock_guard<std::mutex> sinkLock(hostKeySinkMutex_);
+            if (hostKeySink_) hostKeySink_(0, false);
+            else InputInjector::releaseAllModifiers();
+        }
         std::vector<uint32_t> revokedTunnels;
         {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
@@ -116,6 +135,7 @@ void NetworkEngine::disconnectHostClient() {
             socket_shutdown(sock);
         }
     }
+    respondToIncomingRequest(false, 0);   // before the join: the session thread may be waiting for this answer
     {
         std::lock_guard<std::mutex> lk(hostSessionThreadMutex_);
         if (hostSessionThread_.joinable()) {
@@ -601,12 +621,14 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             return;
         }
 
-        // Clear handshake timeout; AES-256-GCM session cipher is already active.
-        setSocketTimeoutMs(toWinSock(clientSock), 0);
+        // From here the reader watches for a viewer that vanished; this timeout covers one that stops mid-packet.
+        const uint32_t idleLimitMs = hostIdleTimeoutMs_.load();
+        setSocketTimeoutMs(toWinSock(clientSock), static_cast<int>(idleLimitMs));
         setSocketSendTimeoutMs(toWinSock(clientSock), 10000);
         std::string sasFingerprint = CryptoUtils::sessionFingerprintHex(hostSessionKey_);
 
         hostLivePermissions_.store(grantedPerms);
+        hostDiagnosticsStreamActive_.store(false);   // the last viewer's request is not this one's
         {
             std::lock_guard<std::mutex> lock(hostStatusMutex_);
             hostStatus_.active = true;
@@ -709,6 +731,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         std::atomic<int> requestedMonitor{0};
         std::atomic<bool> forceKeyframeFlag{true};
         std::atomic<float> avgSendMs{4.0f};
+        std::atomic<bool> monitorListRequested{false};
+        std::atomic<bool> sendBusy{false};
+        std::atomic<uint64_t> lastPeerSignMs{nowTickMs()};   // last time the viewer sent something or made room for more
         MonitorDesc currentMonDesc = capturer.currentMonitor();
         std::mutex monDescMutex;
 
@@ -733,15 +758,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             if (!sessionAlive.load()) return;
             const bool coalescableTelemetry =
                 (pt == PacketType::PERFORMANCE_HUD_METRICS || pt == PacketType::CURSOR_UPDATE);
-            if (isVideo) {
-                for (auto it = outbox.begin(); it != outbox.end(); ++it) {
-                    if (it->isVideoTile) {
-                        outboxBytes -= it->payload.size();
-                        outbox.erase(it);
-                        break;
-                    }
-                }
-            } else if (coalescableTelemetry) {
+            if (coalescableTelemetry) {
                 for (auto it = outbox.begin(); it != outbox.end(); ++it) {
                     if (it->type == pt) {
                         outboxBytes -= it->payload.size();
@@ -752,6 +769,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
             if (outbox.size() >= MAX_OUTBOX_ITEMS || outboxBytes + payload.size() > MAX_OUTBOX_BYTES) {
                 if (isVideo || coalescableTelemetry) {
+                    if (isVideo) forceKeyframeFlag.store(true);   // its tiles would not be sent again
                     return;
                 }
                 // Non-droppable packets cannot queue further; peer is stalled, tear down the session.
@@ -805,10 +823,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 }
 
                 uint64_t sendT0 = nowTickMs();
+                sendBusy.store(true);
                 if (!sendHostEncryptedPacket(item.type, item.flags, item.payload.data(), item.payload.size())) {
                     sessionAlive.store(false);
                     break;
                 }
+                if (nowTickMs() - sendT0 > 500) lastPeerSignMs.store(nowTickMs());   // it had to wait, and the viewer drained it
+                sendBusy.store(false);
 
                 totalBytesSent += item.payload.size();
 
@@ -861,11 +882,28 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
         });
 
+        auto watchedVirtualId = [&]() {
+            std::lock_guard<std::mutex> ml(monDescMutex);
+            return currentMonDesc.virtualId;
+        };
+
         // Spawn reader thread for low-latency encrypted input/control handling on Host
         std::thread readerThread([&]() {
             FrameHeader rhdr{};
             std::vector<uint8_t> rpay;
             while (sessionAlive.load() && running_.load()) {
+                pollfd_t pfd{};
+                pfd.fd = toWinSock(clientSock);
+                pfd.events = POLLIN;
+                if (socketPoll(&pfd, 1, 500) == 0) {
+                    // Every viewer pings once a second, except while it is busy reading one large packet from us.
+                    if (!sendBusy.load() && lastPeerSignMs.load() + idleLimitMs < nowTickMs()) {
+                        sessionAlive.store(false);
+                        break;
+                    }
+                    continue;
+                }
+                lastPeerSignMs.store(nowTickMs());
                 if (!recvFrame(clientSock, rhdr, rpay, &hostRecvCipher_, &hostRecvSeq)) {
                     sessionAlive.store(false);
                     break;
@@ -952,14 +990,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             RemoteRebootRequestPayload req{};
                             if ((perms & PERM_INPUT) && deserializeRemoteRebootRequest(r.currentPtr(), r.remaining(), req)) {
 #if defined(_WIN32)
-                                std::string token = WindowsServiceManager::generateRebootTokenHex();
-                                WindowsServiceManager::saveRebootToken(token, viewerId, 600);
-
-                                RemoteRebootConfirmPayload confirm{};
-                                confirm.accepted = true;
-                                confirm.countdownSeconds = req.countdownSeconds;
-                                confirm.resumeTokenHex = token;
-                                confirm.message = "Host reboot scheduled";
+                                const RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds);
 
                                 std::vector<uint8_t> cBuf;
                                 serializeRemoteRebootConfirm(confirm, cBuf);
@@ -1032,7 +1063,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                     if (ok) {
                                         status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::Success);
                                         status.message = "Virtual display destroyed";
-                                        if (capturer.currentMonitor().virtualId == cmd.displayId) {
+                                        if (watchedVirtualId() == cmd.displayId) {
                                             requestedMonitor.store(0);
                                             forceKeyframeFlag.store(true);
                                         }
@@ -1047,7 +1078,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                     if (ok) {
                                         status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::Success);
                                         status.message = "Virtual display mode updated";
-                                        if (capturer.currentMonitor().virtualId == cmd.displayId) {
+                                        if (watchedVirtualId() == cmd.displayId) {
                                             forceKeyframeFlag.store(true);
                                         }
                                     } else {
@@ -1059,7 +1090,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 std::vector<uint8_t> stBytes;
                                 serializeVirtualDisplayStatus(status, stBytes);
                                 sendHostEncryptedPacket(PacketType::VIRTUAL_DISPLAY_STATUS, 0, stBytes.data(), stBytes.size());
-                                broadcastMonitorList();
+                                monitorListRequested.store(true);   // the main loop owns the capturer and the list
                             }
                             break;
                         }
@@ -1389,8 +1420,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                                 auto it = hostTunnels_.find(tch.tunnelId);
                                 if (it != hostTunnels_.end()) {
-                                    it->second.closeRequested = true;
-                                    socket_shutdown(it->second.sock);
+                                    it->second.closeAfterFlush = true;
                                 }
                             }
                             break;
@@ -1723,7 +1753,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         while (sessionAlive.load() && running_.load() && activeHostClientSock_.load() != ~uintptr_t(0)) {
             uint64_t frameStart = nowTickMs();
 
-            if (hostDiagnosticsStreamActive_.load()) {
+            if (hostDiagnosticsStreamActive_.load() && (hostLivePermissions_.load() & PERM_INPUT)) {
                 if (frameStart - lastDiagnosticsSend >= 1500) {
                     lastDiagnosticsSend = frameStart;
                     auto diag = sampleHostDiagnostics();
@@ -1732,6 +1762,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     sendHostEncryptedPacket(PacketType::SYSTEM_DIAGNOSTICS, FLAG_ENCRYPTED, payload.data(), payload.size());
                 }
             }
+
+            if (monitorListRequested.exchange(false)) broadcastMonitorList();
 
             int targetMon = requestedMonitor.load();
             if (targetMon != capturer.currentMonitorIndex()) {
@@ -1752,7 +1784,14 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             if (adaptiveOn && effectiveFps == 15 && userFps > 15 && preset == QualityPreset::Ultra) {
                 preset = QualityPreset::Balanced;
             }
-            bool wantKf = forceKeyframeFlag.exchange(false);
+            // One picture waits at a time. A newer one must not replace it: its tiles count as sent and would not come
+            // again. Capturing later picks up everything that changed meanwhile, without a keyframe.
+            bool pictureWaiting;
+            {
+                std::lock_guard<std::mutex> lk(outboxMutex);
+                pictureWaiting = std::any_of(outbox.begin(), outbox.end(), [](const HostOutboxItem& i) { return i.isVideoTile; });
+            }
+            bool wantKf = !pictureWaiting && forceKeyframeFlag.exchange(false);
 
             dirtyTiles.clear();
             bool isKf = false;
@@ -1763,7 +1802,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 appliedCloakGen = curCloakGen;
                 applyPrivacyCloakConfig(capturer.privacyCloak());
             }
-            const bool gotFrame = capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
+            const bool gotFrame = !pictureWaiting && capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
             shareHub_.setNotice(capturer.shareNotice());
             if (std::string shareToken; capturer.takeRestoreTokenChange(shareToken)) shareHub_.pushToken(shareToken);
             if (const wayland::ShareNotice ended = capturer.shareNotice(); wayland::isShareEnd(ended.state)) {

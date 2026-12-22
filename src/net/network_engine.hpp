@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <deque>
 #include <mutex>
 #include <atomic>
 #include <thread>
@@ -154,6 +155,11 @@ inline ViewerPairingDecision decideViewerPairing(bool hostAdvertisesPairing, boo
 void writeWirePicture(ByteWriter& w, const std::vector<uint8_t>& jpeg);
 // nullopt when absent, truncated or not a valid wire JPEG (hostile data is ignored); empty = an explicit none.
 std::optional<std::vector<uint8_t>> readWirePicture(ByteReader& r);
+
+#if defined(_WIN32)
+// The host's answer to a reboot request. The token is left out when it could not be stored: no login with it would work.
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds);
+#endif
 
 struct StunNatResult {
     bool        success = false;
@@ -438,6 +444,7 @@ public:
     // True once no session holds the host: the status flag clears first, but a viewer that leaves mid-handshake keeps the
     // slot until its session thread has unwound, and a dial in that gap is answered "host busy".
     bool hostSessionSlotFreeForTest() const { return activeHostClientSock_.load() == ~uintptr_t(0); }
+    void setHostIdleTimeoutForTest(uint32_t ms) { hostIdleTimeoutMs_.store(ms); }
     void setHostKeySinkForTest(std::function<void(uint16_t vk, bool isDown)> sink) {
         std::lock_guard<std::mutex> lk(hostKeySinkMutex_);
         hostKeySink_ = std::move(sink);
@@ -649,6 +656,7 @@ private:
     mutable std::mutex          hostStatusMutex_;
     HostSessionStatus           hostStatus_;
     std::atomic<uint8_t>        hostLivePermissions_{PERM_ALL};
+    std::atomic<uint32_t>       hostIdleTimeoutMs_{120000};
 
     // Viewer session
     mutable std::mutex          viewerThreadMutex_;
@@ -753,14 +761,15 @@ private:
     // Host Terminal Process & Anonymous Pipes
     void startHostTerminal(bool usePowerShell = false);
     void stopHostTerminal();
+    void endHostTerminalLocked();   // caller holds hostTerminalMutex_
     void hostTerminalReaderLoop();
+    void hostTerminalWriterLoop();
     void injectHostTerminalStdin(const std::string& input);
 
 #if defined(_WIN32)
     HANDLE              hChildStdinWrite_ = nullptr;
     HANDLE              hChildStdoutRead_ = nullptr;
-    HANDLE              hChildProcess_ = nullptr;
-    HANDLE              hChildThread_ = nullptr;
+    HANDLE              hChildJob_ = nullptr;   // the shell and everything started from it
 #else
     int                 childStdinFd_ = -1;
     int                 childStdoutFd_ = -1;
@@ -769,6 +778,14 @@ private:
     std::mutex          hostTerminalMutex_;
     std::thread         hostTerminalThread_;
     std::atomic<bool>   hostTerminalActive_{false};
+
+    // Input waits here for a writer thread of its own: a shell that does not read must not hold up the session.
+    static constexpr size_t MAX_TERMINAL_INPUT_QUEUE = 1024 * 1024;
+    std::thread             hostTerminalWriterThread_;
+    std::mutex              hostTerminalInputMutex_;
+    std::condition_variable hostTerminalInputCv_;
+    std::deque<std::string> hostTerminalInput_;
+    size_t                  hostTerminalInputBytes_ = 0;
 
     // Viewer Terminal State
     mutable std::mutex       terminalMutex_;
@@ -786,7 +803,8 @@ private:
         uint16_t             targetPort = 0;
         bool                 connecting = false;
         uint64_t             connectStartMs = 0;
-        bool                 closeRequested = false;
+        bool                 closeRequested = false;    // broken or over the queue limit: drop it and tell the peer
+        bool                 closeAfterFlush = false;   // the peer closed it: hand over writeBuf first
         std::vector<uint8_t> writeBuf;
         size_t               writeOffset = 0;
     };
@@ -800,6 +818,7 @@ private:
     };
 
     static bool enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* data, size_t len, size_t& outImmediateSent);
+    static bool closeFinishedTunnelLocked(ActiveTunnel& t);   // true: the socket is closed, forget the tunnel
 
     void viewerTunnelMultiplexerLoop();
     void hostTunnelProxyLoop();
@@ -857,6 +876,7 @@ private:
 
     // Remote Reboot with Auto-Reconnect (v3.2.0)
     std::atomic<bool>                          rebootPending_{false};
+    std::atomic<bool>                          rebootRequested_{false};   // asked, not yet answered
     std::atomic<uint32_t>                      rebootCountdown_{0};
     std::atomic<bool>                          autoReconnectingWithToken_{false};
     mutable std::mutex                         rebootTokenMutex_;

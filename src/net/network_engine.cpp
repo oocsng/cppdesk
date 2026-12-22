@@ -448,7 +448,6 @@ void NetworkEngine::stop() {
     if (wasRunning) {
         disconnectViewer();
         disconnectHostClient();
-        respondToIncomingRequest(false, 0);
 
         relayReconnectRequested_.store(true);
         socket_shutdown(toWinSock(relayControlSock_.load()));
@@ -835,6 +834,7 @@ bool NetworkEngine::requestRemoteReboot(bool safeMode, uint32_t countdownSeconds
     req.countdownSeconds = countdownSeconds;
     std::vector<uint8_t> buf;
     serializeRemoteRebootRequest(req, buf);
+    rebootRequested_.store(true);
     return sendViewerEncryptedPacket(PacketType::REMOTE_REBOOT_REQUEST, 0, buf.data(), buf.size());
 }
 
@@ -846,6 +846,7 @@ std::string NetworkEngine::rebootResumeToken() const {
 void NetworkEngine::cancelAutoReconnection() {
     autoReconnectingWithToken_.store(false);
     rebootPending_.store(false);
+    rebootRequested_.store(false);
     std::lock_guard<std::mutex> lock(rebootTokenMutex_);
     rebootResumeToken_.clear();
 }
