@@ -266,7 +266,7 @@ void testFixesI_LastWriteFails(const std::filesystem::path& base) {
     FileTransferManager mgr;
     mgr.setReceiveDirectory((base / "full").string());
     FixIWire toSender;
-    const std::vector<uint8_t> data(1024 * 1024 + 3000, 'd');
+    const std::vector<uint8_t> data(1024 * 1024 + 500, 'd');
     const auto sha = CryptoUtils::sha256(data.data(), data.size());
     std::string hex;
     for (uint8_t b : sha) { char two[3]; std::snprintf(two, sizeof(two), "%02x", b); hex += two; }
@@ -283,8 +283,8 @@ void testFixesI_LastWriteFails(const std::filesystem::path& base) {
     const rlimit small{ 1024 * 1024, before.rlim_max };
     setrlimit(RLIMIT_FSIZE, &small);
 #endif
-    mgr.handleFileChunk(5, 1024 * 1024, data.data() + 1024 * 1024, 3000, toSender.sender(), SessionTarget::Host);
-    TEST_ASSERT(toSender.packets.empty());   // still in the stream's buffer, so nothing has failed yet
+    mgr.handleFileChunk(5, 1024 * 1024, data.data() + 1024 * 1024, 500, toSender.sender(), SessionTarget::Host);
+    TEST_ASSERT(toSender.packets.empty());   // still in the stream's buffer (under 1 KB in every libstdc++), so nothing has failed yet
     mgr.handleFileComplete(5, hex, toSender.sender(), SessionTarget::Host);
 #if defined(_WIN32)
     CloseHandle(h);

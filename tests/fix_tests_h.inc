@@ -274,7 +274,7 @@ void fixH_RebootTokenNotStored() {
         FixHWire v;
         TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, confirm.resumeTokenHex));
         TEST_ASSERT(v.perms == PERM_INPUT);
-        TEST_ASSERT(host.net->hostSessionStatus().permissions == PERM_INPUT);
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().permissions == PERM_INPUT; }));   // set just after the answer
     }
     TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
 
@@ -292,6 +292,7 @@ void fixH_RebootTokenNotStored() {
         {
             FixHWire v;
             TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+            TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
             host.net->updateHostSessionPermissions(PERM_INPUT | PERM_CLIPBOARD);
             confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT | PERM_CLIPBOARD);
             TEST_ASSERT(confirm.resumeTokenHex.size() == 64);
