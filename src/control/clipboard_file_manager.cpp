@@ -634,6 +634,13 @@ void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
 
 #endif
 
+void ClipboardManager::noteSentByHand(std::string text) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string unused;
+    acceptLocalTextLocked(text, unused);
+    ++copies_;
+}
+
 bool ClipboardManager::acceptLocalTextLocked(std::string& text, std::string& outNewText) {
     if (text.empty()) return false;
     const bool tooLong = text.size() > MAX_CLIPBOARD_TEXT;
@@ -641,6 +648,7 @@ bool ClipboardManager::acceptLocalTextLocked(std::string& text, std::string& out
     std::string h = tooLong ? std::to_string(std::hash<std::string>{}(text)) : CryptoUtils::sha256Hex(text);
     if (h == lastAppliedHash_) return false;
     lastAppliedHash_ = std::move(h);
+    ++copies_;
     history_.addItem(text, false);
     if (tooLong) {
         noteTextNotSent(TextNotSent::TooLong);

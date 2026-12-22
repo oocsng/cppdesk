@@ -9,6 +9,7 @@
 #include <array>
 #include <sstream>
 #include <cctype>
+#include <utility>
 #include <compare>
 
 namespace cppdesk {
@@ -689,26 +690,65 @@ private:
     size_t         pos_;
 };
 
-// CLIPBOARD_TEXT. Short text: u16 length, bytes. Long text: u16 0, u32 length, bytes.
-inline void writeClipboardText(ByteWriter& w, const std::string& text) {
-    if (text.size() <= MAX_SHORT_CLIPBOARD_TEXT) {
-        w.writeString(text);
-        return;
-    }
-    w.writeU16(0);
-    w.writeU32(static_cast<uint32_t>(text.size()));
-    w.writeBytes(text.data(), text.size());
-}
+// CLIPBOARD_TEXT. Short text: u16 length, bytes. Long text goes in pieces, so that other packets pass between them:
+// u16 0, u32 total, u32 offset, u32 id, then up to FILE_CHUNK_SIZE bytes. The short form reads a piece as empty text.
+struct ClipboardTextSender {
+    std::string text;
+    uint32_t id = 0;       // new for each text, so two texts never mix
+    uint32_t copy = 0;     // ClipboardManager::copies() when the text was taken
+    size_t offset = 0;
 
-// Empty when a long header does not match what follows it
-inline std::string readClipboardText(ByteReader& r) {
-    std::string text = r.readString();
-    if (!text.empty() || !r.hasRemaining(4)) return text;
-    const uint32_t len = r.readU32();
-    if (len > MAX_CLIPBOARD_TEXT || len != r.remaining()) return text;
-    text.assign(reinterpret_cast<const char*>(r.currentPtr()), len);
-    return text;
-}
+    bool pending() const { return offset < text.size(); }
+    std::vector<uint8_t> next() {
+        ByteWriter w;
+        if (text.size() <= MAX_SHORT_CLIPBOARD_TEXT) {
+            w.writeString(text);
+            offset = text.size();
+        } else {
+            const size_t n = std::min(FILE_CHUNK_SIZE, text.size() - offset);
+            w.writeU16(0);
+            w.writeU32(static_cast<uint32_t>(text.size()));
+            w.writeU32(static_cast<uint32_t>(offset));
+            w.writeU32(id);
+            w.writeBytes(text.data() + offset, n);
+            offset += n;
+        }
+        return w.takeBuffer();
+    }
+};
+
+// Puts the pieces together; one per session and role
+class ClipboardTextAssembler {
+public:
+    // The whole text when this packet completes one, else empty
+    std::string read(ByteReader& r) {
+        std::string shortText = r.readString();
+        if (!shortText.empty() || !r.hasRemaining(12)) {
+            total_ = 0;   // a text copied since replaces the unfinished one
+            held_.clear();
+            return shortText;
+        }
+        const uint32_t total = r.readU32(), offset = r.readU32(), id = r.readU32();
+        const size_t n = r.remaining();
+        if (total <= MAX_SHORT_CLIPBOARD_TEXT || total > MAX_CLIPBOARD_TEXT || n == 0 || n > FILE_CHUNK_SIZE) return {};
+        if (offset == 0) {
+            id_ = id;
+            total_ = total;
+            held_.clear();
+        } else if (id != id_ || total != total_ || offset != held_.size()) {
+            return {};
+        }
+        if (n > total_ - held_.size()) return {};
+        held_.append(reinterpret_cast<const char*>(r.currentPtr()), n);
+        if (held_.size() < total_) return {};
+        total_ = 0;
+        return std::exchange(held_, {});
+    }
+
+private:
+    std::string held_;
+    uint32_t total_ = 0, id_ = 0;
+};
 
 struct ProcessTelemetryItem {
     uint32_t pid = 0;

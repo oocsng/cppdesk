@@ -908,6 +908,9 @@ private:
     std::atomic<bool>                          hostTakesLongText_{false};     // the desk this PC views
     std::atomic<bool>                          viewerTakesLongText_{false};   // the desk viewing this PC
     bool peerCanTakeText(const std::string& text, const std::atomic<bool>& peerTakesLongText);   // else notes why not
+    std::atomic<uint32_t>                      clipboardTextId_{0};
+    // The next packet of a session's waiting text; drops the text once a newer copy exists or sending is turned off
+    std::optional<std::vector<uint8_t>> nextClipboardPacket(ClipboardTextSender& waiting, uint8_t permissions);
     std::atomic<bool>                          localIsOutdated_{false};
     std::atomic<bool>                          remoteIsOutdated_{false};
     std::function<void(const VersionUpgradeNoticePayload&)> onVersionUpgradeNotice_;

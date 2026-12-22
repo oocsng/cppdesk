@@ -96,6 +96,11 @@ public:
     // Returns true if user copied new text locally (ignores changes we applied from remote)
     bool pollLocalChange(std::string& outNewText);
 
+    // Counts the texts copied here, so a session knows that the one it is still sending has been replaced
+    uint32_t copies() const { return copies_.load(); }
+    // This text is about to be sent by hand: the session loops neither send it again nor go on with an older one
+    void noteSentByHand(std::string text);
+
     void noteTextNotSent(TextNotSent why) { textNotSent_.store(why); }
     TextNotSent takeTextNotSent() { return textNotSent_.exchange(TextNotSent::No); }   // once per text kept back
 
@@ -112,6 +117,7 @@ private:
     uint32_t                lastSeqNumber_ = 0;
     std::string             lastAppliedHash_;
     std::atomic<TextNotSent> textNotSent_{TextNotSent::No};
+    std::atomic<uint32_t>    copies_{0};
     ClipboardHistoryManager history_;
 };
 

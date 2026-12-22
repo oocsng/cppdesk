@@ -928,6 +928,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         uint64_t viewerRecvSeq = 0;
         uint64_t lastMetricTick = nowTickMs();
         uint64_t lastPingTick = 0;
+        ClipboardTextSender outgoingText;
+        ClipboardTextAssembler incomingText;
         uint32_t framesInWindow = 0;
         uint64_t bytesInWindow = 0;
         bool socketDropped = false;
@@ -953,14 +955,23 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     std::string newClip;
                     if (clipboardSyncEnabled_.load() && clipboardManager_.pollLocalChange(newClip) &&
                         peerCanTakeText(newClip, hostTakesLongText_)) {
-                        ByteWriter cw;
-                        writeClipboardText(cw, newClip);
-                        sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, cw.buffer().data(), cw.buffer().size());
+                        outgoingText = { std::move(newClip), ++clipboardTextId_, clipboardManager_.copies() };
                     }
                     if (clipboardSyncEnabled_.load()) {
                         clipFileMgr_.pollLocalClipboardFiles([this](PacketType t, const std::vector<uint8_t>& p) {
                             return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
                         }, SessionTarget::Viewer);
+                    }
+                }
+
+                if (outgoingText.pending()) {
+                    uint8_t granted = 0;
+                    {
+                        std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+                        granted = viewerStats_.grantedPermissions;
+                    }
+                    if (auto packet = nextClipboardPacket(outgoingText, granted)) {
+                        sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, packet->data(), packet->size());
                     }
                 }
 
@@ -1347,7 +1358,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             break;
                         }
                         case PacketType::CLIPBOARD_TEXT: {
-                            std::string txt = readClipboardText(r);
+                            std::string txt = incomingText.read(r);
                             if (clipboardSyncEnabled_.load()) {
                                 clipboardManager_.applyRemoteClipboard(txt);
                             }

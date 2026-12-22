@@ -1075,21 +1075,27 @@ bool NetworkEngine::pushLocalClipboardNow() {
         return false;
     }
 
-    ByteWriter w;
-    writeClipboardText(w, txt);
+    const bool viewing = viewerSock_.load() != ~uintptr_t(0);
+    const bool viewed = activeHostClientSock_.load() != ~uintptr_t(0);
+    const bool toHost = viewing && peerCanTakeText(txt, hostTakesLongText_);
+    const bool toViewer = viewed && peerCanTakeText(txt, viewerTakesLongText_);
+    if (toHost || toViewer) {
+        clipboardManager_.noteSentByHand(txt);
+        // All of it here and now: a paste may follow this call, and the text has to arrive first
+        ClipboardTextSender out{ std::move(txt), ++clipboardTextId_ };
+        while (out.pending()) {
+            const std::vector<uint8_t> packet = out.next();
+            if (toHost) sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, packet.data(), packet.size());
+            if (toViewer) sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, packet.data(), packet.size());
+        }
+    }
+    return toHost == viewing && toViewer == viewed;
+}
 
-    bool allTookIt = true;
-    if (viewerSock_.load() != ~uintptr_t(0)) {
-        if (peerCanTakeText(txt, hostTakesLongText_)) {
-            sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
-        } else allTookIt = false;
-    }
-    if (activeHostClientSock_.load() != ~uintptr_t(0)) {
-        if (peerCanTakeText(txt, viewerTakesLongText_)) {
-            sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
-        } else allTookIt = false;
-    }
-    return allTookIt;
+std::optional<std::vector<uint8_t>> NetworkEngine::nextClipboardPacket(ClipboardTextSender& waiting, uint8_t permissions) {
+    if (!clipboardSyncEnabled_.load() || !(permissions & PERM_CLIPBOARD) || waiting.copy != clipboardManager_.copies()) waiting = {};
+    if (!waiting.pending()) return std::nullopt;
+    return waiting.next();
 }
 
 bool NetworkEngine::peerCanTakeText(const std::string& text, const std::atomic<bool>& peerTakesLongText) {
