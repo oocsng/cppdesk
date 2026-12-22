@@ -36,7 +36,6 @@ void executeRemoteSystemAction(SystemActionType action) {
 // not read yet. Waits for the viewer to close, but not for one that stays or keeps sending: the accept loop calls this.
 void finishRefusal(uintptr_t clientSock) {
     const SOCKET s = toWinSock(clientSock);
-    shutdown(s, SD_SEND);
     const uint64_t end = nowTickMs() + 500;
     char unread[4096];
     for (uint64_t now = nowTickMs(); now < end; now = nowTickMs()) {
@@ -45,9 +44,21 @@ void finishRefusal(uintptr_t clientSock) {
         pfd.events = POLLIN;
         if (socketPoll(&pfd, 1, static_cast<int>(end - now)) <= 0 || recv(s, unread, sizeof(unread), 0) <= 0) break;
     }
+    shutdown(s, SD_SEND);   // not earlier: a relay closes the viewer's end as soon as this one is done
 }
 
 } // namespace
+
+void net_detail::refuseBusy(uintptr_t clientSock) {
+    ByteWriter w;
+    w.writeU8(static_cast<uint8_t>(AuthResultCode::HostBusy));
+    w.writeU8(0);
+    w.writeString("Host is already in an active remote session.");
+    std::mutex m;
+    NetworkEngine::sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
+    finishRefusal(clientSock);
+    closeWinSock(clientSock);
+}
 
 #if defined(_WIN32)
 RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions,
@@ -251,17 +262,7 @@ void NetworkEngine::hostAcceptLoop() {
             continue;
         }
 
-        if (!tryStartHostSession(clientSock, clientIp)) {
-            ByteWriter w;
-            w.writeU8(static_cast<uint8_t>(AuthResultCode::HostBusy));
-            w.writeU8(0);
-            w.writeString("Host is already in an active remote session.");
-            std::mutex m;
-            sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
-            finishRefusal(clientSock);
-            closeWinSock(clientSock);
-            continue;
-        }
+        if (!tryStartHostSession(clientSock, clientIp)) refuseBusy(clientSock);
     }
 }
 

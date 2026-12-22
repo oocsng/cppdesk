@@ -387,6 +387,29 @@ void fixH_RebootTokenAfterRefusal() {
 }
 #endif
 
+bool fixHDial(FixHWire& w, uint16_t port) {
+    const socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    w.sock = fromSocket(s);
+    return connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+}
+
+bool fixHHello(FixHWire& w) {
+    const std::vector<uint8_t> hello(100, 0);
+    return NetworkEngine::sendFrame(w.sock, PacketType::HELLO, 0, hello.data(), hello.size(), w.mu);
+}
+
+bool fixHToldBusy(FixHWire& w) {
+    FrameHeader h{};
+    std::vector<uint8_t> p;
+    return w.readable(4000) && NetworkEngine::recvFrame(w.sock, h, p) &&
+           h.type == static_cast<uint8_t>(PacketType::AUTH_RESULT) && !p.empty() &&
+           p[0] == static_cast<uint8_t>(AuthResultCode::HostBusy);
+}
+
 // A refused viewer gets the reason, also when it is slow: on Windows a packet that reaches a closed socket wipes the answer
 void fixH_RefusalIsRead() {
     std::cout << "[FIX-H] a refusal read late...\n" << std::flush;
@@ -402,46 +425,70 @@ void fixH_RefusalIsRead() {
 
     FixHWire active;   // from here on the host is busy
     TEST_ASSERT(active.loginAsViewer(host.net->hostListenPort()));
-    auto dial = [&](FixHWire& w) {
-        const socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(host.net->hostListenPort());
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        w.sock = fromSocket(s);
-        return connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
-    };
-    const std::vector<uint8_t> hello(100, 0);
-    auto sendHello = [&](FixHWire& w) {
-        return NetworkEngine::sendFrame(w.sock, PacketType::HELLO, 0, hello.data(), hello.size(), w.mu);
-    };
-    auto toldBusy = [](FixHWire& w) {
-        FrameHeader h{};
-        std::vector<uint8_t> p;
-        return w.readable(4000) && NetworkEngine::recvFrame(w.sock, h, p) &&
-               h.type == static_cast<uint8_t>(PacketType::AUTH_RESULT) && !p.empty() &&
-               p[0] == static_cast<uint8_t>(AuthResultCode::HostBusy);
-    };
     for (const int helloAfterMs : {0, 150}) {
         FixHWire w;
-        TEST_ASSERT(dial(w));
+        TEST_ASSERT(fixHDial(w, host.net->hostListenPort()));
         std::this_thread::sleep_for(std::chrono::milliseconds(helloAfterMs));
-        sendHello(w);
+        fixHHello(w);
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        TEST_ASSERT(toldBusy(w));
+        TEST_ASSERT(fixHToldBusy(w));
     }
 
     // One that never stops sending does not keep the next one waiting
     FixHWire chatty, next;
-    TEST_ASSERT(dial(chatty));
+    TEST_ASSERT(fixHDial(chatty, host.net->hostListenPort()));
     std::atomic<bool> done{false};
-    std::thread chat([&] { while (!done.load() && sendHello(chatty)) std::this_thread::sleep_for(std::chrono::milliseconds(5)); });
+    std::thread chat([&] { while (!done.load() && fixHHello(chatty)) std::this_thread::sleep_for(std::chrono::milliseconds(5)); });
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     const auto start = std::chrono::steady_clock::now();
-    TEST_ASSERT(dial(next) && sendHello(next) && toldBusy(next));
+    TEST_ASSERT(fixHDial(next, host.net->hostListenPort()) && fixHHello(next) && fixHToldBusy(next));
     TEST_ASSERT(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
     done.store(true);
     chat.join();
+}
+
+// The same through a relay, where the host must also stay free to serve the next one and to keep its registration
+void fixH_RefusalThroughRelay() {
+    std::cout << "[FIX-H] a refusal through a relay...\n" << std::flush;
+    FixHHost host(4970);
+    TEST_ASSERT(host.net->startLocalRelayServer(DEFAULT_RELAY_PORT));
+    const uint16_t relayPort = host.net->localRelayPort();
+    host.id.setRelayServerAddress("127.0.0.1:" + std::to_string(relayPort));
+    TEST_ASSERT(host.net->start());
+    TEST_ASSERT(fixHWait([&] { return host.net->localRelayPeerCount() == 1; }, 8000));
+    FixHWire active;
+    TEST_ASSERT(active.loginAsViewer(host.net->hostListenPort()));
+    auto bridge = [&](FixHWire& w) {
+        ByteWriter req;
+        req.writeU64(host.id.deskId());
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        return fixHDial(w, relayPort) &&
+               NetworkEngine::sendFrame(w.sock, PacketType::RELAY_CONNECT_REQ, 0, req.buffer().data(), req.buffer().size(), w.mu) &&
+               w.readable(5000) && NetworkEngine::recvFrame(w.sock, h, p) &&
+               h.type == static_cast<uint8_t>(PacketType::RELAY_BRIDGE_READY) && p.size() == 1 && p[0] == 1;
+    };
+    for (const int helloAfterMs : {0, 150}) {
+        FixHWire w;
+        TEST_ASSERT(bridge(w));
+        std::this_thread::sleep_for(std::chrono::milliseconds(helloAfterMs));
+        fixHHello(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        TEST_ASSERT(fixHToldBusy(w));
+    }
+
+    {   // The relay closes both ends as soon as the host is done, so the host has to wait for the viewer first
+        FixHWire w;
+        TEST_ASSERT(bridge(w) && fixHToldBusy(w));
+        TEST_ASSERT(!w.readable(200));
+    }
+
+    // Viewers that stay connected after the answer do not hold up the next one
+    std::array<FixHWire, 6> silent;
+    const auto start = std::chrono::steady_clock::now();
+    for (auto& w : silent) TEST_ASSERT(bridge(w) && fixHToldBusy(w));
+    TEST_ASSERT(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(1500));
+    TEST_ASSERT(host.net->localRelayPeerCount() == 1);
 }
 
 // rv1 1: a person who says no is asked once, however the connection was lost
@@ -1129,6 +1176,7 @@ void testFixesH() {
 #endif
     fixH_RebootTokenViewer();
     fixH_RefusalIsRead();
+    fixH_RefusalThroughRelay();
     fixH_DeclinedReconnect();
     fixH_DiagnosticsPermission();
     fixH_MissingMonitor();

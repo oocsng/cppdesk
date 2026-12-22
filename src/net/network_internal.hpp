@@ -264,4 +264,6 @@ inline uint16_t boundPortOf(SOCKET s, uint16_t fallback) {
 
 bool isOsAssignedPortsForTest();
 
+void refuseBusy(uintptr_t clientSock);   // tells a viewer that the host is busy, then closes; takes up to 500 ms
+
 } // namespace cppdesk::net_detail

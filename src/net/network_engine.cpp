@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -647,6 +648,7 @@ void NetworkEngine::discoveryLoop() {
 }
 
 void NetworkEngine::relayRegistrationLoop() {
+    std::vector<std::future<void>> refusals;   // beside this loop, which must keep pinging the relay and serving requests
     while (running_.load()) {
         std::string relayAddr = identity_.relayServerAddress();
         std::string rHost;
@@ -749,9 +751,17 @@ void NetworkEngine::relayRegistrationLoop() {
                         bw.writeU64(bridgeToken);
                         std::mutex bm;
                         uintptr_t bSock = fromWinSock(bs);
-                        if (!sendRelayFrame(bSock, PacketType::RELAY_BRIDGE_ACCEPT, bw.buffer(), bm) ||
-                            !tryStartHostSession(bSock, "Relay-Bridge")) {
+                        if (!sendRelayFrame(bSock, PacketType::RELAY_BRIDGE_ACCEPT, bw.buffer(), bm)) {
                             closeWinSock(bSock);
+                        } else if (!tryStartHostSession(bSock, "Relay-Bridge")) {
+                            std::erase_if(refusals, [](auto& f) {
+                                return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                            });
+                            if (running_.load() && refusals.size() < 16) {
+                                refusals.push_back(std::async(std::launch::async, refuseBusy, bSock));
+                            } else {
+                                closeWinSock(bSock);
+                            }
                         }
                     }
                 } catch (...) {}
