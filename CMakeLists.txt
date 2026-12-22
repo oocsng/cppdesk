@@ -176,6 +176,7 @@ elseif(UNIX AND NOT APPLE)
         src/capture/wayland_share.cpp
         src/capture/wayland_pipewire.cpp
         src/media/pulse_stream.cpp
+        src/net/linux_updater.cpp
     )
     # PipeWire is never linked (it is loaded at run time); only its headers are needed, and only to build the video receiver.
     pkg_check_modules(PIPEWIRE QUIET libpipewire-0.3)
@@ -291,6 +292,7 @@ if(CPPDESK_FUZZ)
         src/core/profile.cpp
         src/core/totp_manager.cpp
         src/net/updater.cpp
+        src/net/linux_updater.cpp
         tests/fuzz_packets.cpp
     )
     target_compile_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
