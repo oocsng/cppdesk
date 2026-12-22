@@ -4739,8 +4739,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         const DrawerLink links[] = {
             { "drawer_open_dir", "Received files", [this]() { network_.fileTransferManager().openReceiveDirectoryInExplorer(); } },
             { "drawer_sync_clip", "Send clipboard", [this]() {
-                network_.pushLocalClipboardNow();
-                showToast("Clipboard synced");
+                if (network_.pushLocalClipboardNow()) showToast("Clipboard synced");
             } },
             { "drawer_open_player", "Recordings\xE2\x80\xA6", [this]() { openRecordingPlayer(); } },
         };
@@ -4794,9 +4793,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
                 if (it.status == TransferStatus::InProgress) {
                     const uint32_t tid = it.transferId;
+                    const SessionTarget from = it.session;
                     drawButton("xfer_cancel_" + std::to_string(tid), { rx - 60.0f, y + 4.0f, rx, y + 30.0f }, "Cancel",
-                               ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this, tid]() {
-                                   network_.cancelFileTransfer(tid);
+                               ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this, tid, from]() {
+                                   network_.cancelFileTransfer(tid, from);
                                    showToast("Transfer cancelled");
                                }, ui::FontRole::Small, false, COL_BORDER, COL_DANGER);
                 }
@@ -10629,6 +10629,10 @@ void AppUi::onTick() {
         }
     }
     lastSeenUnreadChat_ = unreadChat;
+
+    const bool ownTextTooLong = network_.clipboardManager().takeTextTooLong();
+    const bool fleetTextTooLong = fleet_.takeTextTooLong();
+    if (ownTextTooLong || fleetTextTooLong) showToast("The copied text is over 64 KB, so it was not sent", true);
 
     // Completed file transfer notifications (tracked by transfer ID so newest-first order works)
     auto transfers = network_.fileTransferManager().snapshotTransfers();

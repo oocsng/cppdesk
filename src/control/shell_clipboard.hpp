@@ -40,10 +40,12 @@ public:
     static bool getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths);
 
     // Set virtual files on local clipboard via COM IDataObject
-    static bool setVirtualClipboardFiles(const std::vector<VirtualFileEntry>& files, VirtualChunkReadFn chunkReader);
+    // outGeneration receives the offer's number, for clearClipboardIfCurrent.
+    static bool setVirtualClipboardFiles(const std::vector<VirtualFileEntry>& files, VirtualChunkReadFn chunkReader,
+                                         uint64_t* outGeneration = nullptr);
 
-    // Clear local clipboard
-    static void clearClipboard();
+    // Withdraws the files offered as generation, unless something else has been copied since.
+    static bool clearClipboardIfCurrent(uint64_t generation);
 
     static std::string getLocalClipboardText();
     static bool setLocalClipboardText(const std::string& text);

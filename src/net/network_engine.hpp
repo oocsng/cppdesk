@@ -138,8 +138,6 @@ struct ViewerSessionStats {
 
 enum class PairingRequestState { Idle, Pending, Paired, Refused };
 
-enum class SessionTarget : uint8_t { Auto = 0, Viewer = 1, Host = 2 };
-
 enum class ViewerPairingDecision { Legacy, UsePaired, RefuseIdentityChanged, RefuseNoPairingSupport };
 
 // A pinned host must prove it holds the pinned key; it is never silently re-paired or downgraded to a password.
@@ -389,8 +387,8 @@ public:
                      FileOfferTarget targetHint = FileOfferTarget::DefaultDownloads,
                      float dropNx = 0.0f, float dropNy = 0.0f,
                      SessionTarget target = SessionTarget::Auto);
-    bool cancelFileTransfer(uint32_t transferId, SessionTarget target = SessionTarget::Auto);
-    void pushLocalClipboardNow();
+    bool cancelFileTransfer(uint32_t transferId, SessionTarget target);   // target: the item's session
+    bool pushLocalClipboardNow();   // false when the text is too long to send
     bool sendChatMessage(const std::string& text);
     bool sendChatImage(const std::vector<uint8_t>& jpegData, uint32_t w, uint32_t h, const std::string& caption = "");
     std::vector<ChatMessageEntry> chatMessages() const;
@@ -443,6 +441,7 @@ public:
         hostKeySink_ = std::move(sink);
     }
     void setHostMicLiveForTest(bool live) { hostMicLive_.store(live); }
+    bool sendViewerPacketForTest(PacketType type, const std::vector<uint8_t>& p) { return sendViewerEncryptedPacket(type, 0, p.data(), p.size()); }
     void injectVoiceChunkForTest(const uint8_t* payload, size_t len) { handleIncomingVoiceChunk(payload, len); }
     bool voiceOpenFailedForTest() const { return voiceOpenFailed_.load(); }
     // Hands the viewer a received AUDIO_STREAM_CHUNK payload as if the host had sent it (malformed ones included).

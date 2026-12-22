@@ -69,7 +69,7 @@ void NetworkEngine::disconnectViewer() {
             socket_shutdown(sock);
         }
     }
-    fileManager_.abortActiveTransfers();
+    fileManager_.abortActiveTransfers(SessionTarget::Viewer);
     {
         std::lock_guard<std::mutex> lock(viewerTotpMutex_);
         viewerTotpCancelled_ = true;
@@ -946,11 +946,11 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     if (clipboardSyncEnabled_.load()) {
                         clipFileMgr_.pollLocalClipboardFiles([this](PacketType t, const std::vector<uint8_t>& p) {
                             return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                        });
+                        }, SessionTarget::Viewer);
                     }
                 }
 
-                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4);
+                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4, SessionTarget::Viewer);
                 fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
 
                 SOCKET ws = toWinSock(vSock);
@@ -1336,7 +1336,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
                                 clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
                                     return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                                });
+                                }, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1378,7 +1378,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 uint64_t fsz = r.readU64();
                                 std::string fname = r.readString();
                                 // the offer's remote target hint and drop point are ignored: a viewer always saves into the receive dir
-                                fileManager_.handleFileOffer(tid, fsz, fname);
+                                fileManager_.handleFileOffer(tid, fsz, fname, {}, sendPacketHelper, SessionTarget::Viewer);
+                            } else {
+                                FileTransferManager::sendRefusal(r.readU32(), sendPacketHelper);
                             }
                             break;
                         }
@@ -1388,7 +1390,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 uint64_t off = r.readU64();
                                 uint32_t clen = r.readU32();
                                 if (r.hasRemaining(clen)) {
-                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen);
+                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen, sendPacketHelper, SessionTarget::Viewer);
                                 }
                             }
                             break;
@@ -1397,15 +1399,15 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (!viewerOnly_.load()) {
                                 uint32_t tid = r.readU32();
                                 std::string sha = r.readString();
-                                fileManager_.handleFileComplete(tid, sha);
+                                fileManager_.handleFileComplete(tid, sha, sendPacketHelper, SessionTarget::Viewer);
                             }
                             break;
                         }
                         case PacketType::FILE_CANCEL: {
-                            if (!viewerOnly_.load()) {
-                                uint32_t tid = r.readU32();
-                                fileManager_.handleFileCancel(tid);
-                            }
+                            // Viewer-only engines too: they send files, and must learn that one was refused
+                            uint32_t tid = r.readU32();
+                            const bool refused = r.hasRemaining(1) && r.readU8() == 1;
+                            fileManager_.handleFileCancel(tid, refused, SessionTarget::Viewer);
                             break;
                         }
                         case PacketType::CHAT_MESSAGE: {
@@ -1686,6 +1688,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         }
         localIsOutdated_.store(false);
         remoteIsOutdated_.store(false);
+        // The host forgot its half of these with the connection, so a reconnect cannot carry them on
+        fileManager_.abortActiveTransfers(SessionTarget::Viewer);
+        clipFileMgr_.reset(SessionTarget::Viewer);
 
         if (socketDropped && viewerActive_.load() && running_.load()) {
             isReconnecting = true;
@@ -1709,7 +1714,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         CryptoUtils::secureZero(viewerSessionKey_.data(), viewerSessionKey_.size());
     }
     viewerActive_.store(false);
-    fileManager_.abortActiveTransfers();
+    fileManager_.abortActiveTransfers(SessionTarget::Viewer);
     {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
         if (viewerStats_.state != ViewerConnectionState::Error) {

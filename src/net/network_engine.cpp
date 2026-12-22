@@ -1017,11 +1017,11 @@ uint32_t NetworkEngine::sendFilePath(const std::filesystem::path& filePath, File
     if (resolved == SessionTarget::Viewer && viewerSock_.load() != ~uintptr_t(0)) {
         return fileManager_.startOutgoingFile(filePath, [this](PacketType pt, const std::vector<uint8_t>& buf) {
             return sendViewerEncryptedPacket(pt, 0, buf.data(), buf.size());
-        }, targetHint, dropNx, dropNy);
+        }, targetHint, dropNx, dropNy, resolved);
     } else if (resolved == SessionTarget::Host && activeHostClientSock_.load() != ~uintptr_t(0)) {
         return fileManager_.startOutgoingFile(filePath, [this](PacketType pt, const std::vector<uint8_t>& buf) {
             return sendHostEncryptedPacket(pt, 0, buf.data(), buf.size());
-        }, targetHint, dropNx, dropNy);
+        }, targetHint, dropNx, dropNy, resolved);
     }
     return 0;
 }
@@ -1036,36 +1036,28 @@ int NetworkEngine::sendDropPath(const std::string& path, FileOfferTarget targetH
     if (resolved == SessionTarget::Viewer && viewerSock_.load() != ~uintptr_t(0)) {
         return fileManager_.startOutgoingPath(path, [this](PacketType pt, const std::vector<uint8_t>& buf) {
             return sendViewerEncryptedPacket(pt, 0, buf.data(), buf.size());
-        }, targetHint, dropNx, dropNy);
+        }, targetHint, dropNx, dropNy, resolved);
     } else if (resolved == SessionTarget::Host && activeHostClientSock_.load() != ~uintptr_t(0)) {
         return fileManager_.startOutgoingPath(path, [this](PacketType pt, const std::vector<uint8_t>& buf) {
             return sendHostEncryptedPacket(pt, 0, buf.data(), buf.size());
-        }, targetHint, dropNx, dropNy);
+        }, targetHint, dropNx, dropNy, resolved);
     }
     return 0;
 }
 
 bool NetworkEngine::cancelFileTransfer(uint32_t transferId, SessionTarget target) {
-    SessionTarget resolved = target;
-    if (resolved == SessionTarget::Auto) {
-        if (viewerSock_.load() != ~uintptr_t(0)) resolved = SessionTarget::Viewer;
-        else if (activeHostClientSock_.load() != ~uintptr_t(0)) resolved = SessionTarget::Host;
-    }
-    if (resolved == SessionTarget::Viewer && viewerSock_.load() != ~uintptr_t(0)) {
-        return fileManager_.cancelTransfer(transferId, [this](PacketType pt, const std::vector<uint8_t>& buf) {
-            return sendViewerEncryptedPacket(pt, 0, buf.data(), buf.size());
-        });
-    } else if (resolved == SessionTarget::Host && activeHostClientSock_.load() != ~uintptr_t(0)) {
-        return fileManager_.cancelTransfer(transferId, [this](PacketType pt, const std::vector<uint8_t>& buf) {
-            return sendHostEncryptedPacket(pt, 0, buf.data(), buf.size());
-        });
-    }
-    return fileManager_.cancelTransfer(transferId, nullptr);
+    return fileManager_.cancelTransfer(transferId, [this, target](PacketType pt, const std::vector<uint8_t>& buf) {
+        return sendToSessionTarget(target, pt, 0, buf.data(), buf.size());
+    }, target);
 }
 
-void NetworkEngine::pushLocalClipboardNow() {
+bool NetworkEngine::pushLocalClipboardNow() {
     std::string txt = ClipboardManager::getClipboardUtf8();
-    if (txt.empty()) return;
+    if (txt.empty()) return true;
+    if (txt.size() > ClipboardManager::kMaxSyncTextBytes) {
+        clipboardManager_.noteTextTooLong();
+        return false;
+    }
 
     ByteWriter w;
     w.writeString(txt);
@@ -1076,6 +1068,7 @@ void NetworkEngine::pushLocalClipboardNow() {
     if (activeHostClientSock_.load() != ~uintptr_t(0)) {
         sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
     }
+    return true;
 }
 
 bool NetworkEngine::requestRemoteScan(const std::string& remotePath, SessionTarget target) {

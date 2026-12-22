@@ -232,7 +232,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         whiteboardMgr_.clearAllStrokes();
         displayManager_.restoreResolution();
         InputInjector::releaseAllModifiers();
-        fileManager_.abortActiveTransfers();
+        fileManager_.abortActiveTransfers(SessionTarget::Host);
+        clipFileMgr_.reset(SessionTarget::Host);
         hostEncrypted_.store(false);
         {
             std::lock_guard<std::mutex> lock(hostCipherMutex_);
@@ -1079,10 +1080,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 uint32_t tid = 0;
                                 std::vector<VirtualFileEntry> files;
                                 if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
-                                    clipFileMgr_.handleRemoteFileList(tid, files, [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
-                                        enqueueHostPacket(t, 0, p, false);
-                                        return true;
-                                    });
+                                    clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
+                                        // Kept for pastes that may come after this session: nothing local to it may be captured
+                                        return sendHostEncryptedPacket(t, 0, p.data(), p.size());
+                                    }, SessionTarget::Host);
                                 }
                             }
                             break;
@@ -1154,7 +1155,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 #else
                                 (void)targetHint; (void)dropNx; (void)dropNy;   // folder detection is Windows-only
 #endif
-                                fileManager_.handleFileOffer(tid, fsz, fname, dropFolder);
+                                fileManager_.handleFileOffer(tid, fsz, fname, dropFolder, sendPacketHelper, SessionTarget::Host);
+                            } else {
+                                FileTransferManager::sendRefusal(r.readU32(), sendPacketHelper);
                             }
                             break;
                         }
@@ -1164,7 +1167,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 uint64_t off = r.readU64();
                                 uint32_t clen = r.readU32();
                                 if (r.hasRemaining(clen)) {
-                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen);
+                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen, sendPacketHelper, SessionTarget::Host);
                                 }
                             }
                             break;
@@ -1173,14 +1176,17 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             if (perms & PERM_FILE_TRANSFER) {
                                 uint32_t tid = r.readU32();
                                 std::string sha = r.readString();
-                                fileManager_.handleFileComplete(tid, sha);
+                                fileManager_.handleFileComplete(tid, sha, sendPacketHelper, SessionTarget::Host);
+                            } else {   // the permission went away while the file was being sent
+                                FileTransferManager::sendRefusal(r.readU32(), sendPacketHelper);
                             }
                             break;
                         }
                         case PacketType::FILE_CANCEL: {
                             if (perms & PERM_FILE_TRANSFER) {
                                 uint32_t tid = r.readU32();
-                                fileManager_.handleFileCancel(tid);
+                                const bool refused = r.hasRemaining(1) && r.readU8() == 1;
+                                fileManager_.handleFileCancel(tid, refused, SessionTarget::Host);
                             }
                             break;
                         }
@@ -1513,7 +1519,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 #endif
                                     uint32_t tid = fileManager_.startOutgoingFile(dlPath, [&](PacketType pt, const std::vector<uint8_t>& pbuf) {
                                         return sendPacketHelper(pt, pbuf);
-                                    });
+                                    }, FileOfferTarget::DefaultDownloads, 0.0f, 0.0f, SessionTarget::Host);
                                     if (tid != 0) resp.statusCode = 0;
                                     else resp.message = "Cannot send '" + req.remoteFilePath + "' (not a regular file, too large, or unreadable)";
                                 }
@@ -1860,9 +1866,15 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 }
             }
 
-            if (hostLivePermissions_.load() & PERM_FILE_TRANSFER) {
-                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4);
+            // A full outbox ends the session, so file data waits while a slow link drains it
+            constexpr size_t kMaxQueuedBeforeFileData = 8;
+            bool outboxHasRoom = false;
+            {
+                std::lock_guard<std::mutex> lk(outboxMutex);
+                outboxHasRoom = outbox.size() < kMaxQueuedBeforeFileData;
             }
+            const bool maySendFiles = outboxHasRoom && (hostLivePermissions_.load() & PERM_FILE_TRANSFER);
+            fileManager_.pumpOutgoingChunks(sendPacketHelper, maySendFiles ? 4 : 0, SessionTarget::Host);
 
             if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
                 lastClipboardCheck = frameStart;
@@ -1875,10 +1887,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 clipFileMgr_.pollLocalClipboardFiles([&enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
                     enqueueHostPacket(t, 0, p, false);
                     return true;
-                });
+                }, SessionTarget::Host);
             }
 
-            fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
+            if (outboxHasRoom) fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
 
             uint64_t elapsed = nowTickMs() - frameStart;
             uint64_t targetInterval = (effectiveFps >= 60) ? 16 :
