@@ -10946,6 +10946,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         return;
     }
     snapshotFrozen_ = true;
+    startupCheckTriggered_ = true;   // no update check: a snapshot must not touch the network
     snapshotPerFrame_ = nullptr;
     snapshotHostPerms_.reset();
     snapshotHostPermsReturned_ = false;

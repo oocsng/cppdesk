@@ -1,6 +1,7 @@
 #include "../src/core/protocol.hpp"
 #include "../src/core/crypto_identity.hpp"
 #include "../src/core/profile.hpp"
+#include "packet_targets.hpp"
 #include "../src/capture/avatar_image.hpp"
 #include "../src/simd/simd_kernels.hpp"
 #include "../src/capture/screen_capture.hpp"
@@ -97,8 +98,13 @@
 #include <filesystem>
 #include <chrono>
 #include <thread>
+#if defined(_WIN32)
+#include <aclapi.h>
+#include <sddl.h>
+#endif
 #include <cassert>
 #include <functional>
+#include <future>
 #include <random>
 #include <atomic>
 #include <new>
@@ -7086,52 +7092,13 @@ void testUpdaterIntegrity() {
 void testDeserializersSurviveHostileInput() {
     std::cout << "[TEST 60] Packet Deserializers Survive Hostile Input..." << std::endl;
 
-    using Target = std::function<void(const uint8_t*, size_t)>;
-#define FUZZ_TARGET(fn, T) Target([](const uint8_t* d, size_t n) { T out; (void)fn(d, n, out); })
-    std::vector<Target> targets = {
-        FUZZ_TARGET(deserializeSystemDiagnostics, SystemDiagnosticsPayload),
-        FUZZ_TARGET(deserializePerformanceHud, PerformanceHudPayload),
-        FUZZ_TARGET(deserializeChatMedia, ChatMediaPayload),
-        FUZZ_TARGET(deserializeRemoteRebootRequest, RemoteRebootRequestPayload),
-        FUZZ_TARGET(deserializeRemoteRebootConfirm, RemoteRebootConfirmPayload),
-        FUZZ_TARGET(deserializeRemoteRebootReconnect, RemoteRebootReconnectPayload),
-        FUZZ_TARGET(deserializeVirtualDisplayCmd, VirtualDisplayCmdPayload),
-        FUZZ_TARGET(deserializeVirtualDisplayStatus, VirtualDisplayStatusPayload),
-        FUZZ_TARGET(deserializePrivacyModeConfig, PrivacyModeConfigPayload),
-        FUZZ_TARGET(deserializeMonitorList, std::vector<MonitorDesc>),
-        FUZZ_TARGET(deserializeTotpVerify, TotpVerifyPacket),
-        FUZZ_TARGET(deserializeSyncScanReq, SyncScanReqPayload),
-        FUZZ_TARGET(deserializeSyncScanResp, SyncScanRespPayload),
-        FUZZ_TARGET(deserializeSyncHashReq, SyncHashReqPayload),
-        FUZZ_TARGET(deserializeSyncHashResp, SyncHashRespPayload),
-        FUZZ_TARGET(deserializeSyncDeltaBlock, SyncDeltaBlockPayload),
-        FUZZ_TARGET(deserializeSyncStatusUpdate, SyncStatusUpdatePayload),
-        FUZZ_TARGET(deserializeSyncActionReq, SyncActionReqPayload),
-        FUZZ_TARGET(deserializeSyncActionResp, SyncActionRespPayload),
-        FUZZ_TARGET(deserializeVersionUpgradeNotice, VersionUpgradeNoticePayload),
-        FUZZ_TARGET(deserializeScratchpadUpdate, ScratchpadUpdatePayload),
-        FUZZ_TARGET(deserializeCommandPaletteExec, CommandPaletteExecPayload),
-        FUZZ_TARGET(deserializeCommandPaletteOutput, CommandPaletteOutputPayload),
-        FUZZ_TARGET(deserializeProcessLaunchReq, ProcessLaunchReqPayload),
-        FUZZ_TARGET(deserializeProcessLaunchResp, ProcessLaunchRespPayload),
-        FUZZ_TARGET(deserializeFileBrowserListReq, FileBrowserListReqPayload),
-        FUZZ_TARGET(deserializeFileBrowserListResp, FileBrowserListRespPayload),
-        FUZZ_TARGET(deserializeFileBrowserActionReq, FileBrowserActionReqPayload),
-        FUZZ_TARGET(deserializeFileBrowserActionResp, FileBrowserActionRespPayload),
-        FUZZ_TARGET(deserializeFileBrowserDownloadReq, FileBrowserDownloadReqPayload),
-        Target([](const uint8_t* d, size_t n) {
-            uint32_t id = 0;
-            std::vector<VirtualFileEntry> files;
-            (void)deserializeClipboardFileList(d, n, id, files);
-        }),
-    };
-#undef FUZZ_TARGET
+    const std::vector<PacketTarget> targets = packetTargets();
 
     // Fixed seed keeps the sweep reproducible. A crash or hang here fails the whole run.
     std::mt19937 rng(0xC0FFEE);
     size_t inputs = 0;
     g_oversizedAllocs = 0;
-    for (const Target& run : targets) {
+    for (const PacketTarget& run : targets) {
         // Empty and null input
         run(nullptr, 0);
         run(reinterpret_cast<const uint8_t*>(""), 0);
@@ -9120,7 +9087,8 @@ public:
     bool isKeyDown(uint16_t) const override { return false; }
     void trackMouseLeave() override {}
     bool loadAppIcon(std::vector<uint8_t>&, int&, int&) override { return false; }
-    void checkForUpdates(bool) override {}
+    int updateChecks = 0;
+    void checkForUpdates(bool) override { ++updateChecks; }
     void startUpdateDownload(const std::string& url, uint64_t, const std::string&,
                              std::function<void(bool, const std::string&)>) override { updateDownloads.push_back(url); }
     ui::ServiceState serviceState() const override { return ui::ServiceState::NotInstalled; }
@@ -9195,6 +9163,18 @@ void testAppUiRendersEveryScreenHeadless() {
         app.render(rc, 1280, 800, 0.0);
         TEST_ASSERT(rc.frameBalanced());
         TEST_ASSERT(rc.ops().size() > 20);
+    }
+    {   // The app checks for updates shortly after launch; drawing a snapshot must not touch the network
+        const auto checksAfterStart = [&](bool snapshot) {
+            FakeShell s;
+            AppUi app(id, net, s, "");
+            ui::RecordingCanvas rc;
+            if (snapshot) app.applySnapshotState("dashboard_light");
+            for (int i = 0; i < 150; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
+            return s.updateChecks;
+        };
+        TEST_ASSERT(checksAfterStart(false) == 1);
+        TEST_ASSERT(checksAfterStart(true) == 0);
     }
     std::string approval = renderAppState(id, net, shell, "modal_approval");
     TEST_ASSERT(approval.find("|Someone wants to connect") != std::string::npos);

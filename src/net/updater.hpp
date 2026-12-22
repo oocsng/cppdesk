@@ -65,7 +65,7 @@ public:
     // Returns true if candidateVer > baselineVer according to semantic versioning
     static bool isNewerVersion(const std::string& candidateVer, const std::string& baselineVer);
 
-    // Synchronous query using WinHTTP hitting GitHub Releases API
+    // Synchronous query of the GitHub Releases API (WinHTTP on Windows, the curl program elsewhere)
     static UpdateInfo queryLatestReleaseSync(
         const std::string& repoOwner = "oocsng",
         const std::string& repoName = "cppdesk",

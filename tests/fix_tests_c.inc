@@ -227,6 +227,16 @@ static void testFixesC_UpdaterAndSimd() {
         TEST_ASSERT(sha == goodHex);
     }
 
+    // Malformed release JSON must end the parse. On a detached thread, so a hang fails here instead of stalling the suite.
+    for (const std::string json : { "{\"assets\":[}", "{\"assets\":[{]", "{\"assets\":[{\"a\":]" }) {
+        auto done = std::make_shared<std::promise<bool>>();
+        std::future<bool> result = done->get_future();
+        std::thread([done, json] {
+            done->set_value(AutoUpdater::extractAssetDownloadUrl(json).empty() && AutoUpdater::extractJsonString(json, "tag_name").empty());
+        }).detach();
+        TEST_ASSERT(result.wait_for(std::chrono::seconds(5)) == std::future_status::ready && result.get());
+    }
+
     // #132: CallbackGate blocks execution after invalidate().
     {
         auto gate = std::make_shared<AutoUpdater::CallbackGate>();
@@ -300,6 +310,69 @@ static void testFixesC_UpdaterAndSimd() {
         TEST_ASSERT(rc != 0);
         DeleteFileW(src.c_str());
         DeleteFileW(dst.c_str());
+    }
+
+    // An installed update must be as accessible as any other file in its folder, not owner-only like the staging folder.
+    {
+        const auto daclOf = [](const std::wstring& path) {
+            std::wstring out;
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr,
+                                      nullptr, &sd) != ERROR_SUCCESS) return out;
+            LPWSTR text = nullptr;
+            if (ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, nullptr)) {
+                out = text;
+                LocalFree(text);
+            }
+            LocalFree(sd);
+            // "AI" only records that Windows recalculated the inheritance; it grants nothing and new files lack it.
+            if (out.rfind(L"D:AI", 0) == 0) out.erase(2, 2);
+            return out;
+        };
+        const std::wstring staged = AutoUpdater::createStagingExePath();
+        // Beside the staging folder's parent, so the install is a same-volume move, which keeps the staged file's permissions.
+        const std::filesystem::path dir = std::filesystem::path(staged).parent_path().parent_path();
+        const std::wstring target = (dir / L"cppdesk_acl_target.bin").wstring();
+        const std::wstring sibling = (dir / L"cppdesk_acl_sibling.bin").wstring();
+        std::ofstream(std::filesystem::path(staged), std::ios::binary) << "new";
+        std::ofstream(std::filesystem::path(target), std::ios::binary) << "old";
+        std::ofstream(std::filesystem::path(sibling), std::ios::binary) << "any";
+        TEST_ASSERT(daclOf(staged) != daclOf(sibling));
+        TEST_ASSERT(AutoUpdater::applySelfUpdateAndRestart(staged, target, 0, false) == 0);
+        TEST_ASSERT(!daclOf(sibling).empty() && daclOf(target) == daclOf(sibling));
+        DeleteFileW(staged.c_str());
+        DeleteFileW(target.c_str());
+        DeleteFileW(sibling.c_str());
+    }
+#else
+    // Linux and macOS ask GitHub through curl. A stand-in curl on PATH plays the server.
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "cppdesk_fake_curl";
+        std::filesystem::create_directories(dir);
+        const auto fakeCurl = [&](const std::string& script) {
+            const std::filesystem::path exe = dir / "curl";
+            std::ofstream(exe, std::ios::trunc) << "#!/bin/sh\n" << script << "\n";
+            std::filesystem::permissions(exe, std::filesystem::perms::owner_all);
+        };
+        const char* oldPath = std::getenv("PATH");
+        const std::string savedPath = oldPath ? oldPath : "";
+        setenv("PATH", (dir.string() + ":" + savedPath).c_str(), 1);
+
+        fakeCurl("echo '{\"tag_name\":\"v1.2.3\",\"html_url\":\"https://github.com/oocsng/cppdesk/releases/tag/v1.2.3\",\"assets\":[]}'");
+        const UpdateInfo older = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.2");
+        TEST_ASSERT(older.success && older.checkSucceeded && older.updateRequired);
+        TEST_ASSERT(older.latestVersion == "1.2.3");
+        TEST_ASSERT(older.releaseUrl == "https://github.com/oocsng/cppdesk/releases/tag/v1.2.3");
+        const UpdateInfo same = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.3");
+        TEST_ASSERT(same.success && !same.updateRequired);
+
+        fakeCurl("exit 22");   // what curl -f does on an HTTP error
+        const UpdateInfo failed = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.2");
+        TEST_ASSERT(!failed.success && !failed.updateRequired && !failed.errorMessage.empty());
+
+        setenv("PATH", savedPath.c_str(), 1);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
     }
 #endif
 

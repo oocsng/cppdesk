@@ -69,6 +69,8 @@ Get-FileHash CppDesk.exe -Algorithm SHA256
 
 On Windows, `src/net/updater.cpp` queries `api.github.com` over HTTPS (`WINHTTP_FLAG_SECURE`), extracts the `CppDesk.exe` asset from GitHub Releases metadata, and requires a valid `sha256:` `digest` before starting any download. It rejects non-HTTPS URLs, refuses HTTPS-to-HTTP redirects (`WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP`), caps the API JSON response at 2 MB and the binary at 256 MB, and downloads into an owner-only staging directory (`%LOCALAPPDATA%\CppDesk\updates`, falling back to `%TEMP%\CppDesk_updates`, with SDDL `D:P(A;OICI;FA;;;OW)`). While holding an exclusive file handle so no other process can swap the file mid-check, it verifies the SHA-256 digest and PE headers (`IMAGE_DOS_SIGNATURE` and `IMAGE_NT_SIGNATURE`), deleting the staged file if any check fails.
 
+On Linux and macOS, CppDesk only checks for a new version; it never downloads or installs one. The check runs the system's `curl` program (HTTPS only, including redirects, ignoring `~/.curlrc`, with a 30-second limit and the same 2 MB cap). If a newer release exists, the app shows a button that opens its GitHub page in your browser. Without `curl` the check fails and nothing else changes.
+
 ### Automated Security Scans
 
 The repository runs continuous static analysis and supply-chain checks in CI:
@@ -82,7 +84,7 @@ CppDesk sends network traffic only to these **4** destinations:
 1. **Your local network, for discovery** (`src/net/network_engine.cpp`). While the app runs, it sends a UDP broadcast every 1.5 seconds so other desks can find it. The broadcast holds the 9-digit desk ID, your display name, the computer name and the listening port. It is not encrypted, and there is no setting to turn it off.
 2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
 3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test & Ping** in **Settings > Network & Relay**, where you can also change or clear it (choosing the **LAN** preset clears it).
-4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp`, on Windows only. The app checks shortly after each launch.
+4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Only Windows downloads and installs updates.
 
 The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
 

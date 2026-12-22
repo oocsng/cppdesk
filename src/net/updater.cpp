@@ -8,6 +8,9 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <sddl.h>
+#include <aclapi.h>
+#else
+#include "../core/spawn.hpp"
 #endif
 
 #include <algorithm>
@@ -119,10 +122,11 @@ void skipJsonValue(const std::string& s, size_t& i) {
         }
         return;
     }
-    while (i < s.size() && s[i] != ',' && s[i] != '}' && s[i] != ']' &&
-           s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n') {
+    // Always consumes something: callers loop on this, so a stray ',' or bracket must not leave i where it was.
+    do {
         ++i;
-    }
+    } while (i < s.size() && s[i] != ',' && s[i] != '}' && s[i] != ']' &&
+             s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n');
 }
 
 #if defined(_WIN32)
@@ -217,7 +221,38 @@ bool createOwnerOnlyDirectory(const std::wstring& dirPath) {
     if (sd) LocalFree(sd);
     return ok || err == ERROR_ALREADY_EXISTS;
 }
+
+// Drops the file's own permissions so it inherits its folder's. Best effort: on failure the file keeps what it had.
+void inheritFolderPermissions(std::wstring path) {
+    ACL empty{};   // empty, never null: a null DACL would grant everyone full access
+    if (!InitializeAcl(&empty, sizeof(empty), ACL_REVISION)) return;
+    SetNamedSecurityInfoW(path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+                          nullptr, nullptr, &empty, nullptr);
+}
 #endif
+
+// Fills info from the body of GitHub's "latest release" response.
+void readReleaseJson(const std::string& responseBody, UpdateInfo& info) {
+    info.latestVersion = AutoUpdater::extractJsonString(responseBody, "tag_name");
+    if (!info.latestVersion.empty() && (info.latestVersion[0] == 'v' || info.latestVersion[0] == 'V')) {
+        info.latestVersion = info.latestVersion.substr(1);
+    }
+    std::string releaseUrl = AutoUpdater::extractJsonString(responseBody, "html_url");
+    if (!releaseUrl.empty()) {
+        info.downloadUrl = releaseUrl;
+        info.releaseUrl = releaseUrl;
+    }
+    info.releaseNotes = AutoUpdater::extractJsonString(responseBody, "body");
+    info.directDownloadUrl = AutoUpdater::extractAssetDownloadUrl(responseBody, "CppDesk.exe", &info.assetSizeBytes, &info.assetSha256);
+
+    if (!info.latestVersion.empty()) {
+        info.checkSucceeded = true;
+        info.success = true;
+        info.updateRequired = AutoUpdater::isNewerVersion(info.latestVersion, info.currentVersion);
+    } else {
+        info.errorMessage = "No release tag found in GitHub API response";
+    }
+}
 
 template <typename Fn>
 void invokeWithGate(const std::shared_ptr<AutoUpdater::CallbackGate>& gate, Fn&& fn) {
@@ -492,29 +527,25 @@ UpdateInfo AutoUpdater::queryLatestReleaseSync(
         return info;
     }
 
-    info.latestVersion = extractJsonString(responseBody, "tag_name");
-    if (!info.latestVersion.empty() && (info.latestVersion[0] == 'v' || info.latestVersion[0] == 'V')) {
-        info.latestVersion = info.latestVersion.substr(1);
-    }
-    std::string releaseUrl = extractJsonString(responseBody, "html_url");
-    if (!releaseUrl.empty()) {
-        info.downloadUrl = releaseUrl;
-        info.releaseUrl = releaseUrl;
-    }
-    info.releaseNotes = extractJsonString(responseBody, "body");
-    info.directDownloadUrl = extractAssetDownloadUrl(responseBody, "CppDesk.exe", &info.assetSizeBytes, &info.assetSha256);
-
-    if (!info.latestVersion.empty()) {
-        info.checkSucceeded = true;
-        info.success = true;
-        info.updateRequired = isNewerVersion(info.latestVersion, currentVersion);
-    } else {
-        info.errorMessage = "No release tag found in GitHub API response";
-    }
-
+    readReleaseJson(responseBody, info);
     return info;
 #else
-    info.errorMessage = "Auto-update not supported on this platform";
+    const std::string url = "https://api.github.com/repos/" + repoOwner + "/" + repoName + "/releases/latest";
+    // -q must come first: it makes curl ignore ~/.curlrc.
+    const std::optional<std::string> body = spawn::output({
+        "curl", "-q", "-f", "-s", "-L", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "10", "--max-time", "30", "--max-filesize", std::to_string(kMaxReleaseApiBytes),
+        "-A", "CppDesk-Updater", "-H", "Accept: application/vnd.github.v3+json", url });
+    if (!body) {
+        info.errorMessage = "Could not reach GitHub (this check needs curl)";
+        return info;
+    }
+    // Older curl cannot apply --max-filesize when the server sends no length.
+    if (body->size() > kMaxReleaseApiBytes) {
+        info.errorMessage = "GitHub API response exceeded safety size limit";
+        return info;
+    }
+    readReleaseJson(*body, info);
     return info;
 #endif
 }
@@ -1041,6 +1072,9 @@ int AutoUpdater::applySelfUpdateAndRestart(
             MoveFileExW(sourceExePath.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
         }
     }
+
+    // A move keeps the staging folder's owner-only permissions, which would lock other users out of the installed app.
+    if (copied) inheritFolderPermissions(targetExePath);
 
     bool launched = !launchAfter;
     if (copied && launchAfter) {
