@@ -1,5 +1,9 @@
 // Regression tests for full-review fix worker C. Only worker C edits this file.
 
+#if defined(__linux__)
+#include "../src/net/linux_updater.hpp"
+#endif
+
 static void testFixesC_RelayAuthAndOwnership() {
     using namespace relayowner;
 
@@ -195,6 +199,150 @@ static void testFixesC_RelayAuthAndOwnership() {
     }
 }
 
+#if defined(__linux__)
+// In-app updates on Linux: how CppDesk was installed, the checked download, and putting the new file in place.
+// `bin` is first on PATH and holds the stand-in curl; a stand-in pkexec joins it here.
+static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::function<void(const std::string&)>& fakeCurl) {
+    namespace lu = cppdesk::linux_update;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "cppdesk_linux_update";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "apps");
+    const auto put = [](const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary | std::ios::trunc) << s; };
+    const auto get = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto filesIn = [](const fs::path& d) { return std::distance(fs::directory_iterator(d), fs::directory_iterator()); };
+    const fs::path apps = root / "apps";
+    const std::string image = (apps / "CppDesk-x86_64.AppImage").string();
+    put(image, "old");
+    chmod(image.c_str(), 0755);
+    const std::string appDir = (root / "mount").string();
+    const std::string inside = appDir + "/usr/bin/cppdesk";
+
+    // How this copy was installed.
+    const lu::Install appImage = lu::detect(inside, image, appDir, false, false);
+    TEST_ASSERT(appImage.kind == lu::Kind::AppImage && appImage.path == image);
+    // APPIMAGE inherited from another program (a terminal that is an AppImage): never overwrite that program.
+    const lu::Install deb = lu::detect("/usr/bin/cppdesk", image, appDir, true, true);
+    TEST_ASSERT(deb.kind == lu::Kind::Deb && deb.path == "/usr/bin/cppdesk");
+    TEST_ASSERT(lu::detect("/usr/bin/cppdesk", image, appDir, true, false).kind == lu::Kind::NoUpdate);   // no pkexec
+    TEST_ASSERT(lu::detect("/home/me/build/CppDesk", image, appDir, false, true).kind == lu::Kind::NoUpdate);
+    TEST_ASSERT(lu::detect(appDir + "-other/usr/bin/cppdesk", image, appDir, false, true).kind == lu::Kind::NoUpdate);
+    TEST_ASSERT(lu::detect(inside, image, "", false, true).kind == lu::Kind::NoUpdate);
+    TEST_ASSERT(lu::detect(inside, "CppDesk-x86_64.AppImage", appDir, false, true).kind == lu::Kind::NoUpdate);
+    TEST_ASSERT(lu::detect(inside, apps.string(), appDir, false, true).kind == lu::Kind::NoUpdate);
+    if (geteuid() != 0) {   // root may write anywhere
+        chmod(apps.c_str(), 0555);
+        TEST_ASSERT(lu::detect(inside, image, appDir, false, true).kind == lu::Kind::NoUpdate);
+        std::string error;
+        TEST_ASSERT(!lu::install(appImage, "new", error) && !error.empty() && get(image) == "old");
+        chmod(apps.c_str(), 0755);
+    }
+
+    TEST_ASSERT(lu::assetName(lu::Kind::AppImage, "1.0.5") == "CppDesk-x86_64.AppImage");
+    TEST_ASSERT(lu::assetName(lu::Kind::Deb, "1.0.5") == "cppdesk_1.0.5_amd64.deb");
+    TEST_ASSERT(lu::assetName(lu::Kind::NoUpdate, "1.0.5").empty());
+
+    // Only this computer's own file is offered: a source build is none, so the button opens the release page.
+    fakeCurl("echo '{\"tag_name\":\"v9.9.9\",\"assets\":[{\"name\":\"CppDesk.exe\",\"browser_download_url\":\"https://e.invalid/a\"},"
+             "{\"name\":\"CppDesk-x86_64.AppImage\",\"browser_download_url\":\"https://e.invalid/b\"}]}'");
+    const UpdateInfo info = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.0.0");
+    TEST_ASSERT(info.updateRequired && info.directDownloadUrl.empty());
+
+    // The download is the server's bytes, and only when they match the release's SHA-256.
+    const std::string release = "new release bytes";
+    const std::string sha = CryptoUtils::sha256Hex(release);
+    const std::string url = "https://example.invalid/CppDesk-x86_64.AppImage";
+    fakeCurl("printf 'new release bytes'");
+    for (const uint64_t size : { uint64_t(release.size()), uint64_t(0) }) {   // 0: the release gave no size
+        std::string bytes, error;
+        uint64_t seen = 0;
+        TEST_ASSERT(lu::download(url, size, sha, [&](uint64_t done, uint64_t, double) { seen = done; }, bytes, error));
+        TEST_ASSERT(bytes == release && error.empty() && seen == release.size());
+    }
+    const auto refused = [&](const std::string& from, uint64_t size, const std::string& digest) {
+        std::string bytes, error;
+        return !lu::download(from, size, digest, nullptr, bytes, error) && !error.empty();
+    };
+    TEST_ASSERT(refused(url, release.size(), std::string(64, 'a')));
+    TEST_ASSERT(refused(url, release.size(), ""));
+    TEST_ASSERT(refused(url, release.size() - 1, sha));   // longer than the release says
+    TEST_ASSERT(refused(url, release.size() + 1, sha));   // cut short
+    const fs::path ran = root / "curl-ran";
+    fakeCurl("touch '" + ran.string() + "'; printf 'new release bytes'");
+    TEST_ASSERT(refused("http://example.invalid/CppDesk-x86_64.AppImage", release.size(), sha) && !fs::exists(ran));
+    fakeCurl("printf 'new release bytes'; exit 22");
+    TEST_ASSERT(refused(url, release.size(), sha));
+    fakeCurl("printf 'new release bytes'; exec sleep 30");   // a server that keeps sending must be cut off
+    const auto before = std::chrono::steady_clock::now();
+    TEST_ASSERT(refused(url, 3, sha));
+    TEST_ASSERT(std::chrono::steady_clock::now() - before < std::chrono::seconds(10));
+
+    // AppImage: replaced in place, still executable, nothing left beside it.
+    std::string error;
+    TEST_ASSERT(lu::install(appImage, "new bytes", error) && error.empty());
+    struct stat st{};
+    TEST_ASSERT(stat(image.c_str(), &st) == 0 && (st.st_mode & 07777) == 0755);
+    TEST_ASSERT(get(image) == "new bytes" && filesIn(apps) == 1);
+    TEST_ASSERT(!lu::install({ lu::Kind::AppImage, (root / "gone" / "x.AppImage").string() }, "new", error));
+    TEST_ASSERT(!error.empty() && !fs::exists(root / "gone"));
+
+    // .deb: apt-get installs the checked file under the system's admin prompt, and the file is removed after.
+    const fs::path log = root / "pkexec.log", copy = root / "pkexec.copy";
+    const auto fakePkexec = [&](const std::string& then) {
+        put(bin / "pkexec", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + log.string() + "'\ncp \"$5\" '" + copy.string() + "'\n" + then + "\n");
+        fs::permissions(bin / "pkexec", fs::perms::owner_all);
+    };
+    const auto loggedArgs = [&] {
+        std::istringstream in(get(log));
+        std::vector<std::string> args;
+        for (std::string line; std::getline(in, line);) args.push_back(line);
+        return args;
+    };
+    fakePkexec("exit 0");
+    error.clear();
+    TEST_ASSERT(lu::install(deb, "package bytes", error) && error.empty());
+    std::vector<std::string> args = loggedArgs();
+    // With no graphical agent pkexec fails at once, rather than ask in a terminal nobody is looking at
+    TEST_ASSERT(args.size() == 5 && args[0] == "--disable-internal-agent" && args[1] == "apt-get" && args[2] == "install" && args[3] == "-y");
+    if (args.size() == 5) {
+        TEST_ASSERT(args[4].front() == '/' && args[4].ends_with(".deb") && !fs::exists(args[4]));
+        TEST_ASSERT(get(copy) == "package bytes");
+    }
+    fakePkexec("exit 126");   // the prompt was dismissed
+    TEST_ASSERT(!lu::install(deb, "package bytes", error) && error == "The update was not installed");
+    args = loggedArgs();
+    TEST_ASSERT(args.size() == 5 && !fs::exists(args.back()));
+
+    // The restart starts the file by path (/proc/self/exe still names the old program), with the same arguments.
+    // A copy that was run unpacked (no FUSE) has to start the new file unpacked too.
+    const fs::path script = root / "new.AppImage", restarted = root / "restarted";
+    put(script, "#!/bin/sh\nprintf '%s|%s' \"$1\" \"$APPIMAGE_EXTRACT_AND_RUN\" > '" + restarted.string() + "'\n");
+    chmod(script.c_str(), 0755);
+    for (const auto& [mount, unpacked] : { std::pair{ "appimage_extracted_0123", "1" }, std::pair{ ".mount_CppDes", "" } }) {
+        fs::remove(restarted, ec);
+        const std::string dirs = (root / mount).string();
+        std::string program = "cppdesk", argument = "--instance=2";
+        char* argv[] = { program.data(), argument.data(), nullptr };
+        const pid_t child = fork();   // restart() replaces the process that calls it
+        if (child == 0) {
+            setenv("APPDIR", dirs.c_str(), 1);
+            unsetenv("APPIMAGE_EXTRACT_AND_RUN");
+            lu::restart({ lu::Kind::AppImage, script.string() }, argv);
+            _exit(1);
+        }
+        int status = 0;
+        TEST_ASSERT(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        TEST_ASSERT(get(restarted) == std::string("--instance=2|") + unpacked);
+    }
+
+    fs::remove_all(root, ec);
+}
+#endif
+
 static void testFixesC_UpdaterAndSimd() {
     // #133: extractJsonString must return "" for non-string values instead of returning the next key name.
     {
@@ -369,6 +517,10 @@ static void testFixesC_UpdaterAndSimd() {
         fakeCurl("exit 22");   // what curl -f does on an HTTP error
         const UpdateInfo failed = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.2");
         TEST_ASSERT(!failed.success && !failed.updateRequired && !failed.errorMessage.empty());
+
+#if defined(__linux__)
+        testFixesC_LinuxUpdate(dir, fakeCurl);
+#endif
 
         setenv("PATH", savedPath.c_str(), 1);
         std::error_code ec;

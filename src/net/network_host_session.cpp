@@ -312,6 +312,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         {
             std::lock_guard<std::mutex> lk(peerVersionMutex_);
             remotePeerAppVersion_.clear();
+            viewerTakesLongText_.store(false);
         }
         localIsOutdated_.store(false);
         remoteIsOutdated_.store(false);
@@ -360,6 +361,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         {
             std::lock_guard<std::mutex> lk(peerVersionMutex_);
             remotePeerAppVersion_ = viewerAppVersion;
+            viewerTakesLongText_.store(peerTakesLongClipboardText(viewerAppVersion));
         }
         if (protoVer != PROTOCOL_VERSION || viewerPubBlob.empty()) {
             cleanup();
@@ -957,6 +959,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         std::thread readerThread([&]() {
             FrameHeader rhdr{};
             std::vector<uint8_t> rpay;
+            ClipboardTextAssembler incomingText;
             while (sessionAlive.load() && running_.load()) {
                 pollfd_t pfd{};
                 pfd.fd = toWinSock(clientSock);
@@ -1201,7 +1204,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         }
                         case PacketType::CLIPBOARD_TEXT: {
                             if (perms & PERM_CLIPBOARD) {
-                                std::string txt = r.readString();
+                                std::string txt = incomingText.read(r);
                                 if (clipboardSyncEnabled_.load()) {
                                     clipboardManager_.applyRemoteClipboard(txt);
                                 }
@@ -1805,6 +1808,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
         // Main capture & streaming loop with 15 / 30 / 60 FPS pacing + Automatic Network Congestion FPS Drop
         uint64_t lastClipboardCheck = 0;
+        ClipboardTextSender outgoingText;
         uint64_t lastDiagnosticsSend = 0;
         uint64_t lastHudSend = 0;
         CursorState prevCursor{};
@@ -1965,10 +1969,11 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
             // A full outbox ends the session, so file data waits while a slow link drains it
             constexpr size_t kMaxQueuedBeforeFileData = 8;
-            bool outboxHasRoom = false;
+            bool outboxHasRoom = false, textQueued = false;
             {
                 std::lock_guard<std::mutex> lk(outboxMutex);
                 outboxHasRoom = outbox.size() < kMaxQueuedBeforeFileData;
+                for (const auto& item : outbox) textQueued = textQueued || item.type == PacketType::CLIPBOARD_TEXT;
             }
             const bool maySendFiles = outboxHasRoom && (hostLivePermissions_.load() & PERM_FILE_TRANSFER);
             fileManager_.pumpOutgoingChunks(sendPacketHelper, maySendFiles ? 4 : 0, SessionTarget::Host);
@@ -1977,15 +1982,18 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
                 lastClipboardCheck = frameStart;
                 std::string newClip;
-                if (clipboardManager_.pollLocalChange(newClip)) {
-                    ByteWriter clipW;
-                    clipW.writeString(newClip);
-                    enqueueHostPacketMove(PacketType::CLIPBOARD_TEXT, 0, clipW.takeBuffer(), false);
+                if (clipboardManager_.pollLocalChange(newClip) && peerCanTakeText(newClip, viewerTakesLongText_)) {
+                    outgoingText = { std::move(newClip), ++clipboardTextId_, clipboardManager_.copies() };
                 }
                 clipFileMgr_.pollLocalClipboardFiles([&enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
                     enqueueHostPacket(t, 0, p, false);
                     return true;
                 }, SessionTarget::Host);
+            }
+            if (outboxHasRoom && !textQueued) {   // one piece at a time, so the picture does not wait behind them
+                if (auto packet = nextClipboardPacket(outgoingText, hostLivePermissions_.load())) {
+                    enqueueHostPacketMove(PacketType::CLIPBOARD_TEXT, 0, std::move(*packet), false);
+                }
             }
 
             uint64_t elapsed = nowTickMs() - frameStart;

@@ -12,6 +12,9 @@
 #else
 #include "../core/spawn.hpp"
 #endif
+#if defined(__linux__)
+#include "linux_updater.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -243,7 +246,13 @@ void readReleaseJson(const std::string& responseBody, UpdateInfo& info) {
         info.releaseUrl = releaseUrl;
     }
     info.releaseNotes = AutoUpdater::extractJsonString(responseBody, "body");
-    info.directDownloadUrl = AutoUpdater::extractAssetDownloadUrl(responseBody, "CppDesk.exe", &info.assetSizeBytes, &info.assetSha256);
+#if defined(__linux__)
+    // The file matching how this copy was installed; none (a source build) leaves the button opening the release page.
+    const std::string asset = linux_update::assetName(linux_update::current().kind, info.latestVersion);
+#else
+    const std::string asset = "CppDesk.exe";
+#endif
+    info.directDownloadUrl = AutoUpdater::extractAssetDownloadUrl(responseBody, asset, &info.assetSizeBytes, &info.assetSha256);
 
     if (!info.latestVersion.empty()) {
         info.checkSucceeded = true;

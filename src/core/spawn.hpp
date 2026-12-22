@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <csignal>
+#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
@@ -69,12 +71,12 @@ inline bool detached(const std::vector<std::string>& args) {
     return true;
 }
 
-// Runs the program to completion and returns its standard output; nullopt if it could not start or exited
-// with a non-zero status (a cancelled dialog).
-inline std::optional<std::string> output(const std::vector<std::string>& args) {
-    if (args.empty()) return std::nullopt;
+// Runs the program to completion, handing its standard output to onData as it arrives. False if it could not
+// start, exited with a non-zero status, or onData returned false, which stops it.
+inline bool stream(const std::vector<std::string>& args, const std::function<bool(const char*, size_t)>& onData) {
+    if (args.empty()) return false;
     int fds[2];
-    if (pipe(fds) != 0) return std::nullopt;
+    if (pipe(fds) != 0) return false;
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
@@ -86,14 +88,18 @@ inline std::optional<std::string> output(const std::vector<std::string>& args) {
     close(fds[1]);
     if (rc != 0) {
         close(fds[0]);
-        return std::nullopt;
+        return false;
     }
-    std::string out;
-    char buf[4096];
+    bool stopped = false;
+    char buf[65536];
     for (;;) {
         const ssize_t n = read(fds[0], buf, sizeof(buf));
         if (n > 0) {
-            out.append(buf, static_cast<size_t>(n));
+            if (!onData(buf, static_cast<size_t>(n))) {
+                stopped = true;
+                kill(pid, SIGKILL);
+                break;
+            }
         } else if (n == -1 && errno == EINTR) {
             continue;
         } else {
@@ -106,7 +112,14 @@ inline std::optional<std::string> output(const std::vector<std::string>& args) {
     do {
         w = waitpid(pid, &status, 0);
     } while (w == -1 && errno == EINTR);
-    if (w != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
+    return !stopped && w == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+// Runs the program to completion and returns its standard output; nullopt if it could not start or exited
+// with a non-zero status (a cancelled dialog).
+inline std::optional<std::string> output(const std::vector<std::string>& args) {
+    std::string out;
+    if (!stream(args, [&](const char* data, size_t n) { out.append(data, n); return true; })) return std::nullopt;
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     return out;
 }

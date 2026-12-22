@@ -9,6 +9,7 @@
 #include <array>
 #include <sstream>
 #include <cctype>
+#include <utility>
 #include <compare>
 
 namespace cppdesk {
@@ -16,8 +17,8 @@ namespace cppdesk {
 constexpr uint32_t PROTOCOL_MAGIC   = 0x43505044; // "CPPD" (CppDesk packet magic)
 constexpr uint32_t RELAY_MAGIC      = 0x4344534B; // "CDSK" (CppDesk relay magic)
 constexpr uint16_t PROTOCOL_VERSION = 4;
-constexpr const char* CPP_DESK_VERSION = "1.0.3";
-constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010003;
+constexpr const char* CPP_DESK_VERSION = "1.0.4";
+constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010004;
 
 struct SemanticVersion {
     int major = 0;
@@ -69,6 +70,13 @@ constexpr uint16_t DEFAULT_RELAY_PORT     = 50999;
 constexpr size_t MAX_PACKET_PAYLOAD_SIZE = 32 * 1024 * 1024; // 32 MB safety cap
 constexpr size_t FILE_CHUNK_SIZE         = 64 * 1024;        // 64 KB per file chunk
 constexpr int    TILE_SIZE               = 64;               // 64x64 dirty-tile grid
+constexpr size_t MAX_CLIPBOARD_TEXT       = 1024 * 1024;     // copied text longer than this is not synced
+constexpr size_t MAX_SHORT_CLIPBOARD_TEXT = 65535;           // what every version reads
+
+// v1.0.3 and older read the long form of CLIPBOARD_TEXT as empty text and ignore it
+inline bool peerTakesLongClipboardText(const std::string& appVersion) {
+    return SemanticVersion::parse(appVersion) >= SemanticVersion{ 1, 0, 4 };
+}
 
 enum class PacketType : uint8_t {
     // Handshake & Authentication
@@ -680,6 +688,66 @@ private:
     const uint8_t* data_;
     size_t         size_;
     size_t         pos_;
+};
+
+// CLIPBOARD_TEXT. Short text: u16 length, bytes. Long text goes in pieces, so that other packets pass between them:
+// u16 0, u32 total, u32 offset, u32 id, then up to FILE_CHUNK_SIZE bytes. The short form reads a piece as empty text.
+struct ClipboardTextSender {
+    std::string text;
+    uint32_t id = 0;       // new for each text, so two texts never mix
+    uint32_t copy = 0;     // ClipboardManager::copies() when the text was taken
+    size_t offset = 0;
+
+    bool pending() const { return offset < text.size(); }
+    std::vector<uint8_t> next() {
+        ByteWriter w;
+        if (text.size() <= MAX_SHORT_CLIPBOARD_TEXT) {
+            w.writeString(text);
+            offset = text.size();
+        } else {
+            const size_t n = std::min(FILE_CHUNK_SIZE, text.size() - offset);
+            w.writeU16(0);
+            w.writeU32(static_cast<uint32_t>(text.size()));
+            w.writeU32(static_cast<uint32_t>(offset));
+            w.writeU32(id);
+            w.writeBytes(text.data() + offset, n);
+            offset += n;
+        }
+        return w.takeBuffer();
+    }
+};
+
+// Puts the pieces together; one per session and role
+class ClipboardTextAssembler {
+public:
+    // The whole text when this packet completes one, else empty
+    std::string read(ByteReader& r) {
+        std::string shortText = r.readString();
+        if (!shortText.empty() || !r.hasRemaining(12)) {
+            total_ = 0;   // a text copied since replaces the unfinished one
+            held_.clear();
+            return shortText;
+        }
+        const uint32_t total = r.readU32(), offset = r.readU32(), id = r.readU32();
+        const size_t n = r.remaining();
+        if (total <= MAX_SHORT_CLIPBOARD_TEXT || total > MAX_CLIPBOARD_TEXT || n == 0 || n > FILE_CHUNK_SIZE) return {};
+        if (offset == 0) {
+            id_ = id;
+            total_ = total;
+            held_.clear();
+        } else if (id != id_ || total != total_ || offset != held_.size()) {
+            return {};
+        }
+        if (n > total_ - held_.size()) return {};
+        held_.append(reinterpret_cast<const char*>(r.currentPtr()), n);
+        if (held_.size() < total_) return {};
+        total_ = 0;
+        return std::exchange(held_, {});
+    }
+
+private:
+    std::string held_;
+    uint32_t total_ = 0, id_ = 0;
 };
 
 struct ProcessTelemetryItem {

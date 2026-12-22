@@ -10746,9 +10746,14 @@ void AppUi::onTick() {
     }
     lastSeenUnreadChat_ = unreadChat;
 
-    const bool ownTextTooLong = network_.clipboardManager().takeTextTooLong();
-    const bool fleetTextTooLong = fleet_.takeTextTooLong();
-    if (ownTextTooLong || fleetTextTooLong) showToast("The copied text is over 64 KB, so it was not sent", true);
+    const TextNotSent ownTextNotSent = network_.clipboardManager().takeTextNotSent();
+    const TextNotSent fleetTextNotSent = fleet_.takeTextNotSent();
+    const TextNotSent textNotSent = ownTextNotSent != TextNotSent::No ? ownTextNotSent : fleetTextNotSent;
+    if (textNotSent != TextNotSent::No) {
+        showToast(textNotSent == TextNotSent::TooLong
+                      ? "The copied text is over 1 MB, so it was not sent"
+                      : "The copied text is over 64 KB. Update CppDesk on the other desk to send it", true);
+    }
 
     // Completed file transfer notifications (tracked by transfer ID so newest-first order works)
     auto transfers = network_.fileTransferManager().snapshotTransfers();

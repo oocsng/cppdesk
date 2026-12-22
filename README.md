@@ -58,6 +58,8 @@ Get the latest build from [Releases](https://github.com/oocsng/cppdesk/releases/
 | Ubuntu / Debian | `cppdesk_<version>_amd64.deb` | `sudo apt install ./cppdesk_*.deb`; CppDesk then appears in the app menu. |
 | macOS 12.3+ | none yet | [Build from source](#building-from-source). |
 
+On Windows and Linux, CppDesk can update itself: it tells you about a new version and installs it when you press the update button. Versions before v1.0.4 cannot do this on Linux, so download v1.0.4 by hand once. The .deb asks for your administrator password. On macOS the button opens the release page.
+
 The Windows and Linux files are not code-signed, so Windows SmartScreen may warn about an unknown publisher. From the first release after v1.0.1, files are built in CI with GitHub build provenance attestations and `SHA256SUMS.txt`. See [SECURITY.md](SECURITY.md) for how to verify a download, what the app sends over the network, and which files to review.
 
 ## Platform status
@@ -78,7 +80,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 - Session recording and instant rewind: Record a session to a Motion JPEG AVI file with an integrated in-app player (a long recording continues in a new file every 4 GiB), or scrub backwards through a rolling frame cache without interrupting the connection.
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (`Ctrl+Shift+P`).
 - Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
-- Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (text, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
+- Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
 - Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
 
 ## Quick start
@@ -263,7 +265,7 @@ If you hit a bug, a connection failure, or want to suggest an improvement, [open
 
 Include in your report:
 - Operating system and version (for example, Windows 11 23H2 x64, macOS 14.5, Ubuntu 24.04 X11)
-- CppDesk version (for example, v1.0.3; it is shown in Settings > About & Data)
+- CppDesk version (for example, v1.0.4; it is shown in Settings > About & Data)
 - Connection type (Direct LAN or Relay)
 - Steps to reproduce, along with relevant log lines or status messages
 

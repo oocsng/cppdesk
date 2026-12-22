@@ -1070,21 +1070,38 @@ bool NetworkEngine::cancelFileTransfer(uint32_t transferId, SessionTarget target
 bool NetworkEngine::pushLocalClipboardNow() {
     std::string txt = ClipboardManager::getClipboardUtf8();
     if (txt.empty()) return true;
-    if (txt.size() > ClipboardManager::kMaxSyncTextBytes) {
-        clipboardManager_.noteTextTooLong();
+    if (txt.size() > MAX_CLIPBOARD_TEXT) {
+        clipboardManager_.noteTextNotSent(TextNotSent::TooLong);
         return false;
     }
 
-    ByteWriter w;
-    w.writeString(txt);
+    const bool viewing = viewerSock_.load() != ~uintptr_t(0);
+    const bool viewed = activeHostClientSock_.load() != ~uintptr_t(0);
+    const bool toHost = viewing && peerCanTakeText(txt, hostTakesLongText_);
+    const bool toViewer = viewed && peerCanTakeText(txt, viewerTakesLongText_);
+    if (toHost || toViewer) {
+        clipboardManager_.noteSentByHand(txt);
+        // All of it here and now: a paste may follow this call, and the text has to arrive first
+        ClipboardTextSender out{ std::move(txt), ++clipboardTextId_ };
+        while (out.pending()) {
+            const std::vector<uint8_t> packet = out.next();
+            if (toHost) sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, packet.data(), packet.size());
+            if (toViewer) sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, packet.data(), packet.size());
+        }
+    }
+    return toHost == viewing && toViewer == viewed;
+}
 
-    if (viewerSock_.load() != ~uintptr_t(0)) {
-        sendViewerEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
-    }
-    if (activeHostClientSock_.load() != ~uintptr_t(0)) {
-        sendHostEncryptedPacket(PacketType::CLIPBOARD_TEXT, 0, w.buffer().data(), w.buffer().size());
-    }
-    return true;
+std::optional<std::vector<uint8_t>> NetworkEngine::nextClipboardPacket(ClipboardTextSender& waiting, uint8_t permissions) {
+    if (!clipboardSyncEnabled_.load() || !(permissions & PERM_CLIPBOARD) || waiting.copy != clipboardManager_.copies()) waiting = {};
+    if (!waiting.pending()) return std::nullopt;
+    return waiting.next();
+}
+
+bool NetworkEngine::peerCanTakeText(const std::string& text, const std::atomic<bool>& peerTakesLongText) {
+    if (text.size() <= MAX_SHORT_CLIPBOARD_TEXT || peerTakesLongText.load()) return true;
+    clipboardManager_.noteTextNotSent(TextNotSent::PeerOutdated);
+    return false;
 }
 
 bool NetworkEngine::requestRemoteScan(const std::string& remotePath, SessionTarget target) {

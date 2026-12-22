@@ -82,6 +82,9 @@ private:
     uint32_t                            nextId_ = 1;
 };
 
+// Why copied text was kept back: over MAX_CLIPBOARD_TEXT, or too long for the other desk's version
+enum class TextNotSent : uint8_t { No, TooLong, PeerOutdated };
+
 class ClipboardManager {
 public:
     ClipboardManager();
@@ -90,14 +93,16 @@ public:
     static bool setClipboardUtf8(const std::string& utf8Text);
     static bool getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim = 640);
 
-    // CLIPBOARD_TEXT carries a 16-bit length: longer text is not sent, and the user is told instead.
-    static constexpr size_t kMaxSyncTextBytes = 65535;
-
     // Returns true if user copied new text locally (ignores changes we applied from remote)
     bool pollLocalChange(std::string& outNewText);
 
-    void noteTextTooLong() { textTooLong_.store(true); }
-    bool takeTextTooLong() { return textTooLong_.exchange(false); }   // true once per copied text that was too long
+    // Counts the texts copied here or received, so a session knows that the one it is still sending has been replaced
+    uint32_t copies() const { return copies_.load(); }
+    // This text is about to be sent by hand: the session loops neither send it again nor go on with an older one
+    void noteSentByHand(std::string text);
+
+    void noteTextNotSent(TextNotSent why) { textNotSent_.store(why); }
+    TextNotSent takeTextNotSent() { return textNotSent_.exchange(TextNotSent::No); }   // once per text kept back
 
     // Apply incoming remote clipboard text and record hash to avoid echo loop
     void applyRemoteClipboard(const std::string& utf8Text);
@@ -111,7 +116,8 @@ private:
     std::mutex              mutex_;   // the session loop polls while the reader thread applies the peer's text
     uint32_t                lastSeqNumber_ = 0;
     std::string             lastAppliedHash_;
-    std::atomic<bool>       textTooLong_{false};
+    std::atomic<TextNotSent> textNotSent_{TextNotSent::No};
+    std::atomic<uint32_t>    copies_{0};
     ClipboardHistoryManager history_;
 };
 

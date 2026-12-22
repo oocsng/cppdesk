@@ -8,6 +8,9 @@
 #include "../core/spawn.hpp"
 #include "../net/network_engine.hpp"
 #include "../core/crypto_identity.hpp"
+#if defined(__linux__)
+#include "../net/linux_updater.hpp"
+#endif
 #include "x11_dnd.hpp"
 #include "x11_tray.hpp"
 
@@ -654,15 +657,53 @@ public:
             w->wakeLocked();
         });
     }
-    void startUpdateDownload(const std::string&, uint64_t, const std::string&,
+    void startUpdateDownload([[maybe_unused]] const std::string& url, [[maybe_unused]] uint64_t size,
+                             [[maybe_unused]] const std::string& sha256,
                              std::function<void(bool, const std::string&)> done) override {
+#if defined(__linux__)
+        if (!w_) return;
+        std::shared_ptr<CppDeskWindowLinuxImpl::LiveToken> token = w_->liveToken;
+        std::thread([token, failed = updateFailed_, url, size, sha256, done = std::move(done)] {
+            // Runs fn on the UI thread; false when the window is already gone.
+            const auto post = [&token](std::function<void(CppDeskWindowLinuxImpl&)> fn) {
+                std::lock_guard<std::mutex> alive(token->m);
+                CppDeskWindowLinuxImpl* w = token->w;
+                if (!w) return false;
+                std::lock_guard<std::mutex> lock(w->postMutex);
+                w->posted.push_back([w, fn = std::move(fn)] {
+                    if (!w->closed && w->app) fn(*w);
+                });
+                w->wakeLocked();
+                return true;
+            };
+            std::string bytes, error;
+            bool ok = linux_update::download(url, size, sha256, [&post](uint64_t got, uint64_t total, double speed) {
+                post([got, total, speed](CppDeskWindowLinuxImpl& w) { w.app->onUpdateProgress({ got, total, speed }); });
+            }, bytes, error);
+            if (!post([](CppDeskWindowLinuxImpl&) {})) return;   // closed while downloading: install nothing
+            if (!ok) error = "Download failed: " + error;
+            ok = ok && linux_update::install(linux_update::current(), bytes, error);
+            if (!ok) failed->store(true);   // from here on the button opens the release page
+            done(ok, ok ? "Restarting CppDesk..." : error);
+            post([ok](CppDeskWindowLinuxImpl& w) {
+                if (ok) w.shell->relaunchApp();
+                else w.invalidate();   // show the message
+            });
+        }).detach();
+#else
         if (done) done(false, "Automatic updates are not available on Linux yet.");
+#endif
     }
     ui::ServiceState serviceState() const override { return ui::ServiceState::NotInstalled; }
     bool runServiceAction(ui::ServiceAction) override { return false; }
 
     bool has(ui::Capability c) const override {
         if (c == ui::Capability::TrayIcon) return w_ && w_->trayDocked();
+#if defined(__linux__)
+        if (c == ui::Capability::AutoUpdate) {
+            return w_ && !updateFailed_->load() && linux_update::current().kind != linux_update::Kind::NoUpdate;
+        }
+#endif
         return false;   // the Windows-only controls stay hidden
     }
 
@@ -696,6 +737,10 @@ private:
 
     CppDeskWindowLinuxImpl* w_ = nullptr;
     bool snapshotMode_ = false;
+#if defined(__linux__)
+    // Shared with the download thread, which can outlive the shell.
+    std::shared_ptr<std::atomic<bool>> updateFailed_ = std::make_shared<std::atomic<bool>>(false);
+#endif
 };
 
 void CppDeskWindowLinuxImpl::handleEvent(XEvent& ev) {

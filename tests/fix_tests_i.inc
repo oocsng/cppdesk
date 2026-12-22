@@ -64,8 +64,10 @@ void fixIMakeFile(const std::filesystem::path& p, uintmax_t size) {
 // A TCP hop between two engines that can be slowed down or cut, like a real link.
 class FixILink {
 public:
-    explicit FixILink(uint16_t target) : target_(target) {
+    // rcvBuf: a slow link holds little on the way; loopback by itself would take a megabyte at once
+    explicit FixILink(uint16_t target, int rcvBuf = 0) : target_(target), rcvBuf_(rcvBuf) {
         listener_ = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        limitBuffer(listener_);
         sockaddr_in a = loopback(0);
         ::bind(listener_, reinterpret_cast<sockaddr*>(&a), sizeof(a));
         ::listen(listener_, 4);
@@ -78,6 +80,8 @@ public:
                 if (in == INVALID_SOCKET_VAL || stop_.load()) { socket_close(in); return; }
                 const socket_t out = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
                 sockaddr_in t = loopback(target_);
+                limitBuffer(out);
+                limitBuffer(in);
                 if (::connect(out, reinterpret_cast<sockaddr*>(&t), sizeof(t)) != 0) { socket_close(in); socket_close(out); continue; }
                 std::lock_guard<std::mutex> lk(m_);
                 sockets_.push_back(in);
@@ -107,6 +111,9 @@ public:
     std::atomic<int> msPer64K{0};
 
 private:
+    void limitBuffer(socket_t s) const {
+        if (rcvBuf_) setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf_), sizeof(rcvBuf_));
+    }
     static sockaddr_in loopback(uint16_t port) {
         sockaddr_in a{};
         a.sin_family = AF_INET;
@@ -130,6 +137,7 @@ private:
         socket_shutdown(to);
     }
     uint16_t target_, port_ = 0;
+    int rcvBuf_;
     socket_t listener_ = INVALID_SOCKET_VAL;
     std::atomic<bool> stop_{false};
     std::mutex m_;
@@ -486,6 +494,194 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
     hostNet.stop();
 }
 
+// An empty clipboard is nothing new to send
+bool fixIEmptyClipboard() {
+#if defined(_WIN32)
+    return fixIWait([] {
+        if (!OpenClipboard(nullptr)) return false;
+        const bool ok = EmptyClipboard() != 0;
+        CloseClipboard();
+        return ok;
+    }, 2000);
+#else
+    return ClipboardManager::setClipboardUtf8("");
+#endif
+}
+
+// Windows refuses the clipboard for a moment while anything else has it open
+bool fixICopyText(const std::string& text) {
+    return fixIWait([&] { return ClipboardManager::setClipboardUtf8(text); }, 2000);
+}
+
+// Copied text over 64 KB: whole in both directions over a slow link, and only to a desk new enough to read it
+void testFixesI_LongClipboard(const std::filesystem::path& base) {
+    const auto copy = fixICopyText;
+    IdentityManager hostId(4925), viewerId(4926);
+    hostId.setConfigPathForTest(base / "long_host.ini");
+    viewerId.setConfigPathForTest(base / "long_viewer.ini");
+    TEST_ASSERT(hostId.loadOrCreate() && viewerId.loadOrCreate());
+    hostId.setUnattendedEnabled(true);
+    hostId.setUnattendedPassword("FixI#2026pass");
+    {
+        NetworkEngine hostNet(hostId), viewerNet(viewerId);
+        TEST_ASSERT(copy("before connecting"));
+        TEST_ASSERT(hostNet.start() && viewerNet.start());
+        FixILink link(hostId.listenPort(), 64 * 1024);
+        auto connected = [&] {
+            return viewerNet.viewerStats().state == ViewerConnectionState::Connected && hostNet.hostSessionStatus().active;
+        };
+        TEST_ASSERT(viewerNet.connectToRemote(link.address(), "FixI#2026pass"));
+        TEST_ASSERT(fixIWait(connected, 15000));
+        link.msPer64K = 2000;   // about 32 KB/s: a megabyte takes well over the 10 s send timeout
+        // Both engines read this machine's one clipboard: the receiver has sync off until the clipboard holds
+        // something else, so the text can only come back over the link.
+        // A text still on its way would overwrite the next copy: it lands while neither side applies anything.
+        auto settle = [&] {
+            hostNet.setClipboardSyncEnabled(false);
+            viewerNet.setClipboardSyncEnabled(false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        };
+        char fill = 'h';
+        for (auto [from, to] : { std::pair{ &hostNet, &viewerNet }, std::pair{ &viewerNet, &hostNet } }) {
+            for (const bool byLoop : { true, false }) {   // picked up by the session loop, then pushed by hand
+                const std::string megabyte(MAX_CLIPBOARD_TEXT, fill++);
+                settle();
+                from->setClipboardSyncEnabled(byLoop);
+                TEST_ASSERT(copy(megabyte));
+                if (byLoop) {
+                    std::this_thread::sleep_for(std::chrono::seconds(5));
+                    TEST_ASSERT(fixIEmptyClipboard());   // nothing newer to send instead
+                } else {
+                    TEST_ASSERT(from->pushLocalClipboardNow());
+                    TEST_ASSERT(copy("copied while it travels " + std::string(1, fill)));
+                }
+                to->setClipboardSyncEnabled(true);
+                TEST_ASSERT(fixIWait([&] { return ClipboardManager::getClipboardUtf8() == megabyte; }, 240000));
+                TEST_ASSERT(connected());
+            }
+            const std::string after = "after the megabyte " + std::string(1, fill++);
+            TEST_ASSERT(copy(after));
+            TEST_ASSERT(from->pushLocalClipboardNow());
+            TEST_ASSERT(copy("copied last " + std::string(1, fill)));
+            TEST_ASSERT(fixIWait([&] { return ClipboardManager::getClipboardUtf8() == after; }, 120000));
+            TEST_ASSERT(connected());
+        }
+        viewerNet.stop();
+        hostNet.stop();
+    }
+
+    const std::string longText(200000, 'o'), shortText = "short for the old desk";
+    // True when the short text arrives and nothing before it read as empty, which is how a long one would read there
+    auto onlyShortArrives = [&](FixHWire& wire) {
+        bool nothingLong = true;
+        const bool arrived = wire.waitFor(PacketType::CLIPBOARD_TEXT, 5000, [&](const std::vector<uint8_t>& p) {
+            ByteReader r(p);
+            const std::string got = r.readString();
+            nothingLong = nothingLong && !got.empty();
+            return got == shortText;
+        });
+        return arrived && nothingLong;
+    };
+    {   // this PC viewed by a v1.0.3 desk: long text is held back and reported, short text still arrives
+        FixHHost host(4975);
+        TEST_ASSERT(host.net->start());
+        FixHWire v;
+        TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, {}, "1.0.3"));
+        auto& clip = host.net->clipboardManager();
+        TEST_ASSERT(copy(longText));
+        TEST_ASSERT(!host.net->pushLocalClipboardNow());
+        TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::PeerOutdated);
+        host.net->setClipboardSyncEnabled(true);   // the session loop finds the same text
+        TEST_ASSERT(fixIWait([&] { return clip.takeTextNotSent() == TextNotSent::PeerOutdated; }, 5000));
+        TEST_ASSERT(copy(shortText));
+        TEST_ASSERT(onlyShortArrives(v));
+    }
+    {   // this PC viewing a desk that names no version
+        FixHListener listener;
+        FixHHost me(4976);
+        me.net->setClipboardSyncEnabled(true);
+        TEST_ASSERT(me.net->start());
+        TEST_ASSERT(copy("before the old desk"));
+        TEST_ASSERT(me.net->connectToRemote("127.0.0.1:" + std::to_string(listener.port), "pw"));
+        FixHWire host;
+        const uintptr_t s = listener.accept(8000);
+        uint8_t mode = 0;
+        std::string digest;
+        TEST_ASSERT(s != ~uintptr_t(0) && host.loginAsHost(s, 500000025ULL, AuthResultCode::Accepted, mode, digest));
+        TEST_ASSERT(fixIWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Connected; }, 8000));
+        auto& clip = me.net->clipboardManager();
+        TEST_ASSERT(copy(longText));
+        TEST_ASSERT(fixIWait([&] { return clip.takeTextNotSent() == TextNotSent::PeerOutdated; }, 5000));
+        TEST_ASSERT(!me.net->pushLocalClipboardNow() && clip.takeTextNotSent() == TextNotSent::PeerOutdated);
+        TEST_ASSERT(copy(shortText));
+        TEST_ASSERT(onlyShortArrives(host));
+    }
+    ClipboardManager::setClipboardUtf8("");
+}
+
+// The session loop sends one piece a turn, and gives up a waiting text for a newer copy or when sending is turned off
+void testFixesI_LongClipboardPieces() {
+    FixHHost host(4977);
+    NetworkEngine& net = *host.net;
+    net.setHostIdleTimeoutForTest(120000);
+    net.setHostLoopHookForTest([] { std::this_thread::sleep_for(std::chrono::milliseconds(450)); });   // a look at the clipboard every turn
+    TEST_ASSERT(net.start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(net.hostListenPort()));
+    constexpr int kPieces = 16;
+    auto longText = [](char c) { return std::string(MAX_CLIPBOARD_TEXT, c); };
+    auto pieces = [&v](int ms) {
+        int n = 0;
+        v.waitFor(PacketType::CLIPBOARD_TEXT, ms, [&](const std::vector<uint8_t>&) { ++n; return false; });
+        return n;
+    };
+    auto begins = [&](char c) { return fixICopyText(longText(c)) && v.waitFor(PacketType::CLIPBOARD_TEXT, 5000); };
+    auto givenUp = [&] { pieces(1500); return pieces(1500) == 0; };   // the rest would take seven seconds
+
+    TEST_ASSERT(fixICopyText(longText('p')));
+    net.setClipboardSyncEnabled(true);
+    TEST_ASSERT(v.waitFor(PacketType::CLIPBOARD_TEXT, 5000));
+    TEST_ASSERT(fixICopyText("a newer short copy"));
+    int before = 1;
+    TEST_ASSERT(v.waitFor(PacketType::CLIPBOARD_TEXT, 5000, [&](const std::vector<uint8_t>& p) {
+        ByteReader r(p);
+        if (r.readString() == "a newer short copy") return true;
+        ++before;
+        return false;
+    }));
+    TEST_ASSERT(before < kPieces);
+
+    TEST_ASSERT(begins('q'));
+    TEST_ASSERT(fixICopyText(std::string(MAX_CLIPBOARD_TEXT + 1, 'x')));
+    TEST_ASSERT(givenUp());
+
+    TEST_ASSERT(begins('r'));
+    net.setClipboardSyncEnabled(false);
+    TEST_ASSERT(givenUp());
+    net.setClipboardSyncEnabled(true);
+    TEST_ASSERT(pieces(1500) == 0);
+
+    TEST_ASSERT(begins('s'));
+    net.updateHostSessionPermissions(PERM_ALL & ~PERM_CLIPBOARD);
+    TEST_ASSERT(givenUp());
+    net.updateHostSessionPermissions(PERM_ALL);
+    TEST_ASSERT(pieces(1500) == 0);
+
+    TEST_ASSERT(begins('u'));   // text copied on the other desk meanwhile is newer too
+    ByteWriter theirs;
+    theirs.writeString("copied on the other desk");
+    TEST_ASSERT(v.send(PacketType::CLIPBOARD_TEXT, theirs.buffer()));
+    TEST_ASSERT(givenUp());
+    TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "copied on the other desk");
+
+    // Sent by hand: every piece at once, and the loop does not send the text a second time
+    TEST_ASSERT(fixICopyText(longText('t')));
+    auto pushed = std::async(std::launch::async, [&] { return net.pushLocalClipboardNow(); });
+    TEST_ASSERT(pieces(4000) == kPieces);
+    TEST_ASSERT(pushed.get());
+    ClipboardManager::setClipboardUtf8("");
+}
+
 void testFixesI_Clipboard(const std::filesystem::path& base) {
     // app 10: ending a session leaves what the user copied since
     {
@@ -496,7 +692,69 @@ void testFixesI_Clipboard(const std::filesystem::path& base) {
         TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "the user's own text");
     }
 
-    // net 6: text the packet cannot hold is kept back and reported once; the longest that fits goes out whole
+    // Wire: short text as in v1.0.3; long text goes in pieces, which read as empty there
+    for (size_t n : { size_t(1), size_t(65535), size_t(65536), MAX_CLIPBOARD_TEXT }) {
+        std::string text(n, ' ');
+        for (size_t i = 0; i < n; ++i) text[i] = static_cast<char>('a' + i % 23);
+        ClipboardTextSender out{ text, 7 };
+        ClipboardTextAssembler in;
+        std::string got;
+        size_t packets = 0;
+        while (out.pending()) {
+            const auto p = out.next();
+            ByteReader old(p), now(p);
+            TEST_ASSERT(old.readString() == (n <= 65535 ? text : ""));
+            TEST_ASSERT(p.size() == (n <= 65535 ? 2 + n : 14 + std::min(FILE_CHUNK_SIZE, n - packets * FILE_CHUNK_SIZE)));
+            TEST_ASSERT(got.empty());
+            got = in.read(now);
+            ++packets;
+        }
+        TEST_ASSERT(got == text);
+        TEST_ASSERT(packets == (n <= 65535 ? 1 : (n + FILE_CHUNK_SIZE - 1) / FILE_CHUNK_SIZE));
+    }
+    TEST_ASSERT(!peerTakesLongClipboardText("") && !peerTakesLongClipboardText("1.0.3"));
+    TEST_ASSERT(peerTakesLongClipboardText("1.0.4") && peerTakesLongClipboardText("1.1.0"));
+    {   // what the receiver ignores leaves the text in hand whole
+        auto piece = [](size_t total, size_t offset, uint32_t id, const std::string& bytes) {
+            ByteWriter w;
+            w.writeU16(0);
+            w.writeU32(static_cast<uint32_t>(total));
+            w.writeU32(static_cast<uint32_t>(offset));
+            w.writeU32(id);
+            w.writeBytes(bytes.data(), bytes.size());
+            return w.takeBuffer();
+        };
+        ClipboardTextAssembler in;
+        auto read = [&in](const std::vector<uint8_t>& p) {
+            ByteReader r(p);
+            return in.read(r);
+        };
+        const std::string a(FILE_CHUNK_SIZE, 'a'), b(100, 'b'), z(FILE_CHUNK_SIZE, 'z');
+        const size_t total = a.size() + b.size(), at = a.size();
+        TEST_ASSERT(read(piece(total, 0, 1, a)).empty());
+        TEST_ASSERT(read(piece(total, at - 1, 1, b)).empty());       // wrong offset
+        TEST_ASSERT(read(piece(total, at, 2, b)).empty());           // wrong id
+        TEST_ASSERT(read(piece(total + 1, at, 1, b)).empty());       // wrong total
+        TEST_ASSERT(read(piece(total, at, 1, b + "x")).empty());     // past the total
+        for (const auto& first : { piece(MAX_CLIPBOARD_TEXT + 1, 0, 9, a), piece(65535, 0, 9, b),   // total out of bounds
+                                   piece(total, 0, 9, ""), piece(total, 0, 9, a + "x") })            // piece out of bounds
+            TEST_ASSERT(read(first).empty());
+        TEST_ASSERT(read(piece(total, at, 1, b)) == a + b);
+        TEST_ASSERT(read(piece(total, at, 1, b)).empty());           // nothing left to finish
+        // two texts interleaved: the later one is the one kept
+        TEST_ASSERT(read(piece(total, 0, 3, a)).empty());
+        TEST_ASSERT(read(piece(total, 0, 4, z)).empty());
+        TEST_ASSERT(read(piece(total, at, 3, b)).empty());
+        TEST_ASSERT(read(piece(total, at, 4, b)) == z + b);
+        // a short text drops an unfinished long one
+        TEST_ASSERT(read(piece(total, 0, 5, a)).empty());
+        ByteWriter shortText;
+        shortText.writeString("short");
+        TEST_ASSERT(read(shortText.takeBuffer()) == "short");
+        TEST_ASSERT(read(piece(total, at, 5, b)).empty());
+    }
+
+    // net 6: text over 1 MB is kept back and reported once; the longest that fits goes out whole
     {
         IdentityManager id(4923);
         id.setConfigPathForTest(base / "clip.ini");
@@ -504,14 +762,20 @@ void testFixesI_Clipboard(const std::filesystem::path& base) {
         NetworkEngine net(id);
         ClipboardManager& clip = net.clipboardManager();
         std::string got;
-        TEST_ASSERT(ClipboardManager::setClipboardUtf8(std::string(65536, 'a')));
+        TEST_ASSERT(ClipboardManager::setClipboardUtf8(std::string(MAX_CLIPBOARD_TEXT + 1, 'a')));
         TEST_ASSERT(!clip.pollLocalChange(got) && got.empty());
-        TEST_ASSERT(clip.takeTextTooLong());
-        TEST_ASSERT(!clip.pollLocalChange(got) && !clip.takeTextTooLong());
-        TEST_ASSERT(!net.pushLocalClipboardNow() && clip.takeTextTooLong());
-        TEST_ASSERT(ClipboardManager::setClipboardUtf8(std::string(65535, 'b')));
-        TEST_ASSERT(clip.pollLocalChange(got) && got == std::string(65535, 'b') && !clip.takeTextTooLong());
+        TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::TooLong);
+        TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::No);
+        TEST_ASSERT(!clip.pollLocalChange(got) && clip.takeTextNotSent() == TextNotSent::No);
+        TEST_ASSERT(!net.pushLocalClipboardNow() && clip.takeTextNotSent() == TextNotSent::TooLong);
+        TEST_ASSERT(ClipboardManager::setClipboardUtf8(std::string(MAX_CLIPBOARD_TEXT, 'b')));
+        TEST_ASSERT(clip.pollLocalChange(got) && got == std::string(MAX_CLIPBOARD_TEXT, 'b'));
+        TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::No);
         TEST_ASSERT(net.pushLocalClipboardNow());
+        // Large texts stay out of the history, whichever side they come from
+        const size_t kept = clip.history().count();
+        clip.history().addItem(std::string(256 * 1024 + 1, 'c'), true);
+        TEST_ASSERT(clip.history().count() == kept);
     }
 
 #if defined(_WIN32)
@@ -640,5 +904,7 @@ void testFixesI() {
     testFixesI_Sessions(base);
     testFixesI_ClipboardBelongsToSession(base);
     testFixesI_Clipboard(base);
+    testFixesI_LongClipboard(base);
+    testFixesI_LongClipboardPieces();
     std::filesystem::remove_all(base, ec);
 }
