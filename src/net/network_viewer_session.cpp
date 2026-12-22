@@ -263,6 +263,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     uint16_t resolvedPort = DEFAULT_HOST_PORT;
     uintptr_t activeVSock = ~uintptr_t(0);
 
+    bool refused = false;   // a person said no: asking again would only bring up the same question
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
         SOCKET connectedSock = INVALID_SOCKET;
 
@@ -736,6 +737,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                     return viewerTotpSubmitted_ || viewerTotpCancelled_ || !viewerActive_.load();
                                 });
                                 if (!signaled || viewerTotpCancelled_ || !viewerActive_.load()) {
+                                    refused = viewerTotpCancelled_;
                                     setStatus(ViewerConnectionState::Error, "2FA verification cancelled or timed out.");
                                     abortHandshake();
                                     return false;
@@ -785,7 +787,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         if (sentRebootToken && code == AuthResultCode::InvalidPassword) {
                             autoReconnectingWithToken_.store(false);   // it will not work later either: the password is next
                         }
-                        if (!isReconnecting) {
+                        refused = code == AuthResultCode::RejectedByUser;
+                        if (!isReconnecting || refused) {
                             setStatus(ViewerConnectionState::Error, msg.empty() ? "Authentication rejected." : msg);
                         }
                         abortHandshake();
@@ -902,11 +905,13 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     recovered = true;
                     break;
                 }
+                if (refused) break;
             }
 
             if (!recovered) {
                 if (viewerActive_.load()) {
-                    setStatus(ViewerConnectionState::Error, "Connection lost. Reconnect failed after 3 attempts.");
+                    cancelAutoReconnection();
+                    if (!refused) setStatus(ViewerConnectionState::Error, "Connection lost. Reconnect failed after 3 attempts.");
                     viewerActive_.store(false);
                 }
                 break;
@@ -1510,7 +1515,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                                 auto it = viewerTunnels_.find(tch.tunnelId);
                                 if (it != viewerTunnels_.end()) {
-                                    it->second.closeAfterFlush = true;
+                                    closeTunnelAfterFlushLocked(it->second);
                                 }
                             }
                             break;

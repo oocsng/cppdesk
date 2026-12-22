@@ -666,6 +666,7 @@ namespace {
 std::mutex g_macInputMutex;
 MacMouseTracker g_macMouse;
 uint8_t g_macHeldModKeys = 0;
+std::bitset<256> g_macHeldKeys;   // by key code, modifiers included
 CGEventFlags g_macHeldFlags = 0;
 
 uint64_t macNowMs() {
@@ -778,6 +779,7 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
     const uint16_t macKey = macHostKeyCodeForVk(vkCode);
     if (macKey == 0xFFFF) return;
     std::lock_guard<std::mutex> lock(g_macInputMutex);
+    if (macKey < g_macHeldKeys.size()) g_macHeldKeys.set(macKey, isDown);
     const uint8_t bit = macModBitForKeyCode(macKey);
     if (bit) {
         g_macHeldModKeys = isDown ? static_cast<uint8_t>(g_macHeldModKeys | bit)
@@ -794,8 +796,8 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
 
 void InputInjector::releaseAllModifiers() {
     std::lock_guard<std::mutex> lock(g_macInputMutex);
-    // The session ended: let go of every button the peer still held, then of every modifier, so nothing stays
-    // pressed on this Mac.
+    // The session ended: let go of every button and key the peer still held, then of every modifier, so nothing
+    // stays pressed on this Mac.
     CGEventRef here = CGEventCreate(nullptr);
     const CGPoint pt = here ? CGEventGetLocation(here) : CGPointZero;
     if (here) CFRelease(here);
@@ -809,14 +811,17 @@ void InputInjector::releaseAllModifiers() {
     g_macHeldModKeys = 0;
     g_macHeldFlags = 0;
     const CGKeyCode mods[] = { 0x38, 0x3C, 0x3B, 0x3E, 0x3A, 0x3D, 0x37, 0x36 };   // Shift, Control, Option, Command
-    for (CGKeyCode m : mods) {
-        CGEventRef ev = CGEventCreateKeyboardEvent(nullptr, m, false);
+    for (CGKeyCode m : mods) g_macHeldKeys.set(m);
+    for (size_t k = 0; k < g_macHeldKeys.size(); ++k) {
+        if (!g_macHeldKeys.test(k)) continue;
+        CGEventRef ev = CGEventCreateKeyboardEvent(nullptr, static_cast<CGKeyCode>(k), false);
         if (ev) {
             CGEventSetFlags(ev, 0);
             CGEventPost(kCGHIDEventTap, ev);
             CFRelease(ev);
         }
     }
+    g_macHeldKeys.reset();
 }
 
 bool InputInjector::syncToInputDesktop() {

@@ -35,12 +35,12 @@ void executeRemoteSystemAction(SystemActionType action) {
 } // namespace
 
 #if defined(_WIN32)
-RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds) {
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions) {
     RemoteRebootConfirmPayload confirm{};
     confirm.accepted = true;
     confirm.countdownSeconds = countdownSeconds;
     confirm.resumeTokenHex = WindowsServiceManager::generateRebootTokenHex();
-    if (!WindowsServiceManager::saveRebootToken(confirm.resumeTokenHex, viewerId, 600)) confirm.resumeTokenHex.clear();
+    if (!WindowsServiceManager::saveRebootToken(confirm.resumeTokenHex, viewerId, 600, permissions)) confirm.resumeTokenHex.clear();
     confirm.message = "Host reboot scheduled";
     return confirm;
 }
@@ -425,13 +425,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         } else if (hasPassword == AUTH_MODE_REBOOT_TOKEN) {
             std::string tokenHex = CryptoUtils::toHex(clientDigest.data(), clientDigest.size());
 #if defined(_WIN32)
-            if (WindowsServiceManager::validateAndConsumeRebootToken(tokenHex, viewerId)) {
+            if (WindowsServiceManager::validateAndConsumeRebootToken(tokenHex, viewerId, &grantedPerms)) {
 #else
             if (false) {
 #endif
                 recordAuthResultForIp(rateKey, true);
                 accepted = true;
-                grantedPerms = PERM_ALL;
                 resultCode = AuthResultCode::Accepted;
                 resultMsg = "Authenticated via Reboot Resume Token";
             } else {
@@ -683,7 +682,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         auto monitors = capturer.enumerateMonitors();
         capturer.selectMonitor(0);
 
-        auto sendVideoConfig = [&]() -> bool {
+        auto videoConfig = [&]() -> std::vector<uint8_t> {
             MonitorDesc cur = capturer.currentMonitor();
             ByteWriter w;
             w.writeI32(cur.index);
@@ -701,7 +700,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 w.writeU8(m.isVirtual ? 1 : 0);
                 w.writeU32(m.virtualId);
             }
-            return sendHostEncryptedPacket(PacketType::VIDEO_CONFIG, 0, w.buffer().data(), w.buffer().size());
+            return w.takeBuffer();
         };
 
         auto broadcastMonitorList = [&]() -> bool {
@@ -711,7 +710,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             return sendHostEncryptedPacket(PacketType::MONITOR_LIST, 0, monPayload.data(), monPayload.size());
         };
 
-        if (!sendVideoConfig()) {
+        if (const auto cfg = videoConfig(); !sendHostEncryptedPacket(PacketType::VIDEO_CONFIG, 0, cfg.data(), cfg.size())) {
             cleanup();
             return;
         }
@@ -807,6 +806,32 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             return true;
         };
 
+        std::condition_variable syncCv;
+
+        auto endSession = [&]() {
+            {
+                std::lock_guard<std::mutex> lk(outboxMutex);   // or the send worker could miss the wake-up
+                sessionAlive.store(false);
+            }
+            hostEncrypted_.store(false);
+            outboxCv.notify_all();
+            syncCv.notify_all();
+            // Wake readerThread and sendWorkerThread without closing yet; cleanup() closes clientSock once after joins.
+            uintptr_t expected = clientSock;
+            activeHostClientSock_.compare_exchange_strong(expected, ~uintptr_t(0));
+            socket_shutdown(toSocket(clientSock));
+        };
+        // For an exception on the way: a thread left joinable would end the app, and one not told to stop would never join.
+        struct ScopedThreadJoiner {
+            std::thread& t;
+            std::function<void()> stop;
+            ~ScopedThreadJoiner() {
+                if (t.joinable()) {
+                    try { stop(); t.join(); } catch (...) {}
+                }
+            }
+        };
+
         // Stage 3: Dedicated Network Send Worker Thread (Option 3A)
         std::thread sendWorkerThread([&]() {
             while (sessionAlive.load() && running_.load()) {
@@ -849,12 +874,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 }
             }
         });
+        ScopedThreadJoiner joinSend{sendWorkerThread, endSession};
 
         // Folder sync has its own worker, so a long scan or hash never holds up input. This manager belongs to the
         // session: it knows only settings().syncFolder, never a folder this desk picked as a viewer.
         FileSyncManager hostSyncMgr;
         std::mutex syncMutex;
-        std::condition_variable syncCv;
         std::deque<std::pair<PacketType, std::vector<uint8_t>>> syncQueue;
         constexpr size_t MAX_SYNC_QUEUE = 64;
         std::thread syncThread([&]() {
@@ -881,6 +906,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 } catch (...) {}
             }
         });
+        ScopedThreadJoiner joinSync{syncThread, endSession};
 
         auto watchedVirtualId = [&]() {
             std::lock_guard<std::mutex> ml(monDescMutex);
@@ -947,7 +973,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                     std::lock_guard<std::mutex> ml(monDescMutex);
                                     md = currentMonDesc;
                                 }
-                                InputInjector::injectMouseButton(static_cast<MouseButtonId>(btn), isDown != 0, nx, ny, md);
+                                std::lock_guard<std::mutex> sinkLock(hostKeySinkMutex_);
+                                if ((hostLivePermissions_.load() & PERM_INPUT) == 0) break;   // taken away while this was on its way
+                                if (hostKeySink_) hostKeySink_(btn == 3 ? 4 : btn, isDown != 0);   // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON
+                                else InputInjector::injectMouseButton(static_cast<MouseButtonId>(btn), isDown != 0, nx, ny, md);
                             }
                             break;
                         }
@@ -966,6 +995,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 uint8_t isDown = r.readU8();
                                 uint8_t isExt = r.readU8();
                                 std::lock_guard<std::mutex> sinkLock(hostKeySinkMutex_);
+                                if ((hostLivePermissions_.load() & PERM_INPUT) == 0) break;   // taken away while this was on its way
                                 if (hostKeySink_) hostKeySink_(vk, isDown != 0);
                                 else InputInjector::injectKeyEvent(vk, sc, isDown != 0, isExt != 0);
                             }
@@ -990,7 +1020,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             RemoteRebootRequestPayload req{};
                             if ((perms & PERM_INPUT) && deserializeRemoteRebootRequest(r.currentPtr(), r.remaining(), req)) {
 #if defined(_WIN32)
-                                const RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds);
+                                const RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds, perms);
 
                                 std::vector<uint8_t> cBuf;
                                 serializeRemoteRebootConfirm(confirm, cBuf);
@@ -1420,7 +1450,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                                 auto it = hostTunnels_.find(tch.tunnelId);
                                 if (it != hostTunnels_.end()) {
-                                    it->second.closeAfterFlush = true;
+                                    closeTunnelAfterFlushLocked(it->second);
                                 }
                             }
                             break;
@@ -1731,16 +1761,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
         });
 
-        struct ScopedThreadJoiner {
-            std::thread& t;
-            ~ScopedThreadJoiner() {
-                if (t.joinable()) {
-                    try { t.join(); } catch (...) {}
-                }
-            }
-        };
-        ScopedThreadJoiner joinSend(sendWorkerThread);
-        ScopedThreadJoiner joinReader(readerThread);
+        ScopedThreadJoiner joinReader{readerThread, endSession};
 
         // Main capture & streaming loop with 15 / 30 / 60 FPS pacing + Automatic Network Congestion FPS Drop
         uint64_t lastClipboardCheck = 0;
@@ -1752,6 +1773,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
         while (sessionAlive.load() && running_.load() && activeHostClientSock_.load() != ~uintptr_t(0)) {
             uint64_t frameStart = nowTickMs();
+            if (hostLoopHook_) hostLoopHook_();
 
             if (hostDiagnosticsStreamActive_.load() && (hostLivePermissions_.load() & PERM_INPUT)) {
                 if (frameStart - lastDiagnosticsSend >= 1500) {
@@ -1768,11 +1790,20 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             int targetMon = requestedMonitor.load();
             if (targetMon != capturer.currentMonitorIndex()) {
                 capturer.selectMonitor(targetMon);
+                // A monitor that is gone gives another one; asking for it again would restart the capture on every frame.
+                requestedMonitor.compare_exchange_strong(targetMon, capturer.currentMonitorIndex());
                 {
                     std::lock_guard<std::mutex> ml(monDescMutex);
                     currentMonDesc = capturer.currentMonitor();
                 }
-                sendVideoConfig();
+                {   // a waiting picture shows the old monitor
+                    std::lock_guard<std::mutex> lk(outboxMutex);
+                    std::erase_if(outbox, [&](const HostOutboxItem& i) {
+                        if (i.isVideoTile) outboxBytes -= i.payload.size();
+                        return i.isVideoTile;
+                    });
+                }
+                enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);   // queued: after a picture already going out
                 forceKeyframeFlag.store(true);
             }
 
@@ -1822,7 +1853,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         currentMonDesc.width = capturer.frameWidth();
                         currentMonDesc.height = capturer.frameHeight();
                     }
-                    sendVideoConfig();
+                    enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
                 }
 
                 if (!dirtyTiles.empty()) {
@@ -1926,22 +1957,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
         }
 
-        sessionAlive.store(false);
-        hostEncrypted_.store(false);
-        outboxCv.notify_all();
-        // Wake readerThread and sendWorkerThread without closing yet; cleanup() closes clientSock once after joins.
-        {
-            uintptr_t expected = clientSock;
-            activeHostClientSock_.compare_exchange_strong(expected, ~uintptr_t(0));
-            socket_shutdown(toSocket(clientSock));
-        }
+        endSession();
         if (sendWorkerThread.joinable()) {
             try { sendWorkerThread.join(); } catch (...) {}
         }
         if (readerThread.joinable()) {
             try { readerThread.join(); } catch (...) {}
         }
-        syncCv.notify_all();
         if (syncThread.joinable()) {
             try { syncThread.join(); } catch (...) {}
         }

@@ -8,6 +8,7 @@ struct FixHWire {
     AesGcmSessionCipher tx, rx;
     uint64_t txSeq = 0, rxSeq = 0;
     std::mutex mu;
+    uint8_t perms = 0;   // what the host granted
 
     ~FixHWire() { close(); }
     void close() { closeSocketHandle(sock); }
@@ -38,8 +39,8 @@ struct FixHWire {
         }
     }
 
-    // Logs in as a viewer without a password on a host that accepts everyone.
-    bool loginAsViewer(uint16_t port, uint64_t viewerId = 400000001ULL, int rcvBuf = 0) {
+    // Logs in as a viewer without a password on a host that accepts everyone, or with a reboot token.
+    bool loginAsViewer(uint16_t port, uint64_t viewerId = 400000001ULL, int rcvBuf = 0, const std::string& tokenHex = {}) {
         socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (rcvBuf) setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf), sizeof(rcvBuf));
         sockaddr_in a{};
@@ -74,8 +75,13 @@ struct FixHWire {
         if (!tx.initialize(key, false) || !rx.initialize(key, false)) return false;
         std::vector<uint8_t> resp(33, 0);
         resp[0] = AUTH_MODE_NONE;
+        if (const auto token = CryptoUtils::fromHex(tokenHex); token.size() == 32) {
+            resp[0] = AUTH_MODE_REBOOT_TOKEN;
+            std::memcpy(resp.data() + 1, token.data(), 32);
+        }
         return send(PacketType::AUTH_RESPONSE, resp) &&
-               waitFor(PacketType::AUTH_RESULT, 8000, [](const std::vector<uint8_t>& b) {
+               waitFor(PacketType::AUTH_RESULT, 8000, [this](const std::vector<uint8_t>& b) {
+                   if (b.size() > 1) perms = b[1];
                    return !b.empty() && b[0] == static_cast<uint8_t>(AuthResultCode::Accepted);
                });
     }
@@ -251,18 +257,172 @@ void fixH_RebootTokenNotStored() {
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir, ec);   // ordinary folder: its access list is not strict enough, as on a non-admin host
     WindowsServiceManager::setRebootTokenDirForTest(dir.wstring());
-    auto confirm = makeRebootConfirm(777888999ULL, 5);
+    auto confirm = makeRebootConfirm(777888999ULL, 5, PERM_ALL);
     TEST_ASSERT(confirm.accepted && confirm.countdownSeconds == 5);
     TEST_ASSERT(confirm.resumeTokenHex.empty());
 
     std::filesystem::remove_all(dir, ec);           // the manager creates it itself, with the right access list
-    confirm = makeRebootConfirm(777888999ULL, 5);
+    confirm = makeRebootConfirm(777888999ULL, 5, PERM_ALL);
     TEST_ASSERT(confirm.accepted && confirm.resumeTokenHex.size() == 64);
     TEST_ASSERT(WindowsServiceManager::validateAndConsumeRebootToken(confirm.resumeTokenHex, 777888999ULL));
+
+    // The token brings back what the viewer had, not everything
+    FixHHost host(4962);
+    TEST_ASSERT(host.net->start());
+    confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT);
+    {
+        FixHWire v;
+        TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, confirm.resumeTokenHex));
+        TEST_ASSERT(v.perms == PERM_INPUT);
+        TEST_ASSERT(host.net->hostSessionStatus().permissions == PERM_INPUT);
+    }
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+
+    // A file from v1.0.x ends before the permissions: nobody knows what they were, so it is refused
+    confirm = makeRebootConfirm(400000001ULL, 5, PERM_ALL);
+    std::filesystem::resize_file(dir / "reboot_token.bin", 4 + 4 + 64 + 8 + 8, ec);
+    TEST_ASSERT(!ec);
+    FixHWire old;
+    TEST_ASSERT(!old.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, confirm.resumeTokenHex));
+
     WindowsServiceManager::setRebootTokenDirForTest(L"");
     std::filesystem::remove_all(dir, ec);
 }
 #endif
+
+// rv1 1: a person who says no is asked once, however the connection was lost
+void fixH_DeclinedReconnect() {
+    std::cout << "[FIX-H] rv1 1: a reconnect that is declined...\n" << std::flush;
+    FixHHost me(4963);
+    TEST_ASSERT(me.net->startViewerOnly());
+    NetworkEngine& viewer = *me.net;
+    FixHListener l;
+    FixHWire host;
+    uint8_t mode = 0;
+    std::string digest;
+    auto serve = [&](AuthResultCode answer, int ms = 8000) {
+        const uintptr_t s = l.accept(ms);
+        return s != ~uintptr_t(0) && host.loginAsHost(s, 500000004ULL, answer, mode, digest);
+    };
+    auto connect = [&] {
+        viewer.connectToRemote("127.0.0.1:" + std::to_string(l.port), "");
+        return serve(AuthResultCode::Accepted) &&
+               fixHWait([&] { return viewer.viewerStats().state == ViewerConnectionState::Connected; }, 5000);
+    };
+    auto gaveUp = [&] {
+        return fixHWait([&] { return viewer.viewerStats().state == ViewerConnectionState::Error; }, 2000) &&
+               !viewer.isRebootPending() && viewer.viewerStats().statusMessage.find("attempts") == std::string::npos;
+    };
+
+    // After a plain drop
+    TEST_ASSERT(connect());
+    host.close();
+    TEST_ASSERT(serve(AuthResultCode::RejectedByUser));
+    TEST_ASSERT(gaveUp());
+    TEST_ASSERT(!serve(AuthResultCode::RejectedByUser, 4500));
+    viewer.disconnectViewer();
+
+    // After a remote reboot
+    TEST_ASSERT(connect());
+    TEST_ASSERT(viewer.requestRemoteReboot() && host.waitFor(PacketType::REMOTE_REBOOT_REQUEST, 4000));
+    std::vector<uint8_t> buf;
+    serializeRemoteRebootConfirm(RemoteRebootConfirmPayload{}, buf);
+    host.send(PacketType::REMOTE_REBOOT_CONFIRM, buf);
+    TEST_ASSERT(fixHWait([&] { return viewer.isRebootPending(); }));
+    host.close();
+    TEST_ASSERT(serve(AuthResultCode::RejectedByUser));
+    TEST_ASSERT(gaveUp());
+    TEST_ASSERT(!serve(AuthResultCode::RejectedByUser, 4500));
+    viewer.disconnectViewer();
+
+    // The person at the viewer cancels the 2FA question
+    TEST_ASSERT(connect());
+    host.close();
+    TEST_ASSERT(serve(AuthResultCode::TotpRequired));
+    TEST_ASSERT(fixHWait([&] { return viewer.viewerStats().state == ViewerConnectionState::WaitingTotp; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));   // the state shows just before the wait starts
+    viewer.cancelViewerTotp();
+    TEST_ASSERT(gaveUp());
+    TEST_ASSERT(!serve(AuthResultCode::RejectedByUser, 4500));
+    viewer.disconnectViewer();
+}
+
+// rv1 3: a monitor that is not there is replaced once, not on every frame
+void fixH_MissingMonitor() {
+    std::cout << "[FIX-H] rv1 3: a monitor that no longer exists...\n" << std::flush;
+    FixHHost host(4964);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    TEST_ASSERT(v.waitFor(PacketType::VIDEO_CONFIG, 5000));   // the one every session starts with
+    ByteWriter w;
+    w.writeI32(99);
+    v.send(PacketType::MONITOR_SELECT, w.buffer());
+    TEST_ASSERT(v.waitFor(PacketType::VIDEO_CONFIG, 5000));
+    TEST_ASSERT(!v.waitFor(PacketType::VIDEO_CONFIG, 1500));
+}
+
+// rv1 6: a press that was on its way when the permission went is not carried out
+void fixH_PressDuringRevoke() {
+    std::cout << "[FIX-H] rv1 6: a press while the permission is taken away...\n" << std::flush;
+    FixHHost host(4965);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    for (const bool mouse : {false, true}) {
+        std::atomic<int> presses{0}, releases{0};
+        std::promise<void> letGo;
+        std::shared_future<void> gate = letGo.get_future().share();
+        host.net->setHostKeySinkForTest([&, gate](uint16_t vk, bool down) {
+            if (vk != 0 && down) ++presses;
+            if (vk == 0 && releases++ == 0) gate.wait();   // holds the input lock, so the press below has to wait for it
+        });
+        std::thread first([&] { host.net->updateHostSessionPermissions(PERM_ALL & ~PERM_INPUT); });
+        TEST_ASSERT(fixHWait([&] { return releases.load() == 1; }));
+        host.net->updateHostSessionPermissions(PERM_ALL);
+        ByteWriter w;
+        if (mouse) {
+            w.writeU8(static_cast<uint8_t>(MouseButtonId::Middle));
+            w.writeU8(1);
+            w.writeF32(0.5f);
+            w.writeF32(0.5f);
+        } else {
+            w.writeU16(0x41);
+            w.writeU16(0);
+            w.writeU8(1);
+            w.writeU8(0);
+        }
+        v.send(mouse ? PacketType::INPUT_MOUSE_BUTTON : PacketType::INPUT_KEY_EVENT, w.buffer());
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));   // the host has read it by now
+        std::thread second([&] { host.net->updateHostSessionPermissions(PERM_ALL & ~PERM_INPUT); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        letGo.set_value();
+        first.join();
+        second.join();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        TEST_ASSERT(presses.load() == 0);
+        host.net->setHostKeySinkForTest(nullptr);
+        host.net->updateHostSessionPermissions(PERM_ALL);
+    }
+}
+
+// rv2 4: an error in the host loop ends the session, not the app
+void fixH_HostLoopError() {
+    std::cout << "[FIX-H] rv2 4: an error in the host loop...\n" << std::flush;
+    auto host = std::make_unique<FixHHost>(4966);
+    static std::atomic<bool> fail{false};
+    host->net->setHostLoopHookForTest([] { if (fail.exchange(false)) throw std::bad_alloc(); });
+    TEST_ASSERT(host->net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host->net->hostListenPort()));
+    TEST_ASSERT(v.waitFor(PacketType::VIDEO_CONFIG, 5000));
+    fail.store(true);   // the viewer stays connected and silent
+    const bool ended = fixHWait([&] { return host->net->hostSessionSlotFreeForTest(); }, 8000);
+    TEST_ASSERT(ended);
+    if (!ended) { (void)host.release(); return; }   // stopping it would wait for the stuck session for ever
+    FixHWire next;
+    TEST_ASSERT(next.loginAsViewer(host->net->hostListenPort()));
+}
 
 // net 4 and 5, viewer side
 void fixH_RebootTokenViewer() {
@@ -371,6 +531,66 @@ size_t fixHReadLate(uintptr_t s) {
         got += static_cast<size_t>(n);
     }
     return got;
+}
+
+// rv1 7 and 8: a closed tunnel waits for a program that still reads, and only for that
+void fixH_TunnelFlush() {
+    std::cout << "[FIX-H] rv1 7/8: closed tunnels whose program is slow, stuck or half closed...\n" << std::flush;
+    const std::vector<uint8_t> chunk(50000, 0x5A);
+    const size_t total = chunk.size() * 76;
+    FixHHost host(4967);
+    host.net->setTunnelFlushTimeoutForTest(1500);
+    TEST_ASSERT(host.net->start());
+    FixHListener app(8192);
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    uint32_t id = 20;
+    auto fill = [&] {
+        ++id;
+        v.send(PacketType::TUNNEL_OPEN, fixHPacket(TunnelOpenHeader{id, app.port, 0}));
+        for (size_t i = 0; i < 76; ++i) v.send(PacketType::TUNNEL_DATA, fixHPacket(TunnelDataHeader{id, 50000}, chunk));
+        return app.accept(5000);
+    };
+    auto closeTunnel = [&] { v.send(PacketType::TUNNEL_CLOSE, fixHPacket(TunnelCloseHeader{id, 0})); };
+    auto readAll = [&](uintptr_t s, int pauseMs) {
+        FixHWire rd;
+        rd.sock = s;
+        std::vector<char> buf(262144);
+        size_t got = 0;
+        while (rd.readable(4000)) {
+            const int n = static_cast<int>(::recv(toSocket(s), buf.data(), static_cast<int>(buf.size()), 0));
+            if (n <= 0) break;
+            got += static_cast<size_t>(n);
+            if (pauseMs) std::this_thread::sleep_for(std::chrono::milliseconds(pauseMs));
+        }
+        return got;
+    };
+
+    // Never reads: given up after the limit
+    FixHWire stuck;
+    stuck.sock = fill();
+    TEST_ASSERT(stuck.sock != ~uintptr_t(0));
+    closeTunnel();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    TEST_ASSERT(host.net->hostTunnelCountForTest() == 1);
+    TEST_ASSERT(fixHWait([&] { return host.net->hostTunnelCountForTest() == 0; }, 5000));
+
+    // Reads slowly, for longer than the limit in all: gets everything
+    uintptr_t s = fill();
+    closeTunnel();
+    TEST_ASSERT(s != ~uintptr_t(0) && readAll(s, 20) == total);
+
+    // Finishes sending while the rest is on its way to it: still gets everything, closed by the peer first or not
+    for (const bool peerClosed : {true, false}) {
+        s = fill();
+        TEST_ASSERT(s != ~uintptr_t(0));
+        if (peerClosed) closeTunnel();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        shutdown(toSocket(s), SD_SEND);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        TEST_ASSERT(readAll(s, 0) == total);
+    }
+    TEST_ASSERT(fixHWait([&] { return host.net->hostTunnelCountForTest() == 0; }, 5000));
 }
 
 // net 10: everything sent before the close arrives, on either end of a forwarded port
@@ -628,7 +848,8 @@ void fixH_SlowLinkPicture() {
     TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 65536));
 
     std::vector<uint8_t> canvas;
-    int cw = 0, ch = 0, keyframes = 0;
+    int cw = 0, ch = 0, keyframes = 0, configs = 0, stale = 0;
+    bool switched = false;
     auto readFor = [&](int ms) {
         const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
         auto lastPing = std::chrono::steady_clock::time_point{};
@@ -642,8 +863,11 @@ void fixH_SlowLinkPicture() {
             std::vector<uint8_t> p;
             if (!v.readable(50)) continue;
             if (!v.recv(h, p)) return false;
+            if (h.type == static_cast<uint8_t>(PacketType::VIDEO_CONFIG)) { ++configs; switched = true; }
             if (h.type != static_cast<uint8_t>(PacketType::VIDEO_FRAME_TILES)) continue;
             if (h.flags & FLAG_KEYFRAME) ++keyframes;
+            else if (switched) ++stale;
+            switched = false;
             ByteReader r(p);
             const int fw = r.readU16(), fh = r.readU16();
             if (fw != cw || fh != ch) { cw = fw; ch = fh; canvas.assign(static_cast<size_t>(cw) * ch * 4, 0); }
@@ -675,6 +899,19 @@ void fixH_SlowLinkPicture() {
     TEST_ASSERT(readFor(4000));
     TEST_ASSERT(markerIs(2));   // red
     TEST_ASSERT(keyframes == 0);
+
+    // rv1 5: a switch while a picture waits; the first picture after it is a whole one, never a piece of the old monitor
+    configs = 0;
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < 20; ++i) { noise(); std::this_thread::sleep_for(std::chrono::milliseconds(40)); }
+        ByteWriter w;
+        w.writeI32(round % 2 == 0 ? -1 : 0);
+        v.send(PacketType::MONITOR_SELECT, w.buffer());
+        for (int i = 0; i < 6; ++i) { noise(); std::this_thread::sleep_for(std::chrono::milliseconds(40)); }
+        TEST_ASSERT(readFor(1500));
+    }
+    TEST_ASSERT(configs == 3);
+    TEST_ASSERT(stale == 0);
 
     // Far longer than the idle limit without a ping, but the picture keeps trickling out
     std::atomic<bool> moving{true};
@@ -709,8 +946,12 @@ void testFixesH() {
     fixH_RebootTokenNotStored();
 #endif
     fixH_RebootTokenViewer();
+    fixH_DeclinedReconnect();
     fixH_DiagnosticsPermission();
+    fixH_MissingMonitor();
+    fixH_PressDuringRevoke();
     fixH_TunnelTail();
+    fixH_TunnelFlush();
     fixH_MonitorListAfterCommand();
     fixH_VanishedViewer();
 #if defined(__linux__)
@@ -718,4 +959,5 @@ void testFixesH() {
 #endif
     fixH_BusyTerminal();
     fixH_QuitWhileAsking();
+    fixH_HostLoopError();
 }

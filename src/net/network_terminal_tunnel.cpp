@@ -201,6 +201,7 @@ void NetworkEngine::endHostTerminalLocked() {
 void NetworkEngine::startHostTerminal(bool usePowerShell) {
     std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
     endHostTerminalLocked();
+    if ((hostLivePermissions_.load() & PERM_INPUT) == 0) return;   // taken away while this packet was on its way
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
@@ -327,6 +328,7 @@ void NetworkEngine::hostTerminalReaderLoop() {
 void NetworkEngine::startHostTerminal(bool /*usePowerShell*/) {
     std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
     endHostTerminalLocked();
+    if ((hostLivePermissions_.load() & PERM_INPUT) == 0) return;   // taken away while this packet was on its way
 
     int in[2], out[2];
     if (pipe(in) != 0) return;
@@ -446,13 +448,47 @@ bool NetworkEngine::enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* dat
     return true;
 }
 
+void NetworkEngine::closeTunnelAfterFlushLocked(ActiveTunnel& t) {
+    if (t.closeAfterFlush) return;
+    t.closeAfterFlush = true;
+    t.flushProgressMs = nowTickMs();
+}
+
+bool NetworkEngine::flushTunnelLocked(ActiveTunnel& t) {
+    while (t.writeOffset < t.writeBuf.size()) {
+        const size_t rem = t.writeBuf.size() - t.writeOffset;
+        int n = send(t.sock, reinterpret_cast<const char*>(t.writeBuf.data() + t.writeOffset),
+                     static_cast<int>(std::min<size_t>(rem, 65536)), 0);
+        if (n < 0 && socket_is_wouldblock(socket_errno())) return true;
+        if (n <= 0) return false;
+        t.writeOffset += static_cast<size_t>(n);
+        t.flushProgressMs = nowTickMs();
+        for (auto& r : tunnelRules_) {   // the viewer's end only: a host tunnel belongs to no rule
+            if (r.ruleId == t.ruleId) {
+                r.bytesTransferredIn += static_cast<size_t>(n);
+                break;
+            }
+        }
+    }
+    t.writeBuf.clear();
+    t.writeOffset = 0;
+    return true;
+}
+
 bool NetworkEngine::closeFinishedTunnelLocked(ActiveTunnel& t) {
     if (!t.closeRequested) {
-        if (!t.closeAfterFlush || t.connecting || t.writeOffset < t.writeBuf.size()) return false;
-        // Input left unread would turn the close into a reset, which can destroy the data just written.
-        shutdown(t.sock, SD_SEND);
-        char unread[16384];
-        for (int i = 0; i < 64 && recv(t.sock, unread, sizeof(unread), 0) > 0; ++i) {}
+        if (!t.closeAfterFlush || t.connecting) return false;
+        if (flushTunnelLocked(t)) {
+            if (!t.writeBuf.empty()) {
+                // The program may be slow, but one that takes nothing for this long would keep its slot for ever.
+                if (nowTickMs() - t.flushProgressMs <= tunnelFlushTimeoutMs_.load()) return false;
+            } else {
+                // Input left unread would turn the close into a reset, which can destroy the data just written.
+                shutdown(t.sock, SD_SEND);
+                char unread[16384];
+                for (int i = 0; i < 64 && recv(t.sock, unread, sizeof(unread), 0) > 0; ++i) {}
+            }
+        }
     }
     socket_close(t.sock);
     return true;
@@ -685,10 +721,12 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
                 if (closeFinishedTunnelLocked(it->second)) {
                     if (it->second.closeRequested) droppedTunnels.push_back(it->first);
                     it = viewerTunnels_.erase(it);
+                } else if (it->second.closeAfterFlush) {
+                    ++it;   // written to by the sweep itself; WSAPoll would report a half-closed socket as hung up
                 } else {
                     pollfd_t pfd{};
                     pfd.fd = it->second.sock;
-                    pfd.events = it->second.closeAfterFlush ? 0 : POLLIN;
+                    pfd.events = POLLIN;
                     if (it->second.writeOffset < it->second.writeBuf.size()) {
                         pfd.events |= POLLOUT;
                     }
@@ -766,36 +804,11 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                 auto it = viewerTunnels_.find(items[i].id);
                 if (it != viewerTunnels_.end() && !it->second.closeRequested) {
-                    auto& t = it->second;
-                    while (t.writeOffset < t.writeBuf.size()) {
-                        const size_t rem = t.writeBuf.size() - t.writeOffset;
-                        int n = send(t.sock, reinterpret_cast<const char*>(t.writeBuf.data() + t.writeOffset),
-                                     static_cast<int>(std::min<size_t>(rem, 65536)), 0);
-                        if (n > 0) {
-                            t.writeOffset += static_cast<size_t>(n);
-                            for (auto& r : tunnelRules_) {
-                                if (r.ruleId == t.ruleId) {
-                                    r.bytesTransferredIn += static_cast<size_t>(n);
-                                    break;
-                                }
-                            }
-                        } else if (n < 0 && socket_is_wouldblock(socket_errno())) {
-                            break;
-                        } else {
-                            tunnelFailed = true;
-                            break;
-                        }
-                    }
-                    if (t.writeOffset == t.writeBuf.size()) {
-                        t.writeBuf.clear();
-                        t.writeOffset = 0;
-                    }
+                    tunnelFailed = !flushTunnelLocked(it->second);
                 }
             }
 
-            if ((pollFds[i].events & POLLIN) == 0) {
-                if (!(revents & POLLOUT)) tunnelFailed = true;   // flushing for a peer that closed: only a dead socket ends it early
-            } else if (!tunnelFailed && (revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+            if (!tunnelFailed && (revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
                 int n = recv(items[i].sock, reinterpret_cast<char*>(readBuf.data()), static_cast<int>(readBuf.size()), 0);
                 if (n > 0) {
                     TunnelDataHeader tdh{};
@@ -836,8 +849,7 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
             auto it = viewerTunnels_.find(tid);
             if (it != viewerTunnels_.end()) {
-                socket_close(it->second.sock);
-                viewerTunnels_.erase(it);
+                closeTunnelAfterFlushLocked(it->second);   // it may only have finished sending
             }
         }
     }
@@ -904,12 +916,16 @@ void NetworkEngine::hostTunnelProxyLoop() {
                     it = hostTunnels_.erase(it);
                     continue;
                 }
+                if (t.closeAfterFlush && !t.connecting) {
+                    ++it;   // written to by the sweep itself, as on the viewer's end
+                    continue;
+                }
                 pollfd_t pfd{};
                 pfd.fd = t.sock;
                 if (t.connecting) {
                     pfd.events = POLLOUT;
                 } else {
-                    pfd.events = t.closeAfterFlush ? 0 : POLLIN;
+                    pfd.events = POLLIN;
                     if (t.writeOffset < t.writeBuf.size()) {
                         pfd.events |= POLLOUT;
                     }
@@ -967,30 +983,11 @@ void NetworkEngine::hostTunnelProxyLoop() {
                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                 auto it = hostTunnels_.find(items[i].tunnelId);
                 if (it != hostTunnels_.end() && !it->second.closeRequested) {
-                    auto& t = it->second;
-                    while (t.writeOffset < t.writeBuf.size()) {
-                        const size_t rem = t.writeBuf.size() - t.writeOffset;
-                        int n = send(t.sock, reinterpret_cast<const char*>(t.writeBuf.data() + t.writeOffset),
-                                     static_cast<int>(std::min<size_t>(rem, 65536)), 0);
-                        if (n > 0) {
-                            t.writeOffset += static_cast<size_t>(n);
-                        } else if (n < 0 && socket_is_wouldblock(socket_errno())) {
-                            break;
-                        } else {
-                            tunnelFailed = true;
-                            break;
-                        }
-                    }
-                    if (t.writeOffset == t.writeBuf.size()) {
-                        t.writeBuf.clear();
-                        t.writeOffset = 0;
-                    }
+                    tunnelFailed = !flushTunnelLocked(it->second);
                 }
             }
 
-            if ((pollFds[i].events & POLLIN) == 0) {
-                if (!(revents & POLLOUT)) tunnelFailed = true;   // flushing for a peer that closed: only a dead socket ends it early
-            } else if (!tunnelFailed && (revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+            if (!tunnelFailed && (revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
                 int n = recv(items[i].sock, reinterpret_cast<char*>(readBuf.data()), static_cast<int>(readBuf.size()), 0);
                 if (n > 0) {
                     TunnelDataHeader tdh{};
@@ -1023,8 +1020,8 @@ void NetworkEngine::hostTunnelProxyLoop() {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
             auto it = hostTunnels_.find(tc.first);
             if (it != hostTunnels_.end()) {
-                socket_close(it->second.sock);
-                hostTunnels_.erase(it);
+                it->second.connecting = false;
+                closeTunnelAfterFlushLocked(it->second);   // it may only have finished sending
             }
         }
     }

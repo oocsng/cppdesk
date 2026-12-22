@@ -158,7 +158,7 @@ std::optional<std::vector<uint8_t>> readWirePicture(ByteReader& r);
 
 #if defined(_WIN32)
 // The host's answer to a reboot request. The token is left out when it could not be stored: no login with it would work.
-RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds);
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions);
 #endif
 
 struct StunNatResult {
@@ -445,6 +445,12 @@ public:
     // slot until its session thread has unwound, and a dial in that gap is answered "host busy".
     bool hostSessionSlotFreeForTest() const { return activeHostClientSock_.load() == ~uintptr_t(0); }
     void setHostIdleTimeoutForTest(uint32_t ms) { hostIdleTimeoutMs_.store(ms); }
+    void setHostLoopHookForTest(std::function<void()> hook) { hostLoopHook_ = std::move(hook); }   // before start()
+    void setTunnelFlushTimeoutForTest(uint32_t ms) { tunnelFlushTimeoutMs_.store(ms); }
+    size_t hostTunnelCountForTest() const {
+        std::lock_guard<std::mutex> lk(tunnelMutex_);
+        return hostTunnels_.size();
+    }
     void setHostKeySinkForTest(std::function<void(uint16_t vk, bool isDown)> sink) {
         std::lock_guard<std::mutex> lk(hostKeySinkMutex_);
         hostKeySink_ = std::move(sink);
@@ -608,6 +614,8 @@ private:
     std::atomic<bool>           viewerOnly_{false};
     std::mutex                  hostKeySinkMutex_;
     std::function<void(uint16_t, bool)> hostKeySink_;   // test-only, see setHostKeySinkForTest
+    std::function<void()>       hostLoopHook_;          // test-only, runs once per frame of the host loop
+    std::atomic<uint32_t>       tunnelFlushTimeoutMs_{30000};
 
     // Discovery
     std::atomic<uintptr_t>      udpSock_{~uintptr_t(0)};
@@ -804,7 +812,8 @@ private:
         bool                 connecting = false;
         uint64_t             connectStartMs = 0;
         bool                 closeRequested = false;    // broken or over the queue limit: drop it and tell the peer
-        bool                 closeAfterFlush = false;   // the peer closed it: hand over writeBuf first
+        bool                 closeAfterFlush = false;   // one end closed it: hand over writeBuf first
+        uint64_t             flushProgressMs = 0;       // when that began, or last got something through
         std::vector<uint8_t> writeBuf;
         size_t               writeOffset = 0;
     };
@@ -818,7 +827,9 @@ private:
     };
 
     static bool enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* data, size_t len, size_t& outImmediateSent);
-    static bool closeFinishedTunnelLocked(ActiveTunnel& t);   // true: the socket is closed, forget the tunnel
+    static void closeTunnelAfterFlushLocked(ActiveTunnel& t);
+    bool flushTunnelLocked(ActiveTunnel& t);           // false: the socket is dead
+    bool closeFinishedTunnelLocked(ActiveTunnel& t);   // true: the socket is closed, forget the tunnel
 
     void viewerTunnelMultiplexerLoop();
     void hostTunnelProxyLoop();
