@@ -666,7 +666,7 @@ bool IdentityManager::loadOrCreate() {
             } else if (key == "display_name") {
                 settings_.displayName = val;
             } else if (key == "stun_server") {
-                if (!val.empty()) settings_.stunServer = val;
+                settings_.stunServer = val;   // empty means the user cleared it
             } else if (key == "relay_mode") {
                 try { settings_.relayMode = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 2)); } catch (...) {}
             } else if (key == "dark_theme") {
