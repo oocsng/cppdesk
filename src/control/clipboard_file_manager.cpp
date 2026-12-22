@@ -578,6 +578,7 @@ void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
     if (utf8Text.empty()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     lastAppliedHash_ = CryptoUtils::sha256Hex(utf8Text);
+    ++copies_;
     setClipboardUtf8(utf8Text);
     history_.addItem(utf8Text, true);
     lastSeqNumber_ = GetClipboardSequenceNumber();
@@ -627,6 +628,7 @@ void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
     if (utf8Text.empty()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     lastAppliedHash_ = CryptoUtils::sha256Hex(utf8Text);
+    ++copies_;
     setClipboardUtf8(utf8Text);
     history_.addItem(utf8Text, true);
     lastSeqNumber_++;

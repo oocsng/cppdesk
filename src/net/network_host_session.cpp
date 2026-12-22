@@ -1969,10 +1969,11 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
             // A full outbox ends the session, so file data waits while a slow link drains it
             constexpr size_t kMaxQueuedBeforeFileData = 8;
-            bool outboxHasRoom = false;
+            bool outboxHasRoom = false, textQueued = false;
             {
                 std::lock_guard<std::mutex> lk(outboxMutex);
                 outboxHasRoom = outbox.size() < kMaxQueuedBeforeFileData;
+                for (const auto& item : outbox) textQueued = textQueued || item.type == PacketType::CLIPBOARD_TEXT;
             }
             const bool maySendFiles = outboxHasRoom && (hostLivePermissions_.load() & PERM_FILE_TRANSFER);
             fileManager_.pumpOutgoingChunks(sendPacketHelper, maySendFiles ? 4 : 0, SessionTarget::Host);
@@ -1989,7 +1990,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     return true;
                 }, SessionTarget::Host);
             }
-            if (outboxHasRoom) {
+            if (outboxHasRoom && !textQueued) {   // one piece at a time, so the picture does not wait behind them
                 if (auto packet = nextClipboardPacket(outgoingText, hostLivePermissions_.load())) {
                     enqueueHostPacketMove(PacketType::CLIPBOARD_TEXT, 0, std::move(*packet), false);
                 }

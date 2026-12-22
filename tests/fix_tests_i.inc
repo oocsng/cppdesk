@@ -667,6 +667,13 @@ void testFixesI_LongClipboardPieces() {
     net.updateHostSessionPermissions(PERM_ALL);
     TEST_ASSERT(pieces(1500) == 0);
 
+    TEST_ASSERT(begins('u'));   // text copied on the other desk meanwhile is newer too
+    ByteWriter theirs;
+    theirs.writeString("copied on the other desk");
+    TEST_ASSERT(v.send(PacketType::CLIPBOARD_TEXT, theirs.buffer()));
+    TEST_ASSERT(givenUp());
+    TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "copied on the other desk");
+
     // Sent by hand: every piece at once, and the loop does not send the text a second time
     TEST_ASSERT(fixICopyText(longText('t')));
     auto pushed = std::async(std::launch::async, [&] { return net.pushLocalClipboardNow(); });

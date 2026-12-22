@@ -964,7 +964,11 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
                 }
 
-                if (outgoingText.pending()) {
+                // Only when it can go out at once: a send that waits for a slow link would hold up the picture
+                pollfd_t canSend{};
+                canSend.fd = toWinSock(vSock);
+                canSend.events = POLLOUT;
+                if (outgoingText.pending() && socketPoll(&canSend, 1, 0) > 0 && (canSend.revents & POLLOUT)) {
                     uint8_t granted = 0;
                     {
                         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
