@@ -556,7 +556,7 @@ void testConnectRequestTransportK(const std::filesystem::path& dir) {
     const int inbox = ShortcutManager::openConnectInbox(path);
     TEST_ASSERT(inbox >= 0);
     TEST_ASSERT(ShortcutManager::readConnectRequest(inbox).empty());        // does not wait
-    TEST_ASSERT(ShortcutManager::sendConnectRequest(path, std::string(5000, '4')));
+    TEST_ASSERT(ShortcutManager::sendConnectRequest(path, std::string(1000, '4')));   // macOS takes at most 2048 bytes
     TEST_ASSERT(ShortcutManager::readConnectRequest(inbox).size() < 64);
     TEST_ASSERT(ShortcutManager::sendConnectRequest(path, "401115368"));
     const std::string got = ShortcutManager::readConnectRequest(inbox);

@@ -454,7 +454,9 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
         TEST_ASSERT(fixIWait([&] { return !files.hasActiveTransfers(); }, 30000));
         TEST_ASSERT(!fs::exists(base / "h_in" / "big.bin") && !fs::exists(base / "h_in" / "next.bin"));
         TEST_ASSERT(fixIStatus(files, id, true) != TransferStatus::Completed);
-        TEST_ASSERT(fixIStatus(files, next, true) == TransferStatus::Cancelled);   // "Interrupted"
+        // "Interrupted", or a send error when the break shows while its offer goes out
+        const TransferStatus ended = fixIStatus(files, next, true);
+        TEST_ASSERT(ended == TransferStatus::Cancelled || ended == TransferStatus::Failed);
     }
 
     // app 1: the files a viewer offered are gone from the host once that viewer is
