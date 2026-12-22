@@ -12,13 +12,13 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: UCRT64
           update: false
@@ -34,7 +34,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: No fixed ports in tests
@@ -64,7 +64,7 @@ jobs:
     # The release is built on 22.04, whose PipeWire (0.3.48) and GLib (2.72) are older than the runner above.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Install dependencies
@@ -81,7 +81,7 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Install dependencies
@@ -110,7 +110,7 @@ jobs:
           build/CppDesk.app/Contents/MacOS/CppDesk --ui-snapshot "$RUNNER_TEMP/snap"
           test "$(ls "$RUNNER_TEMP"/snap/*.png | wc -l)" -eq 61
           cp -R "$RUNNER_TEMP/snap" macos-ui-snapshots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-ui-snapshots
           path: macos-ui-snapshots
@@ -120,7 +120,7 @@ jobs:
         run: |
           codesign --force --deep -s - -i com.oocsng.cppdesk build/CppDesk.app
           ditto -c -k --keepParent build/CppDesk.app CppDesk-mac.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: CppDesk-mac-untested
           path: CppDesk-mac.zip

@@ -1,8 +1,7 @@
 name: Release
 
 # Builds Windows (CppDesk.exe) and Linux (AppImage and .deb) downloads for a version tag,
-# attests build provenance, optionally signs Windows binaries via SignPath, and publishes them
-# to the matching GitHub release. Run it by hand on a branch to test builds without uploading.
+# attests build provenance, and publishes them to the matching GitHub release. Run it by hand on a branch to test builds without uploading.
 on:
   push:
     tags: ['v*']
@@ -20,13 +19,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '10.0.x'
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: UCRT64
           update: false
@@ -55,37 +54,15 @@ jobs:
           if (-not (Test-Path 'CppDesk.exe')) {
             throw "Expected CppDesk.exe to be built"
           }
-      # Required for SignPath Trusted Build System; artifact name/id are passed to the signing request.
-      - name: Upload unsigned Windows binary
-        id: upload-windows-unsigned
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-unsigned
-          path: CppDesk.exe
-      - name: Sign Windows binary with SignPath
-        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: cppdesk
-          signing-policy-slug: release-signing
-          github-artifact-id: ${{ steps.upload-windows-unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed-out
-      - name: Replace CppDesk.exe with signed binary
-        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
-        shell: pwsh
-        run: Copy-Item -Force 'signed-out/CppDesk.exe' 'CppDesk.exe'
       # Asset must stay named CppDesk.exe; src/net/updater.cpp matches name == "CppDesk.exe" and verifies SHA-256 digest.
       - name: Upload Windows release binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-release
           path: CppDesk.exe
       - name: Attest Windows binary provenance
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: CppDesk.exe
 
@@ -99,7 +76,7 @@ jobs:
       CC: gcc-12
       CXX: g++-12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Install dependencies
@@ -131,12 +108,12 @@ jobs:
           test "$(ls /tmp/deb/*.png | wc -l)" -eq 61
       - name: Attest Linux packages provenance
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
             out/CppDesk-x86_64.AppImage
             out/cppdesk_*_amd64.deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-packages
           path: out/
@@ -148,7 +125,7 @@ jobs:
     runs-on: ubuntu-22.04
     container: ubuntu:22.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-packages
           path: out
@@ -177,11 +154,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-release
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-packages
           path: dist
@@ -191,16 +168,18 @@ jobs:
           sha256sum CppDesk.exe CppDesk-x86_64.AppImage cppdesk_*_amd64.deb > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Attest SHA256SUMS.txt provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: dist/SHA256SUMS.txt
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          # Creating with the files keeps the release a draft until they are all uploaded, so the updater never sees an empty one.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "CppDesk ${GITHUB_REF_NAME#v}" \
               --generate-notes
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
