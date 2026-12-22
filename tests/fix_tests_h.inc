@@ -284,6 +284,36 @@ void fixH_RebootTokenNotStored() {
     TEST_ASSERT(!ec);
     FixHWire old;
     TEST_ASSERT(!old.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, confirm.resumeTokenHex));
+    old.close();
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+
+    // A permission taken away during the countdown does not come back, not even when the file cannot be touched
+    for (const bool heldOpen : {false, true}) {
+        {
+            FixHWire v;
+            TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+            host.net->updateHostSessionPermissions(PERM_INPUT | PERM_CLIPBOARD);
+            confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT | PERM_CLIPBOARD);
+            TEST_ASSERT(confirm.resumeTokenHex.size() == 64);
+            host.net->updateHostSessionPermissions(PERM_ALL);   // giving more keeps the token
+            TEST_ASSERT(WindowsServiceManager::hasPendingRebootToken());
+            const HANDLE file = heldOpen ? CreateFileW((dir / "reboot_token.bin").c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                                       nullptr, OPEN_EXISTING, 0, nullptr) : INVALID_HANDLE_VALUE;
+            TEST_ASSERT(heldOpen == (file != INVALID_HANDLE_VALUE));
+            host.net->updateHostSessionPermissions(PERM_ALL & ~PERM_CLIPBOARD);
+            if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        }
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+        TEST_ASSERT(!WindowsServiceManager::hasPendingRebootToken());
+        FixHWire back;
+        TEST_ASSERT(!back.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, confirm.resumeTokenHex));
+        back.close();
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+    }
+
+    // A new token after that works again
+    confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT);
+    TEST_ASSERT(WindowsServiceManager::validateAndConsumeRebootToken(confirm.resumeTokenHex, 400000001ULL));
 
     WindowsServiceManager::setRebootTokenDirForTest(L"");
     std::filesystem::remove_all(dir, ec);

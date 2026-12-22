@@ -29,6 +29,7 @@ static constexpr uint32_t REBOOT_TOKEN_MAGIC = 0x43505052; // "CPPR"
 
 static std::mutex   g_rebootTokenMutex;
 static std::wstring g_testTokenDir;
+static bool         g_rebootTokenRevoked = false;   // cleared, but the file could not be deleted
 
 bool constantTimeEquals32(const std::array<uint8_t, 32>& a, const std::array<uint8_t, 32>& b) {
     uint8_t diff = 0;
@@ -186,6 +187,7 @@ bool isAclStrictlyRestricted(const std::wstring& path, bool testOverride) {
 }
 
 bool readRebootTokenFile(const std::wstring& filePath, std::string& outToken, uint64_t& outDeskId, uint64_t& outExpireMs, uint8_t& outPermissions) {
+    if (g_rebootTokenRevoked) return false;
     HANDLE hFile = CreateFileW(
         filePath.c_str(),
         GENERIC_READ,
@@ -480,6 +482,7 @@ bool WindowsServiceManager::saveRebootToken(const std::string& tokenHex, uint64_
         DeleteFileW(filePath.c_str());
         return false;
     }
+    g_rebootTokenRevoked = false;
     return true;
 }
 
@@ -566,7 +569,12 @@ void WindowsServiceManager::clearRebootToken() {
     std::wstring dirPath = getRebootTokenDirPath(testOverride);
     if (dirPath.empty()) return;
     std::wstring filePath = (std::filesystem::path(dirPath) / L"reboot_token.bin").wstring();
-    DeleteFileW(filePath.c_str());
+    if (DeleteFileW(filePath.c_str())) return;
+    const DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return;
+    // Another program holds it open: refuse it from now on, and let Windows delete it before the host starts again.
+    g_rebootTokenRevoked = true;
+    if (!testOverride) MoveFileExW(filePath.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
 }
 
 bool WindowsServiceManager::clearSafeBootIfActive() {

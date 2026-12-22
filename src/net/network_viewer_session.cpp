@@ -738,6 +738,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 });
                                 if (!signaled || viewerTotpCancelled_ || !viewerActive_.load()) {
                                     refused = viewerTotpCancelled_;
+                                    if (refused) cancelAutoReconnection();   // before "Error" shows
                                     setStatus(ViewerConnectionState::Error, "2FA verification cancelled or timed out.");
                                     abortHandshake();
                                     return false;
@@ -788,6 +789,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             autoReconnectingWithToken_.store(false);   // it will not work later either: the password is next
                         }
                         refused = code == AuthResultCode::RejectedByUser;
+                        if (refused) cancelAutoReconnection();   // before "Error" shows
                         if (!isReconnecting || refused) {
                             setStatus(ViewerConnectionState::Error, msg.empty() ? "Authentication rejected." : msg);
                         }

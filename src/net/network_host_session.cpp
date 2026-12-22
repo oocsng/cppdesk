@@ -76,7 +76,10 @@ HostSessionStatus NetworkEngine::hostSessionStatus() const {
 }
 
 void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
-    hostLivePermissions_.store(newPermissions);
+    [[maybe_unused]] const uint8_t removed = hostLivePermissions_.exchange(newPermissions) & ~newPermissions;
+#if defined(_WIN32)
+    if (removed) WindowsServiceManager::clearRebootToken();   // it would bring them back after the restart
+#endif
     {
         std::lock_guard<std::mutex> lock(hostStatusMutex_);
         hostStatus_.permissions = newPermissions;
@@ -1028,7 +1031,11 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             RemoteRebootRequestPayload req{};
                             if ((perms & PERM_INPUT) && deserializeRemoteRebootRequest(r.currentPtr(), r.remaining(), req)) {
 #if defined(_WIN32)
-                                const RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds, perms);
+                                RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds, perms);
+                                if (perms & ~hostLivePermissions_.load()) {   // one was taken away while the token was being written
+                                    WindowsServiceManager::clearRebootToken();
+                                    confirm.resumeTokenHex.clear();
+                                }
 
                                 std::vector<uint8_t> cBuf;
                                 serializeRemoteRebootConfirm(confirm, cBuf);
