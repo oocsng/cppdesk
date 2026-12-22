@@ -8,7 +8,7 @@
   <a href="#quick-start">Quick start</a> •
   <a href="#building-from-source">Build</a> •
   <a href="#documentation">Docs</a> •
-  <a href="assets/CppDeskShowcase.mp4">Video demo</a> •
+  <a href="#screenshots">Screenshots</a> •
   <a href="https://github.com/oocsng/cppdesk/issues">Issues</a>
 </p>
 
@@ -26,15 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="assets/CppDeskShowcase.mp4">
-    <img src="assets/showcase.gif" alt="CppDesk Product Showcase Demo" width="860" style="max-width: 100%; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.15);">
-  </a>
-  <br>
-  <sub>
-    <a href="assets/CppDeskShowcase.mp4">
-      <b>Watch demo video (1080p 60 FPS with audio)</b>
-    </a>
-  </sub>
+  <img src="assets/screenshot-home.png" alt="CppDesk home screen: saved desks on the left, this desk's ID and session code on the right" width="860">
 </p>
 
 CppDesk is a remote desktop client and host built with modern C++ and native rendering (Direct2D on Windows, CoreGraphics on macOS, Cairo/Pango on X11 on Linux). It runs standalone, with no installer, registry clutter or external runtime. Sessions authenticate with ephemeral or permanent keys and are end-to-end encrypted.
@@ -45,6 +37,15 @@ Each machine has a 9-digit desk ID (`XXX XXX XXX`). Access is granted with a pas
 
 > [!CAUTION]
 > Only connect to computers you own or have permission to control. The developers do not condone or support unauthorised access, and are not responsible for misuse.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Home screen in the dark theme with a saved desk's menu open](assets/screenshot-home-dark.png)<br>Saved desks, dark theme | ![Active session card with mouse, clipboard and file transfer switches and a Disconnect button](assets/screenshot-active-session.png)<br>Someone connected: choose what they can do |
+| ![Files panel with a drop area and a transfer list](assets/screenshot-files.png)<br>File transfer, explorer and folder sync | ![Display and quality settings: presets, frame rate and scaling](assets/screenshot-settings.png)<br>Display and quality settings |
+
+These are drawn by the app itself with sample data (`CppDesk.exe --ui-snapshot <folder>`).
 
 ## Download
 
