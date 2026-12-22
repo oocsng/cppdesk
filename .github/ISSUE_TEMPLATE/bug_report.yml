@@ -42,7 +42,6 @@ body:
       description: Which network transport were you using when the issue happened?
       options:
         - Direct LAN (Local network)
-        - STUN NAT Traversal (P2P WAN)
         - Relay Server
         - Local loopback (--instance 1 / 2)
         - Not connection related

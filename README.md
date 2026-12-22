@@ -39,7 +39,7 @@
 
 CppDesk is a remote desktop client and host built with modern C++ and native rendering (Direct2D on Windows, CoreGraphics on macOS, Cairo/Pango on X11 on Linux). It runs standalone, with no installer, registry clutter or external runtime. Sessions authenticate with ephemeral or permanent keys and are end-to-end encrypted.
 
-It is built for devices on the same network: two machines on one LAN connect directly, with no server and no account. NAT hole punching (STUN) and a self-hosted relay exist for connecting across networks, but they are optional.
+It is built for devices on the same network: two machines on one LAN connect directly, with no server and no account. A self-hosted relay can connect machines across networks, but it is optional.
 
 Each machine has a 9-digit desk ID (`XXX XXX XXX`). Access is granted with a password or by interactive approval on the host.
 
@@ -78,7 +78,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (`Ctrl+Shift+P`).
 - Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
 - Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (text, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
-- Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay diagnostics (for connecting across networks), and address book with quick tags.
+- Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
 
 ## Quick start
 
@@ -238,7 +238,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 │   ├── control/                  # Input injection (SendInput, CGEvent, XTest), session tabs, whiteboard, scratchpad
 │   ├── core/                     # Protocol definitions, crypto identity, and TOTP 2FA
 │   ├── media/                    # Voice intercom, session recorder, and player
-│   ├── net/                      # Socket engine, NAT traversal, and auto-updater
+│   ├── net/                      # Socket engine, relay, and auto-updater
 │   ├── simd/                     # Vectorized image conversion and diffing (AVX2 & scalar fallback)
 │   └── ui/                       # Shared screens with Direct2D (Windows) and Cairo/X11 (Linux) backends; Cocoa (macOS)
 ├── relay-dotnet/                 # Optional self-hosted relay server (.NET 10)
@@ -263,7 +263,7 @@ If you hit a bug, a connection failure, or want to suggest an improvement, [open
 Include in your report:
 - Operating system and version (for example, Windows 11 23H2 x64, macOS 14.5, Ubuntu 24.04 X11)
 - CppDesk version (for example, v1.0.2; it is shown in Settings > About & Data)
-- Connection type (Direct LAN, STUN NAT traversal, or Relay)
+- Connection type (Direct LAN or Relay)
 - Steps to reproduce, along with relevant log lines or status messages
 
 ## License
