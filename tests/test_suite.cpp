@@ -11376,8 +11376,10 @@ struct PrivateBus {
     GTestDBus* bus = nullptr;
     std::string saved;
     bool hadSaved = false;
+    std::string savedDisplay;   // g_test_dbus_up() clears DISPLAY, which later window tests need
     PrivateBus() {
         if (const char* old = std::getenv("DBUS_SESSION_BUS_ADDRESS")) { saved = old; hadSaved = true; }
+        if (const char* display = std::getenv("DISPLAY")) savedDisplay = display;
         bus = g_test_dbus_new(G_TEST_DBUS_NONE);
         g_test_dbus_up(bus);
     }
@@ -11386,6 +11388,7 @@ struct PrivateBus {
         g_object_unref(bus);
         if (hadSaved) setenv("DBUS_SESSION_BUS_ADDRESS", saved.c_str(), 1);
         else unsetenv("DBUS_SESSION_BUS_ADDRESS");
+        if (!savedDisplay.empty()) setenv("DISPLAY", savedDisplay.c_str(), 1);
     }
     std::string address() const { return g_test_dbus_get_bus_address(bus); }
 };
