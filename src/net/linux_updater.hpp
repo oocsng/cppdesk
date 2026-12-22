@@ -24,6 +24,9 @@ bool download(const std::string& url, uint64_t size, const std::string& sha256, 
               std::string& bytes, std::string& error);
 // Puts the downloaded release in place; on failure the installed version is left as it was.
 bool install(const Install& target, const std::string& bytes, std::string& error);
+// Replaces this process with the installed program, or with the running one if that cannot be started. Returns
+// only when every start failed.
+void restart(const Install& target, char* const argv[]);
 
 } // namespace cppdesk::linux_update
 

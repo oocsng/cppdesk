@@ -163,6 +163,19 @@ bool install(const Install& target, const std::string& bytes, std::string& error
     return false;
 }
 
+void restart(const Install& target, char* const argv[]) {
+    if (target.kind != Kind::NoUpdate) {
+        // Without FUSE the runtime ran us unpacked (--appimage-extract-and-run, which argv does not carry).
+        const char* appDir = std::getenv("APPDIR");
+        if (target.kind == Kind::AppImage && appDir &&
+            std::filesystem::path(appDir).filename().string().rfind("appimage_extracted_", 0) == 0) {
+            setenv("APPIMAGE_EXTRACT_AND_RUN", "1", 1);
+        }
+        execv(target.path.c_str(), argv);   // by path: /proc/self/exe still names the old program
+    }
+    execv("/proc/self/exe", argv);
+}
+
 } // namespace cppdesk::linux_update
 
 #endif

@@ -7,6 +7,9 @@
 #if defined(_WIN32)
 #include "control/windows_service_manager.hpp"
 #endif
+#if defined(__linux__)
+#include "net/linux_updater.hpp"
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -328,7 +331,7 @@ int main(int argc, char* argv[]) {
 
 #if defined(__linux__)
     // Restart in place once the single-instance lock is released (a copy started earlier would see it held).
-    if (window.relaunchRequested()) execv("/proc/self/exe", argv);
+    if (window.relaunchRequested()) cppdesk::linux_update::restart(cppdesk::linux_update::current(), argv);
 #elif defined(__APPLE__)
     if (window.relaunchRequested()) {
         char self[PATH_MAX] = {};

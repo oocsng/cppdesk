@@ -316,6 +316,28 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
     args = loggedArgs();
     TEST_ASSERT(args.size() == 4 && !fs::exists(args.back()));
 
+    // The restart starts the file by path (/proc/self/exe still names the old program), with the same arguments.
+    // A copy that was run unpacked (no FUSE) has to start the new file unpacked too.
+    const fs::path script = root / "new.AppImage", restarted = root / "restarted";
+    put(script, "#!/bin/sh\nprintf '%s|%s' \"$1\" \"$APPIMAGE_EXTRACT_AND_RUN\" > '" + restarted.string() + "'\n");
+    chmod(script.c_str(), 0755);
+    for (const auto& [mount, unpacked] : { std::pair{ "appimage_extracted_0123", "1" }, std::pair{ ".mount_CppDes", "" } }) {
+        fs::remove(restarted, ec);
+        const std::string dirs = (root / mount).string();
+        std::string program = "cppdesk", argument = "--instance=2";
+        char* argv[] = { program.data(), argument.data(), nullptr };
+        const pid_t child = fork();   // restart() replaces the process that calls it
+        if (child == 0) {
+            setenv("APPDIR", dirs.c_str(), 1);
+            unsetenv("APPIMAGE_EXTRACT_AND_RUN");
+            lu::restart({ lu::Kind::AppImage, script.string() }, argv);
+            _exit(1);
+        }
+        int status = 0;
+        TEST_ASSERT(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        TEST_ASSERT(get(restarted) == std::string("--instance=2|") + unpacked);
+    }
+
     fs::remove_all(root, ec);
 }
 #endif
