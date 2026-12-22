@@ -890,6 +890,90 @@ void deletesComeInPortions() {
     TEST_ASSERT(tree(p.local).size() == left);
 }
 
+// New folders on this desk are made a few per turn too: thousands at once held up the session loop for seconds
+void foldersComeInPortions() {
+    std::cout << "  [J] new folders in portions" << std::endl;
+    enum class End { Run, Cancel, Disconnect, OneFails };
+    for (const End end : { End::Run, End::Cancel, End::Disconnect, End::OneFails }) {
+        const fs::path base = freshDir("folders");
+        const fs::path local = base / "local", shared = base / "shared";
+        for (int i = 0; i < 50; ++i) fs::create_directories(shared / ("d" + std::to_string(i)) / "in");
+        put(shared / "d7" / "in" / "x.txt", "x");
+        put(local / "extra.txt", "x");
+        Wire w;
+        w.host.setHostFolder(shared.string(), "", w.sendToViewer);
+        w.preview(local, SyncMode::PullMirror, true);
+        TEST_ASSERT(w.viewer.metrics().newCount == 101 && w.viewer.metrics().delCount == 1);
+        if (end == End::OneFails) put(local / "d9", "made after the preview");
+        size_t before = tree(local).size(), most = 0;
+        TEST_ASSERT(w.viewer.startSync());
+        for (int i = 0; i < 400 && w.viewer.syncState() == SyncState::Syncing; ++i) {
+            w.step();
+            const size_t now = tree(local).size();
+            most = std::max(most, now - std::min(before, now));
+            before = now;
+            if (end == End::Cancel) w.viewer.cancelSync();
+            if (end == End::Disconnect) w.viewer.failSync("The connection ended.");
+        }
+        const SyncStatus s = w.viewer.status();
+        TEST_ASSERT(most > 0 && most <= 20);
+        if (end == End::Run) {
+            TEST_ASSERT(s.state == SyncState::Completed && s.copiedCount == 1 && s.deletedCount == 1 && s.filesCompleted == 102);
+            TEST_ASSERT(tree(local) == tree(shared));
+        } else if (end == End::OneFails) {
+            TEST_ASSERT(s.state == SyncState::Failed && has(s.errorMessage, "d9") && has(s.errorMessage, "Nothing was deleted"));
+            TEST_ASSERT(get(local / "d9") == "made after the preview" && fs::exists(local / "extra.txt"));
+        } else {
+            TEST_ASSERT(s.state == (end == End::Cancel ? SyncState::Cancelled : SyncState::Failed));
+            for (int i = 0; i < 5; ++i) w.step();
+            TEST_ASSERT(tree(local).size() == before && before < 50 && fs::exists(local / "extra.txt"));
+        }
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+}
+
+// The viewer applies a pull on its session loop, so it must never copy an old file there: a requested file comes whole
+void pullsNeverCopyTheOldFile() {
+    std::cout << "  [J] a pull never copies the old file" << std::endl;
+    for (const bool honest : { true, false }) {
+        const fs::path base = freshDir("whole");
+        const size_t block = FileSyncManager::SYNC_BLOCK_SIZE;
+        const std::string old(10 * block, 'b');
+        std::string text = old;
+        text.back() = 'c';                                               // only the last block differs
+        put(base / "shared" / "big.bin", text);
+        put(base / "local" / "big.bin", old);
+        shiftTime(base / "local" / "big.bin", -500);
+        Wire w;
+        w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+        w.preview(base / "local", SyncMode::PullMirror, false);
+        int copying = 0;
+        w.viewer.setKeepGoing([&] { ++copying; return true; });          // asked for every part of an old file that is copied
+        TEST_ASSERT(w.viewer.startSync());
+        uint32_t blocks = 0;
+        for (int i = 0; i < 100 && w.viewer.syncState() == SyncState::Syncing; ++i) {
+            w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+            w.deliverToHost();
+            w.host.pumpOutgoingSync(w.sendToViewer, 4);
+            for (auto& [t, p] : w.toViewer) {
+                SyncDeltaBlockPayload b;
+                if (t != PacketType::SYNC_DELTA_BLOCK || !deserializeSyncDeltaBlock(p.data(), p.size(), b)) continue;
+                ++blocks;
+                TEST_ASSERT(b.totalBlocks == 10);
+                if (!honest) b.totalBlocks = 1;                          // "the rest is as you have it"
+                serializeSyncDeltaBlock(b, p);
+            }
+            w.deliverToViewer();
+        }
+        TEST_ASSERT(copying == 0 && blocks > 0);
+        TEST_ASSERT(w.viewer.syncState() == (honest ? SyncState::Completed : SyncState::Failed));
+        TEST_ASSERT(get(base / "local" / "big.bin") == (honest ? text : old) && tree(base / "local").size() == 1);
+        std::error_code ec;
+        fs::remove_all(base, ec);
+    }
+}
+
 // A slow host: the viewer keeps only so much file data on its way, and the host shows that it is still at work
 void blocksWaitForTheHost() {
     std::cout << "  [J] file data waits for a slow host" << std::endl;
@@ -1377,6 +1461,8 @@ void testFixesJ() {
     fixj::blocksWaitForTheHost();
     fixj::readerNeverWaits();
     fixj::deletesComeInPortions();
+    fixj::foldersComeInPortions();
+    fixj::pullsNeverCopyTheOldFile();
     fixj::copiesBothWays();
     fixj::deletesOnlyWhatWasPreviewed();
     fixj::changesAfterPreviewAreKept();

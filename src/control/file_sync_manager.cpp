@@ -42,7 +42,7 @@ constexpr uint64_t PEER_TIMEOUT_MS = 120000;
 constexpr const char* OLD_PEER_MESSAGE = "The other desk runs an older CppDesk that cannot sync folders safely. Update it and try again.";
 constexpr size_t MAX_HOST_PACKET = 128 * 1024;       // a block, or a path of up to 64 KB, with its header
 constexpr uint32_t COMPARE_BLOCKS_PER_PUMP = 128;    // 8 MB: the viewer's session loop has pictures to draw too
-constexpr int DELETES_PER_PUMP = 16;                 // about 30 ms, for the same reason
+constexpr int DISK_ITEMS_PER_PUMP = 16;              // deletes or new folders: about 30 ms, for the same reason
 constexpr uint64_t MAX_UNANSWERED_BYTES = 4 * 1024 * 1024;   // 64 blocks, half of what the host queues
 constexpr uint64_t REPORT_BYTES = 512 * 1024;
 constexpr const char* OUTSIDE_MESSAGE = "it is not inside the synced folder, or exists with different capital letters";
@@ -973,6 +973,7 @@ bool FileSyncManager::startSync() {
     pendingActions_.clear();
     outgoingFiles_.clear();
     awaiting_.clear();
+    pendingFolders_.clear();
     pendingDeletes_.clear();
     deleting_ = false;
     unansweredBytes_ = 0;
@@ -988,9 +989,7 @@ bool FileSyncManager::startSync() {
         } else if (!toRemote && !toLocal) {
             continue;
         } else if (item.isDirectory && toLocal) {
-            const std::string why = createDirInsideLocked(item.relativePath);
-            if (why.empty()) currentFileIndex_++;
-            else itemFailedLocked(item.relativePath, why);
+            pendingFolders_.push_back(item.relativePath);
         } else if (item.isDirectory) {
             PendingAction act;
             act.req.actionId = nextFileId_++;
@@ -1066,7 +1065,7 @@ void FileSyncManager::itemDoneLocked(uint32_t id, bool ok, const std::string& wh
 void FileSyncManager::deleteSomeLocked() {
     deleting_ = true;
     const bool onRemote = (mode_ == SyncMode::PushMirror);
-    for (int n = 0; !pendingDeletes_.empty() && (onRemote || n < DELETES_PER_PUMP); ++n) {
+    for (int n = 0; !pendingDeletes_.empty() && (onRemote || n < DISK_ITEMS_PER_PUMP); ++n) {
         const SyncDiffItem item = std::move(pendingDeletes_.back());   // the last first: contents before their folder
         pendingDeletes_.pop_back();
         SyncExpect expect{ 1, 1, onRemote ? item.remoteSize : item.localSize, onRemote ? item.remoteMtime : item.localMtime };
@@ -1148,6 +1147,7 @@ void FileSyncManager::stopLocked(SyncState state, const std::string& why) {
     outgoingFiles_.clear();
     pendingActions_.clear();
     awaiting_.clear();
+    pendingFolders_.clear();
     pendingDeletes_.clear();
     removePartFilesLocked();
     incomingFiles_.clear();
@@ -1417,8 +1417,14 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (state_ == SyncState::Syncing) {
+            for (int n = 0; !pendingFolders_.empty() && n < DISK_ITEMS_PER_PUMP; ++n) {
+                const std::string why = createDirInsideLocked(pendingFolders_.front());
+                if (why.empty()) currentFileIndex_++;
+                else itemFailedLocked(pendingFolders_.front(), why);
+                pendingFolders_.pop_front();
+            }
             uint64_t now = GetTickCount64();
-            bool allDone = outgoingFiles_.empty() && pendingActions_.empty() && incomingFiles_.empty() && awaiting_.empty();
+            bool allDone = pendingFolders_.empty() && outgoingFiles_.empty() && pendingActions_.empty() && incomingFiles_.empty() && awaiting_.empty();
             if (now - lastTelemetryTickMs_ >= 250 || allDone) {
                 lastTelemetryTickMs_ = now;
                 double elapsed = (now - syncStartTickMs_) / 1000.0;
@@ -1628,6 +1634,12 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
         in.receivedBlocks = 0;
         in.blockReceived.clear();
 
+        const uint32_t fileBlocks = (in.totalSize > 0) ? static_cast<uint32_t>((in.totalSize + SYNC_BLOCK_SIZE - 1) / SYNC_BLOCK_SIZE) : 1;
+        // A viewer sends no hashes with its request, so the file comes whole. Copying the old one would hold up its session loop.
+        if (in.totalBlocks < fileBlocks && awaiting_.count(block.fileId)) {
+            why = "the other desk sent only a part of it";
+            return false;
+        }
         const auto target = resolveInsideLocked(in.relativePath);
         if (!target) {
             why = OUTSIDE_MESSAGE;
@@ -1667,7 +1679,6 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
         in.partFullPath = partP;
 
         // The old file is only needed as a base when some of its blocks stay
-        const uint32_t fileBlocks = (in.totalSize > 0) ? static_cast<uint32_t>((in.totalSize + SYNC_BLOCK_SIZE - 1) / SYNC_BLOCK_SIZE) : 1;
         if (in.totalBlocks < fileBlocks && replaces) {
             // Up to 2 GB: not under the lock, which the picture loop takes too
             lock.unlock();

@@ -346,6 +346,7 @@ private:
     std::deque<PendingAction> pendingActions_;
     std::deque<OutgoingFileTask> outgoingFiles_;
     std::unordered_map<uint32_t, SyncActionReqPayload> awaiting_;   // viewer: sent, and the host has not said how it went
+    std::deque<std::string> pendingFolders_;                        // viewer: new folders to make on this side
     std::vector<SyncDiffItem> pendingDeletes_;                      // viewer: run last, from the back, and only if every copy worked
     bool deleting_ = false;                                         // every copy worked, so the deletes have begun
     uint64_t unansweredBytes_ = 0;    // viewer: file data the host has not worked through yet
