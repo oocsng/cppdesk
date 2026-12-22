@@ -32,9 +32,9 @@ CairoCanvas::CairoCanvas() {
     // Segoe UI and Consolas first, so a Linux box that has them looks like Windows; then close relatives.
     const char* uiFamilies = "Segoe UI,Inter,Noto Sans,Ubuntu,Cantarell,DejaVu Sans,Sans";
     const char* monoFamilies = "Consolas,DejaVu Sans Mono,Noto Sans Mono,Monospace";
-    const theme::type::Style styles[8] = { theme::type::hero, theme::type::heading, theme::type::subheading,
+    const theme::type::Style styles[9] = { theme::type::hero, theme::type::heading, theme::type::subheading,
                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
-                                           theme::type::mono, theme::type::tooltip };
+                                           theme::type::mono, theme::type::tooltip, theme::type::title };
     for (size_t i = 0; i < fonts_.size(); ++i) {
         fonts_[i] = pango_font_description_new();
         pango_font_description_set_family(fonts_[i], i == static_cast<size_t>(FontRole::Mono) ? monoFamilies : uiFamilies);

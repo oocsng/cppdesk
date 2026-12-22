@@ -137,6 +137,11 @@ struct ClickRegion {
     bool                  isTextInput = false;
 };
 
+enum class UiIcon {
+    Grid, Star, Nearby, Tag, Monitor, Folder, Gear, Sidebar, Plus, Back, Pointer, Sound, SoundOff, Chat, Fullscreen,
+    Dots, Person, Lock, Globe, Glide, Mic, Check
+};
+
 struct WidgetAnimState {
     float hoverT    = 0.0f;
     float hoverVel  = 0.0f;
@@ -146,9 +151,6 @@ struct WidgetAnimState {
     float focusVel  = 0.0f;
     float toggleT   = 0.0f;
     float toggleVel = 0.0f;
-    float rippleT   = 1.0f;
-    float rippleX   = 0.0f;
-    float rippleY   = 0.0f;
     bool  toggleInitialized = false;
 };
 
@@ -189,6 +191,11 @@ public:
     void onResized();
     void onTick();                    // every ~32 ms: connection state, notifications, idle repaint
     void onFrameReady();              // a decoded remote frame is waiting
+    // Where a control was last drawn (tests click controls that carry no words)
+    std::optional<UiRect> regionRect(const std::string& id) const {
+        for (auto it = clickRegions_.rbegin(); it != clickRegions_.rend(); ++it) if (it->id == id) return it->rect;
+        return std::nullopt;
+    }
     bool claimFrameRedraw() { return !frameRedrawPending_.exchange(true); }   // any thread; true = post onFrameReady
     void onGraphicsLost();            // the canvas dropped every image
     void onCloseRequested();          // the window is about to close (not minimize to tray)
@@ -289,7 +296,6 @@ private:
         bool        live = false, favorite = false, saved = false, paired = false;
     };
     void drawNavRail(float height);
-    void drawRailIcon(int kind, float cx, float cy, ui::Color color);   // 0 home, 1 sessions, 2 files, 3 settings
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
     void drawSessionsEmptyView(const UiRect& bounds, float alpha);
     void drawDashboardView(const UiRect& bounds, float alpha = 1.0f);
@@ -349,7 +355,7 @@ private:
 
     // Primitive drawing & vector icon helpers
     void drawCardShadow(const UiRect& r, float radius, float intensity = 1.0f);
-    void drawCardSurface(const UiRect& r, float radius, float alpha, bool accentHeader = false);
+    void drawCardSurface(const UiRect& r, float radius, float alpha);
     void drawPulseDot(float cx, float cy, float baseRadius, ui::Color color, float alpha = 1.0f);
     void drawSparkline(const UiRect& r, const float* values, size_t count, float maxVal, ui::Color color, float alpha = 1.0f);
     void drawIconStar(float cx, float cy, float radius, bool filled, ui::Color color);
@@ -363,8 +369,12 @@ private:
     void drawButton(const std::string& id, const UiRect& r, const std::string& label,
                     ui::Color bgColor, ui::Color hoverColor, ui::Color textColor,
                     float radius, std::function<void()> onClick, ui::FontRole font = ui::FontRole::BodyBold,
-                    bool hasBorder = false, ui::Color borderColor = ui::Color{0, 0, 0, 0},
                     ui::Color hoverTextColor = ui::Color{0, 0, 0, -1.0f});
+    // One line-drawn icon, 18 DIPs across at scale 1
+    void drawIcon(UiIcon icon, float cx, float cy, ui::Color color, float scale = 1.0f);
+    // A button that is only an icon; its name shows when the pointer rests on it. on = the feature is switched on
+    void drawIconButton(const std::string& id, const UiRect& r, UiIcon icon, const std::string& name, bool on,
+                        std::function<void()> onClick);
     UiRect getWidgetAnimRect(const std::string& id, const UiRect& r) const;
     void drawTextField(const std::string& id, FocusedField fieldType, const UiRect& r,
                        const std::string& value, const std::string& placeholder, bool maskPassword);
@@ -878,11 +888,12 @@ private:
     std::string             privacyKeywordsEdit_;
 
     // Settings Hover Tooltips
-    struct TooltipHitRegion { UiRect rect; std::string text; };
+    struct TooltipHitRegion { UiRect rect; std::string text, id; };   // shown while the control with this id is hovered
     std::vector<TooltipHitRegion> activeTooltips_;
     std::string             activeTooltipText_;
     UiRect                  activeTooltipTargetRect_{};
     float                   tooltipAnimT_ = 0.0f;
+    float                   tooltipRestSec_ = 0.0f;   // how long the pointer has rested on the control
     float                   tooltipAnimVel_ = 0.0f;
 
     // Cached SystemService section state (avoid per-frame SCM RPC / Registry queries)

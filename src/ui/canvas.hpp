@@ -34,7 +34,7 @@ inline Color lerpColor(const Color& a, const Color& b, float t) {
 }
 
 // One per text style the screens use today.
-enum class FontRole { HeroId, Heading, Subheading, Body, BodyBold, Small, Mono, Tooltip };
+enum class FontRole { HeroId, Heading, Subheading, Body, BodyBold, Small, Mono, Tooltip, Title };
 enum class HAlign { Leading, Center, Trailing };
 enum class VAlign { Top, Center, Bottom };
 

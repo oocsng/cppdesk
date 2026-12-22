@@ -85,7 +85,7 @@ private:
     IDWriteFactory* dwrite_ = nullptr;
     ID2D1RenderTarget* rt_ = nullptr;
     ID2D1SolidColorBrush* brush_ = nullptr;
-    std::array<IDWriteTextFormat*, 8> formats_{};
+    std::array<IDWriteTextFormat*, 9> formats_{};
     std::unordered_map<uint32_t, ImageEntry> images_;
     uint32_t nextImage_ = 1;
     Transform2D transform_{};

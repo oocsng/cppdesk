@@ -30,6 +30,7 @@ const char* fontName(FontRole f) {
         case FontRole::Small: return "Small";
         case FontRole::Mono: return "Mono";
         case FontRole::Tooltip: return "Tooltip";
+        case FontRole::Title: return "Title";
     }
     return "?";
 }
@@ -113,6 +114,7 @@ float RecordingCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
     float advance = 7.0f;
     switch (font) {
         case FontRole::HeroId: advance = 18.0f; break;
+        case FontRole::Title: advance = 14.0f; break;
         case FontRole::Heading: advance = 10.0f; break;
         case FontRole::Subheading: advance = 8.5f; break;
         case FontRole::Small: case FontRole::Tooltip: advance = 6.0f; break;

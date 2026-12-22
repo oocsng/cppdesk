@@ -6872,12 +6872,12 @@ void testThemeTableEndpoints() {
     updateActivePalette(2.0f);
     for (const auto& tok : tokens) TEST_ASSERT(themeColorNear(*tok.live, tok.dark));
 
-    // Values carried over unchanged from the pre-theme-module palette.
+    // The page and its text: white with near-black ink, and the dark twin.
     updateActivePalette(0.0f);
-    TEST_ASSERT(themeColorNear(COL_BG_MAIN, rgba(250, 248, 245)));
+    TEST_ASSERT(themeColorNear(COL_BG_MAIN, rgba(255, 255, 255)));
     updateActivePalette(1.0f);
-    TEST_ASSERT(themeColorNear(COL_BG_MAIN, rgba(28, 27, 25)));
-    TEST_ASSERT(themeColorNear(COL_TEXT_PRIMARY, rgba(250, 247, 242)));
+    TEST_ASSERT(themeColorNear(COL_BG_MAIN, rgba(30, 30, 32)));
+    TEST_ASSERT(themeColorNear(COL_TEXT_PRIMARY, rgba(245, 245, 247)));
 
     for (size_t i = 0; i < tokens.size(); ++i) {
         TEST_ASSERT(tokens[i].name != nullptr && tokens[i].name[0] != '\0');
@@ -6906,7 +6906,7 @@ void testThemePaletteContrast() {
     for (float darkT : { 0.0f, 1.0f }) {
         updateActivePalette(darkT);
         const ui::Color surfaces[] = { COL_BG_MAIN, COL_BG_NAV, COL_BG_CARD, COL_BG_SUBTLE, COL_BG_CARD_ALT,
-                                          COL_BG_INPUT, COL_BG_INPUT_FOCUS, COL_SEC_BTN_BG, COL_SEC_BTN_HV };
+                                          COL_BG_INPUT, COL_BG_INPUT_FOCUS, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_BG_SELECTED };
         for (const auto& bg : surfaces) {
             CONTRAST_CHECK(COL_TEXT_PRIMARY, bg, 4.5);
             CONTRAST_CHECK(COL_TEXT_SECONDARY, bg, 4.5);
@@ -6915,17 +6915,17 @@ void testThemePaletteContrast() {
         }
 
         // Status colors drawn as text on page and card surfaces.
-        CONTRAST_CHECK(COL_WARNING, COL_BG_MAIN, 4.5);
-        CONTRAST_CHECK(COL_WARNING, COL_BG_CARD, 4.5);
-        double statusMin = (darkT == 0.0f) ? 4.5 : 3.0;  // Exemption: dark COL_DANGER/COL_SUCCESS also fill buttons under
-                                                          // white labels; raise them with the screen sub-projects.
-        CONTRAST_CHECK(COL_DANGER, COL_BG_MAIN, statusMin);
-        CONTRAST_CHECK(COL_DANGER, COL_BG_CARD, statusMin);
-        CONTRAST_CHECK(COL_SUCCESS, COL_BG_MAIN, statusMin);
-        CONTRAST_CHECK(COL_SUCCESS, COL_BG_CARD, statusMin);
+        for (const auto& bg : { COL_BG_MAIN, COL_BG_CARD, COL_BG_NAV, COL_BG_SUBTLE }) {
+            CONTRAST_CHECK(COL_WARNING, bg, 4.5);
+            CONTRAST_CHECK(COL_DANGER_TEXT, bg, 4.5);
+            CONTRAST_CHECK(COL_SUCCESS, bg, 4.5);
+        }
 
-        // Exemption: white label on the terracotta fill is about 3.1:1; the Connect-screen sub-project owns the button design.
-        CONTRAST_CHECK(COL_TEXT_ON_ACCENT, COL_PRIMARY_ACCENT, 3.0);
+        // White labels on the filled buttons.
+        CONTRAST_CHECK(COL_TEXT_ON_ACCENT, COL_PRIMARY_ACCENT, 4.5);
+        CONTRAST_CHECK(COL_TEXT_ON_ACCENT, COL_PRIMARY_ACCENT_HV, 4.5);
+        CONTRAST_CHECK(COL_TEXT_ON_ACCENT, COL_DANGER, 4.5);
+        CONTRAST_CHECK(COL_TEXT_ON_ACCENT, COL_DANGER_HV, 4.5);
 
         // The espresso rail stays dark in both modes.
         CONTRAST_CHECK(COL_RAIL_TEXT, COL_RAIL_BG, 4.5);
@@ -6950,20 +6950,20 @@ void testThemeScales() {
     TEST_ASSERT(theme::space::lg == 16.0f && theme::space::xl == 24.0f && theme::space::xxl == 32.0f);
     TEST_ASSERT(theme::radius::sm == 6.0f && theme::radius::md == 12.0f && theme::radius::lg == 16.0f);
 
-    // Type scale equals the text formats initGraphics() created before the scale existed.
+    TEST_ASSERT(theme::type::title.size == 26.0f && theme::type::title.weight == 600);
     TEST_ASSERT(theme::type::hero.size == 33.0f && theme::type::hero.weight == 700);
     TEST_ASSERT(theme::type::heading.size == 18.5f && theme::type::heading.weight == 600);
     TEST_ASSERT(theme::type::subheading.size == 14.5f && theme::type::subheading.weight == 600);
     TEST_ASSERT(theme::type::body.size == 13.0f && theme::type::body.weight == 400);
     TEST_ASSERT(theme::type::bodyBold.size == 13.0f && theme::type::bodyBold.weight == 600);
-    TEST_ASSERT(theme::type::caption.size == 11.5f && theme::type::caption.weight == 600);
+    TEST_ASSERT(theme::type::caption.size == 12.0f && theme::type::caption.weight == 400);
     TEST_ASSERT(theme::type::mono.size == 14.0f && theme::type::mono.weight == 700);
     TEST_ASSERT(theme::type::tooltip.size == 11.5f && theme::type::tooltip.weight == 400);
 
     // Everyday UI never bounces: every motion spring is critically damped.
     for (const auto& s : { theme::motion::themeBlend, theme::motion::hover, theme::motion::press,
                            theme::motion::standard, theme::motion::menu, theme::motion::panel,
-                           theme::motion::drawer, theme::motion::scroll }) {
+                           theme::motion::drawer, theme::motion::scroll, theme::motion::toggle, theme::motion::select }) {
         TEST_ASSERT(s.omega > 0.0f && s.zeta >= 1.0f);
     }
 }
@@ -13115,6 +13115,7 @@ void testOsAssignedPorts() {
 #include "fix_tests_i.inc"
 #include "fix_tests_j.inc"
 #include "fix_tests_k.inc"
+#include "minimal_ui_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -13984,6 +13985,7 @@ int main(int argc, char** argv) {
         testFixesJ(); std::cout << "Fix tests J done\n" << std::flush;
         testFixesH(); std::cout << "Fix tests H done\n" << std::flush;
         testFixesK(); std::cout << "Fix tests K done\n" << std::flush;
+        testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";
