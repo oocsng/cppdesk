@@ -58,7 +58,7 @@ bool installPackage(const std::string& bytes) {
     const std::string package = dir + "/cppdesk.deb";
     const int fd = open(package.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     const bool ok = fd >= 0 && writeAndClose(fd, bytes) &&
-                    spawn::output({ "pkexec", "apt-get", "install", "-y", package }).has_value();
+                    spawn::output({ "pkexec", "--disable-internal-agent", "apt-get", "install", "-y", package }).has_value();
     std::filesystem::remove_all(dir, ec);
     return ok;
 }

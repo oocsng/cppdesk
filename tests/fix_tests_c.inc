@@ -293,7 +293,7 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
     // .deb: apt-get installs the checked file under the system's admin prompt, and the file is removed after.
     const fs::path log = root / "pkexec.log", copy = root / "pkexec.copy";
     const auto fakePkexec = [&](const std::string& then) {
-        put(bin / "pkexec", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + log.string() + "'\ncp \"$4\" '" + copy.string() + "'\n" + then + "\n");
+        put(bin / "pkexec", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + log.string() + "'\ncp \"$5\" '" + copy.string() + "'\n" + then + "\n");
         fs::permissions(bin / "pkexec", fs::perms::owner_all);
     };
     const auto loggedArgs = [&] {
@@ -306,15 +306,16 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
     error.clear();
     TEST_ASSERT(lu::install(deb, "package bytes", error) && error.empty());
     std::vector<std::string> args = loggedArgs();
-    TEST_ASSERT(args.size() == 4 && args[0] == "apt-get" && args[1] == "install" && args[2] == "-y");
-    if (args.size() == 4) {
-        TEST_ASSERT(args[3].front() == '/' && args[3].ends_with(".deb") && !fs::exists(args[3]));
+    // With no graphical agent pkexec fails at once, rather than ask in a terminal nobody is looking at
+    TEST_ASSERT(args.size() == 5 && args[0] == "--disable-internal-agent" && args[1] == "apt-get" && args[2] == "install" && args[3] == "-y");
+    if (args.size() == 5) {
+        TEST_ASSERT(args[4].front() == '/' && args[4].ends_with(".deb") && !fs::exists(args[4]));
         TEST_ASSERT(get(copy) == "package bytes");
     }
     fakePkexec("exit 126");   // the prompt was dismissed
     TEST_ASSERT(!lu::install(deb, "package bytes", error) && error == "The update was not installed");
     args = loggedArgs();
-    TEST_ASSERT(args.size() == 4 && !fs::exists(args.back()));
+    TEST_ASSERT(args.size() == 5 && !fs::exists(args.back()));
 
     // The restart starts the file by path (/proc/self/exe still names the old program), with the same arguments.
     // A copy that was run unpacked (no FUSE) has to start the new file unpacked too.
