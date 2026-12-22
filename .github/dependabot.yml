@@ -16,6 +16,10 @@ updates:
       npm:
         patterns: ["*"]
         update-types: [minor, patch]
+    # Major versions of the video tooling are upgraded by hand; security updates still come.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -24,7 +28,6 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
-        update-types: [minor, patch]
 
   - package-ecosystem: nuget
     directory: /relay-dotnet
@@ -33,4 +36,3 @@ updates:
     groups:
       nuget:
         patterns: ["*"]
-        update-types: [minor, patch]
