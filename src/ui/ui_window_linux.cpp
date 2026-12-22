@@ -1049,6 +1049,15 @@ void CppDeskWindow::requestQuit() {
     post([w] { w->requestClose(); });
 }
 
+void CppDeskWindow::requestConnect(const std::string& deskId) {
+    CppDeskWindowLinuxImpl* w = pImpl_.get();
+    post([w, deskId] {
+        if (w->closed || !w->app) return;
+        w->shell->setWindowPresence(ui::WindowPresence::Shown);
+        w->app->askToConnect(deskId);
+    });
+}
+
 AppUi& CppDeskWindow::app() { return *pImpl_->app; }
 
 unsigned long CppDeskWindow::nativeWindow() const { return pImpl_ ? pImpl_->win : 0; }

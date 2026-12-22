@@ -147,6 +147,8 @@ public:
     void post(std::function<void()> fn);
     // Thread-safe: closes the window as if the user had (Ctrl+C or SIGTERM in a terminal, Quit in the menu).
     void requestQuit();
+    // Thread-safe: shows the window and asks the user whether to connect to this desk.
+    void requestConnect(const std::string& deskId);
     // The screens this window hosts.
     AppUi& app();
     // The NSWindow (nullptr before create()).
@@ -186,6 +188,8 @@ public:
     void post(std::function<void()> fn);
     // Thread-safe: closes the window as if the user had (Ctrl+C or SIGTERM in a terminal).
     void requestQuit();
+    // Thread-safe: shows the window and asks the user whether to connect to this desk.
+    void requestConnect(const std::string& deskId);
     // The screens this window hosts.
     AppUi& app();
     // The X window id (0 before create()).

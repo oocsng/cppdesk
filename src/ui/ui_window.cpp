@@ -849,6 +849,13 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             onDropFiles(reinterpret_cast<HDROP>(wParam));
             return 0;
 
+        case WM_COPYDATA: {   // from a second copy of the app, or from any other program
+            const std::string deskId = ShortcutManager::readConnectRequest(reinterpret_cast<const COPYDATASTRUCT*>(lParam));
+            if (deskId.empty()) return FALSE;
+            app_->askToConnect(deskId);
+            return TRUE;
+        }
+
         case WM_DESK_UPDATE_CHECK_DONE: {
             std::unique_ptr<UpdateInfo> info(reinterpret_cast<UpdateInfo*>(wParam));
             if (info) app_->onUpdateCheckDone(*info, lParam != 0);

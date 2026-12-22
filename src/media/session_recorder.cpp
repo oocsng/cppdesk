@@ -1,23 +1,6 @@
 #include "session_recorder.hpp"
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 #include <chrono>
-
-namespace {
-static inline uint64_t getNowTickMs() {
-#if defined(_WIN32)
-    return GetTickCount64();
-#else
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-#endif
-}
-} // namespace
 #include <filesystem>
 #include <iostream>
 #include <algorithm>
@@ -37,7 +20,13 @@ SessionRecorder::~SessionRecorder() {
     stopRecording();
 }
 
-bool SessionRecorder::startRecording(const std::string& outputPath, int width, int height, int fps) {
+uint64_t SessionRecorder::steadyNowMs() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+bool SessionRecorder::startRecording(const std::string& outputPath, int width, int height, int fps,
+                                     std::function<uint64_t()> clockMs) {
     stopRecording();
 
     if (width <= 0 || height <= 0) return false;
@@ -51,7 +40,7 @@ bool SessionRecorder::startRecording(const std::string& outputPath, int width, i
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    file_.open(outputPath, std::ios::binary | std::ios::trunc);
+    file_.open(p, std::ios::binary | std::ios::trunc);   // a std::string would be read in the ANSI code page
     if (!file_.is_open()) {
         return false;
     }
@@ -60,17 +49,24 @@ bool SessionRecorder::startRecording(const std::string& outputPath, int width, i
         std::lock_guard<std::mutex> lock(queueMutex_);
         while (!frameQueue_.empty()) frameQueue_.pop();
         filePath_ = outputPath;
+        firstPartPath_ = outputPath;
         width_ = width;
         height_ = height;
         fps_ = fps;
         workerStopping_.store(false);
     }
 
+    clockMs_ = std::move(clockMs);
+    clockStartMs_ = clockMs_ ? clockMs_() : 0;
+    nextSlot_ = 0;
+    pendingFrame_.clear();
+
     sizeLimitHit_.store(false);
+    writeFailed_.store(false);
     frameCount_.store(0);
     droppedFrames_.store(0);
     bytesWritten_.store(0);
-    startTick_ = getNowTickMs();
+    startTick_ = steadyNowMs();
     indexEntries_.clear();
 
     writeAviHeaders(width, height, fps);
@@ -80,36 +76,81 @@ bool SessionRecorder::startRecording(const std::string& outputPath, int width, i
     return true;
 }
 
-void SessionRecorder::pushFrame(const uint8_t* bgra, int width, int height) {
-    if (!recording_.load() || !bgra || width <= 0 || height <= 0) return;
+bool SessionRecorder::pushFrame(const uint8_t* bgra, int width, int height) {
+    if (!recording_.load() || !bgra || width <= 0 || height <= 0) return false;
 
-    {
-        std::lock_guard<std::mutex> lock(queueMutex_);
-        if (!recording_.load() || workerStopping_.load() || width != width_ || height != height_) return;
+    bool newFile = false;
+    if (width != width_ || height != height_) {
+        const std::string next = nextPartPath();
+        const std::string first = firstPartPath_;
+        const int fps = fps_;
+        const auto clock = clockMs_;
+        stopRecording();
+        if (writeFailed_.load()) return false;
+        if (!startRecording(next, width, height, fps, clock)) {
+            writeFailed_.store(true);
+            return false;
+        }
+        firstPartPath_ = first;
+        newFile = true;
     }
 
-    size_t frameBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
-    std::vector<uint8_t> frameBuf(bgra, bgra + frameBytes);
+    const size_t frameBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    QueuedFrame item{ std::vector<uint8_t>(bgra, bgra + frameBytes), 0 };
+    if (!clockMs_) {
+        enqueue(std::move(item));
+        return newFile;
+    }
 
+    const uint64_t slot = (clockMs_() - clockStartMs_) * static_cast<uint64_t>(fps_) / 1000;
+    if (slot < nextSlot_) {
+        pendingFrame_ = std::move(item.bgra);
+        return newFile;
+    }
+    if (!pendingFrame_.empty() && slot > nextSlot_ && enqueue({ std::move(pendingFrame_), 0 })) ++nextSlot_;
+    pendingFrame_.clear();
+    item.repeatsBefore = slot - nextSlot_;
+    if (enqueue(std::move(item))) nextSlot_ = slot + 1;   // a dropped frame's time is filled by the next one
+    return newFile;
+}
+
+bool SessionRecorder::enqueue(QueuedFrame item) {
     {
         std::unique_lock<std::mutex> lock(queueMutex_);
-        if (!recording_.load() || workerStopping_.load() || width != width_ || height != height_) return;
         if (frameQueue_.size() >= 60) {
             queueCv_.wait_for(lock, std::chrono::milliseconds(20), [&]() {
                 return frameQueue_.size() < 60 || !recording_.load() || workerStopping_.load();
             });
         }
-        if (!recording_.load() || workerStopping_.load() || width != width_ || height != height_) return;
+        if (!recording_.load() || workerStopping_.load()) return false;
         if (frameQueue_.size() >= 60) {
             droppedFrames_++;
-            return;
+            return false;
         }
-        frameQueue_.push(std::move(frameBuf));
+        frameQueue_.push(std::move(item));
     }
     queueCv_.notify_one();
+    return true;
+}
+
+// "Recording.avi" continues in "Recording_2.avi", "Recording_3.avi" and so on.
+std::string SessionRecorder::nextPartPath() const {
+    const std::filesystem::path first(firstPartPath_);
+    std::error_code ec;
+    for (int part = 2;; ++part) {
+        const auto next = first.parent_path() /
+                          (first.stem().string() + "_" + std::to_string(part) + first.extension().string());
+        if (!std::filesystem::exists(next, ec)) return next.string();
+    }
 }
 
 void SessionRecorder::stopRecording() {
+    if (recording_.load() && clockMs_) {   // show the last picture until now
+        if (!pendingFrame_.empty() && enqueue({ std::move(pendingFrame_), 0 })) ++nextSlot_;
+        pendingFrame_.clear();
+        const uint64_t slot = (clockMs_() - clockStartMs_) * static_cast<uint64_t>(fps_) / 1000;
+        if (slot > nextSlot_) enqueue({ {}, slot - nextSlot_ });
+    }
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
         recording_.store(false);
@@ -129,7 +170,7 @@ void SessionRecorder::stopRecording() {
 
 uint32_t SessionRecorder::elapsedSeconds() const {
     if (!recording_.load() || startTick_ == 0) return 0;
-    return static_cast<uint32_t>((getNowTickMs() - startTick_) / 1000);
+    return static_cast<uint32_t>((steadyNowMs() - startTick_) / 1000);
 }
 
 std::string SessionRecorder::currentFilePath() const {
@@ -186,7 +227,7 @@ void SessionRecorder::writeAviHeaders(int width, int height, int fps) {
     strh.dwLength = 0;
     strh.dwSuggestedBufferSize = frameBytes32;
     strh.dwQuality = 10000;
-    strh.dwSampleSize = frameBytes32;
+    strh.dwSampleSize = 0; // chunk sizes vary: a repeated picture is an empty chunk
     strh.rcFrame.left = 0;
     strh.rcFrame.top = 0;
     strh.rcFrame.right = static_cast<int16_t>(width);
@@ -226,6 +267,7 @@ void SessionRecorder::updateAviHeadersOnClose() {
     std::streampos idxPos = file_.tellp();
     if (idxPos < 0 || static_cast<uint64_t>(idxPos) < moviDataOffset_ ||
         static_cast<uint64_t>(idxPos) > kMaxAviFileBytes) {
+        writeFailed_.store(true);
         file_.close();
         return;
     }
@@ -244,7 +286,9 @@ void SessionRecorder::updateAviHeadersOnClose() {
         file_.write(reinterpret_cast<const char*>(indexEntries_.data()), idxSize);
     }
 
+    file_.flush();
     std::streampos endPos = file_.tellp();
+    if (endPos < 8) writeFailed_.store(true);   // the headers stay unfinished, so the player scans for the frames
     if (endPos < 8 || static_cast<uint64_t>(endPos) > (std::numeric_limits<uint32_t>::max)()) {
         file_.close();
         return;
@@ -271,87 +315,96 @@ void SessionRecorder::updateAviHeadersOnClose() {
     file_.write(reinterpret_cast<const char*>(&moviSize), 4);
 
     file_.flush();
+    if (!file_.good()) writeFailed_.store(true);
     file_.close();
 }
 
+bool SessionRecorder::writeChunk(const uint8_t* data, uint32_t size) {
+    const std::streampos pos = file_.tellp();
+    if (pos < 0) {
+        endFromWorker(writeFailed_);
+        return false;
+    }
+    const uint64_t pos64 = static_cast<uint64_t>(pos);
+    const uint64_t projectedIdxBytes = 8ULL + (static_cast<uint64_t>(indexEntries_.size()) + 1ULL) * sizeof(AviIndexEntry);
+    if (pos64 + 8ULL + size + projectedIdxBytes > kMaxAviFileBytes) {
+        // Stop cleanly before the 4 GiB RIFF/AVI 1.0 offset limit so headers stay valid.
+        endFromWorker(sizeLimitHit_);
+        return false;
+    }
+
+    file_.write("00dc", 4);
+    file_.write(reinterpret_cast<const char*>(&size), 4);
+    if (size > 0) file_.write(reinterpret_cast<const char*>(data), size);
+    if (!file_.good()) {
+        // Cut the half-written chunk off, so the index can take its place even on a full disk.
+        const std::filesystem::path path(filePath_);
+        std::error_code ec;
+        file_.close();
+        std::filesystem::resize_file(path, pos64, ec);
+        file_.clear();
+        file_.open(path, std::ios::binary | std::ios::in | std::ios::out);
+        file_.seekp(pos);
+        endFromWorker(writeFailed_);
+        return false;
+    }
+
+    AviIndexEntry entry{};
+    entry.ckid = 0x63643030; // '00dc'
+    entry.flags = size > 0 ? 0x00000010 : 0; // AVIIF_KEYFRAME
+    entry.offset = static_cast<uint32_t>(pos64) - moviDataOffset_;
+    entry.size = size;
+    indexEntries_.push_back(entry);
+
+    frameCount_++;
+    bytesWritten_ += 8ULL + size;
+    return true;
+}
+
+void SessionRecorder::endFromWorker(std::atomic<bool>& reason) {
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        reason.store(true);
+        recording_.store(false);
+        workerStopping_.store(true);
+        while (!frameQueue_.empty()) frameQueue_.pop();
+    }
+    // The UI sees recording_ go false and never calls stopRecording(), so close the file here.
+    updateAviHeadersOnClose();
+}
+
 void SessionRecorder::workerLoop() {
+    const uint32_t frameBytes = static_cast<uint32_t>(width_) * static_cast<uint32_t>(height_) * 4;
+    const size_t rowBytes = static_cast<size_t>(width_) * 4;
     while (true) {
-        std::vector<uint8_t> frame;
+        QueuedFrame item;
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
             queueCv_.wait(lock, [this]() {
                 return !frameQueue_.empty() || workerStopping_.load();
             });
 
-            if (frameQueue_.empty() && workerStopping_.load()) {
+            if (frameQueue_.empty()) {
                 break;
             }
-
-            if (!frameQueue_.empty()) {
-                frame = std::move(frameQueue_.front());
-                frameQueue_.pop();
-                queueCv_.notify_one();
-            }
+            item = std::move(frameQueue_.front());
+            frameQueue_.pop();
+            queueCv_.notify_one();
         }
 
-        if (file_.is_open() && file_.good() && !frame.empty()) {
-            const size_t expectedBytes = static_cast<size_t>(width_) * static_cast<size_t>(height_) * 4;
-            if (frame.size() < expectedBytes || expectedBytes == 0 ||
-                expectedBytes > (std::numeric_limits<uint32_t>::max)()) {
-                continue;
-            }
-
-            std::streampos pos = file_.tellp();
-            if (pos == std::streampos(-1) || pos < 0) {
-                break;
-            }
-            const uint64_t pos64 = static_cast<uint64_t>(pos);
-            const uint64_t projectedIdxBytes = 8ULL + (static_cast<uint64_t>(indexEntries_.size()) + 1ULL) * sizeof(AviIndexEntry);
-            if (pos64 + 8ULL + expectedBytes + projectedIdxBytes > kMaxAviFileBytes) {
-                // Stop cleanly before the 4 GiB RIFF/AVI 1.0 offset limit so headers stay valid.
-                {
-                    std::lock_guard<std::mutex> lock(queueMutex_);
-                    recording_.store(false);
-                    workerStopping_.store(true);
-                    sizeLimitHit_.store(true);
-                    while (!frameQueue_.empty()) frameQueue_.pop();
-                }
-                // The UI sees recording_ go false and never calls stopRecording(), so close the file here.
-                updateAviHeadersOnClose();
-                break;
-            }
-
-            uint32_t chunkStart = static_cast<uint32_t>(pos64);
-            uint32_t relOffset = chunkStart - moviDataOffset_;
-
-            file_.write("00dc", 4);
-            uint32_t frameBytes = static_cast<uint32_t>(expectedBytes);
-            file_.write(reinterpret_cast<const char*>(&frameBytes), 4);
-
-            // Invert vertically for bottom-up DIB in memory and write in a single call
-            if (flippedBuffer_.size() < frameBytes) {
-                flippedBuffer_.resize(frameBytes);
-            }
-            const uint8_t* p = frame.data();
-            uint8_t* dst = flippedBuffer_.data();
-            size_t rowBytes = static_cast<size_t>(width_) * 4;
-            for (int y = 0; y < height_; ++y) {
-                std::memcpy(dst + static_cast<size_t>(y) * rowBytes,
-                            p + static_cast<size_t>(height_ - 1 - y) * rowBytes,
-                            rowBytes);
-            }
-            file_.write(reinterpret_cast<const char*>(dst), frameBytes);
-
-            AviIndexEntry entry{};
-            entry.ckid = 0x63643030; // '00dc'
-            entry.flags = 0x00000010; // AVIIF_KEYFRAME
-            entry.offset = relOffset;
-            entry.size = frameBytes;
-            indexEntries_.push_back(entry);
-
-            frameCount_++;
-            bytesWritten_ += (8 + frameBytes);
+        for (uint64_t i = 0; i < item.repeatsBefore; ++i) {
+            if (!writeChunk(nullptr, 0)) return;
         }
+        if (item.bgra.empty()) continue;
+
+        // Invert vertically for bottom-up DIB in memory and write in a single call
+        flippedBuffer_.resize(frameBytes);
+        for (int y = 0; y < height_; ++y) {
+            std::memcpy(flippedBuffer_.data() + static_cast<size_t>(y) * rowBytes,
+                        item.bgra.data() + static_cast<size_t>(height_ - 1 - y) * rowBytes,
+                        rowBytes);
+        }
+        if (!writeChunk(flippedBuffer_.data(), frameBytes)) return;
     }
 }
 

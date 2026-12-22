@@ -161,6 +161,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
                 ShowWindow(existingHwnd, SW_SHOW);
             }
             SetForegroundWindow(existingHwnd);
+            const std::string deskId = cppdesk::ShortcutManager::parseStartupConnectTarget(GetCommandLineW());
+            if (!deskId.empty()) cppdesk::ShortcutManager::sendConnectRequest(existingHwnd, deskId);
         }
         CloseHandle(hMutex);
         OleUninitialize();
@@ -271,10 +273,7 @@ int main(int argc, char* argv[]) {
         } else if (arg.rfind("--connect=", 0) == 0) {
             candidate = arg.substr(10);
         } else if (arg.rfind("cppdesk://", 0) == 0) {
-            candidate = arg.substr(10);
-            while (!candidate.empty() && (candidate.back() == '/' || candidate.back() == '\\')) {
-                candidate.pop_back();
-            }
+            candidate = cppdesk::ShortcutManager::deskIdFromLink(arg);
         }
         if (!candidate.empty()) {
             const std::string clean = cppdesk::ShortcutManager::sanitizeDeskId(candidate);
@@ -320,6 +319,7 @@ int main(int argc, char* argv[]) {
         lockDir = std::string(home) + "/.cppdesk";
     }
     int lockFd = -1;
+    const std::string inboxPath = lockDir + "/connect_" + std::to_string(instanceId) + ".sock";
     if (!lockDir.empty()) {
         ::mkdir(lockDir.c_str(), 0700);
         ::chmod(lockDir.c_str(), 0700);
@@ -329,6 +329,7 @@ int main(int argc, char* argv[]) {
         if (lockFd < 0 || fstat(lockFd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
             flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
             std::cout << "Another instance of CppDesk (instance " << instanceId << ") is already running.\n";
+            if (!connectTarget.empty()) cppdesk::ShortcutManager::sendConnectRequest(inboxPath, connectTarget);
             if (lockFd >= 0) close(lockFd);
             return 0;
         }
@@ -372,16 +373,23 @@ int main(int argc, char* argv[]) {
 
 #if defined(__linux__) || defined(__APPLE__)
     // The signal handler only sets a flag; close the window from here so Ctrl+C and SIGTERM end the app.
+    // A second copy started for a link or --connect leaves its desk ID in the inbox.
+    const int inbox = lockFd >= 0 ? cppdesk::ShortcutManager::openConnectInbox(inboxPath) : -1;
     std::atomic<bool> loopDone{false};
     std::thread signalWatcher([&] {
         while (!loopDone.load()) {
             if (g_shutdownRequested.exchange(false)) window.requestQuit();
+            if (const std::string id = cppdesk::ShortcutManager::readConnectRequest(inbox); !id.empty()) window.requestConnect(id);
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     });
     int exitCode = window.messageLoop();
     loopDone = true;
     signalWatcher.join();
+    if (inbox >= 0) {
+        close(inbox);
+        unlink(inboxPath.c_str());
+    }
 #else
     int exitCode = window.messageLoop();
 #endif

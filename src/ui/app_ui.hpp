@@ -194,7 +194,9 @@ public:
     void onCloseRequested();          // the window is about to close (not minimize to tray)
     void onWindowDestroyed();
     void startAutoConnect();          // once the window is up
-    void connectTo(const std::string& deskId);   // a cppdesk:// link opened while the app runs (macOS)
+    void connectTo(const std::string& deskId);
+    // A link or shortcut opened while the app runs. The ID can come from any program or web page: check it, then ask.
+    void askToConnect(const std::string& deskId);
 
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
@@ -330,6 +332,7 @@ private:
     void drawPortForwardModal(float width, float height, float modalProgress);
     void drawAddressBookModal(float width, float height, float modalProgress);
     void drawPairOfferModal(float width, float height, float modalProgress);
+    void drawLinkConnectModal(float width, float height, float modalProgress);
     void drawFleetView(const UiRect& bounds, float alpha);
     void closeFleetGrid();   // disconnects every grid PC and drops the tile images
     void drawWhiteboardOverlay(const UiRect& canvasRect);
@@ -687,6 +690,12 @@ private:
     std::string             editAliasInput_;
     std::string             editTagInput_;
     std::string             editNotesInput_;
+
+    // Asks before a link or shortcut opened while the app runs connects anywhere
+    bool                    showLinkConnectModal_ = false;
+    float                   linkConnectModalAnimT_ = 0.0f;
+    float                   linkConnectModalAnimVel_ = 0.0f;
+    std::string             linkConnectId_;
 
     // Pairing offer: asked once per connection (pairOfferShown_), "Not now" closes it until the next connection
     bool                    showPairOfferModal_ = false;

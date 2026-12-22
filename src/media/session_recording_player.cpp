@@ -88,7 +88,7 @@ void SessionRecordingPlayer::close() {
 bool SessionRecordingPlayer::open(const std::string& filePath) {
     close();
 
-    fileStream_.open(filePath, std::ios::binary);
+    fileStream_.open(std::filesystem::path(filePath), std::ios::binary);   // a std::string would be read in the ANSI code page
     if (!fileStream_.is_open()) {
         return false;
     }
@@ -292,7 +292,11 @@ bool SessionRecordingPlayer::open(const std::string& filePath) {
                 }
 
                 uint64_t payloadPos = chunkStart + 8ULL;
-                if (payloadPos > fileLen || entry.size == 0 ||
+                if (entry.size == 0) {
+                    appendRepeatedFrame(frameDurationUs);
+                    continue;
+                }
+                if (payloadPos > fileLen ||
                     static_cast<uint64_t>(entry.size) > fileLen - payloadPos ||
                     static_cast<uint64_t>(entry.size) > kMaxAviFramePayloadBytes) {
                     continue;
@@ -334,6 +338,16 @@ bool SessionRecordingPlayer::open(const std::string& filePath) {
     return true;
 }
 
+// An empty chunk shows the picture before it for one more frame.
+void SessionRecordingPlayer::appendRepeatedFrame(uint64_t frameDurationUs) {
+    if (frames_.empty()) return;
+    AviFrameIndex fi = frames_.back();
+    fi.frameIndex = static_cast<uint32_t>(frames_.size());
+    fi.isKeyframe = false;
+    fi.timestampUs = static_cast<uint64_t>(fi.frameIndex) * frameDurationUs;
+    frames_.push_back(fi);
+}
+
 bool SessionRecordingPlayer::recoverIndexByScanningMovi() {
     if (!fileStream_.is_open()) return false;
 
@@ -371,7 +385,7 @@ bool SessionRecordingPlayer::recoverIndexByScanningMovi() {
     uint64_t frameDurationUs = (fps_ > 0) ? (1000000ULL / fps_) : 33333ULL;
     frames_.clear();
 
-    while (scanPos + 8 <= fileLen) {
+    while (scanPos + 8 <= fileLen && frames_.size() < kMaxAviIndexEntries) {
         fileStream_.seekg(scanPos);
         uint32_t ckid = 0;
         uint32_t ckSize = 0;
@@ -383,8 +397,11 @@ bool SessionRecordingPlayer::recoverIndexByScanningMovi() {
             break; // Finished movi section
         }
 
-        if (ckid == FOURCC_00dc || ckid == FOURCC_00db) {
-            if (ckSize == 0 || static_cast<uint64_t>(ckSize) > kMaxAviFramePayloadBytes ||
+        if ((ckid == FOURCC_00dc || ckid == FOURCC_00db) && ckSize == 0) {
+            appendRepeatedFrame(frameDurationUs);
+            scanPos += 8;
+        } else if (ckid == FOURCC_00dc || ckid == FOURCC_00db) {
+            if (static_cast<uint64_t>(ckSize) > kMaxAviFramePayloadBytes ||
                 static_cast<uint64_t>(ckSize) > fileLen - (scanPos + 8ULL)) {
                 break; // Truncated or invalid frame
             }
@@ -633,6 +650,7 @@ void SessionRecordingPlayer::setSpeed(float speed) {
 }
 
 void SessionRecordingPlayer::playbackWorkerLoop() {
+    auto nextTick = std::chrono::steady_clock::now();
     while (!workerStopping_.load()) {
         std::unique_lock<std::mutex> lock(playbackMutex_);
         playbackCv_.wait(lock, [this]() {
@@ -643,9 +661,12 @@ void SessionRecordingPlayer::playbackWorkerLoop() {
 
         float spd = std::max(0.25f, speedMultiplier_.load());
         int curFps = std::max(1, fps_);
-        double intervalMs = (1000.0 / curFps) / spd;
-        auto nextTick = std::chrono::steady_clock::now() +
-                        std::chrono::milliseconds(static_cast<int64_t>(intervalMs));
+        const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(1.0 / curFps / spd));
+        // Count from the planned time, not from now: late wake-ups would add up and slow the playback down.
+        const auto now = std::chrono::steady_clock::now();
+        if (nextTick + interval < now) nextTick = now;
+        nextTick += interval;
 
         uint32_t cur = currentFrameIndex_.load();
         uint32_t next = cur + 1;
@@ -699,7 +720,7 @@ bool SessionRecordingPlayer::exportSnapshotBmp(const std::string& outputPath) {
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) return false;
 
     uint32_t imgSize = static_cast<uint32_t>(w * h * 4);
@@ -781,7 +802,7 @@ bool SessionRecordingPlayer::trimClip(const std::string& outputPath, uint32_t st
         std::filesystem::create_directories(p.parent_path(), ec);
     }
 
-    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) return false;
 
     uint32_t zero = 0;
@@ -891,6 +912,7 @@ bool SessionRecordingPlayer::trimClip(const std::string& outputPath, uint32_t st
             }
 
             uint32_t newChunkStart = static_cast<uint32_t>(outPos64);
+            if (i > startFrame && fi.filePayloadPos == frames_[i - 1].filePayloadPos) ckSize = 0;   // still a repeat
             out.write(reinterpret_cast<const char*>(&ckid), 4);
             out.write(reinterpret_cast<const char*>(&ckSize), 4);
             out.write(reinterpret_cast<const char*>(payloadBuf.data()), ckSize);

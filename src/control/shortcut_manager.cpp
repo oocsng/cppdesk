@@ -1,4 +1,5 @@
 #include "shortcut_manager.hpp"
+#include "../core/crypto_identity.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -9,6 +10,12 @@
 #include <shlobj.h>
 #include <objbase.h>
 #include <shlwapi.h>
+#else
+#include <cstring>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #endif
 
 #include <vector>
@@ -207,6 +214,71 @@ bool ShortcutManager::setUriProtocolRegistered(bool) {
 }
 #endif
 
+std::string ShortcutManager::deskIdFromLink(const std::string& link) {
+    if (link.rfind("cppdesk://", 0) != 0) return "";
+    std::string id = link.substr(10);
+    while (!id.empty() && (id.back() == '/' || id.back() == '\\')) id.pop_back();
+    const uint64_t deskId = CryptoUtils::parseDeskId(id);
+    return deskId ? std::to_string(deskId) : "";
+}
+
+#if defined(_WIN32)
+bool ShortcutManager::sendConnectRequest(HWND window, const std::string& deskId) {
+    COPYDATASTRUCT data{};
+    data.dwData = kConnectRequest;
+    data.cbData = static_cast<DWORD>(deskId.size());
+    data.lpData = const_cast<char*>(deskId.data());
+    DWORD_PTR handled = 0;
+    return SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 3000, &handled) && handled;
+}
+
+std::string ShortcutManager::readConnectRequest(const COPYDATASTRUCT* data) {
+    if (!data || data->dwData != kConnectRequest || !data->lpData || data->cbData != 9) return "";
+    return std::string(static_cast<const char*>(data->lpData), data->cbData);
+}
+#else
+namespace {
+bool inboxAddress(const std::string& path, sockaddr_un& addr) {
+    addr = {};
+    addr.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(addr.sun_path)) return false;
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    return true;
+}
+} // namespace
+
+int ShortcutManager::openConnectInbox(const std::string& socketPath) {
+    sockaddr_un addr;
+    if (!inboxAddress(socketPath, addr)) return -1;
+    const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    unlink(socketPath.c_str());   // left behind by a crash; the caller holds the single-instance lock
+    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool ShortcutManager::sendConnectRequest(const std::string& socketPath, const std::string& deskId) {
+    sockaddr_un addr;
+    if (!inboxAddress(socketPath, addr)) return false;
+    const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    const bool sent = sendto(fd, deskId.data(), deskId.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) ==
+                      static_cast<ssize_t>(deskId.size());
+    close(fd);
+    return sent;
+}
+
+std::string ShortcutManager::readConnectRequest(int inbox) {
+    char buf[16];   // longer than a desk ID, so an oversized request arrives cut but still wrong
+    const ssize_t n = recv(inbox, buf, sizeof(buf), MSG_DONTWAIT);
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : "";
+}
+#endif
+
 std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLine) {
     if (cmdLine.empty()) {
         return "";
@@ -271,17 +343,10 @@ std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLi
                 break;
             }
         } else if (arg.rfind(L"cppdesk://", 0) == 0) {
-            std::wstring val = arg.substr(10);
-            // remove trailing slashes
-            while (!val.empty() && (val.back() == L'/' || val.back() == L'\\')) {
-                val.pop_back();
-            }
-            std::string s(val.begin(), val.end());
-            std::string clean = sanitizeDeskId(s);
-            if (clean.size() == 9) {
-                targetId = clean;
-                break;
-            }
+            std::string link;
+            for (wchar_t c : arg) link += c < 128 ? static_cast<char>(c) : '?';
+            targetId = deskIdFromLink(link);
+            if (!targetId.empty()) break;
         }
     }
 

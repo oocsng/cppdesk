@@ -274,6 +274,9 @@ bool AppUi::stepAnimations(float dt) {
     float targetPairOfferModal = showPairOfferModal_ ? 1.0f : 0.0f;
     if (stepSpring(pairOfferModalAnimT_, pairOfferModalAnimVel_, targetPairOfferModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
 
+    float targetLinkConnectModal = showLinkConnectModal_ ? 1.0f : 0.0f;
+    if (stepSpring(linkConnectModalAnimT_, linkConnectModalAnimVel_, targetLinkConnectModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
+
     // 11. Mandatory Update Modal Spring (v3.0.0)
     float targetUpdateModal = showUpdateRequiredModal_ ? 1.0f : 0.0f;
     if (stepSpring(updateModalAnimT_, updateModalAnimVel_, targetUpdateModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
@@ -1021,6 +1024,10 @@ void AppUi::drawFrame(float width, float height) {
     // Dual-Pane File Browser Action Modal
     if (fileBrowserModalAnimT_ > 0.004f) {
         drawFileBrowserActionModal(width, height, fileBrowserModalAnimT_);
+    }
+
+    if (linkConnectModalAnimT_ > 0.004f) {
+        drawLinkConnectModal(width, height, linkConnectModalAnimT_);
     }
 
     // Floating Capsule Toast
@@ -2579,7 +2586,9 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
     if (network_.copyLatestViewerFrame(displayedFrameSeq_, frameBufferBgra_, frameBufferW_, frameBufferH_, remoteCursor_, &dirtyBounds)) {
         if (frameBufferW_ > 0 && frameBufferH_ > 0 && canvas_) {
             if (sessionRecorder_.isRecording()) {
-                sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
+                if (sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_)) {
+                    showToast("Remote screen size changed: recording continues in a new file");
+                }
             }
             uint64_t nowTick = shell_->nowMs();
             if (nowTick - lastRewindPushTickMs_ >= 500) {
@@ -6716,6 +6725,55 @@ void AppUi::drawPairOfferModal(float width, float height, float modalProgress) {
     canvas_->setTransform(ui::Transform2D::identity());
 }
 
+void AppUi::drawLinkConnectModal(float width, float height, float modalProgress) {
+    if (!showLinkConnectModal_ && modalProgress <= 0.01f) return;
+
+    float alpha = std::clamp(modalProgress, 0.0f, 1.0f);
+    fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(28, 24, 20, 0.52f * alpha));
+
+    // The scrim swallows clicks but does not dismiss: closing is an explicit "Cancel"
+    clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "modal_link_scrim", []() {}, false });
+
+    float mw = 440.0f;
+    float mh = 190.0f;
+    UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
+
+    float scale = 0.95f + 0.05f * modalProgress;
+    canvas_->setTransform(ui::Transform2D::scale(scale, scale, modal.centerX(), modal.centerY()));
+
+    drawCardSurface(modal, 20.0f, alpha);
+
+    float mx = modal.left + 28.0f;
+    float mrx = modal.right - 28.0f;
+    float my = modal.top + 22.0f;
+
+    drawText("Connect to " + CryptoUtils::formatDeskId(CryptoUtils::parseDeskId(linkConnectId_)) + "?",
+             { mx, my, mrx, my + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+    my += 38.0f;
+
+    const std::string text = "A link or shortcut asked CppDesk to connect to this desk. Continue only if you opened it yourself.";
+    const float textH = canvas_->measureTextBlock(text, ui::FontRole::Tooltip, mrx - mx).y;
+    drawText(text, { mx, my, mrx, my + textH }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    my += 66.0f;
+
+    float btnW = (mrx - mx - 12.0f) * 0.5f;
+    UiRect cancelBtn = { mx, my, mx + btnW, my + 36.0f };
+    drawButton("link_connect_cancel", cancelBtn, "Cancel",
+               COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+                   showLinkConnectModal_ = false;
+               }, ui::FontRole::Small, true, COL_BORDER);
+
+    UiRect connectBtn = { cancelBtn.right + 12.0f, my, mrx, my + 36.0f };
+    drawButton("link_connect_yes", connectBtn, "Connect to desk",
+               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
+                   if (!showLinkConnectModal_) return;   // still fading out after an answer
+                   showLinkConnectModal_ = false;
+                   connectTo(linkConnectId_);
+               }, ui::FontRole::Small);
+
+    canvas_->setTransform(ui::Transform2D::identity());
+}
+
 std::vector<UiRect> fleetGridLayout(size_t count, const UiRect& area, float gap) {
     std::vector<UiRect> out;
     if (count == 0) return out;
@@ -8529,7 +8587,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
 
 bool AppUi::anyModalActive() const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
-           addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f ||
+           addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
            recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
@@ -9293,6 +9351,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
         if (vk == VK_ESCAPE) {
+            if (showLinkConnectModal_) {
+                showLinkConnectModal_ = false;
+                shell_->invalidate();
+                return;
+            }
             if (showAudioInputMenu_ || showAudioOutputMenu_) {
                 showAudioInputMenu_ = false;
                 showAudioOutputMenu_ = false;
@@ -9779,6 +9842,7 @@ void AppUi::toggleScreenRecording() {
     if (sessionRecorder_.isRecording()) {
         std::string path = sessionRecorder_.currentFilePath();
         sessionRecorder_.stopRecording();
+        if (sessionRecorder_.writeFailed()) return;   // onTick reports it
 
         std::error_code ec;
         uint64_t fsz = std::filesystem::file_size(path, ec);
@@ -9824,7 +9888,8 @@ void AppUi::toggleScreenRecording() {
         }
 
         std::filesystem::path fullPath = recDir / nameBuf;
-        if (sessionRecorder_.startRecording(fullPath.string(), frameBufferW_, frameBufferH_, 30)) {
+        if (sessionRecorder_.startRecording(fullPath.string(), frameBufferW_, frameBufferH_, 30,
+                                            &SessionRecorder::steadyNowMs)) {
             sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
             showToast("Screen recording started");
             shell_->invalidate();
@@ -10397,10 +10462,11 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
-    if (sessionRecorder_.stoppedAtSizeLimit()) {
+    if (sessionRecorder_.stoppedAtSizeLimit() || sessionRecorder_.writeFailed()) {
         if (!recordingLimitReported_) {
             recordingLimitReported_ = true;
-            showToast("Recording stopped and saved: the AVI file reached its 4 GB limit", true);
+            if (sessionRecorder_.writeFailed()) showToast("Recording stopped: the file could not be written. Is the disk full?", true);
+            else showToast("Recording stopped and saved: the AVI file reached its 4 GB limit", true);
         }
     } else {
         recordingLimitReported_ = false;
@@ -10775,7 +10841,16 @@ void AppUi::startAutoConnect() {
 
 void AppUi::connectTo(const std::string& deskId) {
     remoteIdInput_ = deskId;
+    remotePasswordInput_.clear();   // whatever is typed there was meant for another desk
     initiateConnection();
+}
+
+void AppUi::askToConnect(const std::string& deskId) {
+    if (deskId.size() != 9 || deskId != std::to_string(CryptoUtils::parseDeskId(deskId))) return;
+    if (showLinkConnectModal_) return;   // a second request must not change the ID the user is about to accept
+    linkConnectId_ = deskId;
+    showLinkConnectModal_ = true;
+    shell_->invalidate();
 }
 
 void AppUi::restoreFromTray(NotificationType contextType) {

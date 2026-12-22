@@ -112,6 +112,7 @@ public:
     bool decodeFramePayload(const uint8_t* payload, size_t size, std::vector<uint8_t>& outBgra, int& outW, int& outH);
 
 private:
+    void appendRepeatedFrame(uint64_t frameDurationUs);
     void playbackWorkerLoop();
     void startPlaybackThread();
     void stopPlaybackThread();
