@@ -468,10 +468,10 @@ struct CppDeskWindowMacImpl {
     for (NSURL* u in urls) {
         if (!u.scheme || [u.scheme caseInsensitiveCompare:@"cppdesk"] != NSOrderedSame) continue;
         const char* rest = u.resourceSpecifier.UTF8String;   // "//123456789"
-        const std::string deskId = cppdesk::ShortcutManager::sanitizeDeskId(rest ? rest : "");
-        if (deskId.size() != 9) continue;
+        const std::string deskId = cppdesk::ShortcutManager::deskIdFromLink(std::string("cppdesk:") + (rest ? rest : ""));
+        if (deskId.empty()) continue;
         [NSApp activateIgnoringOtherApps:YES];
-        impl_->app->connectTo(deskId);
+        impl_->app->askToConnect(deskId);
         return;
     }
 }
@@ -1069,6 +1069,15 @@ void CppDeskWindow::post(std::function<void()> fn) {
 void CppDeskWindow::requestQuit() {
     CppDeskWindowMacImpl* w = pImpl_.get();
     post([w] { w->requestClose(); });
+}
+
+void CppDeskWindow::requestConnect(const std::string& deskId) {
+    CppDeskWindowMacImpl* w = pImpl_.get();
+    post([w, deskId] {
+        if (w->closed || !w->app) return;
+        w->shell->setWindowPresence(ui::WindowPresence::Shown);
+        w->app->askToConnect(deskId);
+    });
 }
 
 AppUi& CppDeskWindow::app() { return *pImpl_->app; }

@@ -52,6 +52,7 @@ public:
     void sendMouseMoveTo(uint64_t deskId, float nx, float ny);
     void sendMouseButtonTo(uint64_t deskId, MouseButtonId b, bool isDown, float nx, float ny);
     void pushClipboardToAll();
+    bool takeTextTooLong();                                // see ClipboardManager::takeTextTooLong
     size_t sendFileToAll(const std::string& path);          // returns how many PCs it was queued to
     bool sendFileTo(uint64_t deskId, const std::string& path);
     void addPlaceholderForSnapshot(uint64_t deskId, const std::string& name, ViewerConnectionState state); // UI snapshots only

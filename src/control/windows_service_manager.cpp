@@ -29,6 +29,7 @@ static constexpr uint32_t REBOOT_TOKEN_MAGIC = 0x43505052; // "CPPR"
 
 static std::mutex   g_rebootTokenMutex;
 static std::wstring g_testTokenDir;
+static bool         g_rebootTokenRevoked = false;   // cleared, but the file could not be deleted
 
 bool constantTimeEquals32(const std::array<uint8_t, 32>& a, const std::array<uint8_t, 32>& b) {
     uint8_t diff = 0;
@@ -185,7 +186,8 @@ bool isAclStrictlyRestricted(const std::wstring& path, bool testOverride) {
     return true;
 }
 
-bool readRebootTokenFile(const std::wstring& filePath, std::string& outToken, uint64_t& outDeskId, uint64_t& outExpireMs) {
+bool readRebootTokenFile(const std::wstring& filePath, std::string& outToken, uint64_t& outDeskId, uint64_t& outExpireMs, uint8_t& outPermissions) {
+    if (g_rebootTokenRevoked) return false;
     HANDLE hFile = CreateFileW(
         filePath.c_str(),
         GENERIC_READ,
@@ -216,7 +218,7 @@ bool readRebootTokenFile(const std::wstring& filePath, std::string& outToken, ui
     uint32_t tokenLen = 0;
     std::memcpy(&magic, buf.data(), sizeof(magic));
     std::memcpy(&tokenLen, buf.data() + 4, sizeof(tokenLen));
-    size_t expectedSize = sizeof(magic) + sizeof(tokenLen) + tokenLen + sizeof(outDeskId) + sizeof(outExpireMs);
+    size_t expectedSize = sizeof(magic) + sizeof(tokenLen) + tokenLen + sizeof(outDeskId) + sizeof(outExpireMs) + sizeof(outPermissions);   // a v1.0.x file has no permissions: refused
     if (magic != REBOOT_TOKEN_MAGIC || tokenLen == 0 || tokenLen > 256 || buf.size() != expectedSize) {
         CryptoUtils::secureZero(buf.data(), buf.size());
         return false;
@@ -225,6 +227,7 @@ bool readRebootTokenFile(const std::wstring& filePath, std::string& outToken, ui
     outToken.assign(reinterpret_cast<const char*>(buf.data() + 8), tokenLen);
     std::memcpy(&outDeskId, buf.data() + 8 + tokenLen, sizeof(outDeskId));
     std::memcpy(&outExpireMs, buf.data() + 8 + tokenLen + sizeof(outDeskId), sizeof(outExpireMs));
+    outPermissions = buf.back();
     CryptoUtils::secureZero(buf.data(), buf.size());
     return true;
 }
@@ -393,7 +396,7 @@ std::string WindowsServiceManager::generateRebootTokenHex() {
     return hex;
 }
 
-bool WindowsServiceManager::saveRebootToken(const std::string& tokenHex, uint64_t callerDeskId, uint32_t validSeconds) {
+bool WindowsServiceManager::saveRebootToken(const std::string& tokenHex, uint64_t callerDeskId, uint32_t validSeconds, uint8_t permissions) {
     if (tokenHex.empty() || tokenHex.size() > 256) return false;
 
     std::lock_guard<std::mutex> lk(g_rebootTokenMutex);
@@ -457,7 +460,7 @@ bool WindowsServiceManager::saveRebootToken(const std::string& tokenHex, uint64_
     uint64_t expireMs = nowMs + static_cast<uint64_t>(validSeconds) * 1000ULL;
 
     std::vector<uint8_t> payload;
-    payload.reserve(sizeof(magic) + sizeof(tokenLen) + tokenLen + sizeof(callerDeskId) + sizeof(expireMs));
+    payload.reserve(sizeof(magic) + sizeof(tokenLen) + tokenLen + sizeof(callerDeskId) + sizeof(expireMs) + sizeof(permissions));
     auto append = [&](const void* p, size_t n) {
         const uint8_t* b = static_cast<const uint8_t*>(p);
         payload.insert(payload.end(), b, b + n);
@@ -467,6 +470,7 @@ bool WindowsServiceManager::saveRebootToken(const std::string& tokenHex, uint64_
     append(tokenHex.data(), tokenLen);
     append(&callerDeskId, sizeof(callerDeskId));
     append(&expireMs, sizeof(expireMs));
+    append(&permissions, sizeof(permissions));
 
     DWORD written = 0;
     BOOL ok = WriteFile(hFile, payload.data(), static_cast<DWORD>(payload.size()), &written, nullptr);
@@ -478,10 +482,11 @@ bool WindowsServiceManager::saveRebootToken(const std::string& tokenHex, uint64_
         DeleteFileW(filePath.c_str());
         return false;
     }
+    g_rebootTokenRevoked = false;
     return true;
 }
 
-bool WindowsServiceManager::validateAndConsumeRebootToken(const std::string& tokenHex, uint64_t callerDeskId) {
+bool WindowsServiceManager::validateAndConsumeRebootToken(const std::string& tokenHex, uint64_t callerDeskId, uint8_t* outPermissions) {
     if (tokenHex.empty()) return false;
 
     std::lock_guard<std::mutex> lk(g_rebootTokenMutex);
@@ -498,7 +503,8 @@ bool WindowsServiceManager::validateAndConsumeRebootToken(const std::string& tok
     std::string storedToken;
     uint64_t storedDeskId = 0;
     uint64_t expireMs = 0;
-    bool readOk = readRebootTokenFile(filePath, storedToken, storedDeskId, expireMs);
+    uint8_t permissions = 0;
+    bool readOk = readRebootTokenFile(filePath, storedToken, storedDeskId, expireMs, permissions);
 
     // Always consume/invalidate the token on any attempt (prevents brute force and replay).
     DeleteFileW(filePath.c_str());
@@ -521,6 +527,7 @@ bool WindowsServiceManager::validateAndConsumeRebootToken(const std::string& tok
         return false;
     }
 
+    if (outPermissions) *outPermissions = permissions;
     clearSafeBootIfActive();
     return true;
 }
@@ -540,7 +547,8 @@ bool WindowsServiceManager::hasPendingRebootToken(uint64_t* outCallerDeskId) {
     std::string storedToken;
     uint64_t storedDeskId = 0;
     uint64_t expireMs = 0;
-    bool readOk = readRebootTokenFile(filePath, storedToken, storedDeskId, expireMs);
+    uint8_t permissions = 0;
+    bool readOk = readRebootTokenFile(filePath, storedToken, storedDeskId, expireMs, permissions);
     CryptoUtils::secureZero(storedToken.data(), storedToken.size());
     if (!readOk) return false;
 
@@ -561,7 +569,12 @@ void WindowsServiceManager::clearRebootToken() {
     std::wstring dirPath = getRebootTokenDirPath(testOverride);
     if (dirPath.empty()) return;
     std::wstring filePath = (std::filesystem::path(dirPath) / L"reboot_token.bin").wstring();
-    DeleteFileW(filePath.c_str());
+    if (DeleteFileW(filePath.c_str())) return;
+    const DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return;
+    // Another program holds it open: refuse it from now on, and let Windows delete it before the host starts again.
+    g_rebootTokenRevoked = true;
+    if (!testOverride) MoveFileExW(filePath.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
 }
 
 bool WindowsServiceManager::clearSafeBootIfActive() {

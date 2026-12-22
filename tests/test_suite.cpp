@@ -1330,8 +1330,8 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 4);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.0.2");
-    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010002);
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.0.3");
+    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010003);
 
     // 2. Semantic Version Triad Parsing
     int maj = 0, min = 0, pat = 0;
@@ -4696,6 +4696,59 @@ void testHardwareDpmsAndScreenBlanking() {
     }
 }
 
+// An uncompressed recording exactly as v1.0.x wrote it; the player must keep opening these.
+bool writeOldRecording(const std::string& path, int w, int h, int fps, const std::vector<std::vector<uint8_t>>& topDownBgra) {
+    std::string movi = "movi", index;
+    auto put = [](std::string& s, const auto& v) { s.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    const uint32_t frameBytes = static_cast<uint32_t>(w * h * 4), count = static_cast<uint32_t>(topDownBgra.size());
+    for (const auto& frame : topDownBgra) {
+        put(index, AviIndexEntry{ 0x63643030, 0x10, static_cast<uint32_t>(movi.size() - 4), frameBytes });
+        movi += "00dc";
+        put(movi, frameBytes);
+        for (int y = h - 1; y >= 0; --y)
+            movi.append(reinterpret_cast<const char*>(frame.data()) + static_cast<size_t>(y) * w * 4, static_cast<size_t>(w) * 4);
+    }
+    MainAviHeader avih{};
+    avih.dwMicroSecPerFrame = 1000000 / fps;
+    avih.dwMaxBytesPerSec = frameBytes * fps;
+    avih.dwFlags = 0x810;
+    avih.dwTotalFrames = count;
+    avih.dwStreams = 1;
+    avih.dwSuggestedBufferSize = frameBytes;
+    avih.dwWidth = w;
+    avih.dwHeight = h;
+    AviStreamHeader strh{};
+    strh.fccType = 0x73646976;      // 'vids'
+    strh.fccHandler = 0x20424944;   // 'DIB '
+    strh.dwScale = 1;
+    strh.dwRate = fps;
+    strh.dwLength = count;
+    strh.dwSuggestedBufferSize = frameBytes;
+    strh.dwQuality = 10000;
+    strh.dwSampleSize = frameBytes;
+    strh.rcFrame.right = static_cast<int16_t>(w);
+    strh.rcFrame.bottom = static_cast<int16_t>(h);
+    AviBmpInfoHeader bih{};
+    bih.biWidth = w;
+    bih.biHeight = h;
+    bih.biSizeImage = frameBytes;
+    auto chunk = [&put](const char* id, const std::string& body) {
+        std::string s = id;
+        put(s, static_cast<uint32_t>(body.size()));
+        return s + body;
+    };
+    std::string a, s, f;
+    put(a, avih);
+    put(s, strh);
+    put(f, bih);
+    const std::string hdrl = "hdrl" + chunk("avih", a) + chunk("LIST", "strl" + chunk("strh", s) + chunk("strf", f));
+    std::ofstream out(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
+    const std::string file = chunk("RIFF", "AVI " + chunk("LIST", hdrl) + chunk("LIST", movi) + chunk("idx1", index));
+    out.write(file.data(), static_cast<std::streamsize>(file.size()));
+    out.close();
+    return out.good();
+}
+
 void testSessionRecordingPlayerAndTranscoder() {
     std::cout << "[TEST 45] Session Recording Player & Format Transcoder...\n";
 
@@ -4712,11 +4765,9 @@ void testSessionRecordingPlayerAndTranscoder() {
     std::filesystem::remove(snapPngPath);
     std::filesystem::remove(trimmedPath);
 
-    // 1. Synthetic AVI Generation with SessionRecorder
+    // 1. Synthetic uncompressed AVI (exact colors; the recorder's own JPEG files are covered by fix_tests_k.inc)
     {
-        SessionRecorder recorder;
-        bool ok = recorder.startRecording(recPath, 320, 240, 30);
-        TEST_ASSERT(ok);
+        std::vector<std::vector<uint8_t>> frames;
 
         // Push 12 synthetic frames with alternating colors
         // Pattern 0: Red    (B=0,   G=0,   R=255, A=255)
@@ -4736,11 +4787,9 @@ void testSessionRecordingPlayerAndTranscoder() {
                 frame[p * 4 + 2] = r;
                 frame[p * 4 + 3] = a;
             }
-            recorder.pushFrame(frame.data(), 320, 240);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            frames.push_back(frame);
         }
-
-        recorder.stopRecording();
+        TEST_ASSERT(writeOldRecording(recPath, 320, 240, 30, frames));
         TEST_ASSERT(std::filesystem::exists(recPath));
         TEST_ASSERT(std::filesystem::file_size(recPath) > 1000);
     }
@@ -10207,7 +10256,8 @@ void testFleetManager() {
         logB.clear();
         fleet.close(deskB);
         TEST_ASSERT(fleet.size() == 1);
-        TEST_ASSERT(waitFor([&] { return logB.has({0, false}); }, 2000));
+        // The close may overtake the release; the host then lets go of everything itself as the session ends.
+        TEST_ASSERT(waitFor([&] { return logB.has({0, false}) || !hostB.hostSessionStatus().active; }, 2000));
 
         // fleetCloseFreesHost: the host ends the session on its own side, then takes a normal viewer.
         TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 4000));
@@ -11376,8 +11426,10 @@ struct PrivateBus {
     GTestDBus* bus = nullptr;
     std::string saved;
     bool hadSaved = false;
+    std::string savedDisplay;   // g_test_dbus_up() clears DISPLAY, which later window tests need
     PrivateBus() {
         if (const char* old = std::getenv("DBUS_SESSION_BUS_ADDRESS")) { saved = old; hadSaved = true; }
+        if (const char* display = std::getenv("DISPLAY")) savedDisplay = display;
         bus = g_test_dbus_new(G_TEST_DBUS_NONE);
         g_test_dbus_up(bus);
     }
@@ -11386,6 +11438,7 @@ struct PrivateBus {
         g_object_unref(bus);
         if (hadSaved) setenv("DBUS_SESSION_BUS_ADDRESS", saved.c_str(), 1);
         else unsetenv("DBUS_SESSION_BUS_ADDRESS");
+        if (!savedDisplay.empty()) setenv("DISPLAY", savedDisplay.c_str(), 1);
     }
     std::string address() const { return g_test_dbus_get_bus_address(bus); }
 };
@@ -13058,6 +13111,10 @@ void testOsAssignedPorts() {
 #include "fix_tests_e.inc"
 #include "fix_tests_f.inc"
 #include "fix_tests_g.inc"
+#include "fix_tests_i.inc"
+#include "fix_tests_j.inc"
+#include "fix_tests_h.inc"
+#include "fix_tests_k.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -13923,6 +13980,10 @@ int main(int argc, char** argv) {
         testFixesE(); std::cout << "Fix tests E done\n" << std::flush;
         testFixesF(); std::cout << "Fix tests F done\n" << std::flush;
         testFixesG(); std::cout << "Fix tests G done\n" << std::flush;
+        testFixesI(); std::cout << "Fix tests I done\n" << std::flush;
+        testFixesJ(); std::cout << "Fix tests J done\n" << std::flush;
+        testFixesH(); std::cout << "Fix tests H done\n" << std::flush;
+        testFixesK(); std::cout << "Fix tests K done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

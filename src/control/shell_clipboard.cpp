@@ -12,6 +12,7 @@
 #include <mutex>
 #include <thread>
 #include <limits>
+#include <memory>
 #include <type_traits>
 
 #if defined(__APPLE__)
@@ -99,6 +100,17 @@ private:
     std::deque<std::packaged_task<bool()>> tasks_;
 };
 
+struct CurrentOffer {
+    uint64_t generation = 0;
+    std::shared_ptr<ShellDataObject> object;
+};
+
+// Touched on the clipboard thread only.
+CurrentOffer& currentOffer() {
+    static CurrentOffer* o = new CurrentOffer;   // never destroyed, like the thread
+    return *o;
+}
+
 } // namespace
 
 bool ShellClipboard::initializeOle() {
@@ -125,11 +137,14 @@ UINT ShellClipboard::getPreferredDropEffectFormat() {
     return cf;
 }
 
-bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths) {
+bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths, bool* outBusy) {
     outFiles.clear();
     outFullPaths.clear();
     if (!IsClipboardFormatAvailable(CF_HDROP)) return false;
-    if (!OpenClipboard(nullptr)) return false;
+    if (!OpenClipboard(nullptr)) {
+        if (outBusy) *outBusy = true;
+        return false;
+    }
 
     HANDLE hDrop = GetClipboardData(CF_HDROP);
     if (!hDrop) {
@@ -166,16 +181,29 @@ bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFi
     return !outFiles.empty();
 }
 
-bool ShellClipboard::setVirtualClipboardFiles(const std::vector<VirtualFileEntry>& files, VirtualChunkReadFn chunkReader) {
+bool ShellClipboard::setVirtualClipboardFiles(const std::vector<VirtualFileEntry>& files, VirtualChunkReadFn chunkReader,
+                                              uint64_t* outGeneration) {
     if (files.empty()) return false;
-    ShellDataObject* obj = new ShellDataObject(files, std::move(chunkReader));
-    const bool ok = ClipboardStaThread::get().call([obj]() { return SUCCEEDED(OleSetClipboard(obj)); });
-    obj->Release();
-    return ok;
+    static std::atomic<uint64_t> lastGeneration{0};
+    const uint64_t generation = ++lastGeneration;
+    if (outGeneration) *outGeneration = generation;
+    std::shared_ptr<ShellDataObject> obj(new ShellDataObject(files, std::move(chunkReader)),
+                                         [](ShellDataObject* o) { o->Release(); });
+    return ClipboardStaThread::get().call([obj, generation]() {
+        if (FAILED(OleSetClipboard(obj.get()))) return false;
+        currentOffer() = { generation, obj };
+        return true;
+    });
 }
 
-void ShellClipboard::clearClipboard() {
-    ClipboardStaThread::get().call([]() { return SUCCEEDED(OleSetClipboard(nullptr)); });
+bool ShellClipboard::clearClipboardIfCurrent(uint64_t generation) {
+    return ClipboardStaThread::get().call([generation]() {
+        CurrentOffer& cur = currentOffer();
+        if (cur.generation != generation || !cur.object) return false;
+        const bool ours = OleIsCurrentClipboard(cur.object.get()) == S_OK;
+        cur.object.reset();
+        return ours && SUCCEEDED(OleSetClipboard(nullptr));
+    });
 }
 
 #else

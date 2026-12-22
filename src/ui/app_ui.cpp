@@ -274,6 +274,9 @@ bool AppUi::stepAnimations(float dt) {
     float targetPairOfferModal = showPairOfferModal_ ? 1.0f : 0.0f;
     if (stepSpring(pairOfferModalAnimT_, pairOfferModalAnimVel_, targetPairOfferModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
 
+    float targetLinkConnectModal = showLinkConnectModal_ ? 1.0f : 0.0f;
+    if (stepSpring(linkConnectModalAnimT_, linkConnectModalAnimVel_, targetLinkConnectModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
+
     // 11. Mandatory Update Modal Spring (v3.0.0)
     float targetUpdateModal = showUpdateRequiredModal_ ? 1.0f : 0.0f;
     if (stepSpring(updateModalAnimT_, updateModalAnimVel_, targetUpdateModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
@@ -735,6 +738,19 @@ void AppUi::drawTextField(
     }, true });
 }
 
+// A path that fits maxW in the Small font: the end stays, since it says which folder it is
+std::string AppUi::keepTail(std::string path, float maxW) {
+    if (canvas_->measureTextWidth(path, ui::FontRole::Small) <= maxW) return path;
+    size_t cut = 0;
+    std::string tail;
+    do {
+        cut += 1;
+        while (cut < path.size() && (static_cast<unsigned char>(path[cut]) & 0xC0) == 0x80) ++cut; // whole UTF-8 chars
+        tail = "..." + path.substr(cut);
+    } while (cut < path.size() && canvas_->measureTextWidth(tail, ui::FontRole::Small) > maxW);
+    return tail;
+}
+
 void AppUi::drawToggleSwitch(
     const std::string& id,
     const UiRect& r,
@@ -1008,6 +1024,10 @@ void AppUi::drawFrame(float width, float height) {
     // Dual-Pane File Browser Action Modal
     if (fileBrowserModalAnimT_ > 0.004f) {
         drawFileBrowserActionModal(width, height, fileBrowserModalAnimT_);
+    }
+
+    if (linkConnectModalAnimT_ > 0.004f) {
+        drawLinkConnectModal(width, height, linkConnectModalAnimT_);
     }
 
     // Floating Capsule Toast
@@ -2013,7 +2033,7 @@ void AppUi::drawThisDeskPanel(const UiRect& panel, float alpha) {
         if (discY + 32.0f <= hostBox.bottom - 10.0f) {
             drawButton("btn_disc_host", { hx, discY, hrx, discY + 32.0f }, "Disconnect",
                        COL_DANGER, COL_DANGER_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                           network_.disconnectHostClient();
+                           network_.endHostSession();
                            showToast("Disconnected viewer");
                        }, ui::FontRole::Small);
         }
@@ -2566,7 +2586,9 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
     if (network_.copyLatestViewerFrame(displayedFrameSeq_, frameBufferBgra_, frameBufferW_, frameBufferH_, remoteCursor_, &dirtyBounds)) {
         if (frameBufferW_ > 0 && frameBufferH_ > 0 && canvas_) {
             if (sessionRecorder_.isRecording()) {
-                sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
+                if (sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_)) {
+                    showToast("Recording continues in a new file");
+                }
             }
             uint64_t nowTick = shell_->nowMs();
             if (nowTick - lastRewindPushTickMs_ >= 500) {
@@ -2879,7 +2901,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
     } else {
         renderedCanvasRect_ = {};
-        if (network_.isAutoReconnectingWithToken()) {
+        if (network_.isRebootPending()) {
             float bannerW = 440.0f;
             float bannerH = 150.0f;
             UiRect bannerRect = { stageRect.centerX() - bannerW * 0.5f,
@@ -2894,7 +2916,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
             drawText("Host Restarting...", { bannerRect.left + 20.0f, bannerRect.top + 42.0f, bannerRect.right - 20.0f, bannerRect.top + 68.0f },
                      ui::FontRole::Heading, COL_HUD_TEXT, ui::HAlign::Center);
 
-            std::string subText = "Auto-reconnecting with security token...\nWaiting for remote system to come back online.";
+            std::string subText = "Auto-reconnecting...\nWaiting for remote system to come back online.";
             drawText(subText, { bannerRect.left + 20.0f, bannerRect.top + 70.0f, bannerRect.right - 20.0f, bannerRect.bottom - 46.0f },
                      ui::FontRole::Small, COL_HUD_TEXT_SECONDARY, ui::HAlign::Center);
 
@@ -3591,7 +3613,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
                  { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
         cy += 22.0f;
 
-        UiRect permBox = { cx, cy, crx, cy + 200.0f };
+        UiRect permBox = { cx, cy, crx, cy + 232.0f };
         fillRoundRect(permBox, 12.0f, COL_BG_SUBTLE);
         strokeRoundRect(permBox, 12.0f, COL_BORDER);
 
@@ -3635,6 +3657,36 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
                              network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
                          }, "Send files both ways during a session.");
         py += 28.0f;
+
+        // The one folder that folder sync may read, change or delete in; needs file transfers as well
+        {
+            UiRect clearBtn = { permBox.right - 16.0f - 56.0f, py, permBox.right - 16.0f, py + 26.0f };
+            UiRect chooseBtn = { clearBtn.left - 6.0f - 74.0f, py, clearBtn.left - 6.0f, py + 26.0f };
+            const float folderLeft = permBox.left + 16.0f + 130.0f;
+            drawText("Shared sync folder", { permBox.left + 16.0f, py + 6.0f, folderLeft, py + 20.0f },
+                     ui::FontRole::Small, COL_TEXT_PRIMARY);
+            drawText(s.syncFolder.empty() ? "Not chosen, so folder sync is off" : keepTail(s.syncFolder, chooseBtn.left - 8.0f - folderLeft),
+                     { folderLeft, py + 6.0f, chooseBtn.left - 8.0f, py + 20.0f },
+                     ui::FontRole::Small, s.syncFolder.empty() ? COL_TEXT_MUTED : COL_TEXT_PRIMARY);
+            drawButton("sett_sync_folder_choose", chooseBtn, "Choose\xE2\x80\xA6",
+                       COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
+                           shell_->chooseFolder("Choose the folder others may sync with", [this](std::optional<std::string> path) {
+                               if (!path) return;
+                               AppSettings ns = identity_.settings();
+                               ns.syncFolder = *path;
+                               identity_.updateSettings(ns);
+                           });
+                       }, ui::FontRole::Small, true, COL_BORDER, COL_TEXT_ACCENT);
+            if (!s.syncFolder.empty()) {
+                drawButton("sett_sync_folder_clear", clearBtn, "Clear",
+                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
+                               AppSettings ns = identity_.settings();
+                               ns.syncFolder.clear();
+                               identity_.updateSettings(ns);
+                           }, ui::FontRole::Small, true, COL_BORDER, COL_TEXT_ACCENT);
+            }
+        }
+        py += 32.0f;
 
         drawToggleSwitch("sett_lock_disc", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
                          s.lockWorkstationOnDisconnect, "Lock computer when session ends", [this]() {
@@ -4368,16 +4420,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
                  ui::FontRole::Small, COL_TEXT_SECONDARY);
         std::string recvShown = network_.fileTransferManager().receiveDirectory();
         const float recvMaxW = chgBtn.left - 8.0f - pathLeft;
-        if (canvas_->measureTextWidth(recvShown, ui::FontRole::Small) > recvMaxW) {
-            size_t cut = 0;
-            std::string tail;
-            do {
-                cut += 1;
-                while (cut < recvShown.size() && (static_cast<unsigned char>(recvShown[cut]) & 0xC0) == 0x80) ++cut; // whole UTF-8 chars
-                tail = "..." + recvShown.substr(cut);
-            } while (cut < recvShown.size() && canvas_->measureTextWidth(tail, ui::FontRole::Small) > recvMaxW);
-            recvShown = tail;
-        }
+        recvShown = keepTail(std::move(recvShown), recvMaxW);
         drawText(recvShown, { pathLeft, rowTop + 6.0f, chgBtn.left - 8.0f, rowTop + 20.0f },
                  ui::FontRole::Small, COL_TEXT_PRIMARY);
         drawButton("sett_recv_dir_change", chgBtn, "Change",
@@ -4739,8 +4782,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         const DrawerLink links[] = {
             { "drawer_open_dir", "Received files", [this]() { network_.fileTransferManager().openReceiveDirectoryInExplorer(); } },
             { "drawer_sync_clip", "Send clipboard", [this]() {
-                network_.pushLocalClipboardNow();
-                showToast("Clipboard synced");
+                if (network_.pushLocalClipboardNow()) showToast("Clipboard synced");
             } },
             { "drawer_open_player", "Recordings\xE2\x80\xA6", [this]() { openRecordingPlayer(); } },
         };
@@ -4794,9 +4836,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
                 if (it.status == TransferStatus::InProgress) {
                     const uint32_t tid = it.transferId;
+                    const SessionTarget from = it.session;
                     drawButton("xfer_cancel_" + std::to_string(tid), { rx - 60.0f, y + 4.0f, rx, y + 30.0f }, "Cancel",
-                               ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this, tid]() {
-                                   network_.cancelFileTransfer(tid);
+                               ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this, tid, from]() {
+                                   network_.cancelFileTransfer(tid, from);
                                    showToast("Transfer cancelled");
                                }, ui::FontRole::Small, false, COL_BORDER, COL_DANGER);
                 }
@@ -5374,11 +5417,11 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
     y += 36.0f;
 
     // 2. Remote Folder Input
-    drawText("Folder on the remote desk", { x, y, rx, y + 14.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText("Folder inside the other desk's shared sync folder", { x, y, rx, y + 14.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     y += 18.0f;
     UiRect remoteFieldRect = { x, y, rx, y + 30.0f };
     drawTextField("sync_remote_path", FocusedField::SyncRemotePath, remoteFieldRect,
-                  syncRemotePathEdit_, "C:/remote/sync/path", false);
+                  syncRemotePathEdit_, "Leave empty for the whole shared folder", false);
     y += 36.0f;
 
     // 3. Sync Mode Segmented Selector (Push, Pull, Two-Way)
@@ -5400,44 +5443,41 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
     y += 40.0f;
 
     // 4. Purge Toggle
-    drawToggleSwitch("sync_purge_toggle", { x, y, rx, y + 24.0f },
-                     syncMirrorPurgeChoice_, "Remove files missing from the source", [this]() {
-                         syncMirrorPurgeChoice_ = !syncMirrorPurgeChoice_;
-                     });
+    if (syncSelectedMode_ == SyncMode::TwoWay) {
+        drawText("Two-way copies the newer files and never deletes.", { x, y, rx, y + 24.0f },
+                 ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Center);
+    } else {
+        drawToggleSwitch("sync_purge_toggle", { x, y, rx, y + 24.0f },
+                         syncMirrorPurgeChoice_, "Remove files missing from the source", [this]() {
+                             syncMirrorPurgeChoice_ = !syncMirrorPurgeChoice_;
+                         });
+    }
     y += 30.0f;
 
-    // 5. Scan & Action Buttons
+    // 5. Preview, then Start. A plan is good only for the choices it was made with.
     auto& syncMgr = network_.fileSyncManager();
-    SyncStatus status = syncMgr.status();
-    bool isRunning = (status.state == SyncState::Scanning ||
-                      status.state == SyncState::Comparing ||
-                      status.state == SyncState::Transferring);
+    const bool planCurrent = syncMgr.planMatches(syncLocalPathEdit_, syncRemotePathEdit_, syncSelectedMode_, syncMirrorPurgeChoice_);
+    if (!planCurrent && syncMgr.syncState() == SyncState::DiffReady) syncMgr.invalidatePlan();
+    const SyncStatus status = syncMgr.status();
+    const SyncMetrics plan = syncMgr.metrics();
+    const uint32_t planCopies = plan.newCount + plan.modCount;
+    const bool isRunning = (status.state == SyncState::Scanning || status.state == SyncState::Syncing);
+    const bool canStart = planCurrent && (planCopies + plan.delCount) > 0;
 
-    bool scanBusy = isRunning || localSyncScanRunning_.load();
     float actW = (rx - x - 8.0f) * 0.5f;
     UiRect btnScan = { x, y, x + actW, y + 30.0f };
     UiRect btnAction = { btnScan.right + 8.0f, y, rx, y + 30.0f };
 
-    drawButton("sync_btn_scan", btnScan, scanBusy ? "Scanning\xE2\x80\xA6" : "Preview changes",
-               COL_SEC_BTN_BG, scanBusy ? COL_SEC_BTN_BG : COL_SEC_BTN_HV,
-               scanBusy ? COL_TEXT_MUTED : COL_TEXT_PRIMARY, 7.5f, [this, scanBusy]() {
-                   if (scanBusy) return;
-                   if (syncLocalPathEdit_.empty() || syncRemotePathEdit_.empty()) {
-                       showToast("Enter both local and remote folders", true);
+    drawButton("sync_btn_scan", btnScan, status.state == SyncState::Scanning ? "Scanning\xE2\x80\xA6" : "Preview changes",
+               COL_SEC_BTN_BG, isRunning ? COL_SEC_BTN_BG : COL_SEC_BTN_HV,
+               isRunning ? COL_TEXT_MUTED : COL_TEXT_PRIMARY, 7.5f, [this, isRunning]() {
+                   if (isRunning) return;
+                   if (syncLocalPathEdit_.empty()) {
+                       showToast("Choose the folder on this desk first", true);
                        return;
                    }
-                   if (localSyncScanThread_.joinable()) {
-                       localSyncScanThread_.join();
-                   }
-                   localSyncScanRunning_.store(true);
-                   network_.requestRemoteScan(syncRemotePathEdit_);
-                   std::string localPath = syncLocalPathEdit_;
-                   localSyncScanThread_ = std::thread([this, localPath = std::move(localPath)]() {
-                       network_.fileSyncManager().requestScan(localPath);
-                       localSyncScanRunning_.store(false);
-                   });
-                   showToast("Scanning folder trees...");
-               }, ui::FontRole::Small, true, COL_BORDER, scanBusy ? COL_TEXT_MUTED : COL_TEXT_ACCENT);
+                   network_.previewFolderSync(syncLocalPathEdit_, syncRemotePathEdit_, syncSelectedMode_, syncMirrorPurgeChoice_);
+               }, ui::FontRole::Small, true, COL_BORDER, isRunning ? COL_TEXT_MUTED : COL_TEXT_ACCENT);
 
     if (isRunning) {
         drawButton("sync_btn_cancel", btnAction, "Cancel sync",
@@ -5447,15 +5487,14 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
                    }, ui::FontRole::Small, true, COL_BORDER, COL_TEXT_ON_ACCENT);
     } else {
         drawButton("sync_btn_start", btnAction, "Start sync",
-                   COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f, [this]() {
-                       if (syncLocalPathEdit_.empty() || syncRemotePathEdit_.empty()) {
-                           showToast("Enter both local and remote folders", true);
-                           return;
+                   canStart ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, canStart ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG,
+                   canStart ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 7.5f, [this, canStart]() {
+                       if (!canStart) return;
+                       if (!network_.startFolderSync(syncLocalPathEdit_, syncRemotePathEdit_,
+                                                     syncSelectedMode_, syncMirrorPurgeChoice_)) {
+                           showToast("Preview the changes again", true);
                        }
-                       network_.startFolderSync(syncLocalPathEdit_, syncRemotePathEdit_,
-                                                syncSelectedMode_, syncMirrorPurgeChoice_);
-                       showToast("Starting synchronization...");
-                   }, ui::FontRole::Small);
+                   }, ui::FontRole::Small, !canStart, COL_BORDER, canStart ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED);
     }
     y += 38.0f;
 
@@ -5463,13 +5502,18 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
     std::string stateStr;
     switch (status.state) {
         case SyncState::Scanning: stateStr = "Scanning folders\xE2\x80\xA6"; break;
-        case SyncState::Comparing: stateStr = "Comparing folders\xE2\x80\xA6"; break;
-        case SyncState::Transferring: stateStr = "Copying changes\xE2\x80\xA6"; break;
+        case SyncState::DiffReady:
+            stateStr = canStart ? std::to_string(planCopies) + " to copy, " + std::to_string(plan.delCount) + " to delete" : "Nothing to change";
+            break;
+        case SyncState::Syncing: stateStr = "Copying changes\xE2\x80\xA6"; break;
         case SyncState::Completed: stateStr = "Sync complete"; break;
-        case SyncState::Failed: stateStr = "Sync failed: " + status.errorMessage; break;
+        case SyncState::Failed: stateStr = "Sync failed"; break;
         case SyncState::Cancelled: stateStr = "Sync cancelled"; break;
         default: stateStr = "Ready"; break;
     }
+    const uint32_t skipped = status.state == SyncState::DiffReady ? plan.skippedCount :
+                             status.state == SyncState::Completed ? status.skippedCount : 0;
+    if (skipped > 0) stateStr += " (" + std::to_string(skipped) + " skipped)";
 
     ui::Color statusCol = (status.state == SyncState::Completed) ? COL_SUCCESS :
                              (status.state == SyncState::Failed) ? COL_DANGER :
@@ -5477,6 +5521,10 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
 
     drawText(stateStr, { x, y, rx, y + 16.0f }, ui::FontRole::BodyBold, statusCol);
     y += 20.0f;
+    if (status.state == SyncState::Failed && !status.errorMessage.empty()) {
+        drawText(status.errorMessage, { x, y, rx, y + 48.0f }, ui::FontRole::Tooltip, COL_TEXT_PRIMARY);   // the tooltip format wraps
+        y += 52.0f;
+    }
 
     // Progress bar
     float progress = (status.totalBytes > 0)
@@ -5492,18 +5540,24 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
     }
     y += 10.0f;
 
-    // Progress stats string
+    // Progress while it runs, then what was really done
     char statBuf[128];
     double mbDone = static_cast<double>(status.bytesTransferred) / (1024.0 * 1024.0);
     double mbTotal = static_cast<double>(status.totalBytes) / (1024.0 * 1024.0);
     double kbSec = static_cast<double>(status.bytesPerSec) / 1024.0;
-    std::snprintf(statBuf, sizeof(statBuf), "%u of %u files \xC2\xB7 %.1f of %.1f MB \xC2\xB7 %.0f KB/s",
-                  status.filesCompleted, status.totalFiles, mbDone, mbTotal, kbSec);
+    if (status.state == SyncState::Completed || (!isRunning && status.totalFiles > 0)) {
+        std::snprintf(statBuf, sizeof(statBuf), "%u copied, %u deleted, %u failed",
+                      status.copiedCount, status.deletedCount, status.failedCount);
+    } else {
+        std::snprintf(statBuf, sizeof(statBuf), "%u of %u files \xC2\xB7 %.1f of %.1f MB \xC2\xB7 %.0f KB/s",
+                      status.filesCompleted, status.totalFiles, mbDone, mbTotal, kbSec);
+    }
     drawText(statBuf, { x, y, rx, y + 14.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
     y += 20.0f;
 
     // 7. Diff Actions List
     auto diffPlan = syncMgr.currentDiffPlan();
+    std::erase_if(diffPlan, [](const SyncDiffItem& item) { return item.status == SyncDiffStatus::Match; });
     std::string planHeader = "Planned changes (" + std::to_string(diffPlan.size()) + ")";
     drawText(planHeader, { x, y, rx, y + 20.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
     y += 26.0f;
@@ -5539,7 +5593,11 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
                 std::string badge;
                 ui::Color badgeBg;
                 ui::Color badgeFg;
-                switch (item.action) {
+                const SyncActionType shown = item.status == SyncDiffStatus::DeleteTarget ? SyncActionType::DeleteFile :
+                    item.isDirectory ? SyncActionType::CreateDir :
+                    (item.status == SyncDiffStatus::NewRemote || item.status == SyncDiffStatus::ModifiedRemote)
+                        ? SyncActionType::RequestFile : SyncActionType{};
+                switch (shown) {
                     case SyncActionType::CreateDir:
                         badge = "DIR";
                         badgeBg = withAlpha(COL_SUCCESS, 0.14f);
@@ -6662,6 +6720,57 @@ void AppUi::drawPairOfferModal(float width, float height, float modalProgress) {
                COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
                    network_.requestPairing();
                    showPairOfferModal_ = false;
+               }, ui::FontRole::Small);
+
+    canvas_->setTransform(ui::Transform2D::identity());
+}
+
+void AppUi::drawLinkConnectModal(float width, float height, float modalProgress) {
+    if (!showLinkConnectModal_ && modalProgress <= 0.01f) return;
+    if (linkConnectShownMs_ == 0) linkConnectShownMs_ = shell_->nowMs();
+
+    float alpha = std::clamp(modalProgress, 0.0f, 1.0f);
+    fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(28, 24, 20, 0.52f * alpha));
+
+    // The scrim swallows clicks but does not dismiss: closing is an explicit "Cancel"
+    clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "modal_link_scrim", []() {}, false });
+
+    float mw = 440.0f;
+    float mh = 190.0f;
+    UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
+
+    float scale = 0.95f + 0.05f * modalProgress;
+    canvas_->setTransform(ui::Transform2D::scale(scale, scale, modal.centerX(), modal.centerY()));
+
+    drawCardSurface(modal, 20.0f, alpha);
+
+    float mx = modal.left + 28.0f;
+    float mrx = modal.right - 28.0f;
+    float my = modal.top + 22.0f;
+
+    drawText("Connect to " + CryptoUtils::formatDeskId(CryptoUtils::parseDeskId(linkConnectId_)) + "?",
+             { mx, my, mrx, my + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+    my += 38.0f;
+
+    const std::string text = "A link or shortcut asked CppDesk to connect to this desk. Continue only if you opened it yourself.";
+    const float textH = canvas_->measureTextBlock(text, ui::FontRole::Tooltip, mrx - mx).y;
+    drawText(text, { mx, my, mrx, my + textH }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    my += 66.0f;
+
+    float btnW = (mrx - mx - 12.0f) * 0.5f;
+    UiRect cancelBtn = { mx, my, mx + btnW, my + 36.0f };
+    drawButton("link_connect_cancel", cancelBtn, "Cancel",
+               COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+                   showLinkConnectModal_ = false;
+               }, ui::FontRole::Small, true, COL_BORDER);
+
+    UiRect connectBtn = { cancelBtn.right + 12.0f, my, mrx, my + 36.0f };
+    drawButton("link_connect_yes", connectBtn, "Connect to desk",
+               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
+                   if (!showLinkConnectModal_) return;   // still fading out after an answer
+                   if (shell_->nowMs() - linkConnectShownMs_ < 500) return;   // a click meant for what was here before
+                   showLinkConnectModal_ = false;
+                   connectTo(linkConnectId_);
                }, ui::FontRole::Small);
 
     canvas_->setTransform(ui::Transform2D::identity());
@@ -8480,7 +8589,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
 
 bool AppUi::anyModalActive() const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
-           addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f ||
+           addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
            recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
@@ -9244,6 +9353,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
         if (vk == VK_ESCAPE) {
+            if (showLinkConnectModal_) {
+                showLinkConnectModal_ = false;
+                shell_->invalidate();
+                return;
+            }
             if (showAudioInputMenu_ || showAudioOutputMenu_) {
                 showAudioInputMenu_ = false;
                 showAudioOutputMenu_ = false;
@@ -9460,12 +9574,12 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
     }
 
-    if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas && remoteInputEnabled_ && !anyModalActive()) {
+    // Key-ups always reach the PCs, so a modal opening mid-keystroke never leaves a key held on them
+    if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas && remoteInputEnabled_ && (!isDown || !anyModalActive())) {
         flushPendingMouseMove();
         network_.sendKeyEvent(vk, scan, isDown, isExtended);
     }
 
-    // Key-ups always reach the PCs, so a modal opening mid-keystroke never leaves a key held on them
     if (activeTab_ == ActiveTab::Fleet && (!isDown || !anyModalActive())) {
         if (fleetTypeAll_) {
             // Ctrl+V pastes this PC's clipboard everywhere: each PC gets the text before the V arrives
@@ -9730,6 +9844,7 @@ void AppUi::toggleScreenRecording() {
     if (sessionRecorder_.isRecording()) {
         std::string path = sessionRecorder_.currentFilePath();
         sessionRecorder_.stopRecording();
+        if (sessionRecorder_.writeFailed()) return;   // onTick reports it
 
         std::error_code ec;
         uint64_t fsz = std::filesystem::file_size(path, ec);
@@ -9775,7 +9890,8 @@ void AppUi::toggleScreenRecording() {
         }
 
         std::filesystem::path fullPath = recDir / nameBuf;
-        if (sessionRecorder_.startRecording(fullPath.string(), frameBufferW_, frameBufferH_, 30)) {
+        if (sessionRecorder_.startRecording(fullPath.string(), frameBufferW_, frameBufferH_, 30,
+                                            &SessionRecorder::steadyNowMs)) {
             sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
             showToast("Screen recording started");
             shell_->invalidate();
@@ -10348,13 +10464,13 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
-    if (sessionRecorder_.stoppedAtSizeLimit()) {
-        if (!recordingLimitReported_) {
-            recordingLimitReported_ = true;
-            showToast("Recording stopped and saved: the AVI file reached its 4 GB limit", true);
+    if (sessionRecorder_.writeFailed()) {
+        if (!recordingFailureReported_) {
+            recordingFailureReported_ = true;
+            showToast("Recording stopped: the file could not be written. Is the disk full?", true);
         }
     } else {
-        recordingLimitReported_ = false;
+        recordingFailureReported_ = false;
     }
     {
         bool doneReady = false;
@@ -10630,6 +10746,10 @@ void AppUi::onTick() {
     }
     lastSeenUnreadChat_ = unreadChat;
 
+    const bool ownTextTooLong = network_.clipboardManager().takeTextTooLong();
+    const bool fleetTextTooLong = fleet_.takeTextTooLong();
+    if (ownTextTooLong || fleetTextTooLong) showToast("The copied text is over 64 KB, so it was not sent", true);
+
     // Completed file transfer notifications (tracked by transfer ID so newest-first order works)
     auto transfers = network_.fileTransferManager().snapshotTransfers();
     for (const auto& item : transfers) {
@@ -10722,7 +10842,19 @@ void AppUi::startAutoConnect() {
 
 void AppUi::connectTo(const std::string& deskId) {
     remoteIdInput_ = deskId;
+    // Whatever is typed there was meant for another desk; an open tab for this one knows its password
+    const SessionTab* tab = sessionTabs_.findTabByDeskId(CryptoUtils::parseDeskId(deskId));
+    remotePasswordInput_ = tab ? tab->password : "";
     initiateConnection();
+}
+
+void AppUi::askToConnect(const std::string& deskId) {
+    if (deskId.size() != 9 || deskId != std::to_string(CryptoUtils::parseDeskId(deskId))) return;
+    if (showLinkConnectModal_) return;   // a second request must not change the ID the user is about to accept
+    linkConnectId_ = deskId;
+    linkConnectShownMs_ = 0;
+    showLinkConnectModal_ = true;
+    shell_->invalidate();
 }
 
 void AppUi::restoreFromTray(NotificationType contextType) {
@@ -10873,9 +11005,6 @@ AppUi::~AppUi() {
     {
         std::lock_guard<std::mutex> lk(downloadDoneBox_->mtx);
         downloadDoneBox_->alive = false;
-    }
-    if (localSyncScanThread_.joinable()) {
-        localSyncScanThread_.join();
     }
     if (sessionRecorder_.isRecording()) {
         sessionRecorder_.stopRecording();

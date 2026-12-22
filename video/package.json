@@ -10,17 +10,17 @@
     "@remotion/google-fonts": "^4.0.551",
     "@remotion/shapes": "^4.0.551",
     "@remotion/transitions": "^4.0.551",
-    "msedge-tts": "^2.0.9",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
+    "msedge-tts": "^2.1.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "remotion": "4.0.551"
   },
   "devDependencies": {
     "@remotion/eslint-config-flat": "4.0.551",
-    "@types/react": "19.2.7",
-    "@types/web": "0.0.166",
+    "@types/react": "19.3.4",
+    "@types/web": "0.0.369",
     "eslint": "9.39.5",
-    "prettier": "3.8.1",
+    "prettier": "3.10.3",
     "typescript": "5.9.3"
   },
   "scripts": {

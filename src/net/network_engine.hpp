@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <deque>
 #include <mutex>
 #include <atomic>
 #include <thread>
@@ -138,8 +139,6 @@ struct ViewerSessionStats {
 
 enum class PairingRequestState { Idle, Pending, Paired, Refused };
 
-enum class SessionTarget : uint8_t { Auto = 0, Viewer = 1, Host = 2 };
-
 enum class ViewerPairingDecision { Legacy, UsePaired, RefuseIdentityChanged, RefuseNoPairingSupport };
 
 // A pinned host must prove it holds the pinned key; it is never silently re-paired or downgraded to a password.
@@ -156,6 +155,12 @@ inline ViewerPairingDecision decideViewerPairing(bool hostAdvertisesPairing, boo
 void writeWirePicture(ByteWriter& w, const std::vector<uint8_t>& jpeg);
 // nullopt when absent, truncated or not a valid wire JPEG (hostile data is ignored); empty = an explicit none.
 std::optional<std::vector<uint8_t>> readWirePicture(ByteReader& r);
+
+#if defined(_WIN32)
+// The host's answer to a reboot request. The token is left out when it could not be stored: no login with it would work.
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions,
+                                             const std::atomic<uint8_t>& livePermissions);
+#endif
 
 struct StunNatResult {
     bool        success = false;
@@ -290,6 +295,7 @@ public:
     HostSessionStatus hostSessionStatus() const;
     void updateHostSessionPermissions(uint8_t newPermissions);
     void disconnectHostClient();
+    void endHostSession();   // the host user ends it: unlike a restart, this also ends the viewer's right to come back
     void clearRateLimitRecords();
 
     // Profile pictures (peers' are cached per desk ID only after a session is accepted)
@@ -389,8 +395,8 @@ public:
                      FileOfferTarget targetHint = FileOfferTarget::DefaultDownloads,
                      float dropNx = 0.0f, float dropNy = 0.0f,
                      SessionTarget target = SessionTarget::Auto);
-    bool cancelFileTransfer(uint32_t transferId, SessionTarget target = SessionTarget::Auto);
-    void pushLocalClipboardNow();
+    bool cancelFileTransfer(uint32_t transferId, SessionTarget target);   // target: the item's session
+    bool pushLocalClipboardNow();   // false when the text is too long to send
     bool sendChatMessage(const std::string& text);
     bool sendChatImage(const std::vector<uint8_t>& jpegData, uint32_t w, uint32_t h, const std::string& caption = "");
     std::vector<ChatMessageEntry> chatMessages() const;
@@ -420,10 +426,12 @@ public:
     void setOnCommandPaletteOutputCallback(std::function<void(const CommandPaletteOutputPayload&)> cb);
     bool sendCommandPaletteExec(const std::string& commandLine, uint32_t execId = 0);
 
-    bool requestRemoteScan(const std::string& remotePath, SessionTarget target = SessionTarget::Auto);
+    bool requestRemoteScan(const std::string& remotePath, SessionTarget target = SessionTarget::Viewer);
     bool requestRemoteBlockHashes(const std::string& relativePath, SessionTarget target = SessionTarget::Auto);
+    // Scans both folders and builds the plan that startFolderSync runs. False (state Failed) when it cannot begin.
+    bool previewFolderSync(const std::string& localPath, const std::string& remotePath, SyncMode mode, bool purge);
     bool startFolderSync(const std::string& localPath, const std::string& remotePath, SyncMode mode, bool purge = false);
-    void cancelFolderSync(SessionTarget target = SessionTarget::Auto);
+    void cancelFolderSync(SessionTarget target = SessionTarget::Viewer);
 
     // Audio streaming controls (v2.1.0)
     void setAudioVolume(int percent);
@@ -438,11 +446,19 @@ public:
     // True once no session holds the host: the status flag clears first, but a viewer that leaves mid-handshake keeps the
     // slot until its session thread has unwound, and a dial in that gap is answered "host busy".
     bool hostSessionSlotFreeForTest() const { return activeHostClientSock_.load() == ~uintptr_t(0); }
+    void setHostIdleTimeoutForTest(uint32_t ms) { hostIdleTimeoutMs_.store(ms); }
+    void setHostLoopHookForTest(std::function<void()> hook) { hostLoopHook_ = std::move(hook); }   // before start()
+    void setTunnelFlushTimeoutForTest(uint32_t ms) { tunnelFlushTimeoutMs_.store(ms); }
+    size_t hostTunnelCountForTest() const {
+        std::lock_guard<std::mutex> lk(tunnelMutex_);
+        return hostTunnels_.size();
+    }
     void setHostKeySinkForTest(std::function<void(uint16_t vk, bool isDown)> sink) {
         std::lock_guard<std::mutex> lk(hostKeySinkMutex_);
         hostKeySink_ = std::move(sink);
     }
     void setHostMicLiveForTest(bool live) { hostMicLive_.store(live); }
+    bool sendViewerPacketForTest(PacketType type, const std::vector<uint8_t>& p) { return sendViewerEncryptedPacket(type, 0, p.data(), p.size()); }
     void injectVoiceChunkForTest(const uint8_t* payload, size_t len) { handleIncomingVoiceChunk(payload, len); }
     bool voiceOpenFailedForTest() const { return voiceOpenFailed_.load(); }
     // Hands the viewer a received AUDIO_STREAM_CHUNK payload as if the host had sent it (malformed ones included).
@@ -590,6 +606,7 @@ private:
     // Encrypted send helpers for active sessions
     bool sendHostEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
     bool sendViewerEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
+    void sendSyncAbort(SessionTarget target);
     bool sendToSessionTarget(SessionTarget target, PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
     void appendChatMessageLocked(ChatMessageEntry&& entry);
 
@@ -599,6 +616,8 @@ private:
     std::atomic<bool>           viewerOnly_{false};
     std::mutex                  hostKeySinkMutex_;
     std::function<void(uint16_t, bool)> hostKeySink_;   // test-only, see setHostKeySinkForTest
+    std::function<void()>       hostLoopHook_;          // test-only, runs once per frame of the host loop
+    std::atomic<uint32_t>       tunnelFlushTimeoutMs_{30000};
 
     // Discovery
     std::atomic<uintptr_t>      udpSock_{~uintptr_t(0)};
@@ -647,6 +666,7 @@ private:
     mutable std::mutex          hostStatusMutex_;
     HostSessionStatus           hostStatus_;
     std::atomic<uint8_t>        hostLivePermissions_{PERM_ALL};
+    std::atomic<uint32_t>       hostIdleTimeoutMs_{120000};
 
     // Viewer session
     mutable std::mutex          viewerThreadMutex_;
@@ -751,14 +771,15 @@ private:
     // Host Terminal Process & Anonymous Pipes
     void startHostTerminal(bool usePowerShell = false);
     void stopHostTerminal();
+    void endHostTerminalLocked();   // caller holds hostTerminalMutex_
     void hostTerminalReaderLoop();
+    void hostTerminalWriterLoop();
     void injectHostTerminalStdin(const std::string& input);
 
 #if defined(_WIN32)
     HANDLE              hChildStdinWrite_ = nullptr;
     HANDLE              hChildStdoutRead_ = nullptr;
-    HANDLE              hChildProcess_ = nullptr;
-    HANDLE              hChildThread_ = nullptr;
+    HANDLE              hChildJob_ = nullptr;   // the shell and everything started from it
 #else
     int                 childStdinFd_ = -1;
     int                 childStdoutFd_ = -1;
@@ -767,6 +788,14 @@ private:
     std::mutex          hostTerminalMutex_;
     std::thread         hostTerminalThread_;
     std::atomic<bool>   hostTerminalActive_{false};
+
+    // Input waits here for a writer thread of its own: a shell that does not read must not hold up the session.
+    static constexpr size_t MAX_TERMINAL_INPUT_QUEUE = 1024 * 1024;
+    std::thread             hostTerminalWriterThread_;
+    std::mutex              hostTerminalInputMutex_;
+    std::condition_variable hostTerminalInputCv_;
+    std::deque<std::string> hostTerminalInput_;
+    size_t                  hostTerminalInputBytes_ = 0;
 
     // Viewer Terminal State
     mutable std::mutex       terminalMutex_;
@@ -784,7 +813,9 @@ private:
         uint16_t             targetPort = 0;
         bool                 connecting = false;
         uint64_t             connectStartMs = 0;
-        bool                 closeRequested = false;
+        bool                 closeRequested = false;    // broken or over the queue limit: drop it and tell the peer
+        bool                 closeAfterFlush = false;   // one end closed it: hand over writeBuf first
+        uint64_t             flushProgressMs = 0;       // when that began, or last got something through
         std::vector<uint8_t> writeBuf;
         size_t               writeOffset = 0;
     };
@@ -798,6 +829,9 @@ private:
     };
 
     static bool enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* data, size_t len, size_t& outImmediateSent);
+    static void closeTunnelAfterFlushLocked(ActiveTunnel& t);
+    bool flushTunnelLocked(ActiveTunnel& t);           // false: the socket is dead
+    bool closeFinishedTunnelLocked(ActiveTunnel& t, size_t tunnelCount);   // true: the socket is closed, forget the tunnel
 
     void viewerTunnelMultiplexerLoop();
     void hostTunnelProxyLoop();
@@ -855,6 +889,7 @@ private:
 
     // Remote Reboot with Auto-Reconnect (v3.2.0)
     std::atomic<bool>                          rebootPending_{false};
+    std::atomic<bool>                          rebootRequested_{false};   // asked, not yet answered
     std::atomic<uint32_t>                      rebootCountdown_{0};
     std::atomic<bool>                          autoReconnectingWithToken_{false};
     mutable std::mutex                         rebootTokenMutex_;
@@ -862,8 +897,10 @@ private:
     uint64_t                                   rebootResumeDeskId_ = 0;
     std::string                                rebootResumeTargetInput_;
 
-    // Remote File Synchronization & Folder Mirroring
+    // Remote File Synchronization & Folder Mirroring (viewer side; a host session has its own manager)
     FileSyncManager                            fileSyncMgr_;
+    std::mutex                                 syncScanMutex_;
+    std::thread                                syncScanThread_;
 
     // Peer Version Tracking & Compatibility
     mutable std::mutex                         peerVersionMutex_;

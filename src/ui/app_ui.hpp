@@ -194,7 +194,9 @@ public:
     void onCloseRequested();          // the window is about to close (not minimize to tray)
     void onWindowDestroyed();
     void startAutoConnect();          // once the window is up
-    void connectTo(const std::string& deskId);   // a cppdesk:// link opened while the app runs (macOS)
+    void connectTo(const std::string& deskId);
+    // A link or shortcut opened while the app runs. The ID can come from any program or web page: check it, then ask.
+    void askToConnect(const std::string& deskId);
 
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
@@ -330,6 +332,7 @@ private:
     void drawPortForwardModal(float width, float height, float modalProgress);
     void drawAddressBookModal(float width, float height, float modalProgress);
     void drawPairOfferModal(float width, float height, float modalProgress);
+    void drawLinkConnectModal(float width, float height, float modalProgress);
     void drawFleetView(const UiRect& bounds, float alpha);
     void closeFleetGrid();   // disconnects every grid PC and drops the tile images
     void drawWhiteboardOverlay(const UiRect& canvasRect);
@@ -404,6 +407,7 @@ private:
     void initiateConnection();
     void openSendFileDialog();
     void openPickFolderDialog(std::string& outPath);
+    std::string keepTail(std::string path, float maxW);
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
     void refreshSystemServiceCache();
@@ -687,6 +691,13 @@ private:
     std::string             editTagInput_;
     std::string             editNotesInput_;
 
+    // Asks before a link or shortcut opened while the app runs connects anywhere
+    bool                    showLinkConnectModal_ = false;
+    float                   linkConnectModalAnimT_ = 0.0f;
+    float                   linkConnectModalAnimVel_ = 0.0f;
+    std::string             linkConnectId_;
+    uint64_t                linkConnectShownMs_ = 0;   // 0 until the question is first drawn
+
     // Pairing offer: asked once per connection (pairOfferShown_), "Not now" closes it until the next connection
     bool                    showPairOfferModal_ = false;
     float                   pairOfferModalAnimT_ = 0.0f;
@@ -752,7 +763,7 @@ private:
     float                   updateModalAnimT_ = 0.0f;
     float                   updateModalAnimVel_ = 0.0f;
     bool                    isCheckingUpdates_ = false;
-    bool                    recordingLimitReported_ = false;
+    bool                    recordingFailureReported_ = false;
     std::string             updateStatusText_ = std::string("Version v") + CPP_DESK_VERSION + " (Up to date)";
     UpdateInfo              latestUpdateInfo_{};
     float                   startupUpdateCheckTimer_ = 2.0f;
@@ -788,9 +799,6 @@ private:
     std::mutex               pendingNetEventsMutex_;
     PendingPeerMismatch      pendingPeerMismatch_;
     std::vector<std::string> pendingUpgradeNotices_;
-
-    std::atomic<bool>        localSyncScanRunning_{false};
-    std::thread              localSyncScanThread_;
 
     // Remote Reboot & Reconnect Modal (v3.2.0)
     bool                    showRebootConfirmModal_ = false;

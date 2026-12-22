@@ -31,8 +31,8 @@ public:
 
     // Remote reboot token persistence & validation
     static std::string generateRebootTokenHex();
-    static bool saveRebootToken(const std::string& tokenHex, uint64_t callerDeskId, uint32_t validSeconds = 600);
-    static bool validateAndConsumeRebootToken(const std::string& tokenHex, uint64_t callerDeskId);
+    static bool saveRebootToken(const std::string& tokenHex, uint64_t callerDeskId, uint32_t validSeconds = 600, uint8_t permissions = 0);
+    static bool validateAndConsumeRebootToken(const std::string& tokenHex, uint64_t callerDeskId, uint8_t* outPermissions = nullptr);
     static bool hasPendingRebootToken(uint64_t* outCallerDeskId = nullptr);
     static void clearRebootToken();
     // Test-only override: points reboot token storage at a temp dir with current-user+SYSTEM DACL.

@@ -107,22 +107,87 @@ void NetworkEngine::sendWhiteboardLaser(float normX, float normY, SessionTarget 
     sendToSessionTarget(target, PacketType::WHITEBOARD_PACKET, 0, payload.data(), payload.size());
 }
 
-#if defined(_WIN32)
-void NetworkEngine::startHostTerminal(bool usePowerShell) {
+void NetworkEngine::stopHostTerminal() {
     std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
-    hostTerminalActive_.store(false);
+    endHostTerminalLocked();
+}
+
+void NetworkEngine::injectHostTerminalStdin(const std::string& input) {
+#if defined(_WIN32)
+    std::string line = input + "\r\n";
+#else
+    std::string line = input + "\n";
+#endif
+    {
+        std::lock_guard<std::mutex> lk(hostTerminalInputMutex_);
+        if (!hostTerminalActive_.load()) return;
+        if (hostTerminalInputBytes_ + line.size() <= MAX_TERMINAL_INPUT_QUEUE) {
+            hostTerminalInputBytes_ += line.size();
+            hostTerminalInput_.push_back(std::move(line));
+            hostTerminalInputCv_.notify_one();
+            return;
+        }
+    }
+    static constexpr char kNotice[] = "\n[Input dropped: the running program is not reading it]\n";
+    ByteWriter w;
+    w.writeU8(static_cast<uint8_t>(TerminalStreamKind::StdoutChunk));
+    w.writeU32(static_cast<uint32_t>(sizeof(kNotice) - 1));
+    w.writeBytes(kNotice, sizeof(kNotice) - 1);
+    sendHostEncryptedPacket(PacketType::TERMINAL_DATA, 0, w.buffer().data(), w.buffer().size());
+}
+
+void NetworkEngine::hostTerminalWriterLoop() {
+    for (;;) {
+        std::string line;
+        {
+            std::unique_lock<std::mutex> lk(hostTerminalInputMutex_);
+            hostTerminalInputCv_.wait(lk, [this] { return !hostTerminalActive_.load() || !hostTerminalInput_.empty(); });
+            if (!hostTerminalActive_.load()) return;
+            line = std::move(hostTerminalInput_.front());
+            hostTerminalInput_.pop_front();
+            hostTerminalInputBytes_ -= line.size();
+        }
+#if defined(_WIN32)
+        DWORD written = 0;
+        WriteFile(hChildStdinWrite_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+#else
+        const char* p = line.data();
+        size_t left = line.size();
+        while (left > 0) {
+            // The pipe does not block: a process that left the shell's group may keep it open after the shell is killed.
+            pollfd pfd{ childStdinFd_, POLLOUT, 0 };
+            const int pr = poll(&pfd, 1, 50);
+            if (!hostTerminalActive_.load()) return;
+            if (pr == 0 || (pr < 0 && errno == EINTR)) continue;
+            ssize_t n = write(childStdinFd_, p, left);
+            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (n <= 0) break;   // SIGPIPE is ignored, so a shell that has exited only makes this fail
+            p += n;
+            left -= static_cast<size_t>(n);
+        }
+#endif
+    }
+}
+
+#if defined(_WIN32)
+void NetworkEngine::endHostTerminalLocked() {
+    {
+        std::lock_guard<std::mutex> lk(hostTerminalInputMutex_);
+        hostTerminalActive_.store(false);
+        hostTerminalInput_.clear();
+        hostTerminalInputBytes_ = 0;
+    }
+    hostTerminalInputCv_.notify_all();
+    // Before the joins: a write nobody reads returns only once every process holding the pipe is gone.
+    if (hChildJob_) {
+        TerminateJobObject(hChildJob_, 0);
+        CloseHandle(hChildJob_);
+        hChildJob_ = nullptr;
+    }
     try {
+        if (hostTerminalWriterThread_.joinable()) hostTerminalWriterThread_.join();
         if (hostTerminalThread_.joinable()) hostTerminalThread_.join();
     } catch (...) {}
-    if (hChildProcess_) {
-        TerminateProcess(hChildProcess_, 0);
-        CloseHandle(hChildProcess_);
-        hChildProcess_ = nullptr;
-    }
-    if (hChildThread_) {
-        CloseHandle(hChildThread_);
-        hChildThread_ = nullptr;
-    }
     if (hChildStdinWrite_) {
         CloseHandle(hChildStdinWrite_);
         hChildStdinWrite_ = nullptr;
@@ -131,6 +196,12 @@ void NetworkEngine::startHostTerminal(bool usePowerShell) {
         CloseHandle(hChildStdoutRead_);
         hChildStdoutRead_ = nullptr;
     }
+}
+
+void NetworkEngine::startHostTerminal(bool usePowerShell) {
+    std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
+    endHostTerminalLocked();
+    if ((hostLivePermissions_.load() & PERM_INPUT) == 0) return;   // taken away while this packet was on its way
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
@@ -188,11 +259,25 @@ void NetworkEngine::startHostTerminal(bool usePowerShell) {
         six.lpAttributeList = attrs;
     }
 
-    BOOL created = CreateProcessW(
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    BOOL created = job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) && CreateProcessW(
         nullptr, cmdLine, nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &six.StartupInfo, &pi
+        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &six.StartupInfo, &pi
     );
     if (attrsInited) DeleteProcThreadAttributeList(attrs);
+    if (created) {
+        // Suspended until it is in the job, so nothing it starts can be outside.
+        if (!AssignProcessToJobObject(job, pi.hProcess)) {
+            TerminateProcess(pi.hProcess, 0);
+            created = FALSE;
+        } else {
+            ResumeThread(pi.hThread);
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
 
     CloseHandle(hStdinRead);
     CloseHandle(hStdoutWrite);
@@ -200,49 +285,17 @@ void NetworkEngine::startHostTerminal(bool usePowerShell) {
     if (!created) {
         CloseHandle(hStdinWrite);
         CloseHandle(hStdoutRead);
+        if (job) CloseHandle(job);
         return;
     }
 
     hChildStdinWrite_ = hStdinWrite;
     hChildStdoutRead_ = hStdoutRead;
-    hChildProcess_ = pi.hProcess;
-    hChildThread_ = pi.hThread;
+    hChildJob_ = job;
 
     hostTerminalActive_.store(true);
     hostTerminalThread_ = std::thread(&NetworkEngine::hostTerminalReaderLoop, this);
-}
-
-void NetworkEngine::stopHostTerminal() {
-    std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
-    hostTerminalActive_.store(false);
-    try {
-        if (hostTerminalThread_.joinable()) hostTerminalThread_.join();
-    } catch (...) {}
-    if (hChildProcess_) {
-        TerminateProcess(hChildProcess_, 0);
-        CloseHandle(hChildProcess_);
-        hChildProcess_ = nullptr;
-    }
-    if (hChildThread_) {
-        CloseHandle(hChildThread_);
-        hChildThread_ = nullptr;
-    }
-    if (hChildStdinWrite_) {
-        CloseHandle(hChildStdinWrite_);
-        hChildStdinWrite_ = nullptr;
-    }
-    if (hChildStdoutRead_) {
-        CloseHandle(hChildStdoutRead_);
-        hChildStdoutRead_ = nullptr;
-    }
-}
-
-void NetworkEngine::injectHostTerminalStdin(const std::string& input) {
-    std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
-    if (!hChildStdinWrite_) return;
-    std::string toWrite = input + "\r\n";
-    DWORD written = 0;
-    WriteFile(hChildStdinWrite_, toWrite.data(), static_cast<DWORD>(toWrite.size()), &written, nullptr);
+    hostTerminalWriterThread_ = std::thread(&NetworkEngine::hostTerminalWriterLoop, this);
 }
 
 void NetworkEngine::hostTerminalReaderLoop() {
@@ -274,18 +327,8 @@ void NetworkEngine::hostTerminalReaderLoop() {
 // The Windows "PowerShell" switch has no equivalent here, so both start bash (or sh where bash is missing).
 void NetworkEngine::startHostTerminal(bool /*usePowerShell*/) {
     std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
-    hostTerminalActive_.store(false);
-    try {
-        if (hostTerminalThread_.joinable()) hostTerminalThread_.join();
-    } catch (...) {}
-    if (childStdinFd_ >= 0) { close(childStdinFd_); childStdinFd_ = -1; }
-    if (childStdoutFd_ >= 0) { close(childStdoutFd_); childStdoutFd_ = -1; }
-    if (childPid_ > 0) {
-        kill(-childPid_, SIGKILL);
-        kill(childPid_, SIGKILL);
-        waitpid(childPid_, nullptr, 0);
-        childPid_ = -1;
-    }
+    endHostTerminalLocked();
+    if ((hostLivePermissions_.load() & PERM_INPUT) == 0) return;   // taken away while this packet was on its way
 
     int in[2], out[2];
     if (pipe(in) != 0) return;
@@ -294,6 +337,7 @@ void NetworkEngine::startHostTerminal(bool /*usePowerShell*/) {
         return;
     }
     for (int fd : { in[0], in[1], out[0], out[1] }) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fcntl(in[1], F_SETFL, O_NONBLOCK);   // our end only; the shell's end still blocks
 
     struct rlimit rl{};
     const int maxFd = (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
@@ -324,37 +368,29 @@ void NetworkEngine::startHostTerminal(bool /*usePowerShell*/) {
 
     hostTerminalActive_.store(true);
     hostTerminalThread_ = std::thread(&NetworkEngine::hostTerminalReaderLoop, this);
+    hostTerminalWriterThread_ = std::thread(&NetworkEngine::hostTerminalWriterLoop, this);
 }
 
-void NetworkEngine::stopHostTerminal() {
-    std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
-    hostTerminalActive_.store(false);
-    try {
-        if (hostTerminalThread_.joinable()) hostTerminalThread_.join();
-    } catch (...) {}
-    if (childStdinFd_ >= 0) { close(childStdinFd_); childStdinFd_ = -1; }
-    if (childStdoutFd_ >= 0) { close(childStdoutFd_); childStdoutFd_ = -1; }
+void NetworkEngine::endHostTerminalLocked() {
+    {
+        std::lock_guard<std::mutex> lk(hostTerminalInputMutex_);
+        hostTerminalActive_.store(false);
+        hostTerminalInput_.clear();
+        hostTerminalInputBytes_ = 0;
+    }
+    hostTerminalInputCv_.notify_all();
     if (childPid_ > 0) {
         kill(-childPid_, SIGKILL);   // what was started from the shell
         kill(childPid_, SIGKILL);    // the shell itself, even if it has not reached setsid() yet
         waitpid(childPid_, nullptr, 0);
         childPid_ = -1;
     }
-}
-
-void NetworkEngine::injectHostTerminalStdin(const std::string& input) {
-    std::lock_guard<std::mutex> termLk(hostTerminalMutex_);
-    if (childStdinFd_ < 0) return;
-    std::string toWrite = input + "\n";
-    const char* p = toWrite.data();
-    size_t left = toWrite.size();
-    while (left > 0) {   // SIGPIPE is ignored, so a shell that has exited only makes this fail
-        ssize_t n = write(childStdinFd_, p, left);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return;
-        p += n;
-        left -= static_cast<size_t>(n);
-    }
+    try {
+        if (hostTerminalWriterThread_.joinable()) hostTerminalWriterThread_.join();
+        if (hostTerminalThread_.joinable()) hostTerminalThread_.join();
+    } catch (...) {}
+    if (childStdinFd_ >= 0) { close(childStdinFd_); childStdinFd_ = -1; }
+    if (childStdoutFd_ >= 0) { close(childStdoutFd_); childStdoutFd_ = -1; }
 }
 
 void NetworkEngine::hostTerminalReaderLoop() {
@@ -380,7 +416,7 @@ void NetworkEngine::hostTerminalReaderLoop() {
 
 bool NetworkEngine::enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* data, size_t len, size_t& outImmediateSent) {
     outImmediateSent = 0;
-    if (t.closeRequested || t.sock == INVALID_SOCKET_VAL) return false;
+    if (t.closeRequested || t.closeAfterFlush || t.sock == INVALID_SOCKET_VAL) return false;
     if (len == 0) return true;
 
     const size_t pending = t.writeBuf.size() - t.writeOffset;
@@ -409,6 +445,53 @@ bool NetworkEngine::enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* dat
         t.writeOffset = 0;
     }
     t.writeBuf.insert(t.writeBuf.end(), data, data + len);
+    return true;
+}
+
+void NetworkEngine::closeTunnelAfterFlushLocked(ActiveTunnel& t) {
+    if (t.closeAfterFlush) return;
+    t.closeAfterFlush = true;
+    t.flushProgressMs = nowTickMs();
+}
+
+bool NetworkEngine::flushTunnelLocked(ActiveTunnel& t) {
+    while (t.writeOffset < t.writeBuf.size()) {
+        const size_t rem = t.writeBuf.size() - t.writeOffset;
+        int n = send(t.sock, reinterpret_cast<const char*>(t.writeBuf.data() + t.writeOffset),
+                     static_cast<int>(std::min<size_t>(rem, 65536)), 0);
+        if (n < 0 && socket_is_wouldblock(socket_errno())) return true;
+        if (n <= 0) return false;
+        t.writeOffset += static_cast<size_t>(n);
+        t.flushProgressMs = nowTickMs();
+        for (auto& r : tunnelRules_) {   // the viewer's end only: a host tunnel belongs to no rule
+            if (r.ruleId == t.ruleId) {
+                r.bytesTransferredIn += static_cast<size_t>(n);
+                break;
+            }
+        }
+    }
+    t.writeBuf.clear();
+    t.writeOffset = 0;
+    return true;
+}
+
+bool NetworkEngine::closeFinishedTunnelLocked(ActiveTunnel& t, size_t tunnelCount) {
+    if (!t.closeRequested) {
+        if (!t.closeAfterFlush || t.connecting) return false;
+        if (flushTunnelLocked(t)) {
+            if (!t.writeBuf.empty()) {
+                // The program may be paused and read on later. One that takes nothing gives way only when slots run short.
+                if (tunnelCount < MAX_ACTIVE_TUNNELS * 3 / 4 ||
+                    nowTickMs() - t.flushProgressMs <= tunnelFlushTimeoutMs_.load()) return false;
+            } else {
+                // Input left unread would turn the close into a reset, which can destroy the data just written.
+                shutdown(t.sock, SD_SEND);
+                char unread[16384];
+                for (int i = 0; i < 64 && recv(t.sock, unread, sizeof(unread), 0) > 0; ++i) {}
+            }
+        }
+    }
+    socket_close(t.sock);
     return true;
 }
 
@@ -617,6 +700,7 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
         };
         std::vector<PollItem> items;
         std::vector<pollfd_t> pollFds;
+        std::vector<uint32_t> droppedTunnels;
 
         {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
@@ -635,9 +719,11 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
                 }
             }
             for (auto it = viewerTunnels_.begin(); it != viewerTunnels_.end(); ) {
-                if (it->second.closeRequested) {
-                    socket_close(it->second.sock);
+                if (closeFinishedTunnelLocked(it->second, viewerTunnels_.size())) {
+                    if (it->second.closeRequested) droppedTunnels.push_back(it->first);
                     it = viewerTunnels_.erase(it);
+                } else if (it->second.closeAfterFlush) {
+                    ++it;   // written to by the sweep itself; WSAPoll would report a half-closed socket as hung up
                 } else {
                     pollfd_t pfd{};
                     pfd.fd = it->second.sock;
@@ -650,6 +736,13 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
                     ++it;
                 }
             }
+        }
+
+        for (uint32_t tid : droppedTunnels) {
+            TunnelCloseHeader tch{};
+            tch.tunnelId = tid;
+            tch.reasonCode = 2;
+            sendViewerEncryptedPacket(PacketType::TUNNEL_CLOSE, 0, &tch, sizeof(tch));
         }
 
         if (pollFds.empty()) {
@@ -712,30 +805,7 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                 auto it = viewerTunnels_.find(items[i].id);
                 if (it != viewerTunnels_.end() && !it->second.closeRequested) {
-                    auto& t = it->second;
-                    while (t.writeOffset < t.writeBuf.size()) {
-                        const size_t rem = t.writeBuf.size() - t.writeOffset;
-                        int n = send(t.sock, reinterpret_cast<const char*>(t.writeBuf.data() + t.writeOffset),
-                                     static_cast<int>(std::min<size_t>(rem, 65536)), 0);
-                        if (n > 0) {
-                            t.writeOffset += static_cast<size_t>(n);
-                            for (auto& r : tunnelRules_) {
-                                if (r.ruleId == t.ruleId) {
-                                    r.bytesTransferredIn += static_cast<size_t>(n);
-                                    break;
-                                }
-                            }
-                        } else if (n < 0 && socket_is_wouldblock(socket_errno())) {
-                            break;
-                        } else {
-                            tunnelFailed = true;
-                            break;
-                        }
-                    }
-                    if (t.writeOffset == t.writeBuf.size()) {
-                        t.writeBuf.clear();
-                        t.writeOffset = 0;
-                    }
+                    tunnelFailed = !flushTunnelLocked(it->second);
                 }
             }
 
@@ -780,8 +850,7 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
             auto it = viewerTunnels_.find(tid);
             if (it != viewerTunnels_.end()) {
-                socket_close(it->second.sock);
-                viewerTunnels_.erase(it);
+                closeTunnelAfterFlushLocked(it->second);   // it may only have finished sending
             }
         }
     }
@@ -837,8 +906,8 @@ void NetworkEngine::hostTunnelProxyLoop() {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
             for (auto it = hostTunnels_.begin(); it != hostTunnels_.end(); ) {
                 auto& t = it->second;
-                if (t.closeRequested) {
-                    socket_close(t.sock);
+                if (closeFinishedTunnelLocked(t, hostTunnels_.size())) {
+                    if (t.closeRequested) timedOutTunnels.push_back({ t.tunnelId, 2 });
                     it = hostTunnels_.erase(it);
                     continue;
                 }
@@ -846,6 +915,10 @@ void NetworkEngine::hostTunnelProxyLoop() {
                     timedOutTunnels.push_back({ t.tunnelId, 1 });
                     socket_close(t.sock);
                     it = hostTunnels_.erase(it);
+                    continue;
+                }
+                if (t.closeAfterFlush && !t.connecting) {
+                    ++it;   // written to by the sweep itself, as on the viewer's end
                     continue;
                 }
                 pollfd_t pfd{};
@@ -911,24 +984,7 @@ void NetworkEngine::hostTunnelProxyLoop() {
                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                 auto it = hostTunnels_.find(items[i].tunnelId);
                 if (it != hostTunnels_.end() && !it->second.closeRequested) {
-                    auto& t = it->second;
-                    while (t.writeOffset < t.writeBuf.size()) {
-                        const size_t rem = t.writeBuf.size() - t.writeOffset;
-                        int n = send(t.sock, reinterpret_cast<const char*>(t.writeBuf.data() + t.writeOffset),
-                                     static_cast<int>(std::min<size_t>(rem, 65536)), 0);
-                        if (n > 0) {
-                            t.writeOffset += static_cast<size_t>(n);
-                        } else if (n < 0 && socket_is_wouldblock(socket_errno())) {
-                            break;
-                        } else {
-                            tunnelFailed = true;
-                            break;
-                        }
-                    }
-                    if (t.writeOffset == t.writeBuf.size()) {
-                        t.writeBuf.clear();
-                        t.writeOffset = 0;
-                    }
+                    tunnelFailed = !flushTunnelLocked(it->second);
                 }
             }
 
@@ -965,8 +1021,8 @@ void NetworkEngine::hostTunnelProxyLoop() {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
             auto it = hostTunnels_.find(tc.first);
             if (it != hostTunnels_.end()) {
-                socket_close(it->second.sock);
-                hostTunnels_.erase(it);
+                it->second.connecting = false;
+                closeTunnelAfterFlushLocked(it->second);   // it may only have finished sending
             }
         }
     }

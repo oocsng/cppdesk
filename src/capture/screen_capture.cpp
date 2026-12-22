@@ -252,8 +252,8 @@ bool TileCodec::decompressZstd(const void* src, size_t srcLen, void* dst, size_t
 
 #if defined(_WIN32)
 
+// No codec lock: every object here is this call's own, and a recorder's whole frame would hold up tile decoding.
 std::vector<uint8_t> TileCodec::encodeJpeg(const uint8_t* bgra, int width, int height, int quality) {
-    std::lock_guard<std::mutex> gdiLock(g_gdiplusCodecMutex);
     initGdiPlus();
     if (!g_hasJpegClsid || !bgra || width <= 0 || height <= 0) return {};
 

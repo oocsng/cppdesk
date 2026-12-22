@@ -700,8 +700,11 @@ void NetworkEngine::handleIncomingVoiceChunk(const uint8_t* payload, size_t len,
                                  (source == SessionTarget::Auto && !viewerActive_.load());
     if (fromHostSession && !voiceOpenFailed_.load() && !voiceIntercom_.isCapturing() &&
         activeHostClientSock_.load() != ~uintptr_t(0)) {
-        if (startVoiceIntercom(SessionTarget::Host)) hostMicLive_.store(true);
-        else voiceOpenFailed_.store(true);
+        if (startVoiceIntercom(SessionTarget::Host)) {
+            hostMicLive_.store(true);
+            // The permission may have been taken away while the device opened.
+            if ((hostLivePermissions_.load() & PERM_INPUT) == 0) stopVoiceIntercom(SessionTarget::Host);
+        } else voiceOpenFailed_.store(true);
     }
 }
 

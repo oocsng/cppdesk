@@ -50,7 +50,7 @@ void NetworkEngine::disconnectViewer() {
     stopVoiceIntercom(SessionTarget::Viewer);
     viewerPrivacyModeActive_.store(false);
     whiteboardMgr_.clearAllStrokes();
-    clipFileMgr_.reset();
+    clipFileMgr_.reset(SessionTarget::Viewer);
     uintptr_t s = viewerSock_.exchange(~uintptr_t(0));
     if (s != ~uintptr_t(0)) {
         bool enc = viewerEncrypted_.exchange(false);
@@ -69,7 +69,7 @@ void NetworkEngine::disconnectViewer() {
             socket_shutdown(sock);
         }
     }
-    fileManager_.abortActiveTransfers();
+    fileManager_.abortActiveTransfers(SessionTarget::Viewer);
     {
         std::lock_guard<std::mutex> lock(viewerTotpMutex_);
         viewerTotpCancelled_ = true;
@@ -84,6 +84,7 @@ void NetworkEngine::disconnectViewer() {
             }
         }
     }
+    cancelAutoReconnection();   // a reboot token is for the host just left, never for the next one dialled
     shutdownViewerAudioPlayback();
     stopViewerTunnelMultiplexer();
     {
@@ -262,6 +263,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     uint16_t resolvedPort = DEFAULT_HOST_PORT;
     uintptr_t activeVSock = ~uintptr_t(0);
 
+    bool refused = false;   // a person said no: asking again would only bring up the same question
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
         SOCKET connectedSock = INVALID_SOCKET;
 
@@ -631,6 +633,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 sasFingerprint = CryptoUtils::sessionFingerprintHex(viewerSessionKey_);
             }
             uint64_t viewerRecvSeq = 0;
+            bool sentRebootToken = false;
 
             // 3. Compute & send AUTH_RESPONSE (encrypted)
             {
@@ -638,7 +641,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 std::string tokenCopy;
                 {
                     std::lock_guard<std::mutex> lock(rebootTokenMutex_);
-                    if (autoReconnectingWithToken_.load()) {
+                    if (autoReconnectingWithToken_.load() && remoteId == rebootResumeDeskId_) {
                         tokenCopy = rebootResumeToken_;
                     }
                 }
@@ -661,6 +664,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     w.writeBytes(sig.data(), sig.size());
                 } else if (!tokenCopy.empty()) {
                     w.writeU8(AUTH_MODE_REBOOT_TOKEN);
+                    sentRebootToken = true;
                     auto tokenBytes = CryptoUtils::fromHex(tokenCopy);
                     if (tokenBytes.size() == 32) {
                         w.writeBytes(tokenBytes.data(), 32);
@@ -733,6 +737,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                     return viewerTotpSubmitted_ || viewerTotpCancelled_ || !viewerActive_.load();
                                 });
                                 if (!signaled || viewerTotpCancelled_ || !viewerActive_.load()) {
+                                    refused = viewerTotpCancelled_;
+                                    if (refused) cancelAutoReconnection();   // before "Error" shows
                                     setStatus(ViewerConnectionState::Error, "2FA verification cancelled or timed out.");
                                     abortHandshake();
                                     return false;
@@ -779,7 +785,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
 
                     if (code != AuthResultCode::Accepted) {
-                        if (!isReconnecting) {
+                        if (sentRebootToken && code == AuthResultCode::InvalidPassword) {
+                            autoReconnectingWithToken_.store(false);   // it will not work later either: the password is next
+                        }
+                        refused = code == AuthResultCode::RejectedByUser;
+                        if (refused) cancelAutoReconnection();   // before "Error" shows
+                        if (!isReconnecting || refused) {
                             setStatus(ViewerConnectionState::Error, msg.empty() ? "Authentication rejected." : msg);
                         }
                         abortHandshake();
@@ -790,6 +801,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);
 
+                    cancelAutoReconnection();   // before "Connected" shows, so it cannot wipe a reboot asked for right after
                     int activeMonIdx = 0;
                     {
                         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
@@ -873,19 +885,19 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
         } else {
             bool recovered = false;
-            uint32_t maxAttempts = autoReconnectingWithToken_.load() ? 40 : 3;
+            uint32_t maxAttempts = rebootPending_.load() ? 40 : 3;
             for (uint32_t attempt = 1; attempt <= maxAttempts && viewerActive_.load() && running_.load(); ++attempt) {
                 {
                     std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                     viewerStats_.state = ViewerConnectionState::Reconnecting;
                     viewerStats_.reconnectAttempt = attempt;
-                    if (rebootPending_.load() || autoReconnectingWithToken_.load()) {
+                    if (rebootPending_.load()) {
                         viewerStats_.statusMessage = "Host rebooting... Waiting for reconnect (" + std::to_string(attempt) + "/" + std::to_string(maxAttempts) + ")...";
                     } else {
                         viewerStats_.statusMessage = "Connection lost. Reconnecting (attempt " + std::to_string(attempt) + "/3)...";
                     }
                 }
-                uint32_t backoffMs = autoReconnectingWithToken_.load() ? 2500 : ((attempt == 1) ? 1000 : (attempt == 2) ? 3000 : 5000);
+                uint32_t backoffMs = rebootPending_.load() ? 2500 : ((attempt == 1) ? 1000 : (attempt == 2) ? 3000 : 5000);
                 for (uint32_t waited = 0; waited < backoffMs && viewerActive_.load() && running_.load(); waited += 100) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
@@ -893,15 +905,15 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
                 if (doConnectAndAuth(true)) {
                     recovered = true;
-                    autoReconnectingWithToken_.store(false);
-                    rebootPending_.store(false);
                     break;
                 }
+                if (refused) break;
             }
 
             if (!recovered) {
                 if (viewerActive_.load()) {
-                    setStatus(ViewerConnectionState::Error, "Connection lost. Reconnect failed after 3 attempts.");
+                    cancelAutoReconnection();
+                    if (!refused) setStatus(ViewerConnectionState::Error, "Connection lost. Reconnect failed after 3 attempts.");
                     viewerActive_.store(false);
                 }
                 break;
@@ -946,12 +958,13 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     if (clipboardSyncEnabled_.load()) {
                         clipFileMgr_.pollLocalClipboardFiles([this](PacketType t, const std::vector<uint8_t>& p) {
                             return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                        });
+                        }, SessionTarget::Viewer);
                     }
                 }
 
-                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4);
+                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4, SessionTarget::Viewer);
                 fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
+                if (fileSyncMgr_.checkTimeout(GetTickCount64())) sendSyncAbort(SessionTarget::Viewer);
 
                 SOCKET ws = toWinSock(vSock);
                 if (ws == INVALID_SOCKET) {
@@ -1227,12 +1240,18 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         }
                         case PacketType::REMOTE_REBOOT_CONFIRM: {
                             RemoteRebootConfirmPayload c{};
-                            if (deserializeRemoteRebootConfirm(payload.data(), payload.size(), c) && c.accepted) {
+                            if (deserializeRemoteRebootConfirm(payload.data(), payload.size(), c) &&
+                                rebootRequested_.exchange(false) && c.accepted) {
+                                uint64_t hostDeskId = 0;
+                                {
+                                    std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+                                    hostDeskId = viewerStats_.remoteDeskId;
+                                }
                                 std::lock_guard<std::mutex> lock(rebootTokenMutex_);
                                 rebootResumeToken_ = c.resumeTokenHex;
-                                rebootResumeDeskId_ = targetDeskId;
+                                rebootResumeDeskId_ = hostDeskId;
                                 rebootResumeTargetInput_ = targetInput;
-                                autoReconnectingWithToken_.store(true);
+                                autoReconnectingWithToken_.store(!c.resumeTokenHex.empty());
                                 rebootPending_.store(true);
                                 rebootCountdown_.store(c.countdownSeconds);
                             }
@@ -1299,6 +1318,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         }
                         case PacketType::PERMISSION_UPDATE: {
                             uint8_t newPerms = r.readU8();
+                            if ((newPerms & PERM_FILE_TRANSFER) == 0) {
+                                fileSyncMgr_.failSync("The other desk does not allow file transfers.");
+                            }
                             std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                             viewerStats_.grantedPermissions = newPerms;
                             break;
@@ -1336,7 +1358,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
                                 clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
                                     return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                                });
+                                }, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1347,7 +1369,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
                                     [this](PacketType t, const std::vector<uint8_t>& p) {
                                         return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                                    });
+                                    }, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1357,7 +1379,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 r.readBytes(&chkHdr, sizeof(chkHdr));
                                 if (r.hasRemaining(chkHdr.dataLength)) {
                                     clipFileMgr_.handleFileChunk(chkHdr.transferId, chkHdr.fileIndex, chkHdr.offset,
-                                        r.currentPtr(), chkHdr.dataLength, chkHdr.sha256);
+                                        r.currentPtr(), chkHdr.dataLength, chkHdr.sha256, SessionTarget::Viewer);
                                 }
                             }
                             break;
@@ -1366,7 +1388,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (r.hasRemaining(sizeof(ClipboardFileCancelHeader))) {
                                 ClipboardFileCancelHeader cnlHdr{};
                                 r.readBytes(&cnlHdr, sizeof(cnlHdr));
-                                clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode);
+                                clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1378,7 +1400,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 uint64_t fsz = r.readU64();
                                 std::string fname = r.readString();
                                 // the offer's remote target hint and drop point are ignored: a viewer always saves into the receive dir
-                                fileManager_.handleFileOffer(tid, fsz, fname);
+                                fileManager_.handleFileOffer(tid, fsz, fname, {}, sendPacketHelper, SessionTarget::Viewer);
+                            } else {
+                                FileTransferManager::sendRefusal(r.readU32(), sendPacketHelper);
                             }
                             break;
                         }
@@ -1388,7 +1412,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 uint64_t off = r.readU64();
                                 uint32_t clen = r.readU32();
                                 if (r.hasRemaining(clen)) {
-                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen);
+                                    fileManager_.handleFileChunk(tid, off, r.currentPtr(), clen, sendPacketHelper, SessionTarget::Viewer);
                                 }
                             }
                             break;
@@ -1397,15 +1421,15 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (!viewerOnly_.load()) {
                                 uint32_t tid = r.readU32();
                                 std::string sha = r.readString();
-                                fileManager_.handleFileComplete(tid, sha);
+                                fileManager_.handleFileComplete(tid, sha, sendPacketHelper, SessionTarget::Viewer);
                             }
                             break;
                         }
                         case PacketType::FILE_CANCEL: {
-                            if (!viewerOnly_.load()) {
-                                uint32_t tid = r.readU32();
-                                fileManager_.handleFileCancel(tid);
-                            }
+                            // Viewer-only engines too: they send files, and must learn that one was refused
+                            uint32_t tid = r.readU32();
+                            const bool refused = r.hasRemaining(1) && r.readU8() == 1;
+                            fileManager_.handleFileCancel(tid, refused, SessionTarget::Viewer);
                             break;
                         }
                         case PacketType::CHAT_MESSAGE: {
@@ -1493,8 +1517,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 std::lock_guard<std::mutex> lk(tunnelMutex_);
                                 auto it = viewerTunnels_.find(tch.tunnelId);
                                 if (it != viewerTunnels_.end()) {
-                                    it->second.closeRequested = true;
-                                    socket_shutdown(it->second.sock);
+                                    closeTunnelAfterFlushLocked(it->second);
                                 }
                             }
                             break;
@@ -1672,6 +1695,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
         } catch (...) {}
 
+        fileSyncMgr_.failSync("The connection ended.");
         viewerEncrypted_.store(false);
         viewerSock_.store(~uintptr_t(0));
         closeWinSock(activeVSock);
@@ -1686,6 +1710,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         }
         localIsOutdated_.store(false);
         remoteIsOutdated_.store(false);
+        // The host forgot its half of these with the connection, so a reconnect cannot carry them on
+        fileManager_.abortActiveTransfers(SessionTarget::Viewer);
+        clipFileMgr_.reset(SessionTarget::Viewer);
 
         if (socketDropped && viewerActive_.load() && running_.load()) {
             isReconnecting = true;
@@ -1709,7 +1736,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         CryptoUtils::secureZero(viewerSessionKey_.data(), viewerSessionKey_.size());
     }
     viewerActive_.store(false);
-    fileManager_.abortActiveTransfers();
+    fileManager_.abortActiveTransfers(SessionTarget::Viewer);
     {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
         if (viewerStats_.state != ViewerConnectionState::Error) {

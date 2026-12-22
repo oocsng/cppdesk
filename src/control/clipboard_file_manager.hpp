@@ -18,6 +18,9 @@
 
 namespace cppdesk {
 
+// Which of this PC's sessions something belongs to: Viewer = this PC views the peer, Host = the peer views this PC.
+enum class SessionTarget : uint8_t { Auto = 0, Viewer = 1, Host = 2 };
+
 enum class TransferStatus : uint8_t {
     InProgress = 0,
     Completed  = 1,
@@ -32,6 +35,7 @@ struct FileTransferItem {
     uint64_t       totalBytes = 0;
     uint64_t       transferredBytes = 0;
     bool           isOutgoing = false;
+    SessionTarget  session = SessionTarget::Auto;
     TransferStatus status = TransferStatus::InProgress;
     std::string    statusText;
     std::string    sha256Hex;
@@ -86,8 +90,14 @@ public:
     static bool setClipboardUtf8(const std::string& utf8Text);
     static bool getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim = 640);
 
+    // CLIPBOARD_TEXT carries a 16-bit length: longer text is not sent, and the user is told instead.
+    static constexpr size_t kMaxSyncTextBytes = 65535;
+
     // Returns true if user copied new text locally (ignores changes we applied from remote)
     bool pollLocalChange(std::string& outNewText);
+
+    void noteTextTooLong() { textTooLong_.store(true); }
+    bool takeTextTooLong() { return textTooLong_.exchange(false); }   // true once per copied text that was too long
 
     // Apply incoming remote clipboard text and record hash to avoid echo loop
     void applyRemoteClipboard(const std::string& utf8Text);
@@ -96,8 +106,12 @@ public:
     const ClipboardHistoryManager& history() const { return history_; }
 
 private:
+    bool acceptLocalTextLocked(std::string& text, std::string& outNewText);
+
+    std::mutex              mutex_;   // the session loop polls while the reader thread applies the peer's text
     uint32_t                lastSeqNumber_ = 0;
     std::string             lastAppliedHash_;
+    std::atomic<bool>       textTooLong_{false};
     ClipboardHistoryManager history_;
 };
 
@@ -119,36 +133,45 @@ public:
     std::string receiveDirectory() const;
     void openReceiveDirectoryInExplorer() const;
 
-    // Queue a local file to be sent to the connected peer
+    // Queue a local file to be sent to the connected peer. The first few are offered at once, the rest when they
+    // reach the front of the queue. The transfer belongs to session: only that session sends, cancels or aborts it.
     uint32_t startOutgoingFile(const std::string& filePath, const SendPacketFn& sendPacket,
                                FileOfferTarget targetHint = FileOfferTarget::DefaultDownloads,
-                               float dropNx = 0.0f, float dropNy = 0.0f);
+                               float dropNx = 0.0f, float dropNy = 0.0f, SessionTarget session = SessionTarget::Auto);
     // For paths already decoded from UTF-8 (the remote file browser); a std::string path is read as the ANSI code page.
     uint32_t startOutgoingFile(const std::filesystem::path& path, const SendPacketFn& sendPacket,
                                FileOfferTarget targetHint = FileOfferTarget::DefaultDownloads,
-                               float dropNx = 0.0f, float dropNy = 0.0f);
+                               float dropNx = 0.0f, float dropNy = 0.0f, SessionTarget session = SessionTarget::Auto);
 
     // Recursively queue a file or directory tree for transfer
     int startOutgoingPath(const std::string& path, const SendPacketFn& sendPacket,
                           FileOfferTarget targetHint = FileOfferTarget::DefaultDownloads,
-                          float dropNx = 0.0f, float dropNy = 0.0f);
+                          float dropNx = 0.0f, float dropNy = 0.0f, SessionTarget session = SessionTarget::Auto);
 
-    // Pump up to maxChunks outgoing chunks (called periodically by session worker)
-    bool pumpOutgoingChunks(const SendPacketFn& sendPacket, int maxChunks = 4);
+    // Pump up to maxChunks outgoing chunks of session (called periodically by its worker); 0 sends only due cancels
+    bool pumpOutgoingChunks(const SendPacketFn& sendPacket, int maxChunks = 4, SessionTarget session = SessionTarget::Auto);
 
-    // Cancel an active outgoing or incoming transfer and notify peer
-    bool cancelTransfer(uint32_t transferId, const SendPacketFn& sendPacket = nullptr);
+    // Cancel an active outgoing or incoming transfer and notify peer (for an outgoing one, on the next pump)
+    bool cancelTransfer(uint32_t transferId, const SendPacketFn& sendPacket = nullptr, SessionTarget session = SessionTarget::Auto);
 
-    // Abort all in-progress transfers on unexpected session disconnect and purge .part files
-    void abortActiveTransfers();
+    // Abort session's in-progress transfers (Auto: every session's) on disconnect and purge .part files
+    void abortActiveTransfers(SessionTarget session = SessionTarget::Auto);
 
-    // Handle incoming file transfer packets from remote peer
+    // Tells the sender of transferId that its file was not taken. A v1.0 sender shows it as cancelled.
+    static void sendRefusal(uint32_t transferId, const SendPacketFn& sendPacket);
+
+    // Handle incoming file transfer packets from remote peer; a file that cannot be taken is refused through sendPacket
     // dropFolder (if an existing directory) is where the file lands; otherwise the receive directory
     void handleFileOffer(uint32_t transferId, uint64_t totalBytes, const std::string& fileName,
-                         const std::filesystem::path& dropFolder = {});
-    void handleFileChunk(uint32_t transferId, uint64_t offset, const uint8_t* chunkData, size_t chunkLen);
-    void handleFileComplete(uint32_t transferId, const std::string& sha256Hex);
-    void handleFileCancel(uint32_t transferId);
+                         const std::filesystem::path& dropFolder = {}, const SendPacketFn& sendPacket = nullptr,
+                         SessionTarget session = SessionTarget::Auto);
+    void handleFileChunk(uint32_t transferId, uint64_t offset, const uint8_t* chunkData, size_t chunkLen,
+                         const SendPacketFn& sendPacket = nullptr, SessionTarget session = SessionTarget::Auto);
+    void handleFileComplete(uint32_t transferId, const std::string& sha256Hex,
+                            const SendPacketFn& sendPacket = nullptr, SessionTarget session = SessionTarget::Auto);
+    void handleFileCancel(uint32_t transferId, bool refused = false, SessionTarget session = SessionTarget::Auto);
+    // Ends the files session is sending here, and tells it so (the permission went away)
+    void refuseIncoming(SessionTarget session, const SendPacketFn& sendPacket);
 
     void clearCompleted();
     std::vector<FileTransferItem> snapshotTransfers() const;
@@ -160,7 +183,12 @@ private:
 
     struct ActiveOutgoing {
         uint32_t                           transferId = 0;
-        std::string                        filePath;
+        SessionTarget                      session = SessionTarget::Auto;
+        bool                               offered = false;   // the file is open only once it is offered
+        FileOfferTarget                    targetHint = FileOfferTarget::DefaultDownloads;
+        float                              dropNx = 0.0f;
+        float                              dropNy = 0.0f;
+        std::filesystem::path              path;
         std::string                        fileName;
         uint64_t                           totalBytes = 0;
         uint64_t                           offset = 0;
@@ -174,6 +202,7 @@ private:
 
     struct ActiveIncoming {
         uint32_t                           transferId = 0;
+        SessionTarget                      session = SessionTarget::Auto;
         std::string                        fileName;
         std::string                        partPath;
         std::string                        savePath;
@@ -187,7 +216,15 @@ private:
         std::unique_ptr<IncrementalSha256> hasher;
     };
 
+    static bool openOutgoing(ActiveOutgoing& out);
+    static std::vector<uint8_t> offerPacket(const ActiveOutgoing& out);
+    // These return false when the file is refused or lost, which the sender must be told.
+    bool acceptOffer(uint32_t transferId, uint64_t totalBytes, const std::string& fileName,
+                     const std::filesystem::path& dropFolder, SessionTarget session);
+    bool acceptChunk(uint32_t transferId, uint64_t offset, const uint8_t* chunkData, size_t chunkLen, SessionTarget session);
+    bool acceptComplete(uint32_t transferId, const std::string& sha256Hex, SessionTarget session);
     void pushItemLocked(FileTransferItem item);
+    std::optional<std::filesystem::path> freePathLocked(const std::filesystem::path& wanted) const;   // "a.txt", else "a (1).txt", ...
 
     mutable std::mutex                             mutex_;
     std::string                                    receiveDir_;
@@ -195,6 +232,7 @@ private:
     std::vector<FileTransferItem>                  items_;
     std::vector<std::unique_ptr<ActiveOutgoing>>   outgoingQueue_;
     std::vector<std::unique_ptr<ActiveIncoming>>   incomingStreams_;
+    std::vector<std::pair<SessionTarget, uint32_t>> cancelsToSend_;   // sent by the pump, so none overtakes its offer
 };
 
 class ClipboardFileTransferManager {
@@ -205,23 +243,27 @@ public:
     ~ClipboardFileTransferManager();
 
     // Polling local clipboard for file copy (CF_HDROP)
-    bool pollLocalClipboardFiles(const SendPacketFn& sendPacket);
+    bool pollLocalClipboardFiles(const SendPacketFn& sendPacket, SessionTarget session = SessionTarget::Auto);
 
     // Remote peer advertised virtual clipboard files (0x37)
-    void handleRemoteFileList(uint32_t transferId, const std::vector<VirtualFileEntry>& files, const SendPacketFn& sendPacket);
+    void handleRemoteFileList(uint32_t transferId, const std::vector<VirtualFileEntry>& files, const SendPacketFn& sendPacket,
+                              SessionTarget session = SessionTarget::Auto);
 
+    // These three act only on files offered to or by session
     // Remote peer requested a specific file chunk (0x38)
-    void handleFileRequest(uint32_t transferId, uint32_t fileIndex, uint64_t offset, uint32_t length, const SendPacketFn& sendPacket);
+    void handleFileRequest(uint32_t transferId, uint32_t fileIndex, uint64_t offset, uint32_t length, const SendPacketFn& sendPacket,
+                           SessionTarget session = SessionTarget::Auto);
 
     // Incoming file chunk delivered with SHA-256 (0x39)
-    void handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32]);
+    void handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32],
+                         SessionTarget session = SessionTarget::Auto);
 
     // Remote peer or local user cancelled transfer (0x3A)
-    void handleFileCancel(uint32_t transferId, uint32_t reasonCode = 1);
+    void handleFileCancel(uint32_t transferId, uint32_t reasonCode = 1, SessionTarget session = SessionTarget::Auto);
     void cancelActiveTransfer(const SendPacketFn& sendPacket = nullptr);
 
-    // Clean up staging directory on session disconnect or reset
-    void reset();
+    // Forget the files session offered or was offered (Auto: every session's) and clean up the staging directory
+    void reset(SessionTarget session = SessionTarget::Auto);
 
     // UI Progress Pill Telemetry & Metrics
     bool isTransferActive() const;
@@ -244,6 +286,7 @@ private:
 
     struct OutgoingState {
         uint32_t                      transferId = 0;
+        SessionTarget                 session = SessionTarget::Auto;
         std::vector<VirtualFileEntry> files;
         std::vector<std::wstring>     fullPaths;
         uint64_t                      totalBytes = 0;
@@ -252,6 +295,8 @@ private:
 
     struct IncomingState {
         uint32_t                      transferId = 0;
+        SessionTarget                 session = SessionTarget::Auto;
+        uint64_t                      offerSerial = 0;   // tells this offer from any other; peers reuse transfer ids
         std::vector<VirtualFileEntry> files;
         uint64_t                      totalBytes = 0;
         uint64_t                      transferredBytes = 0;
@@ -281,16 +326,17 @@ private:
         OutgoingState            outgoing;
         IncomingState            incoming;
         PendingChunkRequest      pendingReq;
+        uint64_t                 lastOfferSerial = 0;
         bool                     destroyed = false;
     };
 
-    static bool fetchChunkFromState(SharedState& st, uint32_t fileIndex, uint64_t offset, uint32_t length, std::vector<uint8_t>& outData);
+    static bool fetchChunkFromState(SharedState& st, uint64_t offerSerial, uint32_t fileIndex, uint64_t offset, uint32_t length, std::vector<uint8_t>& outData);
 
     std::shared_ptr<SharedState> state_;
     uint32_t                 lastSequenceNumber_ = 0;
     uint32_t                 nextTransferId_ = 1001;
     std::wstring             stagingDir_;   // this manager's own folder: engines in one process must not purge each other's
-    std::atomic<uint64_t>    offerGeneration_{0};   // macOS/Linux: the clipboard offer this manager made
+    std::atomic<uint64_t>    offerGeneration_{0};   // the clipboard offer this manager made
     std::atomic<bool>        hasActiveOffer_{false};
 };
 

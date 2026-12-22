@@ -730,6 +730,8 @@ bool IdentityManager::loadOrCreate() {
                 settings_.audioOutputDeviceName = val;
             } else if (key == "receive_dir") {
                 settings_.receiveDir = val;
+            } else if (key == "sync_folder") {
+                settings_.syncFolder = val;
             } else if (key == "wayland_restore_token") {
                 if (val.size() <= 256) settings_.waylandRestoreToken = val;
             } else if (key == "auto_virtual_display") {
@@ -935,6 +937,7 @@ bool IdentityManager::save() const {
         out << "audio_input_device_name=" << sanitizeIniLine(settings_.audioInputDeviceName) << "\n";
         out << "audio_output_device_name=" << sanitizeIniLine(settings_.audioOutputDeviceName) << "\n";
         out << "receive_dir=" << sanitizeIniLine(settings_.receiveDir) << "\n";
+        out << "sync_folder=" << sanitizeIniLine(settings_.syncFolder) << "\n";
         out << "wayland_restore_token=" << sanitizeIniLine(settings_.waylandRestoreToken) << "\n";
         out << "auto_virtual_display=" << (settings_.autoVirtualDisplay ? "1" : "0") << "\n";
         out << "privacy_notice=" << sanitizeIniValue(settings_.privacyCustomNotice) << "\n";

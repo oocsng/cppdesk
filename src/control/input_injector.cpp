@@ -19,6 +19,7 @@
 #include <cmath>
 #include <mutex>
 #include <atomic>
+#include <bitset>
 #include <cstdlib>
 
 namespace cppdesk {
@@ -298,6 +299,12 @@ bool InputInjector::isExtendedVk(uint16_t vk) {
 namespace {
 
 #if defined(_WIN32)
+// What the peer holds down now, so the end of a session can let go of it.
+struct HeldKey { uint16_t vk; uint16_t scan; bool extended; };
+std::mutex g_heldMutex;
+std::vector<HeldKey> g_heldKeys;
+DWORD g_heldButtonUps = 0;   // MOUSEEVENTF_*UP flags still owed
+
 void ensureDesktopSynced() {
     thread_local uint64_t lastSyncTick = 0;
     uint64_t now = GetTickCount64();
@@ -410,6 +417,11 @@ void InputInjector::injectMouseButton(MouseButtonId button, bool isDown, float n
             break;
     }
     if (btnFlag == 0) return;
+    {
+        std::lock_guard<std::mutex> lk(g_heldMutex);
+        if (isDown) g_heldButtonUps |= btnFlag << 1;   // each UP flag is its DOWN flag shifted by one
+        else g_heldButtonUps &= ~btnFlag;
+    }
 
     INPUT inputs[2] = {};
     inputs[0].type = INPUT_MOUSE;
@@ -458,6 +470,11 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
     if (scanCode == 0 && vkCode != 0) {
         scanCode = static_cast<uint16_t>(MapVirtualKeyW(vkCode, MAPVK_VK_TO_VSC));
     }
+    {
+        std::lock_guard<std::mutex> lk(g_heldMutex);
+        std::erase_if(g_heldKeys, [&](const HeldKey& k) { return k.vk == vkCode && k.extended == isExtended; });
+        if (isDown && g_heldKeys.size() < 256) g_heldKeys.push_back({vkCode, scanCode, isExtended});
+    }
 
     INPUT inp{};
     inp.type = INPUT_KEYBOARD;
@@ -485,6 +502,22 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
 }
 
 void InputInjector::releaseAllModifiers() {
+    std::vector<HeldKey> keys;
+    DWORD buttonUps = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_heldMutex);
+        keys.swap(g_heldKeys);
+        std::swap(buttonUps, g_heldButtonUps);
+    }
+    if (buttonUps != 0) {
+        ensureDesktopSynced();
+        INPUT inp{};
+        inp.type = INPUT_MOUSE;
+        inp.mi.dwFlags = buttonUps;
+        if (SendInput(1, &inp, sizeof(INPUT)) == 0) mouse_event(buttonUps, 0, 0, 0, 0);
+    }
+    for (const HeldKey& k : keys) injectKeyEvent(k.vk, k.scan, false, k.extended);
+
     const uint16_t modVks[] = {
         VK_LSHIFT, VK_RSHIFT, VK_SHIFT,
         VK_LCONTROL, VK_RCONTROL, VK_CONTROL,
@@ -633,6 +666,7 @@ namespace {
 std::mutex g_macInputMutex;
 MacMouseTracker g_macMouse;
 uint8_t g_macHeldModKeys = 0;
+std::bitset<256> g_macHeldKeys;   // by key code, modifiers included
 CGEventFlags g_macHeldFlags = 0;
 
 uint64_t macNowMs() {
@@ -745,6 +779,7 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
     const uint16_t macKey = macHostKeyCodeForVk(vkCode);
     if (macKey == 0xFFFF) return;
     std::lock_guard<std::mutex> lock(g_macInputMutex);
+    if (macKey < g_macHeldKeys.size()) g_macHeldKeys.set(macKey, isDown);
     const uint8_t bit = macModBitForKeyCode(macKey);
     if (bit) {
         g_macHeldModKeys = isDown ? static_cast<uint8_t>(g_macHeldModKeys | bit)
@@ -761,8 +796,8 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
 
 void InputInjector::releaseAllModifiers() {
     std::lock_guard<std::mutex> lock(g_macInputMutex);
-    // The session ended: let go of every button the peer still held, then of every modifier, so nothing stays
-    // pressed on this Mac.
+    // The session ended: let go of every button and key the peer still held, then of every modifier, so nothing
+    // stays pressed on this Mac.
     CGEventRef here = CGEventCreate(nullptr);
     const CGPoint pt = here ? CGEventGetLocation(here) : CGPointZero;
     if (here) CFRelease(here);
@@ -776,14 +811,17 @@ void InputInjector::releaseAllModifiers() {
     g_macHeldModKeys = 0;
     g_macHeldFlags = 0;
     const CGKeyCode mods[] = { 0x38, 0x3C, 0x3B, 0x3E, 0x3A, 0x3D, 0x37, 0x36 };   // Shift, Control, Option, Command
-    for (CGKeyCode m : mods) {
-        CGEventRef ev = CGEventCreateKeyboardEvent(nullptr, m, false);
+    for (CGKeyCode m : mods) g_macHeldKeys.set(m);
+    for (size_t k = 0; k < g_macHeldKeys.size(); ++k) {
+        if (!g_macHeldKeys.test(k)) continue;
+        CGEventRef ev = CGEventCreateKeyboardEvent(nullptr, static_cast<CGKeyCode>(k), false);
         if (ev) {
             CGEventSetFlags(ev, 0);
             CGEventPost(kCGHIDEventTap, ev);
             CFRelease(ev);
         }
     }
+    g_macHeldKeys.reset();
 }
 
 bool InputInjector::syncToInputDesktop() {
@@ -815,6 +853,9 @@ bool InputInjector::executeSystemAction(SystemActionType) {
 namespace {
 #if __has_include(<X11/Xlib.h>)
 static std::mutex s_x11InputMutex;
+// What the peer holds down now, by button number and keycode; guarded by s_x11InputMutex.
+static std::bitset<4> s_x11HeldButtons;
+static std::bitset<256> s_x11HeldKeys;
 // Caller must hold s_x11InputMutex.
 Display* getCachedX11DisplayLocked() {
     static Display* s_dpy = nullptr;
@@ -886,6 +927,7 @@ void InputInjector::injectMouseButton(MouseButtonId button, bool isDown, float n
     else if (button == MouseButtonId::Middle) xBtn = 2;
 
     XTestFakeButtonEvent(dpy, xBtn, isDown ? True : False, CurrentTime);
+    s_x11HeldButtons.set(xBtn, isDown);
     XFlush(dpy);
 #else
     (void)button; (void)isDown; (void)normX; (void)normY; (void)monitor;
@@ -936,6 +978,7 @@ void InputInjector::injectKeyEvent(uint16_t vkCode, uint16_t scanCode, bool isDo
         KeyCode kc = XKeysymToKeycode(dpy, static_cast<KeySym>(sym));
         if (kc != 0) {
             XTestFakeKeyEvent(dpy, kc, isDown ? True : False, CurrentTime);
+            s_x11HeldKeys.set(kc, isDown);
             XFlush(dpy);
         }
     }
@@ -951,6 +994,15 @@ void InputInjector::releaseAllModifiers() {
     std::lock_guard<std::mutex> lk(s_x11InputMutex);
     Display* dpy = getCachedX11DisplayLocked();
     if (!dpy) return;
+
+    for (unsigned int b = 1; b < s_x11HeldButtons.size(); ++b) {
+        if (s_x11HeldButtons.test(b)) XTestFakeButtonEvent(dpy, b, False, CurrentTime);
+    }
+    for (unsigned int kc = 0; kc < s_x11HeldKeys.size(); ++kc) {
+        if (s_x11HeldKeys.test(kc)) XTestFakeKeyEvent(dpy, kc, False, CurrentTime);
+    }
+    s_x11HeldButtons.reset();
+    s_x11HeldKeys.reset();
 
     uint32_t mods[] = { 0xFFE1, 0xFFE2, 0xFFE3, 0xFFE4, 0xFFE9, 0xFFEA, 0xFFEB, 0xFFEC };
     for (uint32_t sym : mods) {

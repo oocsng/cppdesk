@@ -157,10 +157,10 @@ fillRoundRect 1178.00 152.00 1246.00 182.00 r7.00 c0.94,0.92,0.88,1.00
 fillRoundRect 1180.80 152.80 1243.20 153.80 r0.50 c1.00,1.00,1.00,0.16
 strokeRoundRect 1178.00 152.00 1246.00 182.00 r7.00 c0.89,0.87,0.83,1.00 w1.00
 drawText 1178.00 152.00 1246.00 182.00 Small CC c0.15,0.14,0.13,1.00 |Browse…
-drawText 846.00 188.00 1246.00 202.00 Small LC c0.33,0.31,0.27,1.00 |Folder on the remote desk
+drawText 846.00 188.00 1246.00 202.00 Small LC c0.33,0.31,0.27,1.00 |Folder inside the other desk's shared sync folder
 fillRoundRect 846.00 206.00 1246.00 236.00 r9.00 c0.95,0.93,0.90,1.00
 strokeRoundRect 846.00 206.00 1246.00 236.00 r9.00 c0.89,0.87,0.83,1.00 w1.00
-drawText 859.00 208.00 1233.00 234.00 Body LC c0.41,0.38,0.35,1.00 |C:/remote/sync/path
+drawText 859.00 208.00 1233.00 234.00 Body LC c0.41,0.38,0.35,1.00 |Leave empty for the whole shared folder
 drawText 846.00 242.00 1246.00 256.00 Small LC c0.33,0.31,0.27,1.00 |Direction
 fillRoundRect 846.00 260.00 1246.00 292.00 r9.00 c0.95,0.93,0.90,1.00
 strokeRoundRect 846.00 260.00 1246.00 292.00 r9.00 c0.89,0.87,0.83,1.00 w1.00
@@ -180,9 +180,10 @@ fillRoundRect 846.00 330.00 1042.00 360.00 r7.50 c0.94,0.92,0.88,1.00
 fillRoundRect 849.00 330.80 1039.00 331.80 r0.50 c1.00,1.00,1.00,0.16
 strokeRoundRect 846.00 330.00 1042.00 360.00 r7.50 c0.89,0.87,0.83,1.00 w1.00
 drawText 846.00 330.00 1042.00 360.00 Small CC c0.15,0.14,0.13,1.00 |Preview changes
-fillRoundRect 1050.00 330.00 1246.00 360.00 r7.50 c0.85,0.47,0.34,1.00
+fillRoundRect 1050.00 330.00 1246.00 360.00 r7.50 c0.94,0.92,0.88,1.00
 fillRoundRect 1053.00 330.80 1243.00 331.80 r0.50 c1.00,1.00,1.00,0.16
-drawText 1050.00 330.00 1246.00 360.00 Small CC c1.00,1.00,1.00,1.00 |Start sync
+strokeRoundRect 1050.00 330.00 1246.00 360.00 r7.50 c0.89,0.87,0.83,1.00 w1.00
+drawText 1050.00 330.00 1246.00 360.00 Small CC c0.41,0.38,0.35,1.00 |Start sync
 drawText 846.00 368.00 1246.00 384.00 BodyBold LC c0.33,0.31,0.27,1.00 |Ready
 fillRoundRect 846.00 388.00 1246.00 394.00 r3.00 c0.89,0.87,0.83,1.00
 drawText 846.00 398.00 1246.00 412.00 Small LC c0.41,0.38,0.35,1.00 |0 of 0 files · 0.0 of 0.0 MB · 0 KB/s

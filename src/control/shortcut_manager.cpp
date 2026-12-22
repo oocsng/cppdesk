@@ -1,4 +1,5 @@
 #include "shortcut_manager.hpp"
+#include "../core/crypto_identity.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -9,6 +10,12 @@
 #include <shlobj.h>
 #include <objbase.h>
 #include <shlwapi.h>
+#else
+#include <cstring>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #endif
 
 #include <vector>
@@ -207,7 +214,146 @@ bool ShortcutManager::setUriProtocolRegistered(bool) {
 }
 #endif
 
-std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLine) {
+std::string ShortcutManager::deskIdFromLink(const std::string& link) {
+    if (link.rfind("cppdesk://", 0) != 0) return "";
+    std::string id = link.substr(10);
+    while (!id.empty() && (id.back() == '/' || id.back() == '\\')) id.pop_back();
+    const uint64_t deskId = CryptoUtils::parseDeskId(id);
+    return deskId ? std::to_string(deskId) : "";
+}
+
+#if defined(_WIN32)
+bool ShortcutManager::sendConnectRequest(HWND window, const std::string& deskId) {
+    COPYDATASTRUCT data{};
+    data.dwData = kConnectRequest;
+    data.cbData = static_cast<DWORD>(deskId.size());
+    data.lpData = const_cast<char*>(deskId.data());
+    DWORD_PTR handled = 0;
+    return SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 3000, &handled) && handled;
+}
+
+std::string ShortcutManager::readConnectRequest(const COPYDATASTRUCT* data) {
+    if (!data || data->dwData != kConnectRequest || !data->lpData || data->cbData != 9) return "";
+    return std::string(static_cast<const char*>(data->lpData), data->cbData);
+}
+#else
+namespace {
+bool inboxAddress(const std::string& path, sockaddr_un& addr) {
+    addr = {};
+    addr.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(addr.sun_path)) return false;
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    return true;
+}
+} // namespace
+
+int ShortcutManager::openConnectInbox(const std::string& socketPath) {
+    sockaddr_un addr;
+    if (!inboxAddress(socketPath, addr)) return -1;
+    const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    unlink(socketPath.c_str());   // left behind by a crash; the caller holds the single-instance lock
+    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool ShortcutManager::sendConnectRequest(const std::string& socketPath, const std::string& deskId) {
+    sockaddr_un addr;
+    if (!inboxAddress(socketPath, addr)) return false;
+    const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    const bool sent = sendto(fd, deskId.data(), deskId.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) ==
+                      static_cast<ssize_t>(deskId.size());
+    close(fd);
+    return sent;
+}
+
+std::string ShortcutManager::readConnectRequest(int inbox) {
+    char buf[16];   // longer than a desk ID, so an oversized request arrives cut but still wrong
+    const ssize_t n = recv(inbox, buf, sizeof(buf), MSG_DONTWAIT);
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : "";
+}
+#endif
+
+static std::string linkText(const std::wstring& arg) {
+    std::string link;
+    for (wchar_t c : arg) link += c < 128 ? static_cast<char>(c) : '?';
+    return link;
+}
+
+bool ShortcutManager::isLinkArgument(const std::wstring& arg) {
+    std::wstring lower = arg;
+    for (wchar_t& c : lower) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+    return lower.find(L"cppdesk:") != std::wstring::npos;
+}
+
+StartupOptions ShortcutManager::parseStartupOptions(const std::vector<std::wstring>& args) {
+    StartupOptions o;
+    bool haveDesk = false;   // the first valid desk ID counts
+    auto connectTo = [&](const std::wstring& value, bool keepOther) {
+        if (haveDesk) return;
+        const std::string target(value.begin(), value.end());
+        const std::string clean = sanitizeDeskId(target);
+        haveDesk = clean.size() == 9;
+        if (haveDesk) o.connectTarget = clean;
+        else if (keepOther) o.connectTarget = target;
+    };
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::wstring& arg = args[i];
+        const bool hasValue = i + 1 < args.size();
+        if (isLinkArgument(arg)) {   // the rest came with the link
+            if (!haveDesk) {
+                o.fromLink = true;
+                o.connectTarget = deskIdFromLink(linkText(arg));
+            }
+            break;
+        }
+        if (arg == L"--service-install" || arg == L"--service-uninstall" || arg == L"--service-start" || arg == L"--service-stop") {
+            o.serviceControl = true;
+        } else if (arg == L"--service-run") {
+            o.serviceRun = true;
+        } else if (arg == L"--daemon" || arg == L"--host-only") {
+            o.hostOnly = true;
+        } else if (arg == L"--update-target" && hasValue) {
+            o.updateTarget = args[++i];
+        } else if (arg == L"--wait-pid" && hasValue) {
+            try {
+                o.updateWaitPid = std::stoul(args[++i]);
+            } catch (...) {}
+        } else if (arg == L"--instance" && hasValue) {
+            try {
+                o.instanceId = std::stoi(args[++i]);
+            } catch (...) {}
+        } else if (arg == L"--ui-snapshot" && hasValue) {
+            o.uiSnapshotDir = args[++i];
+        } else if (arg == L"--record") {
+            o.uiSnapshotRecord = true;
+        } else if ((arg == L"--connect" || arg == L"-c") && hasValue) {
+            connectTo(args[++i], arg == L"--connect");
+        } else if (arg.rfind(L"--connect=", 0) == 0) {
+            connectTo(arg.substr(10), false);
+        } else if (arg == L"--relay-server") {
+            o.relayServer = true;
+            if (hasValue) {
+                try {
+                    const int p = std::stoi(args[i + 1]);
+                    if (p > 0 && p <= 65535) {
+                        o.relayPort = static_cast<uint16_t>(p);
+                        ++i;
+                    }
+                } catch (...) {}
+            }
+        }
+    }
+    return o;
+}
+
+std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLine, bool* fromLink) {
+    if (fromLink) *fromLink = false;
     if (cmdLine.empty()) {
         return "";
     }
@@ -270,18 +416,10 @@ std::string ShortcutManager::parseStartupConnectTarget(const std::wstring& cmdLi
                 targetId = clean;
                 break;
             }
-        } else if (arg.rfind(L"cppdesk://", 0) == 0) {
-            std::wstring val = arg.substr(10);
-            // remove trailing slashes
-            while (!val.empty() && (val.back() == L'/' || val.back() == L'\\')) {
-                val.pop_back();
-            }
-            std::string s(val.begin(), val.end());
-            std::string clean = sanitizeDeskId(s);
-            if (clean.size() == 9) {
-                targetId = clean;
-                break;
-            }
+        } else if (i > 0 && isLinkArgument(arg)) {
+            if (fromLink) *fromLink = true;
+            targetId = deskIdFromLink(linkText(arg));
+            break;
         }
     }
 

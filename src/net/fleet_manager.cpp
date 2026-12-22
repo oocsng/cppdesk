@@ -134,6 +134,13 @@ void FleetManager::pushClipboardToAll() {
         if (auto* e = connected(*m)) e->pushLocalClipboardNow();
 }
 
+bool FleetManager::takeTextTooLong() {
+    bool any = false;
+    for (const auto& m : snapshot())
+        if (m->engine && m->engine->clipboardManager().takeTextTooLong()) any = true;
+    return any;
+}
+
 size_t FleetManager::sendFileToAll(const std::string& path) {
     size_t queued = 0;
     for (const auto& m : snapshot())

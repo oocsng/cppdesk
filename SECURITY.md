@@ -93,6 +93,7 @@ What CppDesk does **not** do:
 - No hardcoded public relay server.
 - No bundled closed-source binaries.
 - No background service unless the user explicitly installs it.
+- Folder sync is refused until the host chooses a shared sync folder. A peer can read, write or delete only inside that folder, and only while it has the file transfer permission. Paths with `..`, absolute paths, links and junctions are refused, and nothing is deleted unless the viewer turned that on and saw it in a preview.
 
 ## Security Audit Map
 

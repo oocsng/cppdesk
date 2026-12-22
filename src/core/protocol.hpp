@@ -16,8 +16,8 @@ namespace cppdesk {
 constexpr uint32_t PROTOCOL_MAGIC   = 0x43505044; // "CPPD" (CppDesk packet magic)
 constexpr uint32_t RELAY_MAGIC      = 0x4344534B; // "CDSK" (CppDesk relay magic)
 constexpr uint16_t PROTOCOL_VERSION = 4;
-constexpr const char* CPP_DESK_VERSION = "1.0.2";
-constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010002;
+constexpr const char* CPP_DESK_VERSION = "1.0.3";
+constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010003;
 
 struct SemanticVersion {
     int major = 0;
@@ -1223,13 +1223,24 @@ struct SyncFileEntry {
     std::string relativePath;  // Normalized canonical path with forward slashes (e.g. "bin/app.exe")
     uint64_t sizeBytes = 0;    // File size in bytes (0 for directories)
     uint64_t mtimeSec = 0;     // Unix epoch modification timestamp
-    uint8_t isDirectory = 0;   // 1 = directory, 0 = regular file
+    uint8_t isDirectory = 0;   // 1 = directory, 0 = regular file, 2 = there but never synced (link, device),
+                               // 3 = directory that holds an item left out for its name
+};
+
+constexpr uint8_t SYNC_SCAN_FLAG_CHECKED = 0x04; // The viewer plans only from complete scans; v1.0.x viewers never set it
+
+// What the preview saw at a path. A copy or delete is refused when the path no longer looks like this.
+struct SyncExpect {
+    uint8_t  known = 0;        // 0 = sender gave none
+    uint8_t  exists = 0;
+    uint64_t size = 0;
+    uint64_t mtimeSec = 0;
 };
 
 struct SyncScanReqPayload {
     uint32_t scanId = 0;
     std::string rootPath;
-    uint8_t flags = 0;         // 0x01 = Recursive, 0x02 = IncludeHidden
+    uint8_t flags = 0;         // 0x01 = Recursive, 0x02 = IncludeHidden, 0x04 = SYNC_SCAN_FLAG_CHECKED
 };
 
 struct SyncScanRespPayload {
@@ -1237,12 +1248,18 @@ struct SyncScanRespPayload {
     uint8_t statusCode = 0;    // 0 = Success, 1 = DirectoryNotFound, 2 = AccessDenied, 3 = Error
     std::string rootPath;
     std::vector<SyncFileEntry> entries;
+    uint8_t syncVersion = 1;   // Trailing field: a v1.0.x host sends none and is read as 0
+    std::string message;       // Why the scan was refused or failed, for the viewer's user
+    uint32_t skippedCount = 0; // Items whose names cannot be synced (not listed in entries)
+    uint8_t ignoresCase = 1;   // "a" and "A" are one file on the disk that was scanned
 };
 
 struct SyncHashReqPayload {
     uint32_t syncId = 0;
     uint32_t fileId = 0;
     std::string relativePath;
+    uint64_t mtimeSec = 0;     // Trailing fields: the source file's time, and what the preview saw at the target
+    SyncExpect target;
 };
 
 struct SyncHashRespPayload {
@@ -1266,7 +1283,7 @@ struct SyncDeltaBlockPayload {
 struct SyncStatusUpdatePayload {
     uint32_t syncId = 0;
     uint8_t syncState = 0;       // 0=Idle, 1=Scanning, 2=DiffReady, 3=Syncing, 4=Completed, 5=Failed, 6=Cancelled
-    uint64_t transferredBytes = 0;
+    uint64_t transferredBytes = 0;   // While Syncing: file data the host has worked through since it last said so
     uint64_t totalBytes = 0;
     uint32_t currentFileIndex = 0;
     uint32_t totalFiles = 0;
@@ -1283,7 +1300,8 @@ enum class SyncActionType : uint8_t {
     DeleteFile  = 2,
     DeleteDir   = 3,
     AbortSync   = 4,
-    RequestFile = 5
+    RequestFile = 5,
+    FileDone    = 6  // Only in SYNC_ACTION_RESP: actionId is a fileId, statusCode says whether that copy worked
 };
 
 #ifdef DeleteFile
@@ -1294,6 +1312,8 @@ struct SyncActionReqPayload {
     uint32_t actionId = 0;
     uint8_t actionType = 0;
     std::string targetPath;
+    uint32_t syncId = 0;       // Trailing fields: the sync this belongs to, and what the preview saw at targetPath
+    SyncExpect expect;
 };
 
 struct SyncActionRespPayload {
@@ -1302,6 +1322,22 @@ struct SyncActionRespPayload {
     uint8_t statusCode = 0;     // 0 = Success, 1 = Failed
     std::string message;
 };
+
+inline void writeSyncExpect(ByteWriter& w, const SyncExpect& e) {
+    w.writeU8(e.known);
+    w.writeU8(e.exists);
+    w.writeU64(e.size);
+    w.writeU64(e.mtimeSec);
+}
+
+inline SyncExpect readSyncExpect(ByteReader& r) {
+    SyncExpect e;
+    e.known = r.readU8();
+    e.exists = r.readU8();
+    e.size = r.readU64();
+    e.mtimeSec = r.readU64();
+    return e;
+}
 
 inline void serializeSyncScanReq(const SyncScanReqPayload& p, std::vector<uint8_t>& out) {
     ByteWriter w;
@@ -1336,6 +1372,10 @@ inline void serializeSyncScanResp(const SyncScanRespPayload& p, std::vector<uint
         w.writeU64(entry.mtimeSec);
         w.writeU8(entry.isDirectory);
     }
+    w.writeU8(p.syncVersion);
+    w.writeString(p.message);
+    w.writeU32(p.skippedCount);
+    w.writeU8(p.ignoresCase);
     out = w.takeBuffer();
 }
 
@@ -1358,6 +1398,13 @@ inline bool deserializeSyncScanResp(const uint8_t* data, size_t size, SyncScanRe
             e.isDirectory = r.readU8();
             out.entries.push_back(std::move(e));
         }
+        out.syncVersion = 0;
+        if (r.hasRemaining(1)) {
+            out.syncVersion = r.readU8();
+            out.message = r.readString();
+            out.skippedCount = r.readU32();
+            out.ignoresCase = r.readU8();
+        }
         return true;
     } catch (...) {
         return false;
@@ -1369,6 +1416,8 @@ inline void serializeSyncHashReq(const SyncHashReqPayload& p, std::vector<uint8_
     w.writeU32(p.syncId);
     w.writeU32(p.fileId);
     w.writeString(p.relativePath);
+    w.writeU64(p.mtimeSec);
+    writeSyncExpect(w, p.target);
     out = w.takeBuffer();
 }
 
@@ -1379,6 +1428,10 @@ inline bool deserializeSyncHashReq(const uint8_t* data, size_t size, SyncHashReq
         out.syncId = r.readU32();
         out.fileId = r.readU32();
         out.relativePath = r.readString();
+        if (r.hasRemaining(1)) {
+            out.mtimeSec = r.readU64();
+            out.target = readSyncExpect(r);
+        }
         return true;
     } catch (...) {
         return false;
@@ -1488,6 +1541,8 @@ inline void serializeSyncActionReq(const SyncActionReqPayload& p, std::vector<ui
     w.writeU32(p.actionId);
     w.writeU8(p.actionType);
     w.writeString(p.targetPath);
+    w.writeU32(p.syncId);
+    writeSyncExpect(w, p.expect);
     out = w.takeBuffer();
 }
 
@@ -1498,6 +1553,10 @@ inline bool deserializeSyncActionReq(const uint8_t* data, size_t size, SyncActio
         out.actionId = r.readU32();
         out.actionType = r.readU8();
         out.targetPath = r.readString();
+        if (r.hasRemaining(1)) {
+            out.syncId = r.readU32();
+            out.expect = readSyncExpect(r);
+        }
         return true;
     } catch (...) {
         return false;
