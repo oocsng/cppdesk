@@ -10256,7 +10256,8 @@ void testFleetManager() {
         logB.clear();
         fleet.close(deskB);
         TEST_ASSERT(fleet.size() == 1);
-        TEST_ASSERT(waitFor([&] { return logB.has({0, false}); }, 2000));
+        // The close may overtake the release; the host then lets go of everything itself as the session ends.
+        TEST_ASSERT(waitFor([&] { return logB.has({0, false}) || !hostB.hostSessionStatus().active; }, 2000));
 
         // fleetCloseFreesHost: the host ends the session on its own side, then takes a normal viewer.
         TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 4000));
