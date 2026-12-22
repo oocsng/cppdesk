@@ -550,9 +550,13 @@ void oldPeers() {
         w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
         w.requestScan(7, 0x01);
         w.deliverToHost();
-        SyncScanRespPayload resp;
-        TEST_ASSERT(w.toViewer.size() == 1 && deserializeSyncScanResp(w.toViewer[0].second.data(), w.toViewer[0].second.size(), resp));
-        TEST_ASSERT(resp.statusCode != 0 && resp.entries.empty());
+        // Any scan reply, even a refusal, makes a v1.0.x viewer build a plan as if this folder were empty, and a pull
+        // with deletes would then empty its own. A failed status is what it shows, and what stops it from starting.
+        SyncStatusUpdatePayload refused;
+        TEST_ASSERT(w.toViewer.size() == 1 && w.toViewer[0].first == PacketType::SYNC_STATUS_UPDATE &&
+                    deserializeSyncStatusUpdate(w.toViewer[0].second.data(), w.toViewer[0].second.size(), refused));
+        TEST_ASSERT(refused.syncId != 0 && refused.syncState == static_cast<uint8_t>(SyncState::Failed));
+        TEST_ASSERT(has(refused.errorMessage, "newer CppDesk"));
         SyncActionReqPayload del;
         del.actionId = 1;
         del.actionType = static_cast<uint8_t>(SyncActionType::DeleteFile);

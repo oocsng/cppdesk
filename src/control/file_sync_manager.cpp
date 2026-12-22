@@ -1897,10 +1897,13 @@ void FileSyncManager::serveHost(PacketType type, const std::vector<uint8_t>& pay
         case PacketType::SYNC_SCAN_REQ: {
             SyncScanReqPayload req;
             if (!deserializeSyncScanReq(payload.data(), payload.size(), req)) return;
+            // A v1.0.x viewer plans against an empty folder after any scan reply, even a refusal; a failed status stops it
+            if ((req.flags & SYNC_SCAN_FLAG_CHECKED) == 0) {
+                sendSyncRefusal(std::max<uint32_t>(req.scanId, 1), "Folder sync with that desk needs a newer CppDesk here. Update it and try again.", send);
+                return;
+            }
             SyncScanRespPayload resp;
             resp.scanId = req.scanId;
-            // A v1.0.x viewer takes a refused or partial list for an empty folder, so it never gets one to work with
-            if ((req.flags & SYNC_SCAN_FLAG_CHECKED) == 0) refusal = OLD_PEER_MESSAGE;
             if (refusal.empty()) {
                 handleScanReqHost(req, resp);
             } else {
