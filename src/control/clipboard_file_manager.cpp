@@ -1268,6 +1268,33 @@ void FileTransferManager::handleFileComplete(uint32_t transferId, const std::str
     if (!acceptComplete(transferId, sha256Hex, session)) sendRefusal(transferId, sendPacket);
 }
 
+// Free against existing files, .part files and the files still arriving
+std::optional<std::filesystem::path> FileTransferManager::freePathLocked(const std::filesystem::path& wanted) const {
+    auto isPathTaken = [&](const std::filesystem::path& cand) -> bool {
+        std::string candStr = cand.string();
+        std::string candPart = candStr + ".part";
+        std::error_code checkEc;
+        if (std::filesystem::exists(cand, checkEc) || std::filesystem::exists(candPart, checkEc)) {
+            return true;
+        }
+        for (const auto& active : incomingStreams_) {
+            if (active->savePath == candStr || active->partPath == candPart) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (!isPathTaken(wanted)) return wanted;
+    std::string stem = wanted.stem().string();
+    std::string ext = wanted.extension().string();
+    for (int n = 1; n < 1000; ++n) {
+        auto candidate = wanted.parent_path() / (stem + " (" + std::to_string(n) + ")" + ext);
+        if (!isPathTaken(candidate)) return candidate;
+    }
+    return std::nullopt;
+}
+
 bool FileTransferManager::acceptOffer(uint32_t transferId, uint64_t totalBytes, const std::string& fileName,
                                      const std::filesystem::path& dropFolder, SessionTarget session) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1337,36 +1364,9 @@ bool FileTransferManager::acceptOffer(uint32_t transferId, uint64_t totalBytes, 
         return false;
     }
 
-    // Reserve a unique filename against both existing files/.part files and active incoming streams
-    auto isPathTaken = [&](const std::filesystem::path& cand) -> bool {
-        std::string candStr = cand.string();
-        std::string candPart = candStr + ".part";
-        std::error_code checkEc;
-        if (std::filesystem::exists(cand, checkEc) || std::filesystem::exists(candPart, checkEc)) {
-            return true;
-        }
-        for (const auto& active : incomingStreams_) {
-            if (active->savePath == candStr || active->partPath == candPart) {
-                return true;
-            }
-        }
-        return false;
-    };
-
-    bool foundUnique = !isPathTaken(targetPath);
-    if (!foundUnique) {
-        std::string stem = targetPath.stem().string();
-        std::string ext = targetPath.extension().string();
-        for (int n = 1; n < 1000; ++n) {
-            auto candidate = std::filesystem::path(baseDir) / (stem + " (" + std::to_string(n) + ")" + ext);
-            if (!isPathTaken(candidate)) {
-                targetPath = candidate;
-                foundUnique = true;
-                break;
-            }
-        }
-    }
-    if (!foundUnique) {
+    const auto freePath = freePathLocked(targetPath);
+    if (freePath) targetPath = *freePath;
+    if (!freePath) {
         FileTransferItem item;
         item.transferId = transferId;
         item.session = session;
@@ -1521,11 +1521,13 @@ bool FileTransferManager::acceptComplete(uint32_t transferId, const std::string&
     uint64_t receivedBytes = 0;
     uint64_t totalBytes = 0;
     bool foundStream = false;
+    bool written = false;
 
     for (auto it = incomingStreams_.begin(); it != incomingStreams_.end(); ++it) {
         if ((*it)->transferId == transferId && (*it)->session == session) {
             (*it)->stream.flush();
             (*it)->stream.close();
+            written = (*it)->stream.good();   // the last bytes leave the buffer only now, and the disk may be full
             if ((*it)->hasher) {
                 computedSha = (*it)->hasher->finishHex();
             }
@@ -1544,17 +1546,21 @@ bool FileTransferManager::acceptComplete(uint32_t transferId, const std::string&
     bool renameOk = false;
     std::error_code ec;
     if (foundStream) {
-        if (hashValid) {
-            std::filesystem::rename(partPath, finalPath, ec);
-            if (!ec) {
-                renameOk = true;
-            } else {
-                std::error_code rmEc;
-                std::filesystem::remove(partPath, rmEc);
+        // The name was free when the file was offered; something may have been saved there since
+        for (int attempt = 0; attempt < 3 && hashValid && written && !renameOk; ++attempt) {
+            if (std::filesystem::exists(finalPath, ec)) {
+                const auto freePath = freePathLocked(finalPath);
+                if (!freePath) break;
+                finalPath = freePath->string();
             }
-        } else {
-            std::filesystem::remove(partPath, ec);
+#if defined(_WIN32)
+            renameOk = MoveFileExW(std::filesystem::path(partPath).c_str(), std::filesystem::path(finalPath).c_str(), 0) != 0;
+#else
+            std::filesystem::rename(partPath, finalPath, ec);
+            renameOk = !ec;
+#endif
         }
+        if (!renameOk) std::filesystem::remove(partPath, ec);
     }
 
     uint64_t nowMs = currentTimeMs();
@@ -1564,6 +1570,8 @@ bool FileTransferManager::acceptComplete(uint32_t transferId, const std::string&
             item.etaSeconds = -1.0;
             if (hashValid && renameOk) {
                 item.transferredBytes = receivedBytes;
+                item.savedPath = finalPath;
+                item.fileName = std::filesystem::path(finalPath).filename().string();
                 item.status = TransferStatus::Completed;
                 item.sha256Hex = computedSha;
                 uint64_t totalElapsedMs = nowMs - item.startTimeMs;
@@ -1616,6 +1624,29 @@ void FileTransferManager::handleFileCancel(uint32_t transferId, bool refused, Se
             break;
         }
     }
+}
+
+void FileTransferManager::refuseIncoming(SessionTarget session, const SendPacketFn& sendPacket) {
+    std::vector<uint32_t> refused;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::erase_if(incomingStreams_, [&](const auto& inc) {
+            if (inc->session != session) return false;
+            inc->stream.close();
+            std::error_code ec;
+            std::filesystem::remove(inc->partPath, ec);
+            refused.push_back(inc->transferId);
+            return true;
+        });
+        for (auto& item : items_) {
+            if (item.isOutgoing || item.session != session || item.status != TransferStatus::InProgress) continue;
+            item.status = TransferStatus::Failed;
+            item.statusText = "Failed (File Transfer Turned Off)";
+            item.speedBps = 0.0;
+            item.etaSeconds = -1.0;
+        }
+    }
+    for (uint32_t id : refused) sendRefusal(id, sendPacket);
 }
 
 void FileTransferManager::clearCompleted() {
@@ -2014,12 +2045,13 @@ bool ClipboardFileTransferManager::fetchChunk(uint32_t fileIndex, uint64_t offse
     return fetchChunkFromState(*state_, serial, fileIndex, offset, length, outData);
 }
 
-void ClipboardFileTransferManager::handleFileRequest(uint32_t transferId, uint32_t fileIndex, uint64_t offset, uint32_t length, const SendPacketFn& sendPacket) {
+void ClipboardFileTransferManager::handleFileRequest(uint32_t transferId, uint32_t fileIndex, uint64_t offset, uint32_t length, const SendPacketFn& sendPacket,
+                                                     SessionTarget session) {
     std::wstring path;
     uint64_t expectedFileSize = 0;
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
-        if (transferId != state_->outgoing.transferId ||
+        if (transferId != state_->outgoing.transferId || session != state_->outgoing.session ||
             fileIndex >= state_->outgoing.fullPaths.size() ||
             fileIndex >= state_->outgoing.files.size()) {
             return;
@@ -2080,9 +2112,10 @@ void ClipboardFileTransferManager::handleFileRequest(uint32_t transferId, uint32
     }
 }
 
-void ClipboardFileTransferManager::handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32]) {
+void ClipboardFileTransferManager::handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32],
+                                                   SessionTarget session) {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    if (state_->destroyed || transferId != state_->incoming.transferId || state_->incoming.cancelled) {
+    if (state_->destroyed || transferId != state_->incoming.transferId || session != state_->incoming.session || state_->incoming.cancelled) {
         return;
     }
 
@@ -2119,11 +2152,11 @@ void ClipboardFileTransferManager::handleFileChunk(uint32_t transferId, uint32_t
     state_->chunkCv.notify_all();
 }
 
-void ClipboardFileTransferManager::handleFileCancel(uint32_t transferId, uint32_t /*reasonCode*/) {
+void ClipboardFileTransferManager::handleFileCancel(uint32_t transferId, uint32_t /*reasonCode*/, SessionTarget session) {
     bool shouldClear = false;
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
-        if (state_->incoming.transferId == transferId) {
+        if (state_->incoming.transferId == transferId && state_->incoming.session == session) {
             state_->incoming.cancelled = true;
             state_->incoming.inProgress = false;
             state_->pendingReq.failed = true;

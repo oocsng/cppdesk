@@ -170,6 +170,8 @@ public:
     void handleFileComplete(uint32_t transferId, const std::string& sha256Hex,
                             const SendPacketFn& sendPacket = nullptr, SessionTarget session = SessionTarget::Auto);
     void handleFileCancel(uint32_t transferId, bool refused = false, SessionTarget session = SessionTarget::Auto);
+    // Ends the files session is sending here, and tells it so (the permission went away)
+    void refuseIncoming(SessionTarget session, const SendPacketFn& sendPacket);
 
     void clearCompleted();
     std::vector<FileTransferItem> snapshotTransfers() const;
@@ -222,6 +224,7 @@ private:
     bool acceptChunk(uint32_t transferId, uint64_t offset, const uint8_t* chunkData, size_t chunkLen, SessionTarget session);
     bool acceptComplete(uint32_t transferId, const std::string& sha256Hex, SessionTarget session);
     void pushItemLocked(FileTransferItem item);
+    std::optional<std::filesystem::path> freePathLocked(const std::filesystem::path& wanted) const;   // "a.txt", else "a (1).txt", ...
 
     mutable std::mutex                             mutex_;
     std::string                                    receiveDir_;
@@ -246,14 +249,17 @@ public:
     void handleRemoteFileList(uint32_t transferId, const std::vector<VirtualFileEntry>& files, const SendPacketFn& sendPacket,
                               SessionTarget session = SessionTarget::Auto);
 
+    // These three act only on files offered to or by session
     // Remote peer requested a specific file chunk (0x38)
-    void handleFileRequest(uint32_t transferId, uint32_t fileIndex, uint64_t offset, uint32_t length, const SendPacketFn& sendPacket);
+    void handleFileRequest(uint32_t transferId, uint32_t fileIndex, uint64_t offset, uint32_t length, const SendPacketFn& sendPacket,
+                           SessionTarget session = SessionTarget::Auto);
 
     // Incoming file chunk delivered with SHA-256 (0x39)
-    void handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32]);
+    void handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32],
+                         SessionTarget session = SessionTarget::Auto);
 
     // Remote peer or local user cancelled transfer (0x3A)
-    void handleFileCancel(uint32_t transferId, uint32_t reasonCode = 1);
+    void handleFileCancel(uint32_t transferId, uint32_t reasonCode = 1, SessionTarget session = SessionTarget::Auto);
     void cancelActiveTransfer(const SendPacketFn& sendPacket = nullptr);
 
     // Forget the files session offered or was offered (Auto: every session's) and clean up the staging directory

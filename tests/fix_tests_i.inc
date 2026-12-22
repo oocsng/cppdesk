@@ -1,5 +1,10 @@
 // Regression tests for file transfer and clipboard fixes. Only this fix worker edits this file.
 
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 namespace {
 
 bool fixIWait(const std::function<bool()>& pred, int ms) {
@@ -249,6 +254,132 @@ void testFixesI_TransferBelongsToSession(const std::filesystem::path& base) {
     TEST_ASSERT(fixIStatus(mgr, id, true) == TransferStatus::Completed && toA.packets.empty());
 }
 
+std::string fixIRead(const std::filesystem::path& p) {
+    std::ifstream is(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+}
+
+// rv2 2: the last bytes of a file never reach the disk; it must not be shown as verified
+void testFixesI_LastWriteFails(const std::filesystem::path& base) {
+    namespace fs = std::filesystem;
+    fs::create_directories(base / "full");
+    FileTransferManager mgr;
+    mgr.setReceiveDirectory((base / "full").string());
+    FixIWire toSender;
+    const std::vector<uint8_t> data(1024 * 1024 + 3000, 'd');
+    const auto sha = CryptoUtils::sha256(data.data(), data.size());
+    std::string hex;
+    for (uint8_t b : sha) { char two[3]; std::snprintf(two, sizeof(two), "%02x", b); hex += two; }
+    mgr.handleFileOffer(5, data.size(), "disk.bin", {}, toSender.sender(), SessionTarget::Host);
+    mgr.handleFileChunk(5, 0, data.data(), 1024 * 1024, toSender.sender(), SessionTarget::Host);
+#if defined(_WIN32)
+    HANDLE h = CreateFileW((base / "full" / "disk.bin.part").c_str(), GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    TEST_ASSERT(h != INVALID_HANDLE_VALUE && LockFile(h, 0, 0, MAXDWORD, 0));   // stands in for a full disk
+#else
+    rlimit before{};
+    getrlimit(RLIMIT_FSIZE, &before);
+    const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
+    const rlimit small{ 1024 * 1024, before.rlim_max };
+    setrlimit(RLIMIT_FSIZE, &small);
+#endif
+    mgr.handleFileChunk(5, 1024 * 1024, data.data() + 1024 * 1024, 3000, toSender.sender(), SessionTarget::Host);
+    TEST_ASSERT(toSender.packets.empty());   // still in the stream's buffer, so nothing has failed yet
+    mgr.handleFileComplete(5, hex, toSender.sender(), SessionTarget::Host);
+#if defined(_WIN32)
+    CloseHandle(h);
+#else
+    setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, oldHandler);
+#endif
+    TEST_ASSERT(fixIStatus(mgr, 5, false) == TransferStatus::Failed);
+    TEST_ASSERT(toSender.packets.size() == 1 && toSender.packets[0].first == PacketType::FILE_CANCEL);
+    TEST_ASSERT(fs::is_empty(base / "full"));
+}
+
+// rv2 7: the user saves a file under the same name while one is arriving
+void testFixesI_NameTakenMeanwhile(const std::filesystem::path& base) {
+    namespace fs = std::filesystem;
+    fs::create_directories(base / "taken");
+    fs::create_directories(base / "taken_src");
+    std::ofstream(base / "taken_src" / "report.txt") << "received";
+    FileTransferManager sender, receiver;
+    receiver.setReceiveDirectory((base / "taken").string());
+    FixIWire toReceiver, toSender;
+    sender.startOutgoingFile((base / "taken_src" / "report.txt").string(), toReceiver.sender(),
+                             FileOfferTarget::DefaultDownloads, 0.0f, 0.0f, SessionTarget::Viewer);
+    toReceiver.deliver(receiver, toSender, SessionTarget::Host);
+    std::ofstream(base / "taken" / "report.txt") << "the user's own";
+    for (int i = 0; i < 5; ++i) sender.pumpOutgoingChunks(toReceiver.sender(), 4, SessionTarget::Viewer);
+    toReceiver.deliver(receiver, toSender, SessionTarget::Host);
+    TEST_ASSERT(fixIRead(base / "taken" / "report.txt") == "the user's own");
+    TEST_ASSERT(fixIRead(base / "taken" / "report (1).txt") == "received");
+    const auto items = receiver.snapshotTransfers();
+    TEST_ASSERT(items.size() == 1 && items[0].status == TransferStatus::Completed && items[0].fileName == "report (1).txt");
+    TEST_ASSERT(items.size() == 1 && fs::path(items[0].savedPath).filename() == "report (1).txt");
+    TEST_ASSERT(!fs::exists(base / "taken" / "report.txt.part") && toSender.packets.empty());
+}
+
+// rv2 5 and 9: this PC views one desk and is viewed by another; copied files belong to one of the two
+void testFixesI_ClipboardBelongsToSession(const std::filesystem::path& base) {
+    const std::vector<VirtualFileEntry> files = { { 0, L"theirs.bin", 4, 0x80 } };
+    {
+        IdentityManager id(4924);
+        id.setConfigPathForTest(base / "two.ini");
+        id.loadOrCreate();
+        NetworkEngine net(id);
+        auto& clip = net.clipboardFileTransferManager();
+        auto send = [](PacketType, const std::vector<uint8_t>&) { return true; };
+        clip.handleRemoteFileList(61, files, send, SessionTarget::Viewer);
+        net.disconnectHostClient();
+        TEST_ASSERT(clip.activeTransferId() == 61);
+        net.disconnectViewer();
+        TEST_ASSERT(clip.activeTransferId() == 0);
+        clip.handleRemoteFileList(62, files, send, SessionTarget::Host);
+        net.disconnectViewer();
+        TEST_ASSERT(clip.activeTransferId() == 62);
+        net.disconnectHostClient();
+        TEST_ASSERT(clip.activeTransferId() == 0);
+    }
+    {   // the other peer uses the same number: neither its data nor its cancel counts
+        ClipboardFileTransferManager mgr;
+        mgr.handleRemoteFileList(1002, files, [&mgr](PacketType t, const std::vector<uint8_t>&) {
+            if (t != PacketType::CLIPBOARD_FILE_REQUEST) return true;
+            for (const auto& [text, session] : { std::pair{ "evil", SessionTarget::Host }, std::pair{ "good", SessionTarget::Viewer } }) {
+                const auto sha = CryptoUtils::sha256(text, 4);
+                mgr.handleFileChunk(1002, 0, 0, reinterpret_cast<const uint8_t*>(text), 4, sha.data(), session);
+            }
+            return true;
+        }, SessionTarget::Viewer);
+        mgr.handleFileCancel(1002, 1, SessionTarget::Host);
+        std::vector<uint8_t> out;
+        TEST_ASSERT(mgr.fetchChunk(0, 0, 4, out) && std::string(out.begin(), out.end()) == "good");
+        mgr.handleFileCancel(1002, 1, SessionTarget::Viewer);
+        TEST_ASSERT(!mgr.fetchChunk(0, 0, 4, out));
+    }
+#if defined(_WIN32)
+    {   // files offered to one peer are not handed to the other
+        fixIMakeFile(base / "offered.txt", 5);
+        ClipboardFileTransferManager mgr;
+        FixIWire toViewed, toOther;
+        TEST_ASSERT(fixICopyFile((base / "offered.txt").wstring()));
+        for (int i = 0; i < 50 && toViewed.packets.empty(); ++i) {
+            mgr.pollLocalClipboardFiles(toViewed.sender(), SessionTarget::Viewer);
+            if (toViewed.packets.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        uint32_t tid = 0;
+        std::vector<VirtualFileEntry> offered;
+        TEST_ASSERT(toViewed.packets.size() == 1 &&
+                    deserializeClipboardFileList(toViewed.packets[0].second.data(), toViewed.packets[0].second.size(), tid, offered));
+        mgr.handleFileRequest(tid, 0, 0, 5, toOther.sender(), SessionTarget::Host);
+        TEST_ASSERT(toOther.packets.empty());
+        mgr.handleFileRequest(tid, 0, 0, 5, toViewed.sender(), SessionTarget::Viewer);
+        TEST_ASSERT(toViewed.packets.size() == 2);
+        ClipboardManager::setClipboardUtf8("");
+    }
+#endif
+}
+
 void testFixesI_Sessions(const std::filesystem::path& base) {
     namespace fs = std::filesystem;
     fs::create_directories(base / "h_in");
@@ -290,6 +421,21 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
         const uint32_t id = viewerNet.sendFile((base / "denied.bin").string());
         TEST_ASSERT(fixIWait([&] { return fixIStatus(viewerNet.fileTransferManager(), id, true) == TransferStatus::Failed; }, 5000));
         hostNet.updateHostSessionPermissions(PERM_ALL);
+    }
+
+    // rv2 8: the permission goes away while a file is arriving
+    {
+        link.msPer64K = 40;
+        const uint32_t id = viewerNet.sendFile((base / "big.bin").string());
+        auto& arriving = hostNet.fileTransferManager();
+        TEST_ASSERT(fixIWait([&] { return fs::exists(base / "h_in" / "big.bin.part") && arriving.hasActiveTransfers(); }, 5000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        hostNet.updateHostSessionPermissions(PERM_ALL & ~PERM_FILE_TRANSFER);
+        TEST_ASSERT(fixIWait([&] { return !arriving.hasActiveTransfers() && !fs::exists(base / "h_in" / "big.bin.part"); }, 3000));
+        link.msPer64K = 0;
+        TEST_ASSERT(fixIWait([&] { return fixIStatus(viewerNet.fileTransferManager(), id, true) == TransferStatus::Failed; }, 15000));
+        hostNet.updateHostSessionPermissions(PERM_ALL);
+        TEST_ASSERT(fixIWait(connected, 5000));
     }
 
     // net 8: the link breaks in the middle of an upload and the viewer reconnects by itself
@@ -478,7 +624,10 @@ void testFixesI() {
     testFixesI_CancelOneDirection(base, false);
     testFixesI_CancelOneDirection(base, true);
     testFixesI_TransferBelongsToSession(base);
+    testFixesI_LastWriteFails(base);
+    testFixesI_NameTakenMeanwhile(base);
     testFixesI_Sessions(base);
+    testFixesI_ClipboardBelongsToSession(base);
     testFixesI_Clipboard(base);
     std::filesystem::remove_all(base, ec);
 }

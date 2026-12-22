@@ -50,7 +50,7 @@ void NetworkEngine::disconnectViewer() {
     stopVoiceIntercom(SessionTarget::Viewer);
     viewerPrivacyModeActive_.store(false);
     whiteboardMgr_.clearAllStrokes();
-    clipFileMgr_.reset();
+    clipFileMgr_.reset(SessionTarget::Viewer);
     uintptr_t s = viewerSock_.exchange(~uintptr_t(0));
     if (s != ~uintptr_t(0)) {
         bool enc = viewerEncrypted_.exchange(false);
@@ -1367,7 +1367,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
                                     [this](PacketType t, const std::vector<uint8_t>& p) {
                                         return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                                    });
+                                    }, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1377,7 +1377,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 r.readBytes(&chkHdr, sizeof(chkHdr));
                                 if (r.hasRemaining(chkHdr.dataLength)) {
                                     clipFileMgr_.handleFileChunk(chkHdr.transferId, chkHdr.fileIndex, chkHdr.offset,
-                                        r.currentPtr(), chkHdr.dataLength, chkHdr.sha256);
+                                        r.currentPtr(), chkHdr.dataLength, chkHdr.sha256, SessionTarget::Viewer);
                                 }
                             }
                             break;
@@ -1386,7 +1386,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (r.hasRemaining(sizeof(ClipboardFileCancelHeader))) {
                                 ClipboardFileCancelHeader cnlHdr{};
                                 r.readBytes(&cnlHdr, sizeof(cnlHdr));
-                                clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode);
+                                clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode, SessionTarget::Viewer);
                             }
                             break;
                         }

@@ -85,6 +85,11 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
     w.writeU8(newPermissions);
     sendHostEncryptedPacket(PacketType::PERMISSION_UPDATE, 0, w.buffer().data(), w.buffer().size());
 
+    if ((newPermissions & PERM_FILE_TRANSFER) == 0) {
+        fileManager_.refuseIncoming(SessionTarget::Host, [this](PacketType t, const std::vector<uint8_t>& p) {
+            return sendHostEncryptedPacket(t, 0, p.data(), p.size());
+        });
+    }
     if ((newPermissions & PERM_INPUT) == 0) {
         if (hostMicLive_.load()) stopVoiceIntercom(SessionTarget::Host);
         {
@@ -116,7 +121,7 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
 void NetworkEngine::disconnectHostClient() {
     stopVoiceIntercom(SessionTarget::Host);
     displayManager_.restoreResolution();
-    clipFileMgr_.reset();
+    clipFileMgr_.reset(SessionTarget::Host);
     uintptr_t cs = activeHostClientSock_.exchange(~uintptr_t(0));
     if (cs != ~uintptr_t(0)) {
         bool enc = hostEncrypted_.exchange(false);
@@ -1190,7 +1195,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                         [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
                                             enqueueHostPacket(t, 0, p, false);
                                             return true;
-                                        });
+                                        }, SessionTarget::Host);
                                 }
                             }
                             break;
@@ -1202,7 +1207,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                     r.readBytes(&chkHdr, sizeof(chkHdr));
                                     if (r.hasRemaining(chkHdr.dataLength)) {
                                         clipFileMgr_.handleFileChunk(chkHdr.transferId, chkHdr.fileIndex, chkHdr.offset,
-                                            r.currentPtr(), chkHdr.dataLength, chkHdr.sha256);
+                                            r.currentPtr(), chkHdr.dataLength, chkHdr.sha256, SessionTarget::Host);
                                     }
                                 }
                             }
@@ -1213,7 +1218,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 if (r.hasRemaining(sizeof(ClipboardFileCancelHeader))) {
                                     ClipboardFileCancelHeader cnlHdr{};
                                     r.readBytes(&cnlHdr, sizeof(cnlHdr));
-                                    clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode);
+                                    clipFileMgr_.handleFileCancel(cnlHdr.transferId, cnlHdr.reasonCode, SessionTarget::Host);
                                 }
                             }
                             break;
@@ -1272,6 +1277,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 fileManager_.handleFileComplete(tid, sha, sendPacketHelper, SessionTarget::Host);
                             } else {   // the permission went away while the file was being sent
                                 FileTransferManager::sendRefusal(r.readU32(), sendPacketHelper);
+                                fileManager_.refuseIncoming(SessionTarget::Host, sendPacketHelper);   // one accepted at that very moment
                             }
                             break;
                         }
