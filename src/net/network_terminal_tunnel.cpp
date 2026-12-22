@@ -475,13 +475,14 @@ bool NetworkEngine::flushTunnelLocked(ActiveTunnel& t) {
     return true;
 }
 
-bool NetworkEngine::closeFinishedTunnelLocked(ActiveTunnel& t) {
+bool NetworkEngine::closeFinishedTunnelLocked(ActiveTunnel& t, size_t tunnelCount) {
     if (!t.closeRequested) {
         if (!t.closeAfterFlush || t.connecting) return false;
         if (flushTunnelLocked(t)) {
             if (!t.writeBuf.empty()) {
-                // The program may be slow, but one that takes nothing for this long would keep its slot for ever.
-                if (nowTickMs() - t.flushProgressMs <= tunnelFlushTimeoutMs_.load()) return false;
+                // The program may be paused and read on later. One that takes nothing gives way only when slots run short.
+                if (tunnelCount < MAX_ACTIVE_TUNNELS * 3 / 4 ||
+                    nowTickMs() - t.flushProgressMs <= tunnelFlushTimeoutMs_.load()) return false;
             } else {
                 // Input left unread would turn the close into a reset, which can destroy the data just written.
                 shutdown(t.sock, SD_SEND);
@@ -718,7 +719,7 @@ void NetworkEngine::viewerTunnelMultiplexerLoop() {
                 }
             }
             for (auto it = viewerTunnels_.begin(); it != viewerTunnels_.end(); ) {
-                if (closeFinishedTunnelLocked(it->second)) {
+                if (closeFinishedTunnelLocked(it->second, viewerTunnels_.size())) {
                     if (it->second.closeRequested) droppedTunnels.push_back(it->first);
                     it = viewerTunnels_.erase(it);
                 } else if (it->second.closeAfterFlush) {
@@ -905,7 +906,7 @@ void NetworkEngine::hostTunnelProxyLoop() {
             std::lock_guard<std::mutex> lk(tunnelMutex_);
             for (auto it = hostTunnels_.begin(); it != hostTunnels_.end(); ) {
                 auto& t = it->second;
-                if (closeFinishedTunnelLocked(t)) {
+                if (closeFinishedTunnelLocked(t, hostTunnels_.size())) {
                     if (t.closeRequested) timedOutTunnels.push_back({ t.tunnelId, 2 });
                     it = hostTunnels_.erase(it);
                     continue;

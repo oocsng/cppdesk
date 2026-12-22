@@ -158,7 +158,8 @@ std::optional<std::vector<uint8_t>> readWirePicture(ByteReader& r);
 
 #if defined(_WIN32)
 // The host's answer to a reboot request. The token is left out when it could not be stored: no login with it would work.
-RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions);
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions,
+                                             const std::atomic<uint8_t>& livePermissions);
 #endif
 
 struct StunNatResult {
@@ -294,6 +295,7 @@ public:
     HostSessionStatus hostSessionStatus() const;
     void updateHostSessionPermissions(uint8_t newPermissions);
     void disconnectHostClient();
+    void endHostSession();   // the host user ends it: unlike a restart, this also ends the viewer's right to come back
     void clearRateLimitRecords();
 
     // Profile pictures (peers' are cached per desk ID only after a session is accepted)
@@ -829,7 +831,7 @@ private:
     static bool enqueueTunnelWriteLocked(ActiveTunnel& t, const uint8_t* data, size_t len, size_t& outImmediateSent);
     static void closeTunnelAfterFlushLocked(ActiveTunnel& t);
     bool flushTunnelLocked(ActiveTunnel& t);           // false: the socket is dead
-    bool closeFinishedTunnelLocked(ActiveTunnel& t);   // true: the socket is closed, forget the tunnel
+    bool closeFinishedTunnelLocked(ActiveTunnel& t, size_t tunnelCount);   // true: the socket is closed, forget the tunnel
 
     void viewerTunnelMultiplexerLoop();
     void hostTunnelProxyLoop();

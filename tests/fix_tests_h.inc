@@ -249,6 +249,11 @@ void fixH_BusyTerminal() {
 }
 
 #if defined(_WIN32)
+RemoteRebootConfirmPayload fixHConfirm(uint64_t viewerId, uint8_t permissions) {
+    const std::atomic<uint8_t> live{permissions};
+    return makeRebootConfirm(viewerId, 5, permissions, live);
+}
+
 // net 4, host side: a token that could not be stored is not handed out
 void fixH_RebootTokenNotStored() {
     std::cout << "[FIX-H] net 4: reboot token that cannot be saved...\n" << std::flush;
@@ -257,19 +262,19 @@ void fixH_RebootTokenNotStored() {
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir, ec);   // ordinary folder: its access list is not strict enough, as on a non-admin host
     WindowsServiceManager::setRebootTokenDirForTest(dir.wstring());
-    auto confirm = makeRebootConfirm(777888999ULL, 5, PERM_ALL);
+    auto confirm = fixHConfirm(777888999ULL, PERM_ALL);
     TEST_ASSERT(confirm.accepted && confirm.countdownSeconds == 5);
     TEST_ASSERT(confirm.resumeTokenHex.empty());
 
     std::filesystem::remove_all(dir, ec);           // the manager creates it itself, with the right access list
-    confirm = makeRebootConfirm(777888999ULL, 5, PERM_ALL);
+    confirm = fixHConfirm(777888999ULL, PERM_ALL);
     TEST_ASSERT(confirm.accepted && confirm.resumeTokenHex.size() == 64);
     TEST_ASSERT(WindowsServiceManager::validateAndConsumeRebootToken(confirm.resumeTokenHex, 777888999ULL));
 
     // The token brings back what the viewer had, not everything
     FixHHost host(4962);
     TEST_ASSERT(host.net->start());
-    confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT);
+    confirm = fixHConfirm(400000001ULL, PERM_INPUT);
     {
         FixHWire v;
         TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, confirm.resumeTokenHex));
@@ -279,7 +284,7 @@ void fixH_RebootTokenNotStored() {
     TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
 
     // A file from v1.0.x ends before the permissions: nobody knows what they were, so it is refused
-    confirm = makeRebootConfirm(400000001ULL, 5, PERM_ALL);
+    confirm = fixHConfirm(400000001ULL, PERM_ALL);
     std::filesystem::resize_file(dir / "reboot_token.bin", 4 + 4 + 64 + 8 + 8, ec);
     TEST_ASSERT(!ec);
     FixHWire old;
@@ -294,7 +299,7 @@ void fixH_RebootTokenNotStored() {
             TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
             TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
             host.net->updateHostSessionPermissions(PERM_INPUT | PERM_CLIPBOARD);
-            confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT | PERM_CLIPBOARD);
+            confirm = fixHConfirm(400000001ULL, PERM_INPUT | PERM_CLIPBOARD);
             TEST_ASSERT(confirm.resumeTokenHex.size() == 64);
             host.net->updateHostSessionPermissions(PERM_ALL);   // giving more keeps the token
             TEST_ASSERT(WindowsServiceManager::hasPendingRebootToken());
@@ -313,8 +318,61 @@ void fixH_RebootTokenNotStored() {
     }
 
     // A new token after that works again
-    confirm = makeRebootConfirm(400000001ULL, 5, PERM_INPUT);
+    confirm = fixHConfirm(400000001ULL, PERM_INPUT);
     TEST_ASSERT(WindowsServiceManager::validateAndConsumeRebootToken(confirm.resumeTokenHex, 400000001ULL));
+
+    WindowsServiceManager::setRebootTokenDirForTest(L"");
+    std::filesystem::remove_all(dir, ec);
+}
+#endif
+
+#if defined(_WIN32)
+// rv4 8: a host user who ends or refuses the session also ends the right to come back after the restart
+void fixH_RebootTokenAfterRefusal() {
+    std::cout << "[FIX-H] rv4 8: reboot token after the host user said no...\n" << std::flush;
+    constexpr uint64_t viewerId = 400000001ULL;
+    const auto dir = std::filesystem::temp_directory_path() / "cppdesk_fix_h_token2";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    WindowsServiceManager::setRebootTokenDirForTest(dir.wstring());
+    FixHHost host(4968);
+    TEST_ASSERT(host.net->start());
+
+    // Disconnect
+    {
+        FixHWire v;
+        TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+        const auto confirm = fixHConfirm(viewerId, PERM_ALL);
+        TEST_ASSERT(WindowsServiceManager::hasPendingRebootToken());
+        host.net->endHostSession();
+        TEST_ASSERT(!WindowsServiceManager::hasPendingRebootToken());
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+        FixHWire back;
+        TEST_ASSERT(!back.loginAsViewer(host.net->hostListenPort(), viewerId, 0, confirm.resumeTokenHex));
+    }
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+
+    // A permission taken away, or the session ended, while the token was being written
+    for (const uint8_t left : {uint8_t(PERM_ALL & ~PERM_CLIPBOARD), uint8_t(0)}) {
+        const std::atomic<uint8_t> live{left};
+        TEST_ASSERT(makeRebootConfirm(viewerId, 5, PERM_ALL, live).resumeTokenHex.empty());
+        TEST_ASSERT(!WindowsServiceManager::hasPendingRebootToken());
+    }
+
+    // Decline drops it; the app closing while it asks, as in the restart itself, does not
+    host.net->setAutoAcceptIncoming(false);
+    for (const bool declined : {true, false}) {
+        TEST_ASSERT(fixHConfirm(viewerId, PERM_ALL).resumeTokenHex.size() == 64);
+        FixHWire v;
+        auto login = std::async(std::launch::async, [&] { return v.loginAsViewer(host.net->hostListenPort()); });
+        TEST_ASSERT(fixHWait([&] { return host.net->pendingIncomingRequest().active; }, 8000));
+        if (declined) host.net->respondToIncomingRequest(false, 0);
+        else host.net->stop();
+        TEST_ASSERT(!login.get());
+        TEST_ASSERT(WindowsServiceManager::hasPendingRebootToken() == !declined);
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+    }
 
     WindowsServiceManager::setRebootTokenDirForTest(L"");
     std::filesystem::remove_all(dir, ec);
@@ -400,6 +458,7 @@ void fixH_PressDuringRevoke() {
     TEST_ASSERT(host.net->start());
     FixHWire v;
     TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));   // or the login could still set the permissions
     for (const bool mouse : {false, true}) {
         std::atomic<int> presses{0}, releases{0};
         std::promise<void> letGo;
@@ -575,6 +634,12 @@ void fixH_TunnelFlush() {
     FixHListener app(8192);
     FixHWire v;
     TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    std::atomic<bool> done{false};
+    std::thread drain([&] {   // a viewer that reads nothing would hold up the host's tunnel loop
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        while (!done.load()) if (v.readable(50) && !v.recv(h, p)) break;
+    });
     uint32_t id = 20;
     auto fill = [&] {
         ++id;
@@ -597,17 +662,35 @@ void fixH_TunnelFlush() {
         return got;
     };
 
-    // Never reads: given up after the limit
+    // rv4 11: pauses for longer than the limit, then reads: gets everything
+    uintptr_t s = fill();
+    TEST_ASSERT(s != ~uintptr_t(0));
+    closeTunnel();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    TEST_ASSERT(host.net->hostTunnelCountForTest() == 1);
+    TEST_ASSERT(readAll(s, 0) == total);
+    TEST_ASSERT(fixHWait([&] { return host.net->hostTunnelCountForTest() == 0; }, 5000));
+
+    // Never reads: given up once three quarters of the 64 tunnels are in use; the ones still open stay
     FixHWire stuck;
     stuck.sock = fill();
     TEST_ASSERT(stuck.sock != ~uintptr_t(0));
     closeTunnel();
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
     TEST_ASSERT(host.net->hostTunnelCountForTest() == 1);
+    std::vector<uintptr_t> idle;
+    for (int i = 0; i < 47; ++i) {
+        v.send(PacketType::TUNNEL_OPEN, fixHPacket(TunnelOpenHeader{++id, app.port, 0}));
+        idle.push_back(app.accept(5000));
+        TEST_ASSERT(idle.back() != ~uintptr_t(0));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    TEST_ASSERT(host.net->hostTunnelCountForTest() == 47);
+    for (const uintptr_t i : idle) socket_close(toSocket(i));
     TEST_ASSERT(fixHWait([&] { return host.net->hostTunnelCountForTest() == 0; }, 5000));
 
     // Reads slowly, for longer than the limit in all: gets everything
-    uintptr_t s = fill();
+    s = fill();
     closeTunnel();
     TEST_ASSERT(s != ~uintptr_t(0) && readAll(s, 20) == total);
 
@@ -622,6 +705,8 @@ void fixH_TunnelFlush() {
         TEST_ASSERT(readAll(s, 0) == total);
     }
     TEST_ASSERT(fixHWait([&] { return host.net->hostTunnelCountForTest() == 0; }, 5000));
+    done.store(true);
+    drain.join();
 }
 
 // net 10: everything sent before the close arrives, on either end of a forwarded port
@@ -975,6 +1060,7 @@ void testFixesH() {
     fixH_HeldInput();
 #if defined(_WIN32)
     fixH_RebootTokenNotStored();
+    fixH_RebootTokenAfterRefusal();
 #endif
     fixH_RebootTokenViewer();
     fixH_DeclinedReconnect();

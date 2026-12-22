@@ -35,12 +35,17 @@ void executeRemoteSystemAction(SystemActionType action) {
 } // namespace
 
 #if defined(_WIN32)
-RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions) {
+RemoteRebootConfirmPayload makeRebootConfirm(uint64_t viewerId, uint32_t countdownSeconds, uint8_t permissions,
+                                             const std::atomic<uint8_t>& livePermissions) {
     RemoteRebootConfirmPayload confirm{};
     confirm.accepted = true;
     confirm.countdownSeconds = countdownSeconds;
     confirm.resumeTokenHex = WindowsServiceManager::generateRebootTokenHex();
     if (!WindowsServiceManager::saveRebootToken(confirm.resumeTokenHex, viewerId, 600, permissions)) confirm.resumeTokenHex.clear();
+    if (permissions & ~livePermissions.load()) {   // one was taken away while the token was being written
+        WindowsServiceManager::clearRebootToken();
+        confirm.resumeTokenHex.clear();
+    }
     confirm.message = "Host reboot scheduled";
     return confirm;
 }
@@ -119,6 +124,14 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
             sendHostEncryptedPacket(PacketType::TUNNEL_CLOSE, 0, cw.buffer().data(), cw.buffer().size());
         }
     }
+}
+
+void NetworkEngine::endHostSession() {
+    hostLivePermissions_.store(0);   // a token being written right now is dropped by makeRebootConfirm
+#if defined(_WIN32)
+    WindowsServiceManager::clearRebootToken();
+#endif
+    disconnectHostClient();
 }
 
 void NetworkEngine::disconnectHostClient() {
@@ -602,6 +615,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     resultCode = AuthResultCode::Accepted;
                     resultMsg = "Accepted by Host user";
                 } else {
+#if defined(_WIN32)
+                    // Declined by the user, not a timeout or the app closing for the restart.
+                    if (approvalDecided_ && running_.load()) WindowsServiceManager::clearRebootToken();
+#endif
                     accepted = false;
                     resultCode = AuthResultCode::RejectedByUser;
                     resultMsg = "Connection declined or timed out";
@@ -1031,11 +1048,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             RemoteRebootRequestPayload req{};
                             if ((perms & PERM_INPUT) && deserializeRemoteRebootRequest(r.currentPtr(), r.remaining(), req)) {
 #if defined(_WIN32)
-                                RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds, perms);
-                                if (perms & ~hostLivePermissions_.load()) {   // one was taken away while the token was being written
-                                    WindowsServiceManager::clearRebootToken();
-                                    confirm.resumeTokenHex.clear();
-                                }
+                                const RemoteRebootConfirmPayload confirm = makeRebootConfirm(viewerId, req.countdownSeconds, perms, hostLivePermissions_);
 
                                 std::vector<uint8_t> cBuf;
                                 serializeRemoteRebootConfirm(confirm, cBuf);

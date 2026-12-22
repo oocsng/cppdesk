@@ -2033,7 +2033,7 @@ void AppUi::drawThisDeskPanel(const UiRect& panel, float alpha) {
         if (discY + 32.0f <= hostBox.bottom - 10.0f) {
             drawButton("btn_disc_host", { hx, discY, hrx, discY + 32.0f }, "Disconnect",
                        COL_DANGER, COL_DANGER_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                           network_.disconnectHostClient();
+                           network_.endHostSession();
                            showToast("Disconnected viewer");
                        }, ui::FontRole::Small);
         }
