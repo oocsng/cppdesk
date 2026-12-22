@@ -57,7 +57,7 @@ Get the latest build from [Releases](https://github.com/oocsng/cppdesk/releases/
 | Ubuntu / Debian | `cppdesk_<version>_amd64.deb` | `sudo apt install ./cppdesk_*.deb`; CppDesk then appears in the app menu. |
 | macOS 12.3+ | none yet | [Build from source](#building-from-source). |
 
-Releases are built in CI with GitHub build provenance attestations (`gh attestation verify`) and `SHA256SUMS.txt`. Windows binaries are currently unsigned pending SignPath Foundation onboarding, so Windows SmartScreen may warn about an unknown publisher. See [SECURITY.md](SECURITY.md) (including the Security Audit Map) and [docs/code-signing-policy.md](docs/code-signing-policy.md).
+The Windows and Linux files are not code-signed, so Windows SmartScreen may warn about an unknown publisher. From the first release after v1.0.1, files are built in CI with GitHub build provenance attestations and `SHA256SUMS.txt`. See [SECURITY.md](SECURITY.md) for how to verify a download, what the app sends over the network, and which files to review.
 
 ## Platform status
 
@@ -262,7 +262,7 @@ If you hit a bug, a connection failure, or want to suggest an improvement, [open
 
 Include in your report:
 - Operating system and version (for example, Windows 11 23H2 x64, macOS 14.5, Ubuntu 24.04 X11)
-- CppDesk version (for example, v1.0.1; it is shown in Settings > About & Data)
+- CppDesk version (for example, v1.0.2; it is shown in Settings > About & Data)
 - Connection type (Direct LAN, STUN NAT traversal, or Relay)
 - Steps to reproduce, along with relevant log lines or status messages
 

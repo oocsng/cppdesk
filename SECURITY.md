@@ -10,7 +10,7 @@ We provide security updates and patches for the following versions:
 
 We strongly recommend always running the latest stable release to receive security enhancements, crypto hardening, and critical protocol updates.
 
-Release binaries are built exclusively in GitHub Actions CI (`.github/workflows/release.yml`) from tagged commits on `oocsng/cppdesk`, published with SLSA build provenance attestations (`actions/attest-build-provenance`) and `SHA256SUMS.txt`, and auto-updated over HTTPS with SHA-256 verification. Windows binaries are currently unsigned pending SignPath Foundation onboarding (see [docs/code-signing-policy.md](docs/code-signing-policy.md)); Linux binaries are not code-signed.
+From the first release after v1.0.1, release binaries are built only in GitHub Actions (`.github/workflows/release.yml`) from tagged commits on `oocsng/cppdesk` and published with SLSA build provenance attestations (`actions/attest-build-provenance`) and `SHA256SUMS.txt`. v1.0.1 and earlier have neither, and their `CppDesk.exe` was built by the maintainer and uploaded by hand. Windows auto-updates are downloaded over HTTPS and checked against the SHA-256 digest from GitHub Releases metadata. No binaries are code-signed.
 
 ## Reporting a Vulnerability
 
@@ -43,7 +43,7 @@ We appreciate responsible disclosure and will credit researchers in release note
 
 ### Build Provenance Attestations (SLSA)
 
-Verify that a downloaded release artifact was built by GitHub Actions from `oocsng/cppdesk` using the [GitHub CLI](https://cli.github.com/):
+These steps work for releases after v1.0.1. Verify that a downloaded release artifact was built by GitHub Actions from `oocsng/cppdesk` using the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh attestation verify CppDesk.exe --repo oocsng/cppdesk
@@ -56,8 +56,8 @@ gh attestation verify cppdesk_<version>_amd64.deb --repo oocsng/cppdesk
 Compare downloaded artifacts against the release's `SHA256SUMS.txt`:
 
 ```bash
-# Linux / macOS / Git Bash
-sha256sum -c SHA256SUMS.txt
+# Linux / Git Bash
+sha256sum -c --ignore-missing SHA256SUMS.txt
 ```
 
 ```powershell
@@ -77,11 +77,14 @@ The repository runs continuous static analysis and supply-chain checks in CI:
 
 ## Outbound Network Surface
 
-CppDesk only initiates outbound connections to these **3** destinations:
+CppDesk sends network traffic only to these **4** destinations:
 
-1. **Direct LAN peer or user-configured self-hosted relay** (`relay-dotnet/Program.cs`). Defaults to `127.0.0.1:50999`.
-2. **Optional STUN server** (`stun.l.google.com:19302` by default). Configurable or clearable in **Settings > Network & Relay** (choosing the **LAN** preset clears it).
-3. **GitHub Releases API** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp`.
+1. **Your local network, for discovery** (`src/net/network_engine.cpp`). While the app runs, it sends a UDP broadcast every 1.5 seconds so other desks can find it. The broadcast holds the 9-digit desk ID, your display name, the computer name and the listening port. It is not encrypted, and there is no setting to turn it off.
+2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
+3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test & Ping** in **Settings > Network & Relay**, where you can also change or clear it (choosing the **LAN** preset clears it).
+4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp`, on Windows only. The app checks shortly after each launch.
+
+The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
 
 What CppDesk does **not** do:
 - No telemetry or analytics.
@@ -96,7 +99,7 @@ Use this table to focus a manual or automated security review on every sensitive
 | Capability | Source Files |
 | --- | --- |
 | Crypto, identity, key pinning, TOTP 2FA | `src/core/crypto_identity.cpp`, `src/core/totp_manager.cpp`, `src/core/protocol.hpp`, `src/net/network_host_session.cpp`, `src/net/network_viewer_session.cpp` |
-| Encrypted framing & brute-force rate limiting | `src/net/network_engine.cpp`, `src/net/connection_limiter.hpp` |
+| LAN discovery, encrypted framing & brute-force rate limiting | `src/net/network_engine.cpp`, `src/net/connection_limiter.hpp` |
 | Remote shell, process launch/kill, TCP port forwarding, remote file ops | `src/net/network_terminal_tunnel.cpp` |
 | Relay & STUN diagnostics | `src/net/network_relay.cpp`, `relay-dotnet/Program.cs` |
 | Input injection | `src/control/input_injector.cpp`, `src/control/mac_input_logic.cpp` |
