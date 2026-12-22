@@ -32,6 +32,21 @@ void executeRemoteSystemAction(SystemActionType action) {
     InputInjector::executeSystemAction(action);
 }
 
+// After a refusal, before the close: on Windows a packet that reaches a closed socket wipes the answer the viewer has
+// not read yet. Waits for the viewer to close, but not for one that stays or keeps sending: the accept loop calls this.
+void finishRefusal(uintptr_t clientSock) {
+    const SOCKET s = toWinSock(clientSock);
+    shutdown(s, SD_SEND);
+    const uint64_t end = nowTickMs() + 500;
+    char unread[4096];
+    for (uint64_t now = nowTickMs(); now < end; now = nowTickMs()) {
+        pollfd_t pfd{};
+        pfd.fd = s;
+        pfd.events = POLLIN;
+        if (socketPoll(&pfd, 1, static_cast<int>(end - now)) <= 0 || recv(s, unread, sizeof(unread), 0) <= 0) break;
+    }
+}
+
 } // namespace
 
 #if defined(_WIN32)
@@ -231,8 +246,7 @@ void NetworkEngine::hostAcceptLoop() {
             w.writeString("Too many failed password attempts. Please wait 60 seconds.");
             std::mutex m;
             sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
-            shutdown(toWinSock(clientSock), SD_SEND);
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            finishRefusal(clientSock);
             closeWinSock(clientSock);
             continue;
         }
@@ -244,8 +258,7 @@ void NetworkEngine::hostAcceptLoop() {
             w.writeString("Host is already in an active remote session.");
             std::mutex m;
             sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
-            shutdown(toWinSock(clientSock), SD_SEND);
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            finishRefusal(clientSock);
             closeWinSock(clientSock);
             continue;
         }
@@ -639,8 +652,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         }
 
         if (!accepted) {
-            shutdown(toWinSock(clientSock), SD_SEND);
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            finishRefusal(clientSock);
             cleanup();
             return;
         }

@@ -9,6 +9,8 @@ struct FixHWire {
     uint64_t txSeq = 0, rxSeq = 0;
     std::mutex mu;
     uint8_t perms = 0;   // what the host granted
+    int result = -1;     // the AuthResultCode it sent
+    int sendLateMs = 0;  // loginAsViewer: send one more packet after this long, and only then read the answer
 
     ~FixHWire() { close(); }
     void close() { closeSocketHandle(sock); }
@@ -79,8 +81,14 @@ struct FixHWire {
             resp[0] = AUTH_MODE_REBOOT_TOKEN;
             std::memcpy(resp.data() + 1, token.data(), 32);
         }
-        return send(PacketType::AUTH_RESPONSE, resp) &&
-               waitFor(PacketType::AUTH_RESULT, 8000, [this](const std::vector<uint8_t>& b) {
+        if (!send(PacketType::AUTH_RESPONSE, resp)) return false;
+        if (sendLateMs) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(sendLateMs));
+            send(PacketType::PING);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return waitFor(PacketType::AUTH_RESULT, 8000, [this](const std::vector<uint8_t>& b) {
+                   if (!b.empty()) result = b[0];
                    if (b.size() > 1) perms = b[1];
                    return !b.empty() && b[0] == static_cast<uint8_t>(AuthResultCode::Accepted);
                });
@@ -378,6 +386,63 @@ void fixH_RebootTokenAfterRefusal() {
     std::filesystem::remove_all(dir, ec);
 }
 #endif
+
+// A refused viewer gets the reason, also when it is slow: on Windows a packet that reaches a closed socket wipes the answer
+void fixH_RefusalIsRead() {
+    std::cout << "[FIX-H] a refusal read late...\n" << std::flush;
+    FixHHost host(4969);
+    TEST_ASSERT(host.net->start());
+    {   // the login itself is refused
+        FixHWire v;
+        v.sendLateMs = 300;
+        TEST_ASSERT(!v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 0, std::string(64, 'a')));
+        TEST_ASSERT(v.result == static_cast<int>(AuthResultCode::InvalidPassword));
+    }
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 8000));
+
+    FixHWire active;   // from here on the host is busy
+    TEST_ASSERT(active.loginAsViewer(host.net->hostListenPort()));
+    auto dial = [&](FixHWire& w) {
+        const socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(host.net->hostListenPort());
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        w.sock = fromSocket(s);
+        return connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+    };
+    const std::vector<uint8_t> hello(100, 0);
+    auto sendHello = [&](FixHWire& w) {
+        return NetworkEngine::sendFrame(w.sock, PacketType::HELLO, 0, hello.data(), hello.size(), w.mu);
+    };
+    auto toldBusy = [](FixHWire& w) {
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        return w.readable(4000) && NetworkEngine::recvFrame(w.sock, h, p) &&
+               h.type == static_cast<uint8_t>(PacketType::AUTH_RESULT) && !p.empty() &&
+               p[0] == static_cast<uint8_t>(AuthResultCode::HostBusy);
+    };
+    for (const int helloAfterMs : {0, 150}) {
+        FixHWire w;
+        TEST_ASSERT(dial(w));
+        std::this_thread::sleep_for(std::chrono::milliseconds(helloAfterMs));
+        sendHello(w);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        TEST_ASSERT(toldBusy(w));
+    }
+
+    // One that never stops sending does not keep the next one waiting
+    FixHWire chatty, next;
+    TEST_ASSERT(dial(chatty));
+    std::atomic<bool> done{false};
+    std::thread chat([&] { while (!done.load() && sendHello(chatty)) std::this_thread::sleep_for(std::chrono::milliseconds(5)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto start = std::chrono::steady_clock::now();
+    TEST_ASSERT(dial(next) && sendHello(next) && toldBusy(next));
+    TEST_ASSERT(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+    done.store(true);
+    chat.join();
+}
 
 // rv1 1: a person who says no is asked once, however the connection was lost
 void fixH_DeclinedReconnect() {
@@ -1063,6 +1128,7 @@ void testFixesH() {
     fixH_RebootTokenAfterRefusal();
 #endif
     fixH_RebootTokenViewer();
+    fixH_RefusalIsRead();
     fixH_DeclinedReconnect();
     fixH_DiagnosticsPermission();
     fixH_MissingMonitor();
