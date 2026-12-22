@@ -283,6 +283,21 @@ if(TARGET CppDeskTests)
     target_compile_definitions(CppDeskTests PRIVATE CPPDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
+# Fuzzer for the parsers of untrusted input (tests/fuzz_packets.cpp)
+option(CPPDESK_FUZZ "Build CppDeskFuzz, needs clang with libFuzzer" OFF)
+if(CPPDESK_FUZZ)
+    add_executable(CppDeskFuzz
+        src/core/crypto_identity.cpp
+        src/core/profile.cpp
+        src/core/totp_manager.cpp
+        src/net/updater.cpp
+        tests/fuzz_packets.cpp
+    )
+    target_compile_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+    target_link_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+    target_link_libraries(CppDeskFuzz PRIVATE ${PLATFORM_LIBS})
+endif()
+
 # Application executable
 if(WIN32)
     enable_language(RC)

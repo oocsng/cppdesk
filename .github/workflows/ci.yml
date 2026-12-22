@@ -4,9 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push replaces the run of the same branch or pull request. Each run on main gets its own group: in a shared one,
+# GitHub drops a waiting run even without cancel-in-progress.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -77,6 +84,56 @@ jobs:
           cmake --build build --target CppDeskTests CppDesk -j 4
       - name: Run the test suite
         run: xvfb-run -a -s "-screen 0 1920x1080x24" build/CppDeskTests
+
+  linux-sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ xvfb libzstd-dev libssl-dev libx11-dev libxtst-dev libxext-dev libxrandr-dev libjpeg-dev libcairo2-dev libpango1.0-dev libpipewire-0.3-dev libpulse-dev dbus pkg-config
+      - name: Build with ASan and UBSan
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build --target CppDeskTests -j 4
+      - name: Run the test suite
+        # The suite replaces operator new, which ASan reports as a mismatch; the only leaks are inside fontconfig and Pango.
+        env:
+          ASAN_OPTIONS: alloc_dealloc_mismatch=0:detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" build/CppDeskTests
+
+  fuzz:
+    # Pinned, so that the clang version and its libFuzzer package stay available.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ clang-18 libclang-rt-18-dev libzstd-dev libssl-dev libx11-dev libxtst-dev libxext-dev libxrandr-dev libjpeg-dev libcairo2-dev libpango1.0-dev libpipewire-0.3-dev libpulse-dev dbus pkg-config
+      - name: Build the fuzzer
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DCPPDESK_FUZZ=ON
+          cmake --build build --target CppDeskFuzz -j 4
+      - name: Fuzz the packet and update parsers
+        # To replay a crash: CppDeskFuzz <file>
+        run: |
+          mkdir fuzz-crashes
+          build/CppDeskFuzz -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -artifact_prefix=fuzz-crashes/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: fuzz-crashes
+          if-no-files-found: ignore
 
   macos:
     runs-on: macos-latest
