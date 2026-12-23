@@ -9098,7 +9098,7 @@ void testLinuxNotifications() {
 // A PlatformShell for headless screen tests: no window, a fixed clock, and switchable capabilities.
 class FakeShell : public ui::PlatformShell {
 public:
-    bool service = true, elevation = true, shortcut = true, actionCenter = true, tray = true;
+    bool service = true, elevation = true, shortcut = true, actionCenter = true, tray = true, sessionLock = true;
     bool hostPermsCap = false;
     ui::HostPermissionStatus hostPerms;
     std::vector<ui::HostPermission> requestedPerms, openedPerms;
@@ -9147,7 +9147,8 @@ public:
     ui::WindowPresence windowPresence() const override { return presence; }
     void setWindowPresence(ui::WindowPresence p) override { presence = p; }
     void setMouseCapture(bool) override {}
-    bool isKeyDown(uint16_t) const override { return false; }
+    std::vector<uint16_t> held;   // keys reported as held down
+    bool isKeyDown(uint16_t vk) const override { return std::find(held.begin(), held.end(), vk) != held.end(); }
     void trackMouseLeave() override {}
     bool loadAppIcon(std::vector<uint8_t>&, int&, int&) override { return false; }
     int updateChecks = 0;
@@ -9166,6 +9167,7 @@ public:
             case ui::Capability::TrayIcon: return tray;
             case ui::Capability::HostPermissions: return hostPermsCap;
             case ui::Capability::AutoUpdate: return autoUpdate;
+            case ui::Capability::SessionEndLock: return sessionLock;
         }
         return false;
     }

@@ -747,6 +747,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 w.writeU8(m.isVirtual ? 1 : 0);
                 w.writeU32(m.virtualId);
             }
+            // Last, where 1.0.4 viewers never look: whether this PC can lock, restart and blank itself (Windows only).
+#if defined(_WIN32)
+            w.writeU8(1);
+#else
+            w.writeU8(0);
+#endif
             return w.takeBuffer();
         };
 

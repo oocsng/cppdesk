@@ -23,6 +23,7 @@ enum class Capability {
     TrayIcon,            // minimize to the tray / menu bar
     HostPermissions,     // the OS asks the user to allow screen sharing and control (macOS)
     AutoUpdate,          // download and install a new version from inside the app (Windows, Linux)
+    SessionEndLock,      // lock this PC when a session on it ends (Windows)
 };
 
 // Permissions a host needs before it can be seen and controlled. Platforms without them report everything allowed.

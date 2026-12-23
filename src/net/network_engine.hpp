@@ -122,6 +122,8 @@ struct ViewerSessionStats {
     CursorState           remoteCursor;
     uint32_t              reconnectAttempt = 0;
     bool                  privacyModeEngaged = false;
+    uint32_t              privacyAnswers = 0;    // how often the host answered about the privacy screen
+    std::optional<bool>   hostControlsPc;        // lock, restart, privacy screen; empty: a 1.0.4 host, which does not say
     bool                  audioMuted = false;
     int                   audioVolume = 100;
     float                 captureLatencyMs = 0.0f;

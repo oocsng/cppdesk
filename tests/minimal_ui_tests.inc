@@ -881,6 +881,135 @@ void testUiTabKeepsItsPc() {
     b.net->disconnectViewer();
 }
 
+// A host played by hand, connected to the app, with a screen that says (or not) what that PC can do
+struct UiSession {
+    UiBench b;
+    FixHListener l;
+    FixHWire host;
+    explicit UiSession(uint64_t instance, std::optional<bool> controlsPc = {}) : b(instance) {
+        b.net->setClipboardSyncEnabled(false);
+        TEST_ASSERT(b.net->startViewerOnly());
+        b.app->connectTo("127.0.0.1:" + std::to_string(l.port));
+        serve(controlsPc);
+    }
+    ~UiSession() { b.net->disconnectViewer(); }
+    void serve(std::optional<bool> controlsPc = {}) {
+        uint8_t mode = 0;
+        std::string digest;
+        const uintptr_t s = l.accept(15000);
+        TEST_ASSERT(s != ~uintptr_t(0) && host.loginAsHost(s, 500000023ULL, AuthResultCode::Accepted, mode, digest));
+        ByteWriter w;   // VIDEO_CONFIG: a 640x480 screen; 1.0.4 ends here
+        w.writeI32(0); w.writeI32(640); w.writeI32(480); w.writeU16(0);
+        if (controlsPc) w.writeU8(*controlsPc ? 1 : 0);
+        TEST_ASSERT(host.send(PacketType::VIDEO_CONFIG, w.buffer()));
+        TEST_ASSERT(fixHWait([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected &&
+                                          b.net->viewerStats().frameWidth == 640; }, 5000));
+        b.app->onTick();
+        b.settle();
+    }
+    bool shows(const std::string& words) {
+        return fixHWait([&] { b.app->onTick(); return drawsText(b.settle(), words); }, 3000);
+    }
+    bool asked(bool enable) {
+        return host.waitFor(PacketType::PRIVACY_MODE_TOGGLE, 3000, [&](const std::vector<uint8_t>& p) { return !p.empty() && p[0] == (enable ? 1 : 0); });
+    }
+    void answer(bool on) {
+        PrivacyModeConfigPayload a{};
+        a.enable = on ? 1 : 0;
+        a.acknowledge = 1;
+        TEST_ASSERT(host.send(PacketType::PRIVACY_MODE_TOGGLE, &a, sizeof(a)));
+    }
+    bool toggle() {
+        b.settle();
+        if (!b.click("sess_more")) return false;
+        b.settle();
+        return b.click("sess_privacy");
+    }
+};
+
+// The privacy screen: started from the session menu, and never called on before the host says so
+void testUiPrivacyScreen() {
+    UiSession s(5220);
+    TEST_ASSERT(s.toggle() && s.asked(true));
+    const std::string waiting = s.b.settle();
+    TEST_ASSERT(!drawsText(waiting, "Privacy screen is on") && !s.b.net->viewerStats().privacyModeEngaged);
+    s.answer(false);   // not Windows, or it did not come up
+    TEST_ASSERT(s.shows("The privacy screen did not come on"));
+    TEST_ASSERT(s.toggle() && s.asked(true));
+    s.answer(true);
+    TEST_ASSERT(s.shows("Privacy screen is on"));
+    s.answer(false);   // someone at that PC moved the mouse
+    TEST_ASSERT(s.shows("Privacy screen is off"));
+    TEST_ASSERT(s.toggle() && s.asked(true));   // a host that stays silent
+    s.b.shell.clock += 9000;
+    TEST_ASSERT(s.shows("No answer about the privacy screen"));
+
+    // A dropped link ends it on the host, so the new one does not start as "on"
+    s.answer(true);
+    TEST_ASSERT(s.shows("Privacy screen is on"));
+    s.host.close();
+    s.serve();
+    TEST_ASSERT(!s.b.net->viewerStats().privacyModeEngaged);
+
+    const uint8_t viewOnly = 0;
+    TEST_ASSERT(s.host.send(PacketType::PERMISSION_UPDATE, &viewOnly, 1));
+    TEST_ASSERT(fixHWait([&] { return (s.b.net->viewerStats().grantedPermissions & PERM_INPUT) == 0; }, 3000));
+    TEST_ASSERT(s.toggle() && s.shows("The host has mouse and keyboard control off"));
+    TEST_ASSERT(!s.host.waitFor(PacketType::PRIVACY_MODE_TOGGLE, 300));
+}
+
+// Lock, desktop, Ctrl+Alt+Del, restart and the privacy screen: only where the host can, and no result is claimed
+void testUiHostCannot() {
+    const std::initializer_list<uint16_t> keys = { 'L', 'D', VK_DELETE };
+    {
+        UiSession s(5221, false);   // a Mac or Linux host
+        TEST_ASSERT(s.b.click("sess_more"));
+        s.b.settle();
+        TEST_ASSERT(s.b.has("sess_record") && !s.b.has("sess_privacy"));
+        s.b.app->onKey(KeyEvent{0x1B, 0, true, false});
+        s.b.shell.held = { VK_CONTROL, VK_MENU };
+        for (uint16_t vk : keys) {
+            s.b.shell.clock += 10000;   // the last toast is gone
+            s.b.app->onKey(KeyEvent{vk, 0, true, false});
+            TEST_ASSERT(drawsText(s.b.settle(), "Only a Windows desk can do that"));
+        }
+        TEST_ASSERT(!s.host.waitFor(PacketType::SYSTEM_ACTION, 300));
+        s.b.shell.held.clear();
+        s.b.app->onKey(KeyEvent{0x7A, 0, true, false});   // F11
+        s.b.moveTo(640.0f, 2.0f);
+        s.b.settle();
+        TEST_ASSERT(s.b.has("island_fs_btn") && !s.b.has("island_admin_btn"));
+    }
+    for (const std::optional<bool> says : { std::optional<bool>(true), std::optional<bool>() }) {   // Windows, and 1.0.4
+        UiSession s(5222, says);
+        const std::pair<uint16_t, const char*> sent[] = { { 'L', "Lock sent" }, { 'D', "Show desktop sent" }, { VK_DELETE, "Sent Ctrl+Alt+Del" } };
+        s.b.shell.held = { VK_CONTROL, VK_MENU };
+        for (const auto& [vk, words] : sent) {
+            s.b.app->onKey(KeyEvent{vk, 0, true, false});
+            TEST_ASSERT(drawsText(s.b.settle(), words));
+            TEST_ASSERT(s.host.waitFor(PacketType::SYSTEM_ACTION, 3000));
+        }
+        s.b.shell.held.clear();
+        s.b.app->onKey(KeyEvent{0x7A, 0, true, false});
+        s.b.moveTo(640.0f, 2.0f);
+        s.b.settle();
+        s.b.shell.clock += 10000;   // the last toast is gone
+        TEST_ASSERT(s.b.click("island_admin_btn"));
+        s.b.settle();
+        TEST_ASSERT(s.b.has("drop_adm_reboot") && s.b.click("drop_adm_lock"));
+        TEST_ASSERT(drawsText(s.b.settle(), "Lock sent"));
+    }
+}
+
+// "Lock computer when session ends" is offered only where it does something
+void testUiSessionLockSetting() {
+    UiBench b(5223, "settings_permissions");
+    TEST_ASSERT(b.has("sett_lock_disc"));
+    b.shell.sessionLock = false;
+    const std::string ops = b.settle();
+    TEST_ASSERT(b.has("sett_def_perm_file") && !b.has("sett_lock_disc") && !drawsText(ops, "Lock computer when session ends"));
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -907,4 +1036,7 @@ void testMinimalUi() {
     testUiSmallThings();
     testUiRelaySwitch();
     testUiTabKeepsItsPc();
+    testUiPrivacyScreen();
+    testUiHostCannot();
+    testUiSessionLockSetting();
 }
