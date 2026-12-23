@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  # CodeRabbit reviews; it does not change the code.
+  finishing_touches:
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+    simplify:
+      enabled: false
+    unit_tests:
+      enabled: false
+  path_instructions:
+    - path: "**"
+      instructions: |
+        This repository is public, and so are your comments. If you find something that could be a security
+        vulnerability, do not describe it anywhere: not the weakness, how it could be used, or what it would affect.
+        Name only the file and write "Possible security problem: please check this privately (see SECURITY.md)."

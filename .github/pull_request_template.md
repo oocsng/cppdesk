@@ -30,6 +30,7 @@ Results:
 
 ## Checklist
 
+- [ ] This does not reveal or fix a serious security problem; those start as a private advisory (see SECURITY.md)
 - [ ] My code adheres to the project coding style
 - [ ] I have performed a self-review of my own code
 - [ ] I have commented complex logic or wire protocol layouts
