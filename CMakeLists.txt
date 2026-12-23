@@ -111,6 +111,7 @@ elseif(APPLE)
     list(APPEND CORE_SOURCES
         src/simd/simd_fallback.cpp
         src/ui/canvas_cg.cpp
+        src/ui/ui_font.S
         src/control/mac_clipboard.mm
         src/capture/mac_screen_capture.mm
         src/control/mac_permissions.mm

@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-// Inter (assets/fonts/InterVariable.ttf), from ui_font.S. The Mac app uses the system font instead.
+// Inter (assets/fonts/InterVariable.ttf), from ui_font.S.
 extern "C" const unsigned char kUiFont[];
 extern "C" const unsigned char kUiFontEnd[];
 
