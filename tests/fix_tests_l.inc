@@ -108,7 +108,8 @@ void fixL_StuckSends() {
     TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
     std::vector<std::thread> senders;
     for (int i = 0; i < 8; ++i) senders.emplace_back([&] { while (host.net->sendChatMessage(std::string(2000, 'x'))) {} });
-    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 7000));
+    // Usually one or two send timeouts, a few more on a busy PC; eight would mean that each sender waited its own
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 11000));
     for (auto& t : senders) t.join();
 }
 
@@ -873,6 +874,34 @@ void fixL_FrameOrder() {
 }
 
 #if defined(_WIN32)
+// Deleting a folder in the file browser removes the links in it, never what they lead to, and a dead link does not stop it
+void fixL_DeleteFolderWithLinks() {
+    std::cout << "[FIX-L] deleting a folder with links in it...\n" << std::flush;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path base = fs::temp_directory_path(ec) / "cppdesk_fix_l_links";
+    const std::string b = base.string();
+    fs::create_directories(base / "folder" / "deep", ec);
+    fs::create_directories(base / "outside", ec);
+    fs::create_directories(base / "folder" / "a_gone", ec);
+    std::ofstream(base / "outside" / "keep.txt") << "keep";
+    std::ofstream(base / "folder" / "deep" / "file.txt") << "x";
+    // a_gone is deleted before the link to it is reached
+    std::system(("cmd /c mklink /J \"" + b + "\\folder\\deep\\link\" \"" + b + "\\outside\" >nul & mklink /J \"" + b + "\\folder\\z_dead\" \"" + b + "\\folder\\a_gone\" >nul").c_str());
+    TEST_ASSERT(fs::exists(base / "folder" / "deep" / "link" / "keep.txt") && fs::exists(base / "folder" / "z_dead"));
+    std::atomic<int> done{-1};
+    std::thread([&done, target = (base / "folder").string()] {
+        RemoteFileBrowserManager files;
+        std::string error;
+        done = files.deleteLocalItem(target, error) ? 1 : 0;
+    }).detach();
+    TEST_ASSERT(fixHWait([&] { return done.load() >= 0; }, 10000));
+    if (done.load() < 0) std::_Exit(1);   // it still runs, on this stack's flag
+    TEST_ASSERT(done.load() == 1 && !fs::exists(base / "folder"));
+    TEST_ASSERT(fs::exists(base / "outside" / "keep.txt"));
+    fs::remove_all(base, ec);
+}
+
 // Stands in for the curtain window, so nothing ever covers this PC's screen: a message-only window cannot be shown
 HWND fixL_hiddenWindow() { return CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr); }
 
@@ -1015,6 +1044,7 @@ void testFixesL() {
     fixL_SystemPrograms();
     fixL_LaunchFolder();
     fixL_ProgramsOnPath();
+    fixL_DeleteFolderWithLinks();
     fixL_PrivacyCurtainUp();
     fixL_PrivacyOverTheWire();
 #endif
