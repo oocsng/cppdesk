@@ -122,6 +122,7 @@ void AppUi::switchTab(ActiveTab newTab) {
         systemServiceCacheValid_ = false;
         showAudioInputMenu_ = false;
         showAudioOutputMenu_ = false;
+        pickOpen_ = false;
     }
     if (activeTab_ == ActiveTab::RemoteSession && newTab != ActiveTab::RemoteSession) {
         if (sessionRecorder_.isRecording()) {
@@ -246,6 +247,7 @@ bool AppUi::stepAnimations(float dt) {
     if (stepSpring(audioInputMenuAnimT_, audioInputMenuAnimVel_, targetAudioInputMenu, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     float targetAudioOutputMenu = showAudioOutputMenu_ ? 1.0f : 0.0f;
     if (stepSpring(audioOutputMenuAnimT_, audioOutputMenuAnimVel_, targetAudioOutputMenu, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
+    if (stepSpring(pickAnimT_, pickAnimVel_, pickOpen_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
 
     // 7. Fullscreen macOS Dynamic Island Floating Top Bar Spring
     float centerX = winW * 0.5f;
@@ -2990,6 +2992,34 @@ AppUi::SettingRow AppUi::controlRow(std::string label, float controlW, std::func
     } };
 }
 
+void AppUi::drawMenuButton(const std::string& id, const UiRect& r, const std::string& name, std::function<void()> act) {
+    drawButton(id, r, "", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, std::move(act), ui::FontRole::Small);
+    drawText(name, { r.left + 12.0f, r.top, r.right - 26.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY);
+    const float cx = r.right - 14.0f, cy = r.centerY();
+    ui::Path p;
+    p.moveTo(cx - 3.5f, cy - 1.8f);
+    p.lineTo(cx, cy + 1.8f);
+    p.lineTo(cx + 3.5f, cy - 1.8f);
+    canvas_->strokePath(p, COL_TEXT_SECONDARY, 1.4f);
+}
+
+AppUi::SettingRow AppUi::pickRow(std::string label, std::string detail, std::string id, std::vector<MenuEntry> values) {
+    return { 62.0f, [=, this](const UiRect& r) {
+        const UiRect c = { r.right - 140.0f, r.centerY() - 16.0f, r.right, r.centerY() + 16.0f };
+        drawText(label, { r.left, r.top + 11.0f, c.left - 12.0f, r.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        drawText(detail, { r.left, r.top + 31.0f, c.left - 12.0f, r.top + 49.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        const auto now = std::find_if(values.begin(), values.end(), [](const MenuEntry& e) { return e.checked; });
+        drawMenuButton(id, c, now == values.end() ? "Custom" : now->label, [this, id]() {
+            pickId_ = id;
+            pickOpen_ = true;
+        });
+        if (pickId_ == id) {
+            pickAt_ = c;
+            pickValues_ = values;
+        }
+    } };
+}
+
 // A name, a line about it, and buttons. A checked button is the main one.
 AppUi::SettingRow AppUi::actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot, bool isPath) {
     return { detail.empty() ? 50.0f : 62.0f, [=, this](const UiRect& r) {
@@ -3238,37 +3268,55 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
     };
     const ConnectionProfile prof = inferConnectionProfile(s.defaultQuality, s.targetFps, s.adaptiveFps);
     const uint8_t fps = clampTargetFps(s.targetFps);
+    const QualityPreset q = s.defaultQuality;
+    const uint8_t scale = s.defaultScaleMode;
+
+    // Each preset is a card that says what it sets; the bars say how fast a connection it needs
+    auto presetCard = [this, setProfile, prof](const UiRect& r, int level, const char* id, const char* name, const char* sets, ConnectionProfile cp) {
+        const float onT = glideTo(std::string(id) + "_on", prof == cp ? 100.0f : 0.0f) * 0.01f;
+        drawButton(id, r, "", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [setProfile, cp]() { setProfile(cp); });
+        const UiRect a = getWidgetAnimRect(id, r);
+        if (onT > 0.005f) {
+            fillRoundRect(a, 8.0f, withAlpha(COL_PRIMARY_ACCENT, 0.10f * onT));
+            strokeRoundRect(a, 8.0f, withAlpha(COL_PRIMARY_ACCENT, onT), 1.5f);
+        }
+        drawText(name, { a.left + 12.0f, a.top + 11.0f, a.right - 34.0f, a.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        drawText(sets, { a.left + 12.0f, a.top + 32.0f, a.right - 8.0f, a.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        for (int i = 0; i < 4; ++i) {
+            const float bx = a.right - 28.0f + 4.5f * static_cast<float>(i), by = a.top + 27.0f;
+            fillRoundRect({ bx, by - 4.0f - 2.5f * static_cast<float>(i), bx + 3.0f, by }, 1.0f,
+                          i <= level ? lerpColor(COL_TEXT_SECONDARY, COL_PRIMARY_ACCENT, onT) : withAlpha(COL_TEXT_MUTED, 0.35f));
+        }
+    };
 
     drawGroup("Picture", {
-        controlRow("Connection preset", wide, [=, this](const UiRect& c) {
-            drawSegmented(c, { { "sett_prof_low", "Low bandwidth", false, [=]() { setProfile(ConnectionProfile::LowBandwidth); } },
-                               { "sett_prof_bal", "Balanced", false, [=]() { setProfile(ConnectionProfile::BalancedBandwidth); } },
-                               { "sett_prof_high", "High", false, [=]() { setProfile(ConnectionProfile::HighBandwidth); } },
-                               { "sett_prof_ultra", "Very high", false, [=]() { setProfile(ConnectionProfile::VeryHighBandwidth); } } },
-                          prof == ConnectionProfile::LowBandwidth ? 0 : prof == ConnectionProfile::BalancedBandwidth ? 1 :
-                          prof == ConnectionProfile::HighBandwidth ? 2 : prof == ConnectionProfile::VeryHighBandwidth ? 3 : -1);
-        }, "Sets the frame rate and quality below in one go. None is marked when you mixed your own."),
-        controlRow("Frame rate", wide, [=, this](const UiRect& c) {
-            drawSegmented(c, { { "sett_fps_15", "15 FPS", false, [=]() { setFps(15); } }, { "sett_fps_30", "30 FPS", false, [=]() { setFps(30); } },
-                               { "sett_fps_45", "45 FPS", false, [=]() { setFps(45); } }, { "sett_fps_60", "60 FPS", false, [=]() { setFps(60); } } },
-                          fps == 15 ? 0 : fps == 30 ? 1 : fps == 45 ? 2 : fps == 60 ? 3 : -1);
-        }),
+        { 134.0f, [=, this](const UiRect& r) {
+            drawText("Connection preset", { r.left, r.top + 11.0f, r.right, r.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(prof == ConnectionProfile::Custom ? "Your own mix of the settings below." : "Sets the frame rate and quality below in one go.",
+                     { r.left, r.top + 31.0f, r.right, r.top + 49.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+            const float w = (r.width() - 24.0f) / 4.0f;
+            auto at = [&](float i) { return UiRect{ r.left + (w + 8.0f) * i, r.top + 58.0f, r.left + (w + 8.0f) * i + w, r.top + 118.0f }; };
+            presetCard(at(0.0f), 0, "sett_prof_low", "Low bandwidth", "15 FPS \xC2\xB7 Fast", ConnectionProfile::LowBandwidth);
+            presetCard(at(1.0f), 1, "sett_prof_bal", "Balanced", "30 FPS \xC2\xB7 Balanced", ConnectionProfile::BalancedBandwidth);
+            presetCard(at(2.0f), 2, "sett_prof_high", "High", "45 FPS \xC2\xB7 Balanced", ConnectionProfile::HighBandwidth);
+            presetCard(at(3.0f), 3, "sett_prof_ultra", "Very high", "60 FPS \xC2\xB7 High", ConnectionProfile::VeryHighBandwidth);
+        } },
+        pickRow("Frame rate", "Higher is smoother and uses more data.", "sett_fps_menu",
+                { { "sett_fps_15", "15 FPS", false, [=]() { setFps(15); }, {}, fps == 15 }, { "sett_fps_30", "30 FPS", false, [=]() { setFps(30); }, {}, fps == 30 },
+                  { "sett_fps_45", "45 FPS", false, [=]() { setFps(45); }, {}, fps == 45 }, { "sett_fps_60", "60 FPS", false, [=]() { setFps(60); }, {}, fps == 60 } }),
+        pickRow("Picture quality", "Higher is sharper and uses more data.", "sett_quality_menu",
+                { { "sett_q_fast", "Fast", false, [=]() { setQuality(QualityPreset::LowBandwidth); }, {}, q == QualityPreset::LowBandwidth },
+                  { "sett_q_bal", "Balanced", false, [=]() { setQuality(QualityPreset::Balanced); }, {}, q == QualityPreset::Balanced },
+                  { "sett_q_ultra", "High", false, [=]() { setQuality(QualityPreset::Ultra); }, {}, q == QualityPreset::Ultra } }),
         switchRow("sett_adaptive_fps", "Adjust automatically on slow connections", s.adaptiveFps, [this]() {
             changeSettings([](AppSettings& ns) { ns.adaptiveFps = !ns.adaptiveFps; });
             const AppSettings ns = identity_.settings();
             network_.setSessionFpsConfig(ns.targetFps, ns.adaptiveFps);
-        }, "Lowers the frame rate when the network is busy, so input stays quick."),
-        controlRow("Picture quality", wide, [=, this](const UiRect& c) {
-            drawSegmented(c, { { "sett_q_fast", "Fast", false, [=]() { setQuality(QualityPreset::LowBandwidth); } },
-                               { "sett_q_bal", "Balanced", false, [=]() { setQuality(QualityPreset::Balanced); } },
-                               { "sett_q_ultra", "High", false, [=]() { setQuality(QualityPreset::Ultra); } } },
-                          s.defaultQuality == QualityPreset::LowBandwidth ? 0 : s.defaultQuality == QualityPreset::Balanced ? 1 : s.defaultQuality == QualityPreset::Ultra ? 2 : -1);
-        }),
-        controlRow("Scaling", wide, [=, this](const UiRect& c) {
-            drawSegmented(c, { { "sett_sc_fit", "Fit", false, [=]() { setScale(0); } }, { "sett_sc_fill", "Fill", false, [=]() { setScale(3); } },
-                               { "sett_sc_str", "Stretch", false, [=]() { setScale(1); } }, { "sett_sc_orig", "1:1", false, [=]() { setScale(2); } } },
-                          s.defaultScaleMode == 0 ? 0 : s.defaultScaleMode == 3 ? 1 : s.defaultScaleMode == 1 ? 2 : s.defaultScaleMode == 2 ? 3 : -1);
-        }),
+        }, "Lowers the frame rate when the network is busy, so input stays quick.", true),
+        pickRow("Scaling", scale == 0 ? "Shows the whole remote screen." : scale == 3 ? "Fills the window. The edges can be cut off." :
+                           scale == 1 ? "Fills the window. The picture can look stretched." : "Shows the remote screen at its real size.", "sett_scale_menu",
+                { { "sett_sc_fit", "Fit", false, [=]() { setScale(0); }, {}, scale == 0 }, { "sett_sc_fill", "Fill", false, [=]() { setScale(3); }, {}, scale == 3 },
+                  { "sett_sc_str", "Stretch", false, [=]() { setScale(1); }, {}, scale == 1 }, { "sett_sc_orig", "1:1", false, [=]() { setScale(2); }, {}, scale == 2 } }),
     }, x, rx, y);
 
     drawGroup("Graphics", {
@@ -3291,14 +3339,7 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
         return std::string("System Default");
     };
     auto deviceButton = [this](const char* id, const UiRect& r, const std::string& name, bool& open, bool& other) {
-        drawButton(id, r, "", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [&open, &other]() { open = !open; other = false; }, ui::FontRole::Small);
-        drawText(name, { r.left + 12.0f, r.top, r.right - 26.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY);
-        const float cx = r.right - 14.0f, cy = r.centerY();
-        ui::Path p;
-        p.moveTo(cx - 3.5f, cy - 1.8f);
-        p.lineTo(cx, cy + 1.8f);
-        p.lineTo(cx + 3.5f, cy - 1.8f);
-        canvas_->strokePath(p, COL_TEXT_SECONDARY, 1.4f);
+        drawMenuButton(id, r, name, [&open, &other]() { open = !open; other = false; });
     };
     const float besideW = 116.0f;
     auto withButton = [besideW](const UiRect& c) { return std::pair<UiRect, UiRect>{ { c.left, c.top, c.right - besideW - 8.0f, c.bottom }, { c.right - besideW, c.top, c.right, c.bottom } }; };
@@ -3641,6 +3682,7 @@ void AppUi::openSettingsPage(SettingsPage page) {
     systemServiceCacheValid_ = false;
     showAudioInputMenu_ = false;
     showAudioOutputMenu_ = false;
+    pickOpen_ = false;
     settingsPage_ = page;
     settingsScrollOffset_ = settingsScrollTarget_ = settingsScrollVel_ = 0.0f;
     tabEnterStaggerT_ = 0.0f;   // the new page fades in
@@ -3700,6 +3742,10 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         settingsScrollThumbRect_ = { track.left, top, track.right, top + thumbH };
         const bool hot = draggingSettingsScrollbar_ || track.inflate(4.0f, 2.0f).contains(mouseX_, mouseY_);
         fillRoundRect(settingsScrollThumbRect_, 3.0f, withAlpha(COL_TEXT_MUTED, (hot ? 0.75f : 0.35f) * alpha));
+    }
+
+    if (settingsPage_ == SettingsPage::PictureSound && (pickOpen_ || pickAnimT_ >= 0.005f)) {
+        drawPopoverMenu(pickValues_, pickAt_.right, pickAt_.bottom + 4.0f, true, pickOpen_, pickAnimT_, bounds.right, bounds.bottom, "sett_pick");
     }
 
     // The device lists open from their buttons
@@ -7602,9 +7648,10 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
 void AppUi::onMouseWheel(int delta) {
     if (anyModalActive()) return;
-    if (showAudioInputMenu_ || showAudioOutputMenu_) {
+    if (showAudioInputMenu_ || showAudioOutputMenu_ || pickOpen_) {
         showAudioInputMenu_ = false;
         showAudioOutputMenu_ = false;
+        pickOpen_ = false;
         shell_->invalidate();
     }
     if (drawerAnimT_ > 0.004f) {
@@ -7947,9 +7994,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
-            if (showAudioInputMenu_ || showAudioOutputMenu_) {
+            if (showAudioInputMenu_ || showAudioOutputMenu_ || pickOpen_) {
                 showAudioInputMenu_ = false;
                 showAudioOutputMenu_ = false;
+                pickOpen_ = false;
                 shell_->invalidate();
                 return;
             }
@@ -9732,6 +9780,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotHostMicLive_.reset();
     settingsScrollOffset_ = settingsScrollTarget_ = settingsScrollVel_ = 0.0f;
     settingsJump_.clear();
+    pickOpen_ = false;
+    pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
 
     auto setDark = [this](bool dark) {

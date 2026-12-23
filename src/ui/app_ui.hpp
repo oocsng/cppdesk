@@ -332,6 +332,9 @@ private:
     void drawGroup(const std::string& title, const std::vector<SettingRow>& rows, float x, float rx, float& y);
     SettingRow switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp = false);
     SettingRow controlRow(std::string label, float controlW, std::function<void(const UiRect&)> control, std::string help = {});
+    // A name, a line about the current value, and a button that opens a menu of values
+    SettingRow pickRow(std::string label, std::string detail, std::string id, std::vector<MenuEntry> values);
+    void drawMenuButton(const std::string& id, const UiRect& r, const std::string& name, std::function<void()> act);
     SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
     template <class F> void changeSettings(F change) {
         AppSettings s = identity_.settings();
@@ -658,6 +661,12 @@ private:
     float                        audioInputMenuAnimVel_ = 0.0f;
     float                        audioOutputMenuAnimT_ = 0.0f;
     float                        audioOutputMenuAnimVel_ = 0.0f;
+    bool                         pickOpen_ = false;   // the menu of a pickRow
+    float                        pickAnimT_ = 0.0f;
+    float                        pickAnimVel_ = 0.0f;
+    std::string                  pickId_;
+    UiRect                       pickAt_{};
+    std::vector<MenuEntry>       pickValues_;
     float                        vuSmoothLevel_ = 0.0f;
     UiRect                       audioInputBtnRect_{};
     UiRect                       audioOutputBtnRect_{};

@@ -95,10 +95,10 @@ void testUiSwitchGlides() {
 }
 
 void testUiSegmentSlides() {
-    UiBench b(5002, "settings_display");
+    UiBench b(5002, "settings_appearance");
     // The raised pill under the chosen segment
     auto pill = [&](const std::string& ops) {
-        const auto first = b.app->regionRect("sett_sc_fit"), last = b.app->regionRect("sett_sc_orig");
+        const auto first = b.app->regionRect("sett_motion_System"), last = b.app->regionRect("sett_motion_Off");
         std::optional<ui::Rect> hit;
         std::istringstream in(ops);
         for (std::string line; std::getline(in, line);) {
@@ -111,12 +111,12 @@ void testUiSegmentSlides() {
     };
     const auto a = pill(b.settle());
     TEST_ASSERT(a.has_value());
-    TEST_ASSERT(b.click("sett_sc_orig"));
+    TEST_ASSERT(b.click("sett_motion_Off"));
     b.frame(0.128);
     std::string ops;
     for (int i = 0; i < 5; ++i) ops = b.frame();
     const auto m = pill(ops), z = pill(b.settle());
-    const auto target = b.app->regionRect("sett_sc_orig");
+    const auto target = b.app->regionRect("sett_motion_Off");
     TEST_ASSERT(m && z && target);
     if (a && m && z && target) {
         TEST_ASSERT(m->left > a->left + 4.0f && m->left < z->left - 4.0f);
@@ -445,6 +445,43 @@ void testUiSettingsPages() {
     TEST_ASSERT(b.click("side_back"));
     b.settle();
     TEST_ASSERT(b.has("btn_connect"));
+}
+
+// A preset says what it sets, the rows under it follow, and a menu picks one value
+void testUiPictureSettings() {
+    UiBench b(5035, "settings_display");
+    std::string ops = b.settle();
+    for (const char* w : { "15 FPS \xC2\xB7 Fast", "30 FPS \xC2\xB7 Balanced", "45 FPS \xC2\xB7 Balanced", "60 FPS \xC2\xB7 High" }) TEST_ASSERT(drawsText(ops, w));
+    TEST_ASSERT(b.click("sett_prof_ultra"));
+    ops = b.settle();
+    TEST_ASSERT(b.id.settings().targetFps == 60 && b.id.settings().defaultQuality == QualityPreset::Ultra && !b.id.settings().adaptiveFps);
+    TEST_ASSERT(drawsText(ops, "60 FPS") && drawsText(ops, "Sets the frame rate and quality below in one go."));
+
+    TEST_ASSERT(!b.has("sett_fps_30") && b.click("sett_fps_menu"));
+    b.settle();
+    TEST_ASSERT(b.has("sett_fps_15") && b.has("sett_fps_60") && !b.has("sett_q_fast"));
+    TEST_ASSERT(b.click("sett_fps_30"));
+    ops = b.settle();
+    TEST_ASSERT(b.id.settings().targetFps == 30 && !b.has("sett_fps_30"));
+    TEST_ASSERT(drawsText(ops, "Your own mix of the settings below."));
+
+    TEST_ASSERT(b.click("sett_scale_menu"));
+    b.settle();
+    TEST_ASSERT(b.click("sett_sc_str"));
+    ops = b.settle();
+    TEST_ASSERT(b.id.settings().defaultScaleMode == 1 && drawsText(ops, "Fills the window. The picture can look stretched."));
+
+    // Escape, scrolling and leaving the page all close an open menu
+    TEST_ASSERT(b.click("sett_quality_menu"));
+    b.settle();
+    TEST_ASSERT(b.has("sett_q_fast"));
+    b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+    b.settle();
+    TEST_ASSERT(!b.has("sett_q_fast") && b.has("sett_quality_menu"));
+    TEST_ASSERT(b.click("sett_quality_menu"));
+    b.app->onWheel(0.0f, -120.0f, 600.0f, 300.0f);
+    b.settle();
+    TEST_ASSERT(!b.has("sett_q_fast"));
 }
 
 // Every block can be reached in the smallest window, and the page scrolls to its very end
@@ -1171,6 +1208,7 @@ void testMinimalUi() {
     testUiSessionPicture();
     testUiSessionStates();
     testUiSettingsPages();
+    testUiPictureSettings();
     testUiSettingsScroll();
     testUiSettingsSafety();
     testUiLongTextInField();
