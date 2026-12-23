@@ -9147,7 +9147,8 @@ public:
     ui::WindowPresence windowPresence() const override { return presence; }
     void setWindowPresence(ui::WindowPresence p) override { presence = p; }
     void setMouseCapture(bool) override {}
-    bool isKeyDown(uint16_t) const override { return false; }
+    std::set<uint16_t> held;   // the keys a test holds down
+    bool isKeyDown(uint16_t vk) const override { return held.count(vk) != 0; }
     void trackMouseLeave() override {}
     bool loadAppIcon(std::vector<uint8_t>&, int&, int&) override { return false; }
     int updateChecks = 0;

@@ -452,6 +452,8 @@ private:
     void openRecordingPlayer(const std::string& filePath = "");
     void closeRecordingPlayer();
     void switchToSessionTab(uint32_t tabId, bool force = false, bool silent = false);
+    void stepSessionTab(bool back);
+    bool controllingRemote() const;
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
     void hardResetViewerUiState();
     void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 3000);

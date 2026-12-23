@@ -1703,7 +1703,7 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     float groups = 0.0f;
     for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
     const float fixedH = pad * 2.0f + groupH * groups + (sep ? 9.0f : 0.0f);
-    const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 22.0f, 32.0f);   // closer rows on a small screen
+    const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
     const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
     const float top = (anchorY + h > winH - 8.0f) ? std::max(8.0f, anchorY - h) : anchorY;
@@ -2388,6 +2388,7 @@ void AppUi::buildSessionMenu(const ViewerSessionStats& stats) {
         showToast(showRewindScrubber_ ? "Rewind Scrubber Active" : "Snapped to Live");
         shell_->invalidate();
     });
+    item("This bar", "island_help_btn", "Keyboard shortcuts", false, [this]() { toggleShortcutsModal(); });
 }
 
 // What the session is doing while there is no live picture: in the middle, in words, with a way out.
@@ -4791,7 +4792,13 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
         network_.setClipboardSyncEnabled(!clipOn);
         showToast(!clipOn ? "Clipboard sharing is on" : "Clipboard sharing is off");
     }, "This bar", clipOn });
-    sessMoreItems_.push_back({ "island_help_btn", "Keyboard shortcuts", false, [this]() { toggleShortcutsModal(); }, "This bar" });
+    // The bar in full screen has no tabs, plus or End of its own
+    if (sessionTabs_.tabCount() > 1) sessMoreItems_.push_back({ "island_next_btn", "Next session", false, [this]() { stepSessionTab(false); }, "This bar" });
+    sessMoreItems_.push_back({ "island_new_btn", "New connection", false, [this]() {
+        switchTab(ActiveTab::Dashboard);
+        focusedField_ = FocusedField::RemoteId;
+    }, "This bar" });
+    sessMoreItems_.push_back({ "island_end_btn", "End session", true, [this]() { endSession(); }, "This bar" });
     if (floatingToolbarY_ <= -58.0f) return;
 
     const SessionTab* tab = sessionTabs_.activeTab();
@@ -4852,7 +4859,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     x += 6.0f;
     drawIconButton("island_pin_btn", place(), UiIcon::Pin, floatingToolbarPinned_ ? "Always shown. Click to hide it when not used." : "Keep this bar in view", floatingToolbarPinned_,
                    [this]() { floatingToolbarPinned_ = !floatingToolbarPinned_; });
-    drawIconButton("island_fs_btn", place(), UiIcon::Fullscreen, "Leave full screen (F11)", false, [this]() { toggleFullscreen(); });
+    drawIconButton("island_fs_btn", place(), UiIcon::Fullscreen, "Leave full screen (Ctrl+Alt+Enter)", false, [this]() { toggleFullscreen(); });
 
     const float menuY = pill.bottom + 6.0f;
     if (showDisplayMenu_ || displayMenuAnimT_ > 0.005f) {
@@ -5034,7 +5041,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
                [this]() { showShortcutsModal_ = false; }, ui::FontRole::Heading);
     my += 38.0f;
 
-    drawText("Work faster in a session.",
+    drawText("While you control a PC, F1, F11 and Ctrl+Shift keys go to it.",
              { mx, my, mrx, my + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     my += 26.0f;
 
@@ -5044,6 +5051,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     };
     std::vector<ShortcutRow> rows = {
         { "F11", "Full screen" },
+        { "Ctrl + Alt + Enter", "Full screen, also while you control" },
         { "F1  or  ?", "This list" },
         { "F8", "Control, or only watch" },
         { "Ctrl + Alt + [1-9]", "Show one remote display" },
@@ -7123,7 +7131,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
             if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
         }, false });
     }
-    drawToggleSwitch("audio_pop_mute_btn", { x, pop.top + 54.0f, rx, pop.bottom - 10.0f }, muted, "Mute (Ctrl+Shift+M)", [this, muted]() { network_.setAudioMuted(!muted); });
+    drawToggleSwitch("audio_pop_mute_btn", { x, pop.top + 54.0f, rx, pop.bottom - 10.0f }, muted, "Mute", [this, muted]() { network_.setAudioMuted(!muted); });
     canvas_->popOpacity();
     canvas_->setTransform(prev);
 }
@@ -7810,7 +7818,8 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         return;
     }
-    if (isDown) {
+    // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
+    if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || (shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU)) || !controllingRemote())) {
         if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
             float scrollDelta = (vk == VK_NEXT) ? 320.0f : (vk == VK_PRIOR) ? -320.0f : 0.0f;
             if (focusedField_ == FocusedField::None && scrollDelta == 0.0f) {
@@ -8073,24 +8082,15 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 showToast("Sent Ctrl+Alt+Del to remote PC");
                 return;
             }
+            if (vk == VK_RETURN) {
+                toggleFullscreen();
+                return;
+            }
         }
         // Multi-Session Tab Navigation Hotkeys:
         if (shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
             if (vk == VK_TAB) {
-                bool shiftDown = shell_->isKeyDown(VK_SHIFT) != 0;
-                const auto& tabs = sessionTabs_.tabs();
-                if (tabs.size() > 1) {
-                    size_t curIdx = 0;
-                    for (size_t i = 0; i < tabs.size(); ++i) {
-                        if (tabs[i].id == sessionTabs_.activeTabId()) {
-                            curIdx = i;
-                            break;
-                        }
-                    }
-                    size_t nextIdx = shiftDown ? ((curIdx + tabs.size() - 1) % tabs.size())
-                                               : ((curIdx + 1) % tabs.size());
-                    switchToSessionTab(tabs[nextIdx].id);
-                }
+                stepSessionTab(shell_->isKeyDown(VK_SHIFT));
                 return;
             }
             if (vk == 'W' && activeTab_ == ActiveTab::RemoteSession && sessionTabs_.tabCount() > 0) {
@@ -8139,6 +8139,26 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             fleet_.sendKeyTo(fleetFocused_, vk, scan, isDown, isExtended);
         }
     }
+}
+
+// The other PC has the keyboard: its picture is up and nothing of CppDesk's is taking keys
+bool AppUi::controllingRemote() const {
+    if (activeTab_ != ActiveTab::RemoteSession || focusedField_ != FocusedField::RemoteCanvas || !remoteInputEnabled_ || whiteboardActive_ ||
+        sessMore_ || sideOpen_ || deskPopover_ || showDisplayMenu_ || showAdminMenu_ || showQualityMenu_ || showAudioVolumePopup_ || anyModalActive()) {
+        return false;
+    }
+    const ViewerSessionStats stats = network_.viewerStats();
+    return stats.state == ViewerConnectionState::Connected && (stats.grantedPermissions & PERM_INPUT) != 0;
+}
+
+void AppUi::stepSessionTab(bool back) {
+    const auto& tabs = sessionTabs_.tabs();
+    if (tabs.size() < 2) return;
+    size_t cur = 0;
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        if (tabs[i].id == sessionTabs_.activeTabId()) cur = i;
+    }
+    switchToSessionTab(tabs[(cur + (back ? tabs.size() - 1 : 1)) % tabs.size()].id);
 }
 
 void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
