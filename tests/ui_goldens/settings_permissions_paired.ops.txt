@@ -9,7 +9,7 @@ fillRoundRect 1006.00 -292.00 1044.00 -270.00 r11.00 c0.85,0.85,0.87,1.00
 fillRoundRect 1008.00 -289.00 1026.00 -271.00 r9.00 c0.00,0.00,0.00,0.16
 fillRoundRect 1008.00 -290.00 1026.00 -272.00 r9.00 c1.00,1.00,1.00,1.00
 drawText 456.00 -301.00 994.00 -281.00 Body LC c0.11,0.11,0.12,1.00 |Accept without asking
-drawText 456.00 -281.00 994.00 -263.00 Small LC c0.35,0.35,0.36,1.00 |Skip the prompt. Anyone with the password or code gets in.
+drawText 456.00 -281.00 994.00 -263.00 Small LC c0.35,0.35,0.36,1.00 |Anyone who can reach this PC gets in, without a password or two-factor code.
 fillRoundRect 456.00 -250.00 1044.00 -249.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 456.00 -250.00 994.00 -204.00 Body LC c0.11,0.11,0.12,1.00 |Allow mouse and keyboard control
 fillRoundRect 1006.00 -238.00 1044.00 -216.00 r11.00 c0.77,0.33,0.18,1.00

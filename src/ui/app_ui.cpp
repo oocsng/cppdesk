@@ -3377,7 +3377,7 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
             changeSettings([](AppSettings& ns) { ns.autoAcceptIncoming = !ns.autoAcceptIncoming; });
             const AppSettings ns = identity_.settings();
             network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
-        }, "Skip the prompt. Anyone with the password or code gets in.", true),
+        }, "Anyone who can reach this PC gets in, without a password or two-factor code.", true),
         switchRow("sett_def_perm_input", "Allow mouse and keyboard control", (s.defaultPermissions & PERM_INPUT) != 0, allow(PERM_INPUT), "They can move your mouse and type."),
         switchRow("sett_def_perm_clip", "Allow clipboard sharing", (s.defaultPermissions & PERM_CLIPBOARD) != 0, allow(PERM_CLIPBOARD), "Copy on one desk, paste on the other."),
         switchRow("sett_def_perm_file", "Allow file transfers", (s.defaultPermissions & PERM_FILE_TRANSFER) != 0, allow(PERM_FILE_TRANSFER), "Send files both ways during a session."),

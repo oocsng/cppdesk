@@ -498,7 +498,7 @@ void testUiSettingsSafety() {
     TEST_ASSERT(b.has("sett_mic_test") && !b.net->isVoiceMonitoring());
     UiBench a(5033, "settings_permissions");
     const std::string ops = a.settle();
-    TEST_ASSERT(drawsText(ops, "Skip the prompt. Anyone with the password or code gets in."));
+    TEST_ASSERT(drawsText(ops, "Anyone who can reach this PC gets in, without a password or two-factor code."));
     TEST_ASSERT(drawsText(ops, "Desks that got in once can come back without a password. Off by default."));
 }
 
