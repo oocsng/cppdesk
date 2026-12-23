@@ -1332,7 +1332,7 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 4);
     TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.1.1");
-    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010100);
+    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010101);
 
     // 2. Semantic Version Triad Parsing
     int maj = 0, min = 0, pat = 0;
