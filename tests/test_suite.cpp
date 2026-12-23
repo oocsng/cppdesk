@@ -8474,7 +8474,7 @@ void testX11Clipboard() {
 
     // Another app copies; CppDesk reads its text.
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
-    XFlush(peer);
+    XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
     std::atomic<bool> stop{false};
     std::thread server([&] {
         const std::string theirs = "from another app";
@@ -8627,7 +8627,7 @@ void testX11ClipboardFiles() {
 
     // A file manager copies a file and a folder; CppDesk offers the file to the peer (folders are not sent).
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
-    XFlush(peer);
+    XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
     std::atomic<bool> stop{false};
     std::thread server([&] {
         const std::string list = "# copied\r\nfile://" + dir.string() + "/a%20b.txt\r\nfile://localhost" + dir.string() +
