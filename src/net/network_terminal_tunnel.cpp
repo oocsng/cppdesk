@@ -1559,7 +1559,13 @@ bool NetworkEngine::executeProcessLaunch(const std::string& commandLine, const s
     std::vector<wchar_t> cmdBuf(wCmd.begin(), wCmd.end());
     cmdBuf.push_back(L'\0');
 
-    const wchar_t* pDir = wDir.empty() ? nullptr : wDir.c_str();
+    // not the app's folder: cmd runs programs lying in its own
+    const wchar_t* pDir = wDir.empty() ? _wgetenv(L"USERPROFILE") : wDir.c_str();
+
+    if (wCmd.empty()) {
+        outError = "Program not found";
+        return false;
+    }
 
     BOOL ok = CreateProcessW(
         nullptr,
