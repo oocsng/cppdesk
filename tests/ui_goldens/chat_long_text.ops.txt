@@ -82,6 +82,7 @@ strokeRoundRect 891.00 112.00 1246.00 722.00 r11.00 c0.91,0.91,0.92,1.00 w1.00
 drawText 905.00 403.00 1232.00 431.00 Small CC c0.39,0.39,0.41,1.00 |No messages yet.
 fillRoundRect 888.00 731.00 1113.00 775.00 r11.00 c0.77,0.33,0.18,0.22
 fillRoundRect 891.00 734.00 1110.00 772.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 891.00 734.00 1110.00 772.00 r8.00 c0.84,0.84,0.85,0.00 w1.00
 strokeRoundRect 891.00 734.00 1110.00 772.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
 pushClip 902.00 736.00 1098.00 770.00
 drawText -3846.00 736.00 1098.00 770.00 Body LC c0.11,0.11,0.12,1.00 |日本語 🖥 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

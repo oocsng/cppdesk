@@ -127,7 +127,8 @@ struct ClickRegion {
 
 enum class UiIcon {
     Grid, Star, Nearby, Tag, Monitor, Folder, Gear, Sidebar, Plus, Back, Pointer, Sound, SoundOff, Chat, Fullscreen,
-    Dots, Person, Lock, Globe, Glide, Mic, Check
+    Dots, Person, Lock, Globe, Glide, Mic, Check,
+    Power, Pin, Play, Pause, StepBack, StepForward
 };
 
 struct WidgetAnimState {
@@ -315,6 +316,7 @@ private:
     void drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
                          bool& open, float animT, float winW, float winH, const std::string& idPrefix);
     void drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats);
+    void buildSessionMenu(const ViewerSessionStats& stats);
     void drawSessionState(const UiRect& stage, const ViewerSessionStats& stats, float t, float overPicture, bool active);
     void endSession();
     void drawRemoteSessionView(const UiRect& bounds, float alpha = 1.0f);
@@ -598,6 +600,7 @@ private:
     float                   floatingToolbarY_ = -64.0f;
     float                   floatingToolbarVel_ = 0.0f;
     bool                    floatingToolbarPinned_ = false;
+    float                   islandHalfW_ = 230.0f;             // half the full-screen bar's width, as last drawn
     bool                    showDisplayMenu_ = false;
     bool                    showAdminMenu_ = false;
     bool                    showQualityMenu_ = false;

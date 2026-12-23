@@ -61,6 +61,7 @@ popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 fillRoundRect 0.00 0.00 1280.00 800.00 r0.00 c0.00,0.00,0.00,0.30
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+pushOpacity 1.00
 fillRoundRect 406.00 256.00 874.00 560.00 r34.00 c0.00,0.00,0.00,0.02
 fillRoundRect 410.00 258.00 870.00 554.00 r30.00 c0.00,0.00,0.00,0.02
 fillRoundRect 413.00 259.50 867.00 549.50 r27.00 c0.00,0.00,0.00,0.02
@@ -89,5 +90,6 @@ fillRoundRect 446.00 472.00 634.00 514.00 r9.50 c0.94,0.94,0.95,1.00
 drawText 446.00 472.00 634.00 514.00 BodyBold CC c0.11,0.11,0.12,1.00 |Decline
 fillRoundRect 646.00 472.00 834.00 514.00 r9.50 c0.77,0.33,0.18,1.00
 drawText 646.00 472.00 834.00 514.00 BodyBold CC c1.00,1.00,1.00,1.00 |Accept
+popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

@@ -61,6 +61,7 @@ popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 fillRoundRect 0.00 0.00 1280.00 800.00 r0.00 c0.00,0.00,0.00,0.30
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+pushOpacity 1.00
 fillRoundRect 376.00 249.00 904.00 567.00 r32.00 c0.00,0.00,0.00,0.02
 fillRoundRect 380.00 251.00 900.00 561.00 r28.00 c0.00,0.00,0.00,0.02
 fillRoundRect 383.00 252.50 897.00 556.50 r25.00 c0.00,0.00,0.00,0.02
@@ -71,17 +72,21 @@ fillRoundRect 390.00 255.00 890.00 545.00 r18.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 390.00 255.00 890.00 545.00 r18.00 c0.91,0.91,0.92,1.00 w1.00
 drawText 416.00 277.00 824.00 303.00 Heading LC c0.11,0.11,0.12,1.00 |Run a program
 fillRoundRect 838.00 277.00 864.00 303.00 r13.00 c0.94,0.94,0.95,1.00
-drawText 838.00 277.00 864.00 303.00 Heading CC c0.11,0.11,0.12,1.00 |×
+drawLine 847.00 286.00 855.00 294.00 c0.11,0.11,0.12,1.00 w1.50
+drawLine 855.00 286.00 847.00 294.00 c0.11,0.11,0.12,1.00 w1.50
 drawText 416.00 311.00 864.00 329.00 Small LC c0.35,0.35,0.36,1.00 |Starts a program on the remote desk. You need permission to control it.
 drawText 416.00 337.00 864.00 353.00 Small LC c0.35,0.35,0.36,1.00 |Command line
-fillRoundRect 416.00 355.00 864.00 389.00 r8.00 c0.95,0.95,0.95,1.00
+fillRoundRect 416.00 355.00 864.00 389.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 416.00 355.00 864.00 389.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
 drawText 428.00 357.00 852.00 387.00 Body LC c0.39,0.39,0.41,1.00 |e.g. notepad.exe C:\notes.txt
 drawText 416.00 399.00 864.00 415.00 Small LC c0.35,0.35,0.36,1.00 |Working directory (optional)
-fillRoundRect 416.00 417.00 864.00 451.00 r8.00 c0.95,0.95,0.95,1.00
+fillRoundRect 416.00 417.00 864.00 451.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 416.00 417.00 864.00 451.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
 drawText 428.00 419.00 852.00 449.00 Body LC c0.39,0.39,0.41,1.00 |e.g. C:\Users
 fillRoundRect 594.00 467.00 724.00 501.00 r8.00 c0.94,0.94,0.95,1.00
 drawText 594.00 467.00 724.00 501.00 Small CC c0.11,0.11,0.12,1.00 |Cancel
 fillRoundRect 734.00 467.00 864.00 501.00 r8.00 c0.77,0.33,0.18,1.00
 drawText 734.00 467.00 864.00 501.00 Small CC c1.00,1.00,1.00,1.00 |Run
+popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

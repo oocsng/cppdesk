@@ -502,6 +502,93 @@ void testUiSettingsSafety() {
     TEST_ASSERT(drawsText(ops, "Desks that got in once can come back without a password. Off by default."));
 }
 
+// Full screen: a slim row of icons in the middle, everything else in its menu
+void testUiFullScreenBar() {
+    UiBench b(5040, "session_fullscreen");
+    const char* const icons[] = { "island_mon_btn", "island_qual_btn", "island_admin_btn", "island_audio_btn", "island_chat_btn", "island_more_btn", "island_pin_btn", "island_fs_btn" };
+    for (float width : { 1280.0f, 900.0f }) {
+        b.w = width;
+        b.settle();
+        float l = 9999.0f, r = 0.0f;
+        for (const char* c : icons) {
+            const auto at = b.app->regionRect(c);
+            TEST_ASSERT(at && at->width() >= 28.0f && at->height() >= 28.0f && at->top >= 0.0f);
+            if (at) { l = std::min(l, at->left); r = std::max(r, at->right); }
+        }
+        TEST_ASSERT(r - l < 420.0f && l > width * 0.25f && r < width * 0.85f);
+    }
+    b.w = 1280.0f;
+    b.settle();
+    TEST_ASSERT(drawsText(b.settle(), "Office"));
+    {   // The drawing board and rewind can both be open
+        UiBench t(5042, "session_tools");
+        TEST_ASSERT(t.click("audio_pop_scrim"));
+        t.settle();
+        const auto pen = t.app->regionRect("wb_tool_pen"), back = t.app->regionRect("btn_rewind_prev");
+        TEST_ASSERT(pen && back && pen->bottom < back->top);
+    }
+    // Quality: what is in use has the tick, a click picks another
+    TEST_ASSERT(b.click("island_qual_btn"));
+    b.settle();
+    TEST_ASSERT(b.has("drop_q_ultra") && b.has("drop_q_low") && b.has("drop_fps_15"));
+    TEST_ASSERT(b.click("drop_q_low"));
+    b.settle();
+    TEST_ASSERT(b.id.settings().connectionProfile == ConnectionProfile::LowBandwidth && !b.has("drop_q_low"));
+    // Display and the other desk's own actions
+    TEST_ASSERT(b.click("island_mon_btn"));
+    b.settle();
+    for (const char* c : { "drop_mon_0", "chip_res_1080p", "chip_res_1440p", "chip_res_4k", "chip_res_fit" }) TEST_ASSERT(b.has(c));
+    TEST_ASSERT(b.click("sess_display_menu_scrim"));
+    b.settle();
+    TEST_ASSERT(b.click("island_admin_btn"));
+    b.settle();
+    for (const char* c : { "drop_adm_lock", "drop_adm_desktop", "drop_adm_sas", "drop_adm_reboot" }) TEST_ASSERT(b.has(c));
+    b.app->onKey(KeyEvent{0x1B, 0, true, false});   // Esc closes the menu, not full screen
+    b.settle();
+    TEST_ASSERT(!b.has("drop_adm_lock") && b.has("island_fs_btn"));
+    // The session's own menu, with what only this bar had
+    TEST_ASSERT(b.click("island_more_btn"));
+    b.settle();
+    for (const char* c : { "sess_hud_btn", "sess_taskmgr", "sess_whiteboard_btn", "sess_tunnels_btn", "sess_palette", "sess_screenshot", "sess_record", "sess_rewind", "island_clip_btn", "island_help_btn" }) TEST_ASSERT(b.has(c));
+    const bool clip = b.net->isClipboardSyncEnabled();
+    TEST_ASSERT(b.click("island_clip_btn") && b.net->isClipboardSyncEnabled() != clip);
+    b.settle();
+    // Not pinned: it leaves when the pointer does, and only the middle of the top edge brings it back
+    TEST_ASSERT(b.click("island_pin_btn"));
+    b.moveTo(640.0f, 500.0f);
+    b.settle();
+    TEST_ASSERT(!b.has("island_fs_btn"));
+    b.moveTo(60.0f, 2.0f);
+    b.settle();
+    TEST_ASSERT(!b.has("island_fs_btn"));
+    b.moveTo(640.0f, 2.0f);
+    b.settle();
+    TEST_ASSERT(b.has("island_fs_btn"));
+    TEST_ASSERT(b.click("island_fs_btn"));
+    b.settle();
+    TEST_ASSERT(b.has("sess_fullscreen") && !b.has("island_fs_btn"));
+}
+
+// A dialog and everything in it fade in together
+void testUiDialogFades() {
+    UiBench b(5041, "dashboard_light");
+    b.app->onKey(KeyEvent{0x70, 0, true, false});   // F1
+    const std::string ops = b.frame();
+    const size_t text = ops.find("|Keyboard shortcuts");
+    TEST_ASSERT(text != std::string::npos);
+    float inside = 1.0f;
+    std::vector<float> stack;
+    std::istringstream in(ops.substr(0, text));
+    for (std::string line; std::getline(in, line);) {
+        float o = 1.0f;
+        if (std::sscanf(line.c_str(), "pushOpacity %f", &o) == 1) stack.push_back(o);
+        else if (line.rfind("popOpacity", 0) == 0 && !stack.empty()) stack.pop_back();
+    }
+    for (float o : stack) inside *= o;
+    TEST_ASSERT(inside > 0.0f && inside < 0.9f);
+    TEST_ASSERT(drawsText(b.settle(), "Keyboard shortcuts"));
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -522,4 +609,6 @@ void testMinimalUi() {
     testUiSettingsScroll();
     testUiSettingsSafety();
     testUiLongTextInField();
+    testUiFullScreenBar();
+    testUiDialogFades();
 }

@@ -87,11 +87,13 @@ fillRoundRect 846.00 100.00 1246.00 101.00 r0.00 c0.22,0.22,0.24,1.00
 drawText 846.00 112.00 1246.00 128.00 Small LC c0.71,0.71,0.73,1.00 |Keep a folder here and one on the remote desk the same.
 drawText 846.00 134.00 1246.00 148.00 Small LC c0.71,0.71,0.73,1.00 |Folder on this desk
 fillRoundRect 846.00 152.00 1172.00 182.00 r8.00 c0.17,0.17,0.18,1.00
+strokeRoundRect 846.00 152.00 1172.00 182.00 r8.00 c0.28,0.28,0.31,1.00 w1.00
 drawText 858.00 154.00 1160.00 180.00 Body LC c0.67,0.67,0.69,1.00 |C:/local/folder/path
 fillRoundRect 1178.00 152.00 1246.00 182.00 r7.00 c0.20,0.20,0.21,1.00
 drawText 1178.00 152.00 1246.00 182.00 Small CC c0.96,0.96,0.97,1.00 |Browse…
 drawText 846.00 188.00 1246.00 202.00 Small LC c0.71,0.71,0.73,1.00 |Folder inside the other desk's shared sync folder
 fillRoundRect 846.00 206.00 1246.00 236.00 r8.00 c0.17,0.17,0.18,1.00
+strokeRoundRect 846.00 206.00 1246.00 236.00 r8.00 c0.28,0.28,0.31,1.00 w1.00
 drawText 858.00 208.00 1234.00 234.00 Body LC c0.67,0.67,0.69,1.00 |Leave empty for the whole shared folder
 drawText 846.00 242.00 1246.00 256.00 Small LC c0.71,0.71,0.73,1.00 |Direction
 fillRoundRect 846.00 260.00 1246.00 292.00 r8.00 c0.20,0.20,0.21,1.00
