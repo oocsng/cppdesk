@@ -111,13 +111,19 @@ D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwr
                                   &formats_[i]);
         if (formats_[i]) {
             formats_[i]->SetWordWrapping(specs[i].wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+            if (specs[i].wrap && inter.fonts) {   // Inter's own lines are too close together to read as a paragraph
+                formats_[i]->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, specs[i].style.size * 1.33f, specs[i].style.size * 1.03f);
+            }
         }
     }
+    // Every digit as wide as the next, so a changing number does not shift
+    if (inter.fonts && SUCCEEDED(dwrite_->CreateTypography(&digits_))) digits_->AddFontFeature({ DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1 });
 }
 
 D2DCanvas::~D2DCanvas() {
     detach();
     for (auto*& f : formats_) release(f);
+    release(digits_);
 }
 
 void D2DCanvas::attach(ID2D1RenderTarget* rt, float /*dpiScale*/) {
@@ -270,46 +276,36 @@ void D2DCanvas::drawText(std::string_view utf8, Rect r, FontRole font, Color c, 
     fmt->SetParagraphAlignment(v == VAlign::Top ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR
                                : v == VAlign::Bottom ? DWRITE_PARAGRAPH_ALIGNMENT_FAR
                                : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    // Short strings convert on the stack, as the window's drawText always has.
-    if (utf8.size() < 512) {
-        wchar_t stackWide[512];
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), stackWide, 512);
-        if (wlen > 0) {
-            rt_->DrawText(stackWide, static_cast<UINT32>(wlen), fmt, d2dRect(r), brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-        return;
+    if (IDWriteTextLayout* text = layout(utf8, font, r.width(), r.height())) {
+        rt_->DrawTextLayout(D2D1::Point2F(r.left, r.top), text, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        text->Release();
     }
-    std::wstring w = widen(utf8);
-    rt_->DrawText(w.c_str(), static_cast<UINT32>(w.size()), fmt, d2dRect(r), brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+IDWriteTextLayout* D2DCanvas::layout(std::string_view utf8, FontRole font, float width, float height) const {
+    if (!dwrite_ || !format(font) || utf8.empty()) return nullptr;
+    const std::wstring w = widen(utf8);
+    IDWriteTextLayout* text = nullptr;
+    if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), format(font), width, height, &text))) return nullptr;
+    if (digits_) text->SetTypography(digits_, { 0, static_cast<UINT32>(w.size()) });
+    return text;
 }
 
 float D2DCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
-    IDWriteTextFormat* fmt = format(font);
-    if (!dwrite_ || !fmt || utf8.empty()) return 0.0f;
-    std::wstring w = widen(utf8);
-    IDWriteTextLayout* layout = nullptr;
-    if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, 100000.0f, 1000.0f, &layout)) ||
-        !layout) {
-        return 0.0f;
-    }
+    IDWriteTextLayout* text = layout(utf8, font, 100000.0f, 1000.0f);
+    if (!text) return 0.0f;
     DWRITE_TEXT_METRICS m{};
-    layout->GetMetrics(&m);
-    layout->Release();
+    text->GetMetrics(&m);
+    text->Release();
     return m.widthIncludingTrailingWhitespace;
 }
 
 Point D2DCanvas::measureTextBlock(std::string_view utf8, FontRole font, float maxWidth) {
-    IDWriteTextFormat* fmt = format(font);
-    if (!dwrite_ || !fmt || utf8.empty()) return Point{};
-    std::wstring w = widen(utf8);
-    IDWriteTextLayout* layout = nullptr;
-    if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, maxWidth, 1000.0f, &layout)) ||
-        !layout) {
-        return Point{};
-    }
+    IDWriteTextLayout* text = layout(utf8, font, maxWidth, 1000.0f);
+    if (!text) return Point{};
     DWRITE_TEXT_METRICS m{};
-    layout->GetMetrics(&m);
-    layout->Release();
+    text->GetMetrics(&m);
+    text->Release();
     return Point{ m.width, m.height };
 }
 
