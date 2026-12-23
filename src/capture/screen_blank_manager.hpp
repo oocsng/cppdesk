@@ -51,6 +51,8 @@ public:
     ScreenBlankMode currentBlankMode() const;
 #if defined(_WIN32)
     HWND curtainHwnd() const { return curtainHwnd_.load(); }
+    // Stands in for the curtain window so a test never covers a screen; no input hooks while set
+    void setCurtainForTest(std::function<HWND()> make) { curtainForTest_ = std::move(make); }
 #endif
 
     // Emergency physical interrupt callback
@@ -102,6 +104,7 @@ private:
 #if defined(_WIN32)
     HWND hwndCurtain_{nullptr};
     std::atomic<HWND> curtainHwnd_{nullptr};
+    std::function<HWND()> curtainForTest_;
     HHOOK hMouseHook_{nullptr};
     HHOOK hKbdHook_{nullptr};
 #else

@@ -542,7 +542,6 @@ void NetworkEngine::stop() {
             stopHostAudioCapture();
             stopHostTerminal();
             stopHostTunnelProxy();
-            hostPrivacyModeActive_.store(false);
             ScreenBlankManager::instance().setEmergencyWakeCallback(nullptr);
             ScreenBlankManager::instance().disengageBlanking();
             ScreenBlankManager::wakeDisplays();

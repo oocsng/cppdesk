@@ -125,6 +125,13 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
         });
     }
     if ((newPermissions & PERM_INPUT) == 0) {
+        {
+            std::lock_guard<std::mutex> privacyLock(hostPrivacyMutex_);
+            if (isHostPrivacyModeActive()) {
+                setHostPrivacyMode(false);
+                tellViewerPrivacyOff();
+            }
+        }
         if (hostMicLive_.load()) stopVoiceIntercom(SessionTarget::Host);
         {
             // The viewer's own key-up and button-up are refused from here on.
@@ -150,6 +157,14 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
             sendHostEncryptedPacket(PacketType::TUNNEL_CLOSE, 0, cw.buffer().data(), cw.buffer().size());
         }
     }
+}
+
+void NetworkEngine::tellViewerPrivacyOff() {
+    PrivacyModeConfigPayload ack{};
+    ack.enable = 0;
+    ack.acknowledge = 1;
+    ack.blankMode = static_cast<uint8_t>(ScreenBlankManager::instance().currentBlankMode());
+    sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, &ack, sizeof(ack));
 }
 
 void NetworkEngine::endHostSession() {
@@ -281,7 +296,6 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             voiceIntercom_.stopCapture();
             voiceIntercom_.stopPlayback();
         }
-        hostPrivacyModeActive_.store(false);
         ScreenBlankManager::instance().setEmergencyWakeCallback(nullptr);
         ScreenBlankManager::instance().disengageBlanking();
         ScreenBlankManager::wakeDisplays();
@@ -701,14 +715,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
         // Register emergency wake callback for local physical interruptions
         ScreenBlankManager::instance().setEmergencyWakeCallback([this]() {
-            hostPrivacyModeActive_.store(false);
-            PrivacyModeConfigPayload ack{};
-            ack.enable = 0;
-            ack.acknowledge = 1;
-            ack.blankMode = static_cast<uint8_t>(ScreenBlankManager::instance().currentBlankMode());
-            ByteWriter w;
-            w.writeBytes(&ack, sizeof(ack));
-            sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, w.buffer().data(), w.buffer().size());
+            std::lock_guard<std::mutex> privacyLock(hostPrivacyMutex_);
+            tellViewerPrivacyOff();
         });
 
         // 5. Initialize ScreenCapturer & send encrypted VIDEO_CONFIG
@@ -1372,7 +1380,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             break;
                         }
                         case PacketType::PRIVACY_MODE_TOGGLE: {
-                            if (perms & PERM_INPUT) {
+                            std::lock_guard<std::mutex> privacyLock(hostPrivacyMutex_);
+                            if (hostLivePermissions_.load() & PERM_INPUT) {   // read under the lock: it may just have been taken away
                                 if (r.hasRemaining(sizeof(PrivacyModeConfigPayload))) {
                                     PrivacyModeConfigPayload cp{};
                                     r.readBytes(&cp, sizeof(cp));
