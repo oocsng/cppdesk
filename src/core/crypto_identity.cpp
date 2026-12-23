@@ -1355,7 +1355,9 @@ void IdentityManager::updateSettings(const AppSettings& newSettings) {
 void IdentityManager::resetSettingsToDefault() {
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
+        const bool localRelay = settings_.localRelay;
         settings_ = AppSettings{};
+        settings_.localRelay = localRelay;   // a reset must not open a port the user closed
         relayServerAddr_ = settings_.relayServer;
     }
     totpManager_.clear();

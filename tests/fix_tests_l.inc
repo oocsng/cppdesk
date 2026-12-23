@@ -183,6 +183,22 @@ void fixL_RelayKeySaved() {
     TEST_ASSERT(host.net->localRelayPeerCount() == 2);   // the desk that was already there stays
 }
 
+// "Reset all settings" leaves the relay on this desk switched as the user had it
+void fixL_ResetKeepsRelaySwitch() {
+    std::cout << "[FIX-L] reset and the relay switch...\n" << std::flush;
+    FixHHost host(4995);
+    for (const bool on : {false, true}) {
+        AppSettings s = host.id.settings();
+        s.localRelay = on;
+        host.id.updateSettings(s);
+        host.id.resetSettingsToDefault();
+        IdentityManager again(4995);
+        again.setConfigPathForTest(host.dir / "id.ini");
+        again.loadOrCreate();
+        TEST_ASSERT(again.settings().localRelay == on);
+    }
+}
+
 #if defined(_WIN32)
 // Another program cannot take over the relay's port
 void fixL_RelayPort() {
@@ -264,6 +280,7 @@ void testFixesL() {
     fixL_DeadPeerOptions();
     fixL_RelayStaysOff();
     fixL_RelayKeySaved();
+    fixL_ResetKeepsRelaySwitch();
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();
