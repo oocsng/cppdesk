@@ -1397,7 +1397,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             uint32_t tid = 0;
                             std::vector<VirtualFileEntry> files;
                             // Viewer-only: the host's copied files never take over this PC's clipboard.
-                            if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
+                            if (!clipboardSyncEnabled_.load()) {
+                                // The peer has replaced the files it listed before: a paste of them ends instead of waiting
+                                clipFileMgr_.handleFileCancel(clipFileMgr_.activeTransferId(), 1, SessionTarget::Viewer);
+                            } else if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
                                 clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
                                     return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
                                 }, SessionTarget::Viewer);
@@ -1408,10 +1411,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (r.hasRemaining(sizeof(ClipboardFileRequestHeader))) {
                                 ClipboardFileRequestHeader reqHdr{};
                                 r.readBytes(&reqHdr, sizeof(reqHdr));
-                                clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
-                                    [this](PacketType t, const std::vector<uint8_t>& p) {
-                                        return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                                    }, SessionTarget::Viewer);
+                                const auto reply = [this](PacketType t, const std::vector<uint8_t>& p) {
+                                    return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
+                                };
+                                if (!clipboardSyncEnabled_.load()) ClipboardFileTransferManager::refuseRequest(reqHdr.transferId, reply);
+                                else clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
+                                    reply, SessionTarget::Viewer);
                             }
                             break;
                         }

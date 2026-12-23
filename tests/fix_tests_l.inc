@@ -482,6 +482,146 @@ void fixL_SystemPrograms() {
 }
 #endif
 
+// The remote file browser needs mouse and keyboard as well as file transfer
+void fixL_BrowserNeedsInput() {
+    std::cout << "[FIX-L] remote file browser permissions...\n" << std::flush;
+    FixHHost host(4993);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    const auto dir = host.dir / "browse";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream(dir / "keep.txt") << "keep";
+    auto utf8 = [](const std::filesystem::path& p) { const auto u = p.u8string(); return std::string(u.begin(), u.end()); };
+
+    auto listed = [&] {
+        FileBrowserListReqPayload req;
+        req.requestId = 1;
+        req.path = utf8(dir);
+        std::vector<uint8_t> b;
+        serializeFileBrowserListReq(req, b);
+        v.send(PacketType::FILE_BROWSER_LIST_REQ, b);
+        FileBrowserListRespPayload resp;
+        TEST_ASSERT(v.waitFor(PacketType::FILE_BROWSER_LIST_RESP, 5000, [&](const std::vector<uint8_t>& p) {
+            return deserializeFileBrowserListResp(p.data(), p.size(), resp);
+        }));
+        return resp.statusCode == 0 && !resp.entries.empty();
+    };
+    auto acted = [&](uint8_t type, const std::filesystem::path& target, const std::string& to = {}) {
+        FileBrowserActionReqPayload req;
+        req.actionId = 2;
+        req.actionType = type;
+        req.targetPath = utf8(target);
+        req.newOrDestName = to;
+        std::vector<uint8_t> b;
+        serializeFileBrowserActionReq(req, b);
+        v.send(PacketType::FILE_BROWSER_ACTION_REQ, b);
+        FileBrowserActionRespPayload resp;
+        TEST_ASSERT(v.waitFor(PacketType::FILE_BROWSER_ACTION_RESP, 5000, [&](const std::vector<uint8_t>& p) {
+            return deserializeFileBrowserActionResp(p.data(), p.size(), resp);
+        }));
+        return resp.statusCode == 0;
+    };
+    auto download = [&](PacketType answer) {
+        FileBrowserDownloadReqPayload req;
+        req.requestId = 3;
+        req.remoteFilePath = utf8(dir / "keep.txt");
+        std::vector<uint8_t> b;
+        serializeFileBrowserDownloadReq(req, b);
+        v.send(PacketType::FILE_BROWSER_DOWNLOAD_REQ, b);
+        return v.waitFor(answer, 3000);
+    };
+
+    for (const uint8_t granted : {static_cast<uint8_t>(PERM_ALL & ~PERM_INPUT), static_cast<uint8_t>(PERM_ALL & ~PERM_FILE_TRANSFER)}) {
+        host.net->updateHostSessionPermissions(granted);
+        TEST_ASSERT(!listed());
+        TEST_ASSERT(!acted(1, dir / "made"));
+        TEST_ASSERT(!acted(3, dir / "keep.txt", "renamed.txt"));
+        TEST_ASSERT(!acted(2, dir / "keep.txt"));
+        TEST_ASSERT(download(PacketType::FILE_BROWSER_ACTION_RESP));   // the refusal; a file that is sent has no answer
+        TEST_ASSERT(std::filesystem::exists(dir / "keep.txt") && !std::filesystem::exists(dir / "made"));
+    }
+    host.net->updateHostSessionPermissions(PERM_ALL);
+    TEST_ASSERT(listed());
+    TEST_ASSERT(acted(1, dir / "made"));
+    TEST_ASSERT(download(PacketType::FILE_OFFER));
+}
+
+#if !defined(_WIN32)   // Windows: never near the user's real clipboard
+// peer plays the other desk of net's session: with "Share clipboard" off no files are taken over or served
+void fixL_ClipboardFilesOff(NetworkEngine& net, FixHWire& peer) {
+    ClipboardFileTransferManager& files = net.clipboardFileTransferManager();
+    auto offer = [&](uint32_t tid) {
+        std::vector<uint8_t> b;
+        serializeClipboardFileList(tid, { { 0, L"peer.bin", 8, 0x80 } }, b);
+        peer.send(PacketType::CLIPBOARD_FILE_LIST, b);
+    };
+    auto asked = [&] { return peer.waitFor(PacketType::CLIPBOARD_FILE_REQUEST, 3000); };
+    std::vector<uint8_t> got;
+    auto paste = [&] { return std::async(std::launch::async, [&] { return files.fetchChunk(0, 0, 8, got); }); };
+
+    net.setClipboardSyncEnabled(false);
+    offer(71);
+    ClipboardFileRequestHeader req{};
+    req.transferId = 5;
+    req.length = 8;
+    peer.send(PacketType::CLIPBOARD_FILE_REQUEST, &req, sizeof(req));
+    // Refused at once, so the paste on the other desk ends instead of waiting for data
+    TEST_ASSERT(peer.waitFor(PacketType::CLIPBOARD_FILE_CANCEL, 3000, [](const std::vector<uint8_t>& p) {
+        ClipboardFileCancelHeader c{};
+        if (p.size() >= sizeof(c)) std::memcpy(&c, p.data(), sizeof(c));
+        return c.transferId == 5;
+    }));
+    TEST_ASSERT(files.activeTransferId() == 0);   // the list before that request was not taken over
+
+    net.setClipboardSyncEnabled(true);
+    offer(72);
+    TEST_ASSERT(fixHWait([&] { return files.activeTransferId() == 72; }, 3000));
+    auto running = paste();
+    TEST_ASSERT(asked());
+    net.setClipboardSyncEnabled(false);   // a paste already running on this side goes on
+    const std::array<uint8_t, 8> data{ 'c', 'l', 'i', 'p', 'd', 'a', 't', 'a' };
+    ClipboardFileChunkHeader chunk{};
+    chunk.transferId = 72;
+    chunk.dataLength = static_cast<uint32_t>(data.size());
+    const auto digest = CryptoUtils::sha256(data.data(), data.size());
+    std::memcpy(chunk.sha256, digest.data(), digest.size());
+    std::vector<uint8_t> packet(sizeof(chunk) + data.size());
+    std::memcpy(packet.data(), &chunk, sizeof(chunk));
+    std::memcpy(packet.data() + sizeof(chunk), data.data(), data.size());
+    peer.send(PacketType::CLIPBOARD_FILE_CHUNK, packet);
+    TEST_ASSERT(running.get() && got.size() == data.size());
+
+    // The other desk copies something else: the old files are gone there, so a paste of them ends at once
+    auto stale = paste();
+    TEST_ASSERT(asked());
+    offer(73);
+    TEST_ASSERT(stale.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
+    TEST_ASSERT(!stale.get());
+    TEST_ASSERT(files.activeTransferId() != 73);
+}
+
+void fixL_ClipboardOffHost() {
+    std::cout << "[FIX-L] clipboard sharing off, host...\n" << std::flush;
+    FixHHost host(4994);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    fixL_ClipboardFilesOff(*host.net, v);
+}
+
+void fixL_ClipboardOffViewer() {
+    std::cout << "[FIX-L] clipboard sharing off, viewer...\n" << std::flush;
+    FixHHost me(4995);
+    TEST_ASSERT(me.net->start());   // not viewer-only: such a desk takes no files by design
+    FixHListener l;
+    FixHWire host;
+    TEST_ASSERT(fixL_ConnectToFake(*me.net, l, host));
+    fixL_ClipboardFilesOff(*me.net, host);
+}
+#endif
+
 } // namespace
 
 void testFixesL() {
@@ -506,6 +646,11 @@ void testFixesL() {
     fixL_RelayKeySaved();
     fixL_ResetKeepsRelaySwitch();
     fixL_RelayComesUp();
+    fixL_BrowserNeedsInput();
+#if !defined(_WIN32)
+    fixL_ClipboardOffHost();
+    fixL_ClipboardOffViewer();
+#endif
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();
