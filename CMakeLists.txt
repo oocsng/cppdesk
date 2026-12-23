@@ -62,7 +62,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 if(WIN32)
     if((CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang") AND (CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|x64"))
-        list(APPEND CORE_SOURCES src/simd/simd_kernels.S)
+        list(APPEND CORE_SOURCES src/simd/simd_kernels.S src/ui/ui_font.S)
     else()
         message(FATAL_ERROR "Windows CMake builds require MinGW/Clang x86-64 (GNU assembler) for src/simd/simd_kernels.S")
     endif()
@@ -162,6 +162,7 @@ elseif(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(CAIRO REQUIRED IMPORTED_TARGET cairo)
     pkg_check_modules(PANGOCAIRO REQUIRED IMPORTED_TARGET pangocairo)
+    pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
     # The desktop portals are reached over D-Bus with GDBus; gio-unix carries the file descriptor of the video connection.
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
     find_package(OpenSSL REQUIRED)
@@ -172,6 +173,7 @@ elseif(UNIX AND NOT APPLE)
 
     list(APPEND CORE_SOURCES
         src/ui/canvas_cairo.cpp
+        src/ui/ui_font.S
         src/control/x11_clipboard.cpp
         src/capture/wayland_portal.cpp
         src/capture/wayland_share.cpp
@@ -201,6 +203,7 @@ elseif(UNIX AND NOT APPLE)
         OpenSSL::Crypto
         PkgConfig::CAIRO
         PkgConfig::PANGOCAIRO
+        PkgConfig::FONTCONFIG
         PkgConfig::GIO
         pthread
         dl
@@ -230,6 +233,11 @@ else()
         pthread
     )
 endif()
+
+# The font built into the app
+set_source_files_properties(src/ui/ui_font.S PROPERTIES
+    COMPILE_DEFINITIONS "CPPDESK_UI_FONT=\"${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/InterVariable.ttf\""
+    OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/InterVariable.ttf)
 
 # The app icon embedded in the window code of Linux and macOS (assets/icon.png as a byte array).
 if(UNIX)

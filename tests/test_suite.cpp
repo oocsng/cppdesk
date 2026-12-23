@@ -7731,6 +7731,17 @@ void testRecordingCanvas() {
     }
 }
 
+#if defined(_WIN32) || defined(__linux__)
+// The text is set in the built-in Inter, whatever fonts this PC has: its "n" is 0.6 of the size wide
+template <class Canvas>
+void checkBuiltInFont(Canvas& canvas) {
+    const float want = 20.0f * 0.5908f * theme::type::body.size, got = canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::Body);
+    if (std::fabs(got - want) > 1.5f) std::cout << "  text is " << got << " wide, Inter is " << want << "\n";
+    TEST_ASSERT(std::fabs(got - want) <= 1.5f);
+    TEST_ASSERT(canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::BodyBold) > got + 1.0f);
+}
+#endif
+
 #if defined(_WIN32)
 // Offscreen Direct2D target over a WIC bitmap, so the canvas can be drawn and read back without a window.
 struct WicTarget {
@@ -7797,6 +7808,7 @@ void testD2DCanvas() {
         TEST_ASSERT(target.anyBrighter(100, 10, 190, 40, 128));                       // the text drew
         TEST_ASSERT(target.pixel(150, 80)[2] < 10);                                   // background untouched
         TEST_ASSERT(canvas.frameBalanced());
+        checkBuiltInFont(canvas);
         canvas.detach();
     }
 
@@ -8087,6 +8099,8 @@ struct CairoTarget {
 void testCairoCanvas() {
     std::cout << "[TEST 73] Cairo canvas backend (scene, images, state, arcs, text, speed)..." << std::endl;
     checkCanvasBackend<ui::CairoCanvas, CairoTarget>();
+    ui::CairoCanvas canvas;
+    checkBuiltInFont(canvas);
 }
 #endif
 

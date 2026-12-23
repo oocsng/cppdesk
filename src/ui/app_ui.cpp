@@ -1331,7 +1331,7 @@ float AppUi::drawDeskBlock(float height) {
             y += micH;
         }
         if (share.visible) {   // screen sharing on Wayland: what the desktop said
-            drawText(share.title, { lx, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_WARNING);
+            drawText(share.title, { lx, y, rx + 6.0f, y + 20.0f }, ui::FontRole::BodyBold, COL_WARNING);
             drawText(share.body, { lx, y + 20.0f, rx, y + shareH - 8.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
             y += shareH;
         }
@@ -3280,10 +3280,10 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
             fillRoundRect(a, 8.0f, withAlpha(COL_PRIMARY_ACCENT, 0.10f * onT));
             strokeRoundRect(a, 8.0f, withAlpha(COL_PRIMARY_ACCENT, onT), 1.5f);
         }
-        drawText(name, { a.left + 12.0f, a.top + 11.0f, a.right - 34.0f, a.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        drawText(name, { a.left + 12.0f, a.top + 11.0f, a.right - 29.0f, a.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
         drawText(sets, { a.left + 12.0f, a.top + 32.0f, a.right - 8.0f, a.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
         for (int i = 0; i < 4; ++i) {
-            const float bx = a.right - 28.0f + 4.5f * static_cast<float>(i), by = a.top + 27.0f;
+            const float bx = a.right - 26.0f + 4.5f * static_cast<float>(i), by = a.top + 27.0f;
             fillRoundRect({ bx, by - 4.0f - 2.5f * static_cast<float>(i), bx + 3.0f, by }, 1.0f,
                           i <= level ? lerpColor(COL_TEXT_SECONDARY, COL_PRIMARY_ACCENT, onT) : withAlpha(COL_TEXT_MUTED, 0.35f));
         }
@@ -5964,7 +5964,8 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
     const float bw = (contentRect.width() - btnGap * 4.0f) / 5.0f;
     auto btnRect = [&](int i) { return UiRect{ contentRect.left + i * (bw + btnGap), by, contentRect.left + i * (bw + btnGap) + bw, by + actionBarH }; };
 
-    drawButton("fm_upload", btnRect(0), "Upload \xE2\x86\x92", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
+    const bool arrows = bw >= 88.0f;   // a narrow window has room for the word only
+    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
         const FileBrowserItemEntry* sel = localFilePane_.selectedEntry();
         if (!sel || sel->isDirectory) {
             showToast("Select a file in 'This PC' to upload", true);
@@ -5976,7 +5977,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         else showToast("Could not send " + name, true);
     }, ui::FontRole::Small);
 
-    drawButton("fm_download", btnRect(1), "← Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
+    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
         const FileBrowserItemEntry* sel = remoteFilePane_.selectedEntry();
         if (!sel || sel->isDirectory) {
             showToast("Select a file in 'Remote Host' to download", true);
@@ -9031,7 +9032,7 @@ float AppUi::drawHostPermissionCard(float x, float rx, float y, const ui::HostPe
         const size_t colon = row.label.find(": ");
         if (draw) {
             const float btnW = 60.0f;
-            drawText(row.label.substr(0, colon), { x, y, rx - btnW - 6.0f, y + 28.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+            drawText(row.label.substr(0, colon), { x, y, rx - btnW - 2.0f, y + 28.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
             drawButton(row.which == ui::HostPermission::ScreenRecording ? "btn_perm_screen" : "btn_perm_access",
                        { rx - btnW, y, rx, y + 28.0f }, "Allow...",
                        COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.0f,

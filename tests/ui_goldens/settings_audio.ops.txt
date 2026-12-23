@@ -1,48 +1,66 @@
 beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
 pushClip 220.00 0.00 1280.00 800.00
 pushClip 220.00 0.00 1280.00 800.00
-drawText 440.00 42.00 1060.00 80.00 Title LC c0.11,0.11,0.12,1.00 |Picture and sound
-drawText 440.00 98.00 1060.00 118.00 BodyBold LC c0.11,0.11,0.12,1.00 |Picture
-fillRoundRect 440.00 126.00 1060.00 372.00 r10.00 c0.96,0.96,0.96,1.00
-drawText 456.00 126.00 648.00 176.00 Body LC c0.11,0.11,0.12,1.00 |Connection preset
-fillRoundRect 660.00 135.00 1044.00 167.00 r8.00 c0.94,0.94,0.95,1.00
-fillRoundRect 757.00 138.00 852.00 166.00 r6.50 c0.00,0.00,0.00,0.10
-fillRoundRect 757.00 137.00 852.00 165.00 r6.50 c1.00,1.00,1.00,1.00
-drawText 662.00 137.00 757.00 165.00 Small CC c0.35,0.35,0.36,1.00 |Low bandwidth
-drawText 757.00 137.00 852.00 165.00 Small CC c0.11,0.11,0.12,1.00 |Balanced
-drawText 852.00 137.00 947.00 165.00 Small CC c0.35,0.35,0.36,1.00 |High
-drawText 947.00 137.00 1042.00 165.00 Small CC c0.35,0.35,0.36,1.00 |Very high
-fillRoundRect 456.00 176.00 1044.00 177.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 176.00 648.00 226.00 Body LC c0.11,0.11,0.12,1.00 |Frame rate
-fillRoundRect 660.00 185.00 1044.00 217.00 r8.00 c0.94,0.94,0.95,1.00
-fillRoundRect 757.00 188.00 852.00 216.00 r6.50 c0.00,0.00,0.00,0.10
-fillRoundRect 757.00 187.00 852.00 215.00 r6.50 c1.00,1.00,1.00,1.00
-drawText 662.00 187.00 757.00 215.00 Small CC c0.35,0.35,0.36,1.00 |15 FPS
-drawText 757.00 187.00 852.00 215.00 Small CC c0.11,0.11,0.12,1.00 |30 FPS
-drawText 852.00 187.00 947.00 215.00 Small CC c0.35,0.35,0.36,1.00 |45 FPS
-drawText 947.00 187.00 1042.00 215.00 Small CC c0.35,0.35,0.36,1.00 |60 FPS
-fillRoundRect 456.00 226.00 1044.00 227.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 226.00 994.00 272.00 Body LC c0.11,0.11,0.12,1.00 |Adjust automatically on slow connections
-fillRoundRect 1006.00 238.00 1044.00 260.00 r11.00 c0.77,0.33,0.18,1.00
-fillRoundRect 1024.00 241.00 1042.00 259.00 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1024.00 240.00 1042.00 258.00 r9.00 c1.00,1.00,1.00,1.00
-fillRoundRect 456.00 272.00 1044.00 273.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 272.00 648.00 322.00 Body LC c0.11,0.11,0.12,1.00 |Picture quality
-fillRoundRect 660.00 281.00 1044.00 313.00 r8.00 c0.94,0.94,0.95,1.00
-fillRoundRect 788.67 284.00 915.33 312.00 r6.50 c0.00,0.00,0.00,0.10
-fillRoundRect 788.67 283.00 915.33 311.00 r6.50 c1.00,1.00,1.00,1.00
-drawText 662.00 283.00 788.67 311.00 Small CC c0.35,0.35,0.36,1.00 |Fast
-drawText 788.67 283.00 915.33 311.00 Small CC c0.11,0.11,0.12,1.00 |Balanced
-drawText 915.33 283.00 1042.00 311.00 Small CC c0.35,0.35,0.36,1.00 |High
-fillRoundRect 456.00 322.00 1044.00 323.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 322.00 648.00 372.00 Body LC c0.11,0.11,0.12,1.00 |Scaling
-fillRoundRect 660.00 331.00 1044.00 363.00 r8.00 c0.94,0.94,0.95,1.00
-fillRoundRect 662.00 334.00 757.00 362.00 r6.50 c0.00,0.00,0.00,0.10
-fillRoundRect 662.00 333.00 757.00 361.00 r6.50 c1.00,1.00,1.00,1.00
-drawText 662.00 333.00 757.00 361.00 Small CC c0.11,0.11,0.12,1.00 |Fit
-drawText 757.00 333.00 852.00 361.00 Small CC c0.35,0.35,0.36,1.00 |Fill
-drawText 852.00 333.00 947.00 361.00 Small CC c0.35,0.35,0.36,1.00 |Stretch
-drawText 947.00 333.00 1042.00 361.00 Small CC c0.35,0.35,0.36,1.00 |1:1
+drawText 440.00 -94.00 1060.00 -56.00 Title LC c0.11,0.11,0.12,1.00 |Picture and sound
+drawText 440.00 -38.00 1060.00 -18.00 BodyBold LC c0.11,0.11,0.12,1.00 |Picture
+fillRoundRect 440.00 -10.00 1060.00 372.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 1.00 1044.00 21.00 Body LC c0.11,0.11,0.12,1.00 |Connection preset
+drawText 456.00 21.00 1044.00 39.00 Small LC c0.35,0.35,0.36,1.00 |Sets the frame rate and quality below in one go.
+fillRoundRect 456.00 48.00 597.00 108.00 r8.00 c0.94,0.94,0.95,1.00
+drawText 468.00 59.00 568.00 79.00 Body LC c0.11,0.11,0.12,1.00 |Low bandwidth
+drawText 468.00 80.00 589.00 98.00 Small LC c0.35,0.35,0.36,1.00 |15 FPS · Fast
+fillRoundRect 571.00 71.00 574.00 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 575.50 68.50 578.50 75.00 r1.00 c0.39,0.39,0.41,0.35
+fillRoundRect 580.00 66.00 583.00 75.00 r1.00 c0.39,0.39,0.41,0.35
+fillRoundRect 584.50 63.50 587.50 75.00 r1.00 c0.39,0.39,0.41,0.35
+fillRoundRect 605.00 48.00 746.00 108.00 r8.00 c0.94,0.94,0.95,1.00
+fillRoundRect 605.00 48.00 746.00 108.00 r8.00 c0.77,0.33,0.18,0.10
+strokeRoundRect 605.00 48.00 746.00 108.00 r8.00 c0.77,0.33,0.18,1.00 w1.50
+drawText 617.00 59.00 717.00 79.00 Body LC c0.11,0.11,0.12,1.00 |Balanced
+drawText 617.00 80.00 738.00 98.00 Small LC c0.35,0.35,0.36,1.00 |30 FPS · Balanced
+fillRoundRect 720.00 71.00 723.00 75.00 r1.00 c0.77,0.33,0.18,1.00
+fillRoundRect 724.50 68.50 727.50 75.00 r1.00 c0.77,0.33,0.18,1.00
+fillRoundRect 729.00 66.00 732.00 75.00 r1.00 c0.39,0.39,0.41,0.35
+fillRoundRect 733.50 63.50 736.50 75.00 r1.00 c0.39,0.39,0.41,0.35
+fillRoundRect 754.00 48.00 895.00 108.00 r8.00 c0.94,0.94,0.95,1.00
+drawText 766.00 59.00 866.00 79.00 Body LC c0.11,0.11,0.12,1.00 |High
+drawText 766.00 80.00 887.00 98.00 Small LC c0.35,0.35,0.36,1.00 |45 FPS · Balanced
+fillRoundRect 869.00 71.00 872.00 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 873.50 68.50 876.50 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 878.00 66.00 881.00 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 882.50 63.50 885.50 75.00 r1.00 c0.39,0.39,0.41,0.35
+fillRoundRect 903.00 48.00 1044.00 108.00 r8.00 c0.94,0.94,0.95,1.00
+drawText 915.00 59.00 1015.00 79.00 Body LC c0.11,0.11,0.12,1.00 |Very high
+drawText 915.00 80.00 1036.00 98.00 Small LC c0.35,0.35,0.36,1.00 |60 FPS · High
+fillRoundRect 1018.00 71.00 1021.00 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 1022.50 68.50 1025.50 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 1027.00 66.00 1030.00 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 1031.50 63.50 1034.50 75.00 r1.00 c0.35,0.35,0.36,1.00
+fillRoundRect 456.00 124.00 1044.00 125.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 135.00 892.00 155.00 Body LC c0.11,0.11,0.12,1.00 |Frame rate
+drawText 456.00 155.00 892.00 173.00 Small LC c0.35,0.35,0.36,1.00 |Higher is smoother and uses more data.
+fillRoundRect 904.00 139.00 1044.00 171.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 916.00 139.00 1018.00 171.00 Small LC c0.11,0.11,0.12,1.00 |30 FPS
+strokePath M1026.50,153.20 L1030.00,156.80 L1033.50,153.20 c0.35,0.35,0.36,1.00 w1.40
+fillRoundRect 456.00 186.00 1044.00 187.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 197.00 892.00 217.00 Body LC c0.11,0.11,0.12,1.00 |Picture quality
+drawText 456.00 217.00 892.00 235.00 Small LC c0.35,0.35,0.36,1.00 |Higher is sharper and uses more data.
+fillRoundRect 904.00 201.00 1044.00 233.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 916.00 201.00 1018.00 233.00 Small LC c0.11,0.11,0.12,1.00 |Balanced
+strokePath M1026.50,215.20 L1030.00,218.80 L1033.50,215.20 c0.35,0.35,0.36,1.00 w1.40
+fillRoundRect 456.00 248.00 1044.00 249.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 248.00 994.00 310.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 268.00 1044.00 290.00 r11.00 c0.77,0.33,0.18,1.00
+fillRoundRect 1024.00 271.00 1042.00 289.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1024.00 270.00 1042.00 288.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 259.00 994.00 279.00 Body LC c0.11,0.11,0.12,1.00 |Adjust automatically on slow connections
+drawText 456.00 279.00 994.00 297.00 Small LC c0.35,0.35,0.36,1.00 |Lowers the frame rate when the network is busy, so input stays quick.
+fillRoundRect 456.00 310.00 1044.00 311.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 321.00 892.00 341.00 Body LC c0.11,0.11,0.12,1.00 |Scaling
+drawText 456.00 341.00 892.00 359.00 Small LC c0.35,0.35,0.36,1.00 |Shows the whole remote screen.
+fillRoundRect 904.00 325.00 1044.00 357.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 916.00 325.00 1018.00 357.00 Small LC c0.11,0.11,0.12,1.00 |Fit
+strokePath M1026.50,339.20 L1030.00,342.80 L1033.50,339.20 c0.35,0.35,0.36,1.00 w1.40
 drawText 440.00 400.00 1060.00 420.00 BodyBold LC c0.11,0.11,0.12,1.00 |Graphics
 fillRoundRect 440.00 428.00 1060.00 520.00 r10.00 c0.96,0.96,0.96,1.00
 drawText 456.00 428.00 994.00 474.00 Body LC c0.11,0.11,0.12,1.00 |Use the graphics card
@@ -82,7 +100,7 @@ fillRoundRect 1006.00 738.00 1044.00 760.00 r11.00 c0.85,0.85,0.87,1.00
 fillRoundRect 1008.00 741.00 1026.00 759.00 r9.00 c0.00,0.00,0.00,0.16
 fillRoundRect 1008.00 740.00 1026.00 758.00 r9.00 c1.00,1.00,1.00,1.00
 popClip
-fillRoundRect 1269.00 13.84 1275.00 792.00 r3.00 c0.39,0.39,0.41,0.35
+fillRoundRect 1269.00 126.18 1275.00 792.00 r3.00 c0.39,0.39,0.41,0.35
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00

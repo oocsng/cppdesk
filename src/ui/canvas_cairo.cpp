@@ -1,10 +1,16 @@
 #include "canvas_cairo.hpp"
 
 #include "theme.hpp"
+#include "ui_font.hpp"
+
+#include <fontconfig/fontconfig.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 namespace cppdesk::ui {
 
@@ -26,11 +32,28 @@ float clockwiseSweep(float a0, float a1) {
     return s;
 }
 
+// Fontconfig takes a font by its path only, so the built-in Inter is offered as a file in memory that stays open.
+void addBuiltInFont() {
+    static const bool added = [] {
+        const int fd = memfd_create("InterVariable.ttf", MFD_CLOEXEC);
+        size_t done = 0;
+        while (fd >= 0 && done < uiFontSize()) {
+            const ssize_t n = write(fd, kUiFont + done, uiFontSize() - done);
+            if (n <= 0) return false;
+            done += static_cast<size_t>(n);
+        }
+        const std::string path = "/proc/self/fd/" + std::to_string(fd);
+        return fd >= 0 && FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(path.c_str())) == FcTrue;
+    }();
+    (void)added;   // without it the next family in the list is used
+}
+
 } // namespace
 
 CairoCanvas::CairoCanvas() {
-    // Segoe UI and Consolas first, so a Linux box that has them looks like Windows; then close relatives.
-    const char* uiFamilies = "Segoe UI,Inter,Noto Sans,Ubuntu,Cantarell,DejaVu Sans,Sans";
+    addBuiltInFont();
+    // Then Segoe UI and Consolas, so a Linux box that has them looks like Windows; then close relatives.
+    const char* uiFamilies = "Inter Variable,Segoe UI,Inter,Noto Sans,Ubuntu,Cantarell,DejaVu Sans,Sans";
     const char* monoFamilies = "Consolas,DejaVu Sans Mono,Noto Sans Mono,Monospace";
     const theme::type::Style styles[9] = { theme::type::hero, theme::type::heading, theme::type::subheading,
                                            theme::type::body, theme::type::bodyBold, theme::type::caption,

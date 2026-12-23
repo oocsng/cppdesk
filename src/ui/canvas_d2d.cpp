@@ -1,7 +1,9 @@
 #include "canvas_d2d.hpp"
 
 #include "theme.hpp"
+#include "ui_font.hpp"
 
+#include <dwrite_3.h>
 #include <string>
 
 namespace cppdesk::ui {
@@ -43,25 +45,68 @@ void release(T*& p) {
     }
 }
 
+struct BuiltInFont {
+    IDWriteFontCollection* fonts = nullptr;
+    std::wstring family;   // Windows versions name a variable font differently, so it is read back
+};
+
+// The built-in Inter, kept until the app ends. Empty before Windows 10 1703, which cannot load a font from memory.
+const BuiltInFont& builtInFont(IDWriteFactory* dwrite) {
+    static const BuiltInFont* const font = [dwrite] {
+        auto* out = new BuiltInFont;
+        IDWriteFactory5* factory = nullptr;
+        if (FAILED(dwrite->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&factory)))) return out;
+        IDWriteInMemoryFontFileLoader* loader = nullptr;
+        IDWriteFontFile* data = nullptr;
+        IDWriteFontSetBuilder1* builder = nullptr;
+        IDWriteFontSet* set = nullptr;
+        IDWriteFontCollection1* fonts = nullptr;
+        IDWriteFontFamily1* family = nullptr;
+        IDWriteLocalizedStrings* names = nullptr;
+        wchar_t name[128] = {};
+        if (SUCCEEDED(factory->CreateInMemoryFontFileLoader(&loader)) && SUCCEEDED(factory->RegisterFontFileLoader(loader)) &&
+            SUCCEEDED(loader->CreateInMemoryFontFileReference(factory, kUiFont, static_cast<UINT32>(uiFontSize()), nullptr, &data)) &&
+            SUCCEEDED(factory->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(data)) &&
+            SUCCEEDED(builder->CreateFontSet(&set)) && SUCCEEDED(factory->CreateFontCollectionFromFontSet(set, &fonts)) &&
+            SUCCEEDED(fonts->GetFontFamily(0, &family)) && SUCCEEDED(family->GetFamilyNames(&names)) &&
+            SUCCEEDED(names->GetString(0, name, 128))) {
+            out->family = name;
+            out->fonts = fonts;
+            fonts = nullptr;
+        }
+        release(names);
+        release(family);
+        release(fonts);
+        release(set);
+        release(builder);
+        release(data);
+        release(loader);   // the factory keeps it while it is registered
+        release(factory);
+        return out;
+    }();
+    return *font;
+}
+
 } // namespace
 
 D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwrite_(dwrite) {
-    // The same families, sizes and weights the Windows UI has always used.
+    if (!dwrite_) return;
+    const BuiltInFont& inter = builtInFont(dwrite_);
+    const wchar_t* const ui = inter.fonts ? inter.family.c_str() : L"Segoe UI";
     struct Spec { const wchar_t* family; theme::type::Style style; bool wrap; };
     const Spec specs[9] = {
-        { L"Segoe UI", theme::type::hero, false },        // HeroId
-        { L"Segoe UI", theme::type::heading, false },     // Heading
-        { L"Segoe UI", theme::type::subheading, false },  // Subheading
-        { L"Segoe UI", theme::type::body, false },        // Body
-        { L"Segoe UI", theme::type::bodyBold, false },    // BodyBold
-        { L"Segoe UI", theme::type::caption, false },     // Small
+        { ui, theme::type::hero, false },                 // HeroId
+        { ui, theme::type::heading, false },              // Heading
+        { ui, theme::type::subheading, false },           // Subheading
+        { ui, theme::type::body, false },                 // Body
+        { ui, theme::type::bodyBold, false },             // BodyBold
+        { ui, theme::type::caption, false },              // Small
         { L"Consolas", theme::type::mono, false },        // Mono
-        { L"Segoe UI", theme::type::tooltip, true },      // Tooltip
-        { L"Segoe UI", theme::type::title, false },       // Title
+        { ui, theme::type::tooltip, true },               // Tooltip
+        { ui, theme::type::title, false },                // Title
     };
-    if (!dwrite_) return;
     for (size_t i = 0; i < formats_.size(); ++i) {
-        dwrite_->CreateTextFormat(specs[i].family, nullptr, static_cast<DWRITE_FONT_WEIGHT>(specs[i].style.weight),
+        dwrite_->CreateTextFormat(specs[i].family, specs[i].family == ui ? inter.fonts : nullptr, static_cast<DWRITE_FONT_WEIGHT>(specs[i].style.weight),
                                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, specs[i].style.size, L"en-us",
                                   &formats_[i]);
         if (formats_[i]) {
