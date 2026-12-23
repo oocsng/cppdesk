@@ -147,6 +147,42 @@ void fixL_RelayStaysOff() {
     TEST_ASSERT(net.start() && !net.isLocalRelayRunning());
 }
 
+// A relay key saved in Settings applies to the relay already running on this desk
+void fixL_RelayKeySaved() {
+    std::cout << "[FIX-L] a relay key saved while the relay runs...\n" << std::flush;
+    FixHHost host(4994);
+    TEST_ASSERT(host.net->startLocalRelayServer());
+    const uint16_t port = host.net->localRelayPort();
+    auto accepted = [&](FixHWire& w, uint64_t deskId, const std::string& key) {
+        ByteWriter reg;
+        reg.writeU64(deskId);
+        reg.writeString("Desk");
+        reg.writeString("127.0.0.1");
+        reg.writeU16(1);
+        std::vector<uint8_t> body = reg.buffer();
+        uint8_t flags = 0;
+        if (!key.empty()) {
+            const auto tag = relayowner::computeAuthTag(key, static_cast<uint8_t>(PacketType::RELAY_REGISTER), body.data(), body.size());
+            body.insert(body.end(), tag.begin(), tag.end());
+            flags = relayowner::FLAG_RELAY_AUTH;
+        }
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        return fixHDial(w, port) && NetworkEngine::sendFrame(w.sock, PacketType::RELAY_REGISTER, flags, body.data(), body.size(), w.mu) &&
+               w.readable(5000) && NetworkEngine::recvFrame(w.sock, h, p) &&
+               h.type == static_cast<uint8_t>(PacketType::RELAY_REGISTER_ACK) && p.size() == 1 && p[0] == 1;
+    };
+    FixHWire before, without, with;
+    TEST_ASSERT(accepted(before, 500000001ULL, ""));
+    AppSettings s = host.id.settings();
+    s.relayAuthKey = "fixl-relay-key";
+    host.id.updateSettings(s);
+    host.net->setRelayAddressAndReconnect("127.0.0.1:" + std::to_string(port));   // what Save & Apply does
+    TEST_ASSERT(!accepted(without, 500000002ULL, ""));
+    TEST_ASSERT(accepted(with, 500000003ULL, s.relayAuthKey));
+    TEST_ASSERT(host.net->localRelayPeerCount() == 2);   // the desk that was already there stays
+}
+
 #if defined(_WIN32)
 // Another program cannot take over the relay's port
 void fixL_RelayPort() {
@@ -227,6 +263,7 @@ void testFixesL() {
 #endif
     fixL_DeadPeerOptions();
     fixL_RelayStaysOff();
+    fixL_RelayKeySaved();
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();

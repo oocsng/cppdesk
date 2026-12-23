@@ -808,6 +808,7 @@ void NetworkEngine::setRelayAddressAndReconnect(const std::string& newAddr) {
     AppSettings s = identity_.settings();
     s.relayServer = newAddr;
     identity_.updateSettings(s);
+    localRelay_.setAuthKey(s.relayAuthKey);   // the relay on this desk takes a saved key at once, not at its next start
 
     relayReconnectRequested_.store(true);
     uintptr_t rs = relayControlSock_.load();
