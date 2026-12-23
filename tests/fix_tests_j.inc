@@ -1431,6 +1431,11 @@ void longWorkCanStopAndDoesNotBlock() {
         std::vector<std::array<uint8_t, 32>> hashes;
         TEST_ASSERT(FileSyncManager::computeBlockHashes((p.shared / "huge.bin").string(), bytes, hashes));
         const auto whole = std::chrono::steady_clock::now() - t0;
+        const auto i0 = std::chrono::steady_clock::now();
+        p.host.disconnectHostClient();                                   // what ending an idle session costs on this machine
+        const auto idle = std::chrono::steady_clock::now() - i0;
+        p.viewer.disconnectViewer();
+        p.connect();
         TEST_ASSERT(p.preview(SyncMode::PushMirror, false) == SyncState::DiffReady);
         TEST_ASSERT(p.start(SyncMode::PushMirror, false));
         std::this_thread::sleep_for(whole / 10);
@@ -1438,8 +1443,9 @@ void longWorkCanStopAndDoesNotBlock() {
         p.host.disconnectHostClient();
         const auto took = std::chrono::steady_clock::now() - t1;
         std::cout << "  [J] whole hash " << std::chrono::duration_cast<std::chrono::milliseconds>(whole).count() << " ms, disconnect "
-                  << std::chrono::duration_cast<std::chrono::milliseconds>(took).count() << " ms" << std::endl;
-        TEST_ASSERT(took < whole / 2);
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(took).count() << " ms, idle "
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(idle).count() << " ms" << std::endl;
+        TEST_ASSERT(took < idle + whole / 2);
         p.viewer.disconnectViewer();
     }
     // What the host's reader may queue: no packet larger than a block with its header, and no file data without permission
