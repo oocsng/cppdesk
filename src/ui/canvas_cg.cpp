@@ -22,15 +22,37 @@ float clockwiseSweep(float a0, float a1) {
     return s;
 }
 
+// Inter with digits of one width (the "tnum" feature), so a changing number does not move.
+CTFontDescriptorRef tabularInter() {
+    CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, kUiFont, static_cast<CFIndex>(uiFontSize()),
+                                                 kCFAllocatorNull);
+    CTFontDescriptorRef plain = CTFontManagerCreateFontDescriptorFromData(data);
+    CFRelease(data);
+    if (!plain) return nullptr;
+    const int one = 1;
+    CFNumberRef on = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &one);
+    const void* featureKeys[] = { kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue };
+    const void* featureValues[] = { CFSTR("tnum"), on };
+    CFDictionaryRef tnum = CFDictionaryCreate(kCFAllocatorDefault, featureKeys, featureValues, 2,
+                                              &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    const void* list[] = { tnum };
+    CFArrayRef features = CFArrayCreate(kCFAllocatorDefault, list, 1, &kCFTypeArrayCallBacks);
+    const void* keys[] = { kCTFontFeatureSettingsAttribute };
+    const void* values[] = { features };
+    CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(plain, attrs);
+    CFRelease(attrs);
+    CFRelease(features);
+    CFRelease(tnum);
+    CFRelease(on);
+    CFRelease(plain);
+    return d;
+}
+
 // The built-in Inter at a weight (its 'wght' axis), or null if it cannot be made.
 CTFontRef interFont(float size, int weight) {
-    static const CTFontDescriptorRef inter = [] {
-        CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, kUiFont, static_cast<CFIndex>(uiFontSize()),
-                                                     kCFAllocatorNull);
-        CTFontDescriptorRef d = CTFontManagerCreateFontDescriptorFromData(data);
-        CFRelease(data);
-        return d;
-    }();
+    static const CTFontDescriptorRef inter = tabularInter();
     if (!inter) return nullptr;
     const int32_t tag = 0x77676874;   // 'wght'
     CFNumberRef axis = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &tag);
@@ -291,6 +313,11 @@ CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float 
         out.ascent = static_cast<float>(asc);
         out.lineHeight = static_cast<float>(asc + desc + lead);
         out.maxWidth = std::max(out.maxWidth, out.widths.back());
+    }
+    if (font == FontRole::Tooltip && !out.lines.empty()) {   // Inter's own line height is too tight for wrapped text
+        const float lineHeight = 1.33f * theme::type::tooltip.size;
+        out.ascent += (lineHeight - out.lineHeight) / 2.0f;
+        out.lineHeight = lineHeight;
     }
     CFRelease(ts);
     CFRelease(astr);
