@@ -756,7 +756,18 @@ void AppUi::drawFrame(float width, float height) {
     canvas_->beginFrame(width, height, COL_BG_MAIN);
 
     const float topOffset = 0.0f;
-    const float railW = isFullscreen_ ? 0.0f : theme::sidebarWidth;
+    // A session takes the whole window: the sidebar slides away, and comes back over the picture when asked
+    const bool hasSession = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
+    const bool inSession = hasSession && activeTab_ == ActiveTab::RemoteSession;
+    if (!inSession && sideOpen_) {   // the page under an open sidebar changed: it is simply there now
+        sideOpen_ = false;
+        widgetAnims_["side_page"].toggleT = theme::sidebarWidth;
+        widgetAnims_["side_over"].toggleT = 0.0f;
+    }
+    if (inSession && !sideOpen_ && deskPopover_) closeDeskPopover();
+    const float sidePage = glideTo("side_page", inSession ? 0.0f : theme::sidebarWidth);
+    const float sideOver = glideTo("side_over", sideOpen_ ? theme::sidebarWidth : 0.0f);
+    const float railW = isFullscreen_ ? 0.0f : sidePage;
     UiRect contentBounds = { railW, topOffset, width, height };
 
     // Pages fade in where they stand: no slide, no scale
@@ -780,7 +791,6 @@ void AppUi::drawFrame(float width, float height) {
         canvas_->setTransform(ui::Transform2D::translation(glideX, glideY));
     }
 
-    const bool hasSession = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
     if (activeTab_ == ActiveTab::Dashboard) {
         drawDashboardView(contentBounds, enterAlpha);
     } else if (activeTab_ == ActiveTab::RemoteSession) {
@@ -796,8 +806,19 @@ void AppUi::drawFrame(float width, float height) {
     canvas_->popClip();
 
     // The sidebar draws after the page so its buttons win any overlap
-    if (!isFullscreen_) {
+    sideShown_ = isFullscreen_ ? 0.0f : std::max(sidePage, sideOver);
+    if (sideShown_ > 0.5f) {
+        const float w = theme::sidebarWidth, shift = sideShown_ - w;
+        if (inSession && sideOver > 0.5f) {
+            fillRoundRect(contentBounds, 0.0f, rgba(0, 0, 0, 0.18f * sideOver / w));
+            if (sideOpen_) clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "side_scrim", [this]() { sideOpen_ = false; }, false });
+        }
+        const size_t firstRegion = clickRegions_.size();
+        canvas_->setTransform(ui::Transform2D::translation(shift, 0.0f));
+        if (inSession) drawCardShadow({ 0.0f, 0.0f, w, height }, 0.0f, 1.2f * sideShown_ / w);
         drawSidebar(height);
+        canvas_->setTransform(ui::Transform2D::identity());
+        for (size_t i = firstRegion; i < clickRegions_.size(); ++i) clickRegions_[i].rect = clickRegions_[i].rect.offset(shift, 0.0f);
         if (deskPopover_ || deskPopoverT_ > 0.004f) drawDeskPopover(width, height);
     }
 
@@ -1621,9 +1642,11 @@ void AppUi::drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, i
 void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
                             bool& open, float animT, float winW, float winH, const std::string& idPrefix) {
     if (items.empty()) return;
-    const float w = 212.0f, itemH = 32.0f, pad = 6.0f;
+    const float w = 212.0f, itemH = 32.0f, pad = 6.0f, groupH = 27.0f;
     const bool sep = items.back().danger;
-    const float h = pad * 2.0f + itemH * static_cast<float>(items.size()) + (sep ? 9.0f : 0.0f);
+    float groups = 0.0f;
+    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
+    const float h = pad * 2.0f + itemH * static_cast<float>(items.size()) + groupH * groups + (sep ? 9.0f : 0.0f);
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
     const float top = (anchorY + h > winH - 8.0f) ? std::max(8.0f, anchorY - h) : anchorY;
     const UiRect menu = { left, top, left + w, top + h };
@@ -1641,7 +1664,13 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     fillRoundRect(menu, 10.0f, COL_BG_CARD);
     strokeRoundRect(menu, 10.0f, COL_BORDER, 1.0f);
     float y = menu.top + pad;
+    std::string group;
     for (const auto& e : items) {
+        if (e.group != group) {
+            group = e.group;
+            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad, y + groupH }, ui::FontRole::Small, COL_TEXT_MUTED);
+            y += groupH;
+        }
         if (e.danger) {
             fillRoundRect({ menu.left + 10.0f, y + 4.0f, menu.right - 10.0f, y + 5.0f }, 0.0f, COL_BORDER);
             y += 9.0f;
@@ -1654,6 +1683,7 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
                    }, ui::FontRole::Body);
         drawText(e.label, { r.left + 10.0f, r.top, r.right - 10.0f, r.bottom }, ui::FontRole::Body,
                  e.danger ? COL_DANGER_TEXT : COL_TEXT_PRIMARY);
+        if (e.checked) drawIcon(UiIcon::Check, r.right - 16.0f, r.centerY(), COL_TEXT_ACCENT, 0.9f);
         y += itemH;
     }
     canvas_->popOpacity();
@@ -1979,529 +2009,392 @@ std::string AppUi::sessionTabTitle(const SessionTab& tab) {
     return !tab.title.empty() ? tab.title : !tab.targetInput.empty() ? tab.targetInput : "Desk " + std::to_string(tab.deskId);
 }
 
-void AppUi::drawSessionTabBar(const UiRect& bounds, float alpha) {
-    if (alpha <= 0.01f || sessionTabs_.tabCount() == 0) return;
+// Leaving a session: everything that runs on it stops first.
+void AppUi::endSession() {
+    if (sessionRecorder_.isRecording()) sessionRecorder_.stopRecording();
+    if (network_.isVoiceIntercomActive()) network_.stopVoiceIntercom();
+    rewindBuffer_.clear();
+    showRewindScrubber_ = false;
+    rewindFrozen_ = false;
+    rewindOffsetMs_ = 0;
+    if (network_.isRebootPending()) network_.cancelAutoReconnection();
+    network_.disconnectViewer();
+    hardResetViewerUiState();
+    if (sessionTabs_.tabCount() > 0) {
+        closeSessionTab(sessionTabs_.activeTabId());
+    } else {
+        switchTab(ActiveTab::Dashboard);
+        showToast("Disconnected");
+    }
+}
 
-    fillRoundRect(bounds, 0.0f, COL_BG_SUBTLE);
-    fillRoundRect({ bounds.left, bounds.bottom - 1.0f, bounds.right, bounds.bottom }, 0.0f, COL_BORDER);
+// One bar on a session: sidebar button, tabs, the everyday controls, the rest in a menu, and End.
+void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
+    fillRoundRect(bar, 0.0f, COL_BG_MAIN);
+    fillRoundRect({ bar.left, bar.bottom - 1.0f, bar.right, bar.bottom }, 0.0f, COL_BORDER);
+    const float top = bar.top + 6.0f, bottom = bar.bottom - 6.0f, cy = bar.centerY();
 
-    float curX = bounds.left + 8.0f;
-    float tabH = 26.0f;
-    float tabY = bounds.top + (bounds.height() - tabH) * 0.5f;
-    size_t count = sessionTabs_.tabCount();
-    float maxTabW = 160.0f;
-    float minTabW = 100.0f;
-    float availableW = bounds.width() - 60.0f;
-    float tabW = std::clamp(availableW / static_cast<float>(std::max<size_t>(1, count)), minTabW, maxTabW);
+    // Right side, from the edge inwards
+    float right = bar.right - 10.0f;
+    auto place = [&](float w) {
+        const UiRect r = { right - w, top, right, bottom };
+        right = r.left - 4.0f;
+        return r;
+    };
+    drawButton("sess_disconnect", place(52.0f), "End", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_DANGER_TEXT, 7.0f,
+               [this]() { endSession(); }, ui::FontRole::BodyBold);
 
-    for (const auto& tab : sessionTabs_.tabs()) {
-        bool isActive = (tab.id == sessionTabs_.activeTabId());
-        UiRect chipRect = { curX, tabY, curX + tabW, tabY + tabH };
+    sessMoreBtnRect_ = place(32.0f);
+    drawIconButton("sess_more", sessMoreBtnRect_, UiIcon::Dots, "More", false, [this]() {
+        if (!sessMore_) sessMoreAnimT_ = 0.0f;
+        sessMore_ = true;
+    });
+    drawIconButton("sess_fullscreen", place(32.0f), UiIcon::Fullscreen, "Full screen", false, [this]() { toggleFullscreen(); });
 
-        ui::Color chipBg = isActive ? COL_BG_CARD : withAlpha(COL_BG_INPUT, 0.75f);
-        ui::Color chipBorder = isActive ? COL_PRIMARY_ACCENT : COL_BORDER;
+    const uint32_t unreadChat = network_.unreadChatCount();
+    const bool chatOpen = showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat;
+    const UiRect chatRect = place(32.0f);
+    drawIconButton("sess_chat", chatRect, UiIcon::Chat, unreadChat > 0 ? "Chat (" + std::to_string(unreadChat) + " new)" : "Chat", chatOpen, [this, chatOpen]() {
+        if (chatOpen) {
+            showFileDrawer_ = false;
+        } else {
+            if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
+            showFileDrawer_ = true;
+            drawerTab_ = DrawerTab::LiveChat;
+            network_.markChatRead();
+            focusedField_ = FocusedField::ChatInput;
+        }
+    });
+    auto mark = [&](const UiRect& r) {   // something new or live behind this button
+        canvas_->fillEllipse(r.centerX() + 9.0f, r.centerY() - 8.0f, 5.0f, 5.0f, COL_BG_MAIN);
+        canvas_->fillEllipse(r.centerX() + 9.0f, r.centerY() - 8.0f, 3.5f, 3.5f, COL_PRIMARY_ACCENT);
+    };
+    if (unreadChat > 0) mark(chatRect);
 
-        // Base chip click area
-        std::string tabChipId = "tab_chip_" + std::to_string(tab.id);
-        drawButton(tabChipId, chipRect, "", chipBg, withAlpha(chipBg, 0.85f), COL_TEXT_PRIMARY, 6.0f, [this, tabId = tab.id]() {
-            switchToSessionTab(tabId);
-        }, ui::FontRole::BodyBold);
+    const bool muted = network_.isAudioMuted();
+    sessAudioBtnRect_ = place(32.0f);
+    drawIconButton("sess_audio_btn", sessAudioBtnRect_, muted ? UiIcon::SoundOff : UiIcon::Sound,
+                   muted ? "Sound: muted" : "Sound: " + std::to_string(network_.audioVolume()) + "%", false,
+                   [this]() { showAudioVolumePopup_ = !showAudioVolumePopup_; });
 
-        // Status indicator dot
-        bool isConn = (tab.state == ViewerConnectionState::Connected);
-        bool isConnecting = (tab.state == ViewerConnectionState::ConnectingTcp ||
-                             tab.state == ViewerConnectionState::ResolvingId ||
-                             tab.state == ViewerConnectionState::Authenticating ||
-                             tab.state == ViewerConnectionState::WaitingApproval ||
-                             tab.state == ViewerConnectionState::Reconnecting);
-        ui::Color dotColor = isConn ? COL_SUCCESS : (isConnecting ? COL_WARNING : COL_TEXT_MUTED);
-        drawPulseDot(chipRect.left + 10.0f, chipRect.centerY(), 3.2f, dotColor, alpha);
+    const bool canControl = (stats.grantedPermissions & PERM_INPUT) != 0;
+    const bool inputActive = canControl && remoteInputEnabled_;
+    drawIconButton("sess_input_toggle", place(32.0f), UiIcon::Pointer, inputActive ? "Control: on" : "View only", inputActive, [this, canControl]() {
+        if (canControl) {
+            remoteInputEnabled_ = !remoteInputEnabled_;
+            if (!remoteInputEnabled_) network_.sendReleaseAllModifiers();
+            showToast(remoteInputEnabled_ ? "Control enabled" : "View-only mode");
+        } else {
+            showToast("Remote control disabled by host", true);
+        }
+    });
 
-        // Title
-        const std::string displayTitle = sessionTabTitle(tab);
-        UiRect titleRect = { chipRect.left + 18.0f, chipRect.top, chipRect.right - 22.0f, chipRect.bottom };
-        drawText(displayTitle, titleRect, ui::FontRole::Small, isActive ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY, ui::HAlign::Leading);
-
-        // Close button '×'
-        UiRect closeRect = { chipRect.right - 20.0f, chipRect.top + 3.0f, chipRect.right - 4.0f, chipRect.bottom - 3.0f };
-        std::string closeBtnId = "tab_close_" + std::to_string(tab.id);
-        drawButton(closeBtnId, closeRect, "×", ui::Color{0, 0, 0, 0}, withAlpha(COL_DANGER, 0.35f),
-                   isActive ? COL_TEXT_PRIMARY : COL_TEXT_MUTED, 4.0f, [this, tabId = tab.id]() {
-            closeSessionTab(tabId);
-        }, ui::FontRole::Small);
-
-        curX += tabW + 4.0f;
+    // A recording or a live microphone always shows, with its own stop
+    const bool recording = snapshotSessionBusy_ || sessionRecorder_.isRecording();
+    if (recording) {
+        const uint64_t sec = snapshotSessionBusy_ ? 75 : sessionRecorder_.durationSeconds();
+        char time[24];
+        std::snprintf(time, sizeof(time), "%llu:%02llu", (unsigned long long)(sec / 60), (unsigned long long)(sec % 60));
+        const UiRect r = place(38.0f + std::ceil(canvas_->measureTextWidth(sec >= 600 ? "00:00" : "0:00", ui::FontRole::BodyBold)));
+        drawButton("sess_rec_timer", r, "", withAlpha(COL_DANGER, 0.10f), withAlpha(COL_DANGER, 0.18f), COL_DANGER_TEXT, 7.0f, [this]() { toggleScreenRecording(); });
+        canvas_->fillEllipse(r.left + 14.0f, cy, 4.0f, 4.0f, COL_DANGER);
+        drawText(time, { r.left + 25.0f, r.top, r.right, r.bottom }, ui::FontRole::BodyBold, COL_DANGER_TEXT);
+        activeTooltips_.push_back({ r, "Recording. Click to stop.", "sess_rec_timer" });
+    }
+    const bool talking = snapshotSessionBusy_ || network_.isVoiceIntercomActive();
+    if (talking) {
+        const bool micMuted = network_.isVoiceIntercomMicMuted();
+        const UiRect r = place(32.0f);
+        if (!micMuted) {   // the ring grows with your voice
+            const float level = std::clamp(network_.voiceIntercomInputLevel() * 2.0f, 0.0f, 1.0f);
+            fillRoundRect(r, 7.0f, withAlpha(COL_PRIMARY_ACCENT, 0.12f + 0.25f * level));
+        }
+        drawIconButton("sess_mic_live", r, UiIcon::Mic, micMuted ? "Intercom on, microphone muted. Click to stop." : "Your microphone is live. Click to stop.",
+                       !micMuted, [this]() {
+                           network_.stopVoiceIntercom();
+                           showToast("Voice Intercom stopped");
+                       });
     }
 
-    // New Tab '+' button
-    UiRect plusRect = { curX + 2.0f, tabY + 1.0f, curX + 26.0f, tabY + tabH - 1.0f };
-    drawButton("tab_plus_btn", plusRect, "+", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this]() {
+    // Left side: the sidebar button, marked while someone is connected to this desk
+    const UiRect sideBtn = { bar.left + 10.0f, top, bar.left + 42.0f, bottom };
+    const bool hostBusy = snapshotHostStatus_ ? snapshotHostStatus_->active : network_.hostSessionStatus().active;
+    drawIconButton("sess_sidebar", sideBtn, UiIcon::Sidebar, hostBusy ? "Sidebar: someone is connected to this desk" : "Sidebar", false,
+                   [this]() { sideOpen_ = !sideOpen_; });
+    if (hostBusy) mark(sideBtn);
+
+    // Tabs: as wide as their names, then narrower, then the strip scrolls to the one in use
+    auto stateWord = [](ViewerConnectionState st) -> const char* {
+        switch (st) {
+            case ViewerConnectionState::Connected:       return "";
+            case ViewerConnectionState::Error:           return "Error";
+            case ViewerConnectionState::Disconnected:    return "Ended";
+            case ViewerConnectionState::WaitingApproval: return "Waiting";
+            case ViewerConnectionState::WaitingTotp:     return "Code needed";
+            case ViewerConnectionState::Reconnecting:    return "Reconnecting";
+            default:                                     return "Connecting";
+        }
+    };
+    struct Tab { uint32_t id; std::string title, note; bool on; float noteW, w; };
+    std::vector<Tab> tabs;
+    const bool showFps = identity_.settings().showSessionHud;
+    auto addTab = [&](uint32_t id, std::string title, ViewerConnectionState st, bool on) {
+        std::string note = stateWord(st);
+        float noteW = canvas_->measureTextWidth(note, ui::FontRole::Small);
+        if (on && note.empty() && showFps) {
+            note = std::to_string(static_cast<int>(std::lround(stats.fps))) + " FPS";
+            noteW = canvas_->measureTextWidth("000 FPS", ui::FontRole::Small);   // the tab keeps its width as the number changes
+        }
+        const float w = 14.0f + canvas_->measureTextWidth(title, ui::FontRole::BodyBold) + (note.empty() ? 0.0f : 8.0f + noteW) + 24.0f;
+        tabs.push_back({ id, std::move(title), std::move(note), on, noteW, std::clamp(std::ceil(w), 90.0f, 260.0f) });
+    };
+    for (const auto& tab : sessionTabs_.tabs()) {
+        const bool on = tab.id == sessionTabs_.activeTabId();
+        addTab(tab.id, sessionTabTitle(tab), on ? stats.state : tab.state, on);
+    }
+    if (tabs.empty()) {
+        addTab(0, stats.remoteHostname.empty() ? CryptoUtils::formatDeskId(stats.remoteDeskId) : profile::splitWireName(stats.remoteHostname).name, stats.state, true);
+    }
+    const UiRect strip = { sideBtn.right + 6.0f, bar.top, right - 40.0f, bar.bottom - 1.0f };
+    const float gap = 4.0f, avail = std::max(90.0f, strip.width());
+    float total = -gap, activeLeft = 0.0f, activeRight = 0.0f;
+    for (const Tab& s : tabs) total += s.w + gap;
+    if (total > avail) {
+        const float each = std::max(90.0f, (avail + gap) / static_cast<float>(tabs.size()) - gap);
+        total = -gap;
+        for (Tab& s : tabs) { s.w = std::min(s.w, each); total += s.w + gap; }
+    }
+    float x = 0.0f;
+    for (const Tab& s : tabs) {
+        if (s.on) { activeLeft = x; activeRight = x + s.w; }
+        x += s.w + gap;
+    }
+    sessTabScroll_ = std::clamp(sessTabScroll_, std::max(0.0f, activeRight - avail), std::max(0.0f, activeLeft));
+    sessTabScroll_ = std::clamp(sessTabScroll_, 0.0f, std::max(0.0f, total - avail));
+    const float scroll = glideTo("sess_tab_scroll", sessTabScroll_);
+
+    const size_t firstRegion = clickRegions_.size();
+    canvas_->pushClip(strip);
+    const float onL = strip.left - scroll + glideTo("sess_tab_on_x", activeLeft), onW = glideTo("sess_tab_on_w", activeRight - activeLeft);
+    fillRoundRect({ onL, top, onL + onW, bottom }, 7.0f, COL_BG_SELECTED);
+    x = 0.0f;
+    float shownEnd = strip.left;
+    for (const Tab& s : tabs) {
+        const std::string n = std::to_string(s.id), chipId = "tab_chip_" + n, closeId = "tab_close_" + n;
+        if (tabs.size() > 1 && !widgetAnims_["sess_tab_w_" + n].toggleInitialized) glideTo("sess_tab_w_" + n, 0.0f);   // a new tab grows in
+        const float l = strip.left - scroll + glideTo("sess_tab_x_" + n, x), w = glideTo("sess_tab_w_" + n, s.w);
+        x += s.w + gap;
+        const UiRect r = { l, top, l + w, bottom };
+        shownEnd = std::max(shownEnd, r.right);
+        const bool hovered = s.id != 0 && (hoveredWidgetId_ == chipId || hoveredWidgetId_ == closeId);
+        if (s.id != 0) {
+            drawButton(chipId, r, "", ui::Color{ 0, 0, 0, 0 }, s.on ? ui::Color{ 0, 0, 0, 0 } : withAlpha(COL_BG_SELECTED, 0.6f), COL_TEXT_PRIMARY, 7.0f,
+                       [this, tabId = s.id]() { switchToSessionTab(tabId); });
+        }
+        canvas_->pushClip(r);
+        float textR = r.right - (hovered ? 26.0f : 12.0f);
+        if (!s.note.empty()) {
+            const float noteR = r.right - 24.0f, noteL = noteR - s.noteW;
+            if (noteL > r.left + 44.0f) {
+                drawText(s.note, { noteL, r.top, noteR + 2.0f, r.bottom }, ui::FontRole::Small, s.note == "Error" ? COL_DANGER_TEXT : COL_TEXT_MUTED);
+                textR = noteL - 6.0f;
+            }
+        }
+        drawText(s.title, { r.left + 14.0f, r.top, textR, r.bottom }, s.on ? ui::FontRole::BodyBold : ui::FontRole::Body, s.on ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY);
+        canvas_->popClip();
+        if (hovered) {
+            const UiRect c = { r.right - 24.0f, r.centerY() - 9.0f, r.right - 6.0f, r.centerY() + 9.0f };
+            drawButton(closeId, c, "", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_TEXT_PRIMARY, 0.10f), COL_TEXT_PRIMARY, 5.0f, [this, tabId = s.id]() { closeSessionTab(tabId); });
+            drawIconClose(c.centerX(), c.centerY(), 3.6f, COL_TEXT_SECONDARY, 1.4f);
+        }
+    }
+    canvas_->popClip();
+    // Tabs scrolled out of the strip take no clicks from the buttons beside it
+    for (size_t i = firstRegion; i < clickRegions_.size();) {
+        UiRect& r = clickRegions_[i].rect;
+        r.left = std::max(r.left, strip.left);
+        r.right = std::min(r.right, strip.right);
+        if (r.right - r.left < 8.0f) clickRegions_.erase(clickRegions_.begin() + static_cast<std::ptrdiff_t>(i));
+        else ++i;
+    }
+    const float plusL = std::min(shownEnd, strip.right) + 4.0f;
+    drawIconButton("tab_plus_btn", { plusL, top, plusL + 32.0f, bottom }, UiIcon::Plus, "New connection", false, [this]() {
         switchTab(ActiveTab::Dashboard);
         focusedField_ = FocusedField::RemoteId;
-    }, ui::FontRole::Small);
+    });
+
+    // The menu, in groups. A tick marks what is on.
+    sessMoreItems_.clear();
+    auto item = [this](const char* group, const char* id, std::string label, bool on, std::function<void()> act) {
+        sessMoreItems_.push_back({ id, std::move(label), false, std::move(act), group, on });
+    };
+    const ConnectionProfile curProf = stats.connectionProfile;
+    const char* profLabel = curProf == ConnectionProfile::LowBandwidth ? "Low bandwidth" : curProf == ConnectionProfile::BalancedBandwidth ? "Balanced" :
+                            curProf == ConnectionProfile::HighBandwidth ? "High" : curProf == ConnectionProfile::VeryHighBandwidth ? "Very high" : "Custom";
+    item("Picture", "sess_profile", std::string("Quality: ") + profLabel, false, [this, curProf]() {
+        ConnectionProfile nextProf;
+        if (curProf == ConnectionProfile::VeryHighBandwidth) nextProf = ConnectionProfile::HighBandwidth;
+        else if (curProf == ConnectionProfile::HighBandwidth) nextProf = ConnectionProfile::BalancedBandwidth;
+        else if (curProf == ConnectionProfile::BalancedBandwidth) nextProf = ConnectionProfile::LowBandwidth;
+        else nextProf = ConnectionProfile::VeryHighBandwidth;
+        network_.applyConnectionProfile(nextProf);
+        AppSettings ns = identity_.settings();
+        ns.connectionProfile = nextProf;
+        QualityPreset qp; uint8_t fps; bool adap;
+        getProfileSettings(nextProf, qp, fps, adap);
+        ns.defaultQuality = qp;
+        ns.targetFps = fps;
+        ns.adaptiveFps = adap;
+        identity_.updateSettings(ns);
+        showToast(std::string("Switched Profile: ") + connectionProfileName(nextProf));
+    });
+    const char* scaleLabel = scaleMode_ == ScaleMode::FitAspect ? "Fit" : scaleMode_ == ScaleMode::FillAspect ? "Fill" : scaleMode_ == ScaleMode::Stretch ? "Stretch" : "1:1";
+    item("Picture", "sess_scale", std::string("Scale: ") + scaleLabel, false, [this]() {
+        if (scaleMode_ == ScaleMode::FitAspect) scaleMode_ = ScaleMode::FillAspect;
+        else if (scaleMode_ == ScaleMode::FillAspect) scaleMode_ = ScaleMode::Stretch;
+        else if (scaleMode_ == ScaleMode::Stretch) scaleMode_ = ScaleMode::Original;
+        else scaleMode_ = ScaleMode::FitAspect;
+    });
+    item("Picture", "sess_match_res", "Match resolution", false, [this, bar]() {
+        float dpiScale = shell_->dpiScale();
+        float dipW = (stageRect_.width() > 1.0f) ? stageRect_.width() : bar.width();
+        float dipH = (stageRect_.height() > 1.0f) ? stageRect_.height() : 480.0f;
+        uint32_t targetW = static_cast<uint32_t>(std::max(640.0f, std::round(dipW * dpiScale)));
+        uint32_t targetH = static_cast<uint32_t>(std::max(480.0f, std::round(dipH * dpiScale)));
+        network_.requestHostResolution(targetW, targetH, 2);
+        showToast("Requested host resolution match (" + std::to_string(targetW) + "x" + std::to_string(targetH) + ")");
+    });
+    if (stats.monitorCount > 1) {
+        item("Picture", "sess_monitor", stats.activeMonitorIndex == -1 ? "Display: all" : "Display: " + std::to_string(stats.activeMonitorIndex + 1), false, [this, stats]() {
+        int nextMon = 0;
+        if (stats.activeMonitorIndex >= 0 && stats.activeMonitorIndex + 1 < stats.monitorCount) {
+            nextMon = stats.activeMonitorIndex + 1;
+        } else if (stats.activeMonitorIndex >= 0) {
+            nextMon = -1;
+        } else {
+            nextMon = 0;
+        }
+        network_.selectRemoteMonitor(nextMon);
+        showToast(nextMon == -1 ? "Switched to All Displays (Grid View)" : ("Switched to Display " + std::to_string(nextMon + 1)));
+    });
+    }
+    item("Picture", "sess_hud_btn", "Stats", showPerformanceHud_, [this]() { showPerformanceHud_ = !showPerformanceHud_; });
+    const bool diagOpen = showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics;
+    item("Tools", "sess_taskmgr", "Task manager", diagOpen, [this, diagOpen]() {
+        if (diagOpen) {
+            network_.setDiagnosticsActive(false);
+            showFileDrawer_ = false;
+        } else {
+            showFileDrawer_ = true;
+            drawerTab_ = DrawerTab::Diagnostics;
+            network_.setDiagnosticsActive(true);
+        }
+    });
+    item("Tools", "sess_whiteboard_btn", "Drawing board", whiteboardActive_, [this]() { whiteboardActive_ = !whiteboardActive_; });
+    item("Tools", "sess_tunnels_btn", "Tunnels", showPortForwardModal_, [this]() { showPortForwardModal_ = !showPortForwardModal_; });
+    const bool voiceActive = network_.isVoiceIntercomActive();
+    item("Tools", "sess_voice_intercom", "Intercom", voiceActive, [this, voiceActive]() {
+        if (!voiceActive) {
+            if (network_.startVoiceIntercom()) showToast("Voice Intercom active (Mic live)");
+            else showToast("Failed to open microphone", true);
+        } else {
+            network_.stopVoiceIntercom();
+            showToast("Voice Intercom stopped");
+        }
+        shell_->invalidate();
+    });
+    item("Tools", "sess_palette", "Commands", showOmnibarModal_, [this]() {
+        showOmnibarModal_ = !showOmnibarModal_;
+        if (showOmnibarModal_) {
+            focusedField_ = FocusedField::OmnibarInput;
+            omnibarQuery_.clear();
+            omnibarSelectedIndex_ = 0;
+            omnibarFiltered_ = network_.commandPaletteManager().getCatalog();
+            omnibarHasOutput_ = false;
+        } else {
+            focusedField_ = FocusedField::None;
+        }
+        shell_->invalidate();
+    });
+    item("Capture", "sess_screenshot", "Screenshot", false, [this]() { saveRemoteScreenshot(); });
+    item("Capture", "sess_record", recording ? "Stop recording" : "Record", recording, [this]() { toggleScreenRecording(); });
+    item("Capture", "sess_rewind", "Rewind", showRewindScrubber_, [this]() {
+        showRewindScrubber_ = !showRewindScrubber_;
+        if (!showRewindScrubber_) {
+            rewindFrozen_ = false;
+            rewindOffsetMs_ = 0;
+            displayedFrameSeq_ = 0;
+            { releaseImage(remoteBitmap_); bitmapW_ = 0; bitmapH_ = 0; }
+        }
+        showToast(showRewindScrubber_ ? "Rewind Scrubber Active" : "Snapped to Live");
+        shell_->invalidate();
+    });
+}
+
+// What the session is doing while there is no live picture: in the middle, in words, with a way out.
+void AppUi::drawSessionState(const UiRect& stage, const ViewerSessionStats& stats, float t, float overPicture, bool active) {
+    const SessionTab* tab = sessionTabs_.activeTab();
+    const std::string name = tab ? sessionTabTitle(*tab) : stats.remoteHostname.empty() ? CryptoUtils::formatDeskId(stats.remoteDeskId)
+                                                                                        : profile::splitWireName(stats.remoteHostname).name;
+    std::string title = "Connecting to " + name, detail = stats.statusMessage;
+    bool over = false;
+    if (network_.isRebootPending()) {
+        title = name + " is restarting";
+        detail = "CppDesk reconnects as soon as it is back.";
+    } else if (stats.state == ViewerConnectionState::WaitingApproval) {
+        title = "Waiting for " + name;
+        detail = "Someone there needs to accept.";
+    } else if (stats.state == ViewerConnectionState::WaitingTotp) {
+        title = name + " needs a code";
+    } else if (stats.state == ViewerConnectionState::Reconnecting) {
+        title = "Reconnecting to " + name;
+    } else if (stats.state == ViewerConnectionState::Error) {
+        title = "Couldn't connect to " + name;
+        over = true;
+    } else if (stats.state == ViewerConnectionState::Disconnected) {
+        title = "Session ended";
+        detail.clear();
+        over = true;
+    }
+    canvas_->pushOpacity(t);
+    if (overPicture > 0.01f) fillRoundRect(stage, 0.0f, rgba(0, 0, 0, 0.60f * overPicture));
+    const float cx = stage.centerX(), y = stage.centerY() - 92.0f;
+    const ui::Color white = rgba(255, 255, 255);
+    drawAvatar(cx, y + 32.0f, 32.0f, tab && tab->deskId ? tab->deskId : stats.remoteDeskId, name, t);
+    if (!over) {   // a short arc runs around the picture while we wait
+        const float a = g_reduceMotion ? -1.57f : animTimeSec_ * 4.2f, ring = 39.0f;
+        ui::Path p;
+        p.moveTo(cx + ring * std::cos(a), y + 32.0f + ring * std::sin(a));
+        p.arcTo(cx + ring * std::cos(a + 1.5f), y + 32.0f + ring * std::sin(a + 1.5f), ring, true, false);
+        canvas_->strokePath(p, COL_PRIMARY_ACCENT, 2.5f);
+        if (!g_reduceMotion) inlineAnimActive_ = true;
+    }
+    const float half = std::min(280.0f, stage.width() * 0.5f - 20.0f);
+    drawText(title, { cx - half, y + 84.0f, cx + half, y + 118.0f }, ui::FontRole::Heading, lerpColor(COL_TEXT_PRIMARY, white, overPicture), ui::HAlign::Center);
+    if (!detail.empty()) {
+        drawText(detail, { cx - half, y + 118.0f, cx + half, y + 154.0f }, ui::FontRole::Body, lerpColor(COL_TEXT_SECONDARY, rgba(255, 255, 255, 0.85f), overPicture),
+                 ui::HAlign::Center);
+    }
+    if (active) {
+        drawButton("sess_state_close", { cx - 52.0f, y + 164.0f, cx + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
+                   COL_TEXT_PRIMARY, 7.0f, [this]() { endSession(); });
+    }
+    canvas_->popOpacity();
 }
 
 void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
     if (alpha <= 0.01f) return;
 
     auto stats = network_.viewerStats();
+    if (snapshotViewerState_) stats.state = *snapshotViewerState_;
     const auto& appSett = identity_.settings();
 
     UiRect stageRect = bounds;
-
     if (!isFullscreen_) {
-        float tabBarH = (sessionTabs_.tabCount() > 0) ? 36.0f : 0.0f;
-        if (tabBarH > 0.0f) {
-            UiRect tabBarRect = { bounds.left, bounds.top, bounds.right, bounds.top + tabBarH };
-            drawSessionTabBar(tabBarRect, alpha);
-        }
-
-        float barH = 48.0f;
-        UiRect hudBar = { bounds.left, bounds.top + tabBarH, bounds.right, bounds.top + tabBarH + barH };
-        fillRoundRect(hudBar, 0.0f, COL_BG_CARD);
-        fillRoundRect({ hudBar.left, hudBar.bottom - 1.0f, hudBar.right, hudBar.bottom }, 0.0f, COL_BORDER);
-
-        float bx = hudBar.left + 18.0f;
-        std::string peerTitle = stats.remoteHostname.empty()
-            ? CryptoUtils::formatDeskId(stats.remoteDeskId)
-            : profile::splitWireName(stats.remoteHostname).name;
-        drawAvatar(bx + 12.0f, hudBar.centerY(), 12.0f, stats.remoteDeskId, peerTitle, alpha);
-        drawText(peerTitle, { bx + 30.0f, hudBar.top, bx + 170.0f, hudBar.bottom }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-        bx += 174.0f;
-
-        ui::Color stateDotCol = COL_WARNING;
-        const char* stateLabel = "Connecting...";
-        if (stats.state == ViewerConnectionState::Connected) {
-            stateDotCol = COL_SUCCESS;
-            stateLabel = "Connected";
-        } else if (stats.state == ViewerConnectionState::Error) {
-            stateDotCol = COL_DANGER;
-            stateLabel = "Error";
-        } else if (stats.state == ViewerConnectionState::Disconnected) {
-            stateDotCol = COL_TEXT_MUTED;
-            stateLabel = "Disconnected";
-        }
-        drawPulseDot(bx + 4.0f, hudBar.centerY(), 3.6f, stateDotCol, alpha);
-        if (appSett.showSessionHud && stats.state == ViewerConnectionState::Connected) {
-            char fpsBuf[48];
-            std::snprintf(fpsBuf, sizeof(fpsBuf), "Connected • %.0f FPS", stats.fps);
-            drawText(fpsBuf, { bx + 13.0f, hudBar.top, bx + 165.0f, hudBar.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        } else {
-            drawText(stateLabel, { bx + 13.0f, hudBar.top, bx + 120.0f, hudBar.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        }
-
-        // Pinned Disconnect Button on far right
-        UiRect discBtn = { hudBar.right - 98.0f, hudBar.top + 8.0f, hudBar.right - 14.0f, hudBar.bottom - 8.0f };
-        drawButton("sess_disconnect", discBtn, "Disconnect",
-                   COL_DANGER, COL_DANGER_HV, COL_TEXT_ON_ACCENT, 7.5f, [this]() {
-                       if (sessionRecorder_.isRecording()) {
-                           sessionRecorder_.stopRecording();
-                       }
-                       if (network_.isVoiceIntercomActive()) {
-                           network_.stopVoiceIntercom();
-                       }
-                       rewindBuffer_.clear();
-                       showRewindScrubber_ = false;
-                       rewindFrozen_ = false;
-                       rewindOffsetMs_ = 0;
-                       network_.disconnectViewer();
-                       hardResetViewerUiState();
-                       if (sessionTabs_.tabCount() > 0) {
-                           closeSessionTab(sessionTabs_.activeTabId());
-                       } else {
-                           switchTab(ActiveTab::Dashboard);
-                           showToast("Disconnected");
-                       }
-                   }, ui::FontRole::Small);
-
-        // Viewport and container bounds for session controls
-        float statusRight = bx + (appSett.showSessionHud ? 175.0f : 120.0f);
-
-        struct SessionHudButtonDef {
-            std::string id;
-            std::string label;
-            float width;
-            ui::Color bgColor;
-            ui::Color hoverColor;
-            ui::Color textColor;
-            bool hasBorder;
-            ui::Color borderColor;
-            ui::Color hoverTextColor;
-            std::function<void()> onClick;
-        };
-
-        std::vector<SessionHudButtonDef> hudButtons;
-
-        // 1. Performance HUD
-        bool hudOn = showPerformanceHud_;
-        hudButtons.push_back({
-            "sess_hud_btn", hudOn ? "HUD: ON" : "HUD", 72.0f,
-            hudOn ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            hudOn ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            hudOn ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !hudOn, COL_BORDER, hudOn ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                showPerformanceHud_ = !showPerformanceHud_;
-                showToast(showPerformanceHud_ ? "Performance HUD: ON" : "Performance HUD: OFF");
-            }
-        });
-
-        // 2. Whiteboard
-        bool wbOn = whiteboardActive_;
-        hudButtons.push_back({
-            "sess_whiteboard_btn", wbOn ? "Board: ON" : "Board", 78.0f,
-            wbOn ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            wbOn ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            wbOn ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !wbOn, COL_BORDER, wbOn ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                whiteboardActive_ = !whiteboardActive_;
-                showToast(whiteboardActive_ ? "Whiteboard active" : "Whiteboard hidden");
-            }
-        });
-
-        // 3. Tunnels
-        bool tunnelsOn = showPortForwardModal_;
-        hudButtons.push_back({
-            "sess_tunnels_btn", "Tunnels", 76.0f,
-            tunnelsOn ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            tunnelsOn ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            tunnelsOn ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !tunnelsOn, COL_BORDER, tunnelsOn ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                showPortForwardModal_ = !showPortForwardModal_;
-            }
-        });
-
-        // 4. Audio / Volume
-        bool isMuted = network_.isAudioMuted();
-        int vol = network_.audioVolume();
-        std::string audioLabel = isMuted ? "Audio: Mute" : ("Vol: " + std::to_string(vol) + "%");
-        hudButtons.push_back({
-            "sess_audio_btn", audioLabel, 88.0f,
-            // Status, not a call to action: neutral like the rest of the bar
-            COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, true, COL_BORDER, COL_TEXT_ACCENT,
-            [this]() {
-                showAudioVolumePopup_ = !showAudioVolumePopup_;
-            }
-        });
-
-        // 6. Input Control / View Only
-        bool canControl = (stats.grantedPermissions & PERM_INPUT) != 0;
-        bool inputActive = canControl && remoteInputEnabled_;
-        std::string inputLabel = !canControl ? "View Only" : (inputActive ? "Control: ON" : "View Only");
-        hudButtons.push_back({
-            "sess_input_toggle", inputLabel, 98.0f,
-            COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, true, COL_BORDER, COL_TEXT_ACCENT,
-            [this, canControl]() {
-                if (canControl) {
-                    remoteInputEnabled_ = !remoteInputEnabled_;
-                    if (!remoteInputEnabled_) network_.sendReleaseAllModifiers();
-                    showToast(remoteInputEnabled_ ? "Control enabled" : "View-only mode");
-                } else {
-                    showToast("Remote control disabled by host", true);
-                }
-            }
-        });
-
-        // 7. Profile Preset
-        ConnectionProfile curProf = stats.connectionProfile;
-        std::string profLabel = (curProf == ConnectionProfile::LowBandwidth) ? "Profile: Low BW" :
-                                (curProf == ConnectionProfile::BalancedBandwidth) ? "Profile: Balanced" :
-                                (curProf == ConnectionProfile::HighBandwidth) ? "Profile: High BW" :
-                                (curProf == ConnectionProfile::VeryHighBandwidth) ? "Profile: Very High" : "Profile: Custom";
-        bool isPreset = (curProf != ConnectionProfile::Custom);
-        hudButtons.push_back({
-            "sess_profile", profLabel, 116.0f,
-            isPreset ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            isPreset ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            isPreset ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !isPreset, COL_BORDER,
-            isPreset ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this, curProf]() {
-                ConnectionProfile nextProf;
-                if (curProf == ConnectionProfile::VeryHighBandwidth) nextProf = ConnectionProfile::HighBandwidth;
-                else if (curProf == ConnectionProfile::HighBandwidth) nextProf = ConnectionProfile::BalancedBandwidth;
-                else if (curProf == ConnectionProfile::BalancedBandwidth) nextProf = ConnectionProfile::LowBandwidth;
-                else nextProf = ConnectionProfile::VeryHighBandwidth;
-                network_.applyConnectionProfile(nextProf);
-                AppSettings ns = identity_.settings();
-                ns.connectionProfile = nextProf;
-                QualityPreset qp; uint8_t fps; bool adap;
-                getProfileSettings(nextProf, qp, fps, adap);
-                ns.defaultQuality = qp;
-                ns.targetFps = fps;
-                ns.adaptiveFps = adap;
-                identity_.updateSettings(ns);
-                showToast(std::string("Switched Profile: ") + connectionProfileName(nextProf));
-            }
-        });
-
-        // 8. Match Resolution
-        hudButtons.push_back({
-            "sess_match_res", "Match Res", 84.0f,
-            COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY,
-            true, COL_BORDER, COL_TEXT_ACCENT,
-            [this, bounds]() {
-                float dpiScale = shell_->dpiScale();
-                float dipW = (stageRect_.width() > 1.0f) ? stageRect_.width() : bounds.width();
-                float dipH = (stageRect_.height() > 1.0f) ? stageRect_.height() : std::max(480.0f, bounds.height() - 48.0f);
-                uint32_t targetW = static_cast<uint32_t>(std::max(640.0f, std::round(dipW * dpiScale)));
-                uint32_t targetH = static_cast<uint32_t>(std::max(480.0f, std::round(dipH * dpiScale)));
-                network_.requestHostResolution(targetW, targetH, 2);
-                showToast("Requested host resolution match (" + std::to_string(targetW) + "x" + std::to_string(targetH) + ")");
-            }
-        });
-
-        // 9. Scale Mode
-        std::string scaleLabel = (scaleMode_ == ScaleMode::FitAspect) ? "Scale: Fit" :
-                                 (scaleMode_ == ScaleMode::FillAspect) ? "Scale: Fill" :
-                                 (scaleMode_ == ScaleMode::Stretch) ? "Scale: Stretch" : "Scale: 1:1";
-        hudButtons.push_back({
-            "sess_scale", scaleLabel, 88.0f,
-            (scaleMode_ == ScaleMode::FillAspect) ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            (scaleMode_ == ScaleMode::FillAspect) ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            (scaleMode_ == ScaleMode::FillAspect) ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            (scaleMode_ != ScaleMode::FillAspect), COL_BORDER,
-            (scaleMode_ == ScaleMode::FillAspect) ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                if (scaleMode_ == ScaleMode::FitAspect) scaleMode_ = ScaleMode::FillAspect;
-                else if (scaleMode_ == ScaleMode::FillAspect) scaleMode_ = ScaleMode::Stretch;
-                else if (scaleMode_ == ScaleMode::Stretch) scaleMode_ = ScaleMode::Original;
-                else scaleMode_ = ScaleMode::FitAspect;
-            }
-        });
-
-        // 10. Multi-Monitor Display Selector
-        if (stats.monitorCount > 1) {
-            std::string monLabel = (stats.activeMonitorIndex == -1) ? "All Displays" : ("Display " + std::to_string(stats.activeMonitorIndex + 1));
-            hudButtons.push_back({
-                "sess_monitor", monLabel, 88.0f,
-                stats.activeMonitorIndex == -1 ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                stats.activeMonitorIndex == -1 ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                stats.activeMonitorIndex == -1 ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                stats.activeMonitorIndex != -1, COL_BORDER,
-                stats.activeMonitorIndex == -1 ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-                [this, stats]() {
-                    int nextMon = 0;
-                    if (stats.activeMonitorIndex >= 0 && stats.activeMonitorIndex + 1 < stats.monitorCount) {
-                        nextMon = stats.activeMonitorIndex + 1;
-                    } else if (stats.activeMonitorIndex >= 0) {
-                        nextMon = -1;
-                    } else {
-                        nextMon = 0;
-                    }
-                    network_.selectRemoteMonitor(nextMon);
-                    showToast(nextMon == -1 ? "Switched to All Displays (Grid View)" : ("Switched to Display " + std::to_string(nextMon + 1)));
-                }
-            });
-        }
-
-        // 11. Task Manager Drawer
-        bool diagOpen = (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics);
-        hudButtons.push_back({
-            "sess_taskmgr", "Task Mgr", 76.0f,
-            diagOpen ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            diagOpen ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            diagOpen ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !diagOpen, COL_BORDER, diagOpen ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this, diagOpen]() {
-                if (diagOpen) {
-                    network_.setDiagnosticsActive(false);
-                    showFileDrawer_ = false;
-                } else {
-                    showFileDrawer_ = true;
-                    drawerTab_ = DrawerTab::Diagnostics;
-                    network_.setDiagnosticsActive(true);
-                }
-            }
-        });
-
-        // 12. Voice Intercom
-        bool voiceActive = network_.isVoiceIntercomActive();
-        bool voiceMuted = network_.isVoiceIntercomMicMuted();
-        std::string voiceLabel;
-        if (!voiceActive) {
-            voiceLabel = "Intercom";
-        } else if (voiceMuted) {
-            voiceLabel = "Mic: Muted";
-        } else {
-            float lvl = network_.voiceIntercomInputLevel();
-            if (lvl > 0.35f) voiceLabel = "Talk [|||]";
-            else if (lvl > 0.08f) voiceLabel = "Talk [||.]";
-            else voiceLabel = "Talk [|..]";
-        }
-        hudButtons.push_back({
-            "sess_voice_intercom", voiceLabel, 80.0f,
-            voiceActive ? (voiceMuted ? COL_SEC_BTN_BG : rgba(16, 185, 129, 0.95f)) : COL_SEC_BTN_BG,
-            voiceActive ? (voiceMuted ? COL_SEC_BTN_HV : rgba(5, 150, 105, 0.95f)) : COL_SEC_BTN_HV,
-            voiceActive ? (voiceMuted ? COL_TEXT_PRIMARY : COL_TEXT_ON_ACCENT) : COL_TEXT_PRIMARY,
-            !voiceActive || voiceMuted, COL_BORDER,
-            (voiceActive && !voiceMuted) ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this, voiceActive]() {
-                if (!voiceActive) {
-                    if (network_.startVoiceIntercom()) showToast("Voice Intercom active (Mic live)");
-                    else showToast("Failed to open microphone", true);
-                } else {
-                    network_.stopVoiceIntercom();
-                    showToast("Voice Intercom stopped");
-                }
-                shell_->invalidate();
-            }
-        });
-
-        // 13. Screen Recording
-        bool isRec = sessionRecorder_.isRecording();
-        std::string recLabel;
-        if (isRec) {
-            uint64_t durSec = sessionRecorder_.durationSeconds();
-            char durBuf[32];
-            std::snprintf(durBuf, sizeof(durBuf), "REC %02llu:%02llu",
-                          (unsigned long long)(durSec / 60), (unsigned long long)(durSec % 60));
-            recLabel = durBuf;
-        } else {
-            recLabel = "Record";
-        }
-        float recBtnWidth = isRec ? 92.0f : 68.0f;
-        hudButtons.push_back({
-            "sess_record", recLabel, recBtnWidth,
-            isRec ? COL_DANGER : COL_SEC_BTN_BG,
-            isRec ? COL_DANGER_HV : COL_SEC_BTN_HV,
-            isRec ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !isRec, isRec ? COL_DANGER : COL_BORDER,
-            isRec ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                toggleScreenRecording();
-            }
-        });
-
-        // 14. Screenshot
-        hudButtons.push_back({
-            "sess_screenshot", "Screenshot", 80.0f,
-            COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY,
-            true, COL_BORDER, COL_TEXT_ACCENT,
-            [this]() {
-                saveRemoteScreenshot();
-            }
-        });
-
-        // 15. Chat Drawer
-        uint32_t unreadChat = network_.unreadChatCount();
-        bool chatOpen = (showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat);
-        std::string chatLabel = (unreadChat > 0) ? ("Chat (" + std::to_string(unreadChat) + ")") : "Chat";
-        hudButtons.push_back({
-            "sess_chat", chatLabel, (unreadChat > 0 ? 82.0f : 68.0f),
-            (chatOpen || unreadChat > 0) ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            (chatOpen || unreadChat > 0) ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            (chatOpen || unreadChat > 0) ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !(chatOpen || unreadChat > 0), COL_BORDER,
-            (chatOpen || unreadChat > 0) ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this, chatOpen]() {
-                if (chatOpen) {
-                    showFileDrawer_ = false;
-                } else {
-                    if (drawerTab_ == DrawerTab::Diagnostics) {
-                        network_.setDiagnosticsActive(false);
-                    }
-                    showFileDrawer_ = true;
-                    drawerTab_ = DrawerTab::LiveChat;
-                    network_.markChatRead();
-                    focusedField_ = FocusedField::ChatInput;
-                }
-            }
-        });
-
-        // Rewind Scrubber Toggle
-        hudButtons.push_back({
-            "sess_rewind", showRewindScrubber_ ? "Rewind: ON" : "Rewind", 82.0f,
-            showRewindScrubber_ ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            showRewindScrubber_ ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            showRewindScrubber_ ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !showRewindScrubber_, COL_BORDER,
-            showRewindScrubber_ ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                showRewindScrubber_ = !showRewindScrubber_;
-                if (!showRewindScrubber_) {
-                    rewindFrozen_ = false;
-                    rewindOffsetMs_ = 0;
-                    displayedFrameSeq_ = 0;
-                    { releaseImage(remoteBitmap_); bitmapW_ = 0; bitmapH_ = 0; }
-                }
-                showToast(showRewindScrubber_ ? "Rewind Scrubber Active" : "Snapped to Live");
-                shell_->invalidate();
-            }
-        });
-
-        // Command Palette (Omnibar) Modal
-        hudButtons.push_back({
-            "sess_palette", "Palette", 74.0f,
-            showOmnibarModal_ ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-            showOmnibarModal_ ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-            showOmnibarModal_ ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-            !showOmnibarModal_, COL_BORDER,
-            showOmnibarModal_ ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT,
-            [this]() {
-                showOmnibarModal_ = !showOmnibarModal_;
-                if (showOmnibarModal_) {
-                    focusedField_ = FocusedField::OmnibarInput;
-                    omnibarQuery_.clear();
-                    omnibarSelectedIndex_ = 0;
-                    omnibarFiltered_ = network_.commandPaletteManager().getCatalog();
-                    omnibarHasOutput_ = false;
-                } else {
-                    focusedField_ = FocusedField::None;
-                }
-                shell_->invalidate();
-            }
-        });
-
-        // 16. Fullscreen
-        hudButtons.push_back({
-            "sess_fullscreen", "Fullscreen", 84.0f,
-            COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY,
-            true, COL_BORDER, COL_TEXT_ACCENT,
-            [this]() {
-                toggleFullscreen();
-            }
-        });
-
-        // The bar keeps the everyday controls; the rest live under More. A narrow window folds the bar's leftmost ones into More too.
-        static const char* const kBarIds[] = { "sess_audio_btn", "sess_input_toggle", "sess_chat", "sess_fullscreen" };
-        std::vector<SessionHudButtonDef> bar;
-        sessMoreItems_.clear();
-        for (auto& b : hudButtons) {
-            if (std::any_of(std::begin(kBarIds), std::end(kBarIds), [&](const char* id) { return b.id == id; })) bar.push_back(std::move(b));
-            else sessMoreItems_.push_back({ b.id, b.label, false, std::move(b.onClick) });
-        }
-        const float gap = 6.0f, moreW = 76.0f, barLeft = statusRight + 12.0f;
-        auto barWidth = [&]() { float w = moreW; for (const auto& b : bar) w += b.width + gap; return w; };
-        while (!bar.empty() && discBtn.left - 10.0f - barWidth() < barLeft) {
-            sessMoreItems_.insert(sessMoreItems_.begin(), MenuEntry{ bar.front().id, bar.front().label, false, std::move(bar.front().onClick) });
-            bar.erase(bar.begin());
-        }
-        float btnX = discBtn.left - 10.0f - barWidth();
-        bool audioInBar = false;
-        for (const auto& btn : bar) {
-            const UiRect r = { btnX, hudBar.top + 8.0f, btnX + btn.width, hudBar.bottom - 8.0f };
-            drawButton(btn.id, r, btn.label, btn.bgColor, btn.hoverColor, btn.textColor,
-                       7.5f, btn.onClick, ui::FontRole::Small, btn.hoverTextColor);
-            if (btn.id == "sess_audio_btn") { sessAudioBtnRect_ = r; audioInBar = true; }
-            btnX += btn.width + gap;
-        }
-        sessMoreBtnRect_ = { btnX, hudBar.top + 8.0f, btnX + moreW, hudBar.bottom - 8.0f };
-        if (!audioInBar) sessAudioBtnRect_ = sessMoreBtnRect_;   // the volume popup still opens from where it was asked for
-        drawButton("sess_more", sessMoreBtnRect_, "More", sessMore_ ? COL_SEC_BTN_HV : COL_SEC_BTN_BG, COL_SEC_BTN_HV,
-                   COL_TEXT_PRIMARY, 7.5f, [this]() {
-                       if (!sessMore_) sessMoreAnimT_ = 0.0f;
-                       sessMore_ = true;
-                   }, ui::FontRole::Small);
-
-        stageRect = { bounds.left, hudBar.bottom, bounds.right, bounds.bottom };
+        drawSessionBar({ bounds.left, bounds.top, bounds.right, bounds.top + theme::barHeight }, stats);
+        stageRect.top = bounds.top + theme::barHeight;
     }
     stageRect_ = stageRect;
-
-    // Remote Desktop Canvas Stage
-    fillRoundRect(stageRect, 0.0f, COL_STAGE_BG);
 
     // If scrubber was closed without clicking Live, force snap back to live stream
     if (!showRewindScrubber_ && rewindFrozen_) {
@@ -2558,9 +2451,14 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
                              ui::Rect{0.0f, 0.0f, static_cast<float>(rewindCachedW_), static_cast<float>(rewindCachedH_)});
     }
 
-    if (remoteBitmap_.valid() && bitmapW_ > 0 && bitmapH_ > 0) {
-        float availW = isFullscreen_ ? stageRect.width() : (stageRect.width() - 24.0f);
-        float availH = isFullscreen_ ? stageRect.height() : (stageRect.height() - 24.0f);
+    // The picture fades in over the page, and the words that stood in its place fade out
+    const bool hasPicture = remoteBitmap_.valid() && bitmapW_ > 0 && bitmapH_ > 0;
+    const float picT = glideTo("stage_picture", hasPicture ? 100.0f : 0.0f) * 0.01f;
+    fillRoundRect(stageRect, 0.0f, lerpColor(COL_BG_MAIN, COL_STAGE_BG, picT));
+
+    if (hasPicture) {
+        float availW = stageRect.width();
+        float availH = stageRect.height();
         float drawW = availW;
         float drawH = availH;
 
@@ -2587,18 +2485,13 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
         renderedCanvasRect_ = { left, top, left + drawW, top + drawH };
 
-        if (!isFullscreen_) {
-            drawCardShadow(renderedCanvasRect_, 8.0f, alpha);
-            strokeRoundRect(renderedCanvasRect_.inflate(1.2f, 1.2f), 6.0f, COL_BORDER_ALT, 1.2f);
-        }
-
         if (scaleMode_ == ScaleMode::FillAspect) {
             ui::Rect clipRect = ui::Rect{stageRect.left, stageRect.top, stageRect.right, stageRect.bottom};
             canvas_->pushClip(clipRect);
         }
 
         ui::Rect dRect = ui::Rect{renderedCanvasRect_.left, renderedCanvasRect_.top, renderedCanvasRect_.right, renderedCanvasRect_.bottom};
-        canvas_->drawImage(remoteBitmap_, dRect, alpha);
+        canvas_->drawImage(remoteBitmap_, dRect, alpha * picT);
 
         if (scaleMode_ == ScaleMode::FillAspect) {
             canvas_->popClip();
@@ -2754,8 +2647,8 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
             }, false });
         }
 
-        // Screen Recording Live Watermark Pill (Feature 3)
-        if (sessionRecorder_.isRecording()) {
+        // Screen Recording Live Watermark Pill (Feature 3); outside full screen the session bar shows it
+        if (isFullscreen_ && sessionRecorder_.isRecording()) {
             float recPillW = 148.0f;
             float recPillH = 32.0f;
             UiRect recPill = { renderedCanvasRect_.left + 16.0f,
@@ -2791,7 +2684,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
 
         // Voice Intercom Live In-Canvas Pill (Feature 4)
-        if (network_.isVoiceIntercomActive()) {
+        if (isFullscreen_ && network_.isVoiceIntercomActive()) {
             float topY = sessionRecorder_.isRecording()
                 ? (renderedCanvasRect_.top + 16.0f + 32.0f + 8.0f)
                 : (renderedCanvasRect_.top + 16.0f);
@@ -2830,37 +2723,11 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
     } else {
         renderedCanvasRect_ = {};
-        if (network_.isRebootPending()) {
-            float bannerW = 440.0f;
-            float bannerH = 150.0f;
-            UiRect bannerRect = { stageRect.centerX() - bannerW * 0.5f,
-                                  stageRect.centerY() - bannerH * 0.5f,
-                                  stageRect.centerX() + bannerW * 0.5f,
-                                  stageRect.centerY() + bannerH * 0.5f };
-            drawCardShadow(bannerRect, 14.0f, 0.95f);
-            fillRoundRect(bannerRect, 14.0f, COL_HUD_BG);
-            strokeRoundRect(bannerRect, 14.0f, withAlpha(COL_PRIMARY_ACCENT, 0.6f), 1.2f);
-
-            drawPulseDot(bannerRect.centerX(), bannerRect.top + 28.0f, 5.0f, COL_PRIMARY_ACCENT);
-            drawText("Host Restarting...", { bannerRect.left + 20.0f, bannerRect.top + 42.0f, bannerRect.right - 20.0f, bannerRect.top + 68.0f },
-                     ui::FontRole::Heading, COL_HUD_TEXT, ui::HAlign::Center);
-
-            std::string subText = "Auto-reconnecting...\nWaiting for remote system to come back online.";
-            drawText(subText, { bannerRect.left + 20.0f, bannerRect.top + 70.0f, bannerRect.right - 20.0f, bannerRect.bottom - 46.0f },
-                     ui::FontRole::Small, COL_HUD_TEXT_SECONDARY, ui::HAlign::Center);
-
-            UiRect cancelBtn = { bannerRect.centerX() - 70.0f, bannerRect.bottom - 38.0f, bannerRect.centerX() + 70.0f, bannerRect.bottom - 10.0f };
-            drawButton("btn_cancel_reboot_rec", cancelBtn, "Cancel Reconnect",
-                       COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                           network_.cancelAutoReconnection();
-                           network_.disconnectViewer();
-                           hardResetViewerUiState();
-                           showToast("Auto-reconnection cancelled");
-                       }, ui::FontRole::Small);
-        } else {
-            drawText(stats.statusMessage, stageRect, ui::FontRole::Subheading, COL_TEXT_SECONDARY, ui::HAlign::Center);
-        }
     }
+
+    const bool waiting = !hasPicture || (stats.state != ViewerConnectionState::Connected && !rewindFrozen_);
+    const float stateT = glideTo("stage_state", waiting ? 100.0f : 0.0f) * 0.01f;
+    if (stateT > 0.01f) drawSessionState(stageRect, stats, stateT * alpha, picT, waiting);
 
     // Real-Time Performance & Diagnostics HUD Overlay
     drawPerformanceHud(stageRect_, alpha);
@@ -8534,7 +8401,7 @@ bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float&
         }
     }
 
-    if (anyModalActive()) {
+    if (anyModalActive() || sideOpen_ || sessMore_) {
         return false;
     }
     if (isFullscreen_ && floatingToolbarY_ > -50.0f) {
@@ -8984,7 +8851,7 @@ void AppUi::onMouseWheel(int delta) {
         }
     }
 
-    if (!isFullscreen_ && sideMaxScroll_ > 0.5f && sideListRect_.contains(mouseX_, mouseY_)) {
+    if (sideShown_ >= theme::sidebarWidth - 1.0f && sideMaxScroll_ > 0.5f && sideListRect_.contains(mouseX_, mouseY_)) {
         sideScroll_ = std::clamp(sideScroll_ - (static_cast<float>(delta) / 120.0f) * 64.0f, 0.0f, sideMaxScroll_);
         shell_->invalidate();
         return;
@@ -9343,7 +9210,8 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
-            if (homeMenu_ || homeMore_ || sessMore_) {
+            if (homeMenu_ || homeMore_ || sessMore_ || sideOpen_) {
+                sideOpen_ = false;
                 homeMenu_ = false;
                 homeMore_ = false;
                 sessMore_ = false;
@@ -10991,7 +10859,7 @@ void AppUi::ensureAppIconImage() {
 std::vector<std::string> AppUi::snapshotStateNames() {
     return { "dashboard_light", "dashboard_dark", "theme_mid_blend", "settings_appearance", "settings_display",
              "settings_audio", "settings_permissions", "settings_2fa", "settings_network", "settings_privacy",
-             "settings_system", "settings_about", "settings_glide", "settings_profile", "session_view", "session_more_menu", "session_tabs_3", "drawer_file_transfer", "drawer_terminal", "drawer_notes",
+             "settings_system", "settings_about", "settings_glide", "settings_profile", "session_view", "session_more_menu", "session_tabs_3", "session_busy", "session_waiting", "session_error", "session_reconnecting", "drawer_file_transfer", "drawer_terminal", "drawer_notes",
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
              "modal_address_book", "modal_recording_player", "modal_omnibar", "toast", "tooltip",
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
@@ -11018,6 +10886,9 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotHostPermsReturned_ = false;
     snapshotShareNotice_.reset();
     snapshotHostStatus_.reset();
+    snapshotViewerState_.reset();
+    snapshotSessionBusy_ = false;
+    sideOpen_ = false;
     snapshotHostMicLive_.reset();
     // The audio settings page would open the microphone; snapshots must not, and a live level meter
     // would make the output differ run to run.
@@ -11121,12 +10992,32 @@ void AppUi::applySnapshotState(const std::string& name) {
         if (name == "session_more_menu") { sessMore_ = true; sessMoreAnimT_ = 1.0f; }
         sessionTabs_.createTab(111222333, "111222333", "Office");   // a live session, else Sessions shows its empty state
         activeTab_ = ActiveTab::RemoteSession;
+        snapshotViewerState_ = ViewerConnectionState::Connected;
+        network_.injectViewerFrameForTest(remoteFrame(), 1920, 1080);
+    } else if (name == "session_waiting" || name == "session_error" || name == "session_reconnecting") {
+        sessionTabs_.createTab(111222333, "111222333", "Office");
+        activeTab_ = ActiveTab::RemoteSession;
+        snapshotViewerState_ = name == "session_waiting" ? ViewerConnectionState::WaitingApproval
+                             : name == "session_error" ? ViewerConnectionState::Error : ViewerConnectionState::Reconnecting;
+        if (name == "session_reconnecting") network_.injectViewerFrameForTest(remoteFrame(), 1920, 1080);   // the last picture stays, dimmed
+    } else if (name == "session_busy") {   // ten tabs, a recording, the intercom, and someone connected to this desk
+        for (int i = 1; i <= 10; ++i) {
+            sessionTabs_.createTab(111222300 + static_cast<uint64_t>(i), "", "Office " + std::to_string(i));
+            sessionTabs_.activeTab()->state = ViewerConnectionState::Connected;
+        }
+        activeTab_ = ActiveTab::RemoteSession;
+        snapshotViewerState_ = ViewerConnectionState::Connected;
+        snapshotSessionBusy_ = true;
+        snapshotHostStatus_.emplace();
+        snapshotHostStatus_->active = true;
         network_.injectViewerFrameForTest(remoteFrame(), 1920, 1080);
     } else if (name == "session_tabs_3") {
-        sessionTabs_.createTab(111222333, "111222333", "Office");
-        sessionTabs_.createTab(444555666, "444555666", "Build Server");
-        sessionTabs_.createTab(777888999, "777888999", "Home");
+        for (const auto& [desk, title] : { std::pair<uint64_t, const char*>{ 111222333, "Office" }, { 444555666, "Build Server" }, { 777888999, "Home" } }) {
+            sessionTabs_.createTab(desk, std::to_string(desk), title);
+            sessionTabs_.activeTab()->state = ViewerConnectionState::Connected;
+        }
         activeTab_ = ActiveTab::RemoteSession;
+        snapshotViewerState_ = ViewerConnectionState::Connected;
         network_.injectViewerFrameForTest(remoteFrame(), 1920, 1080);
     } else if (name == "drawer_file_transfer" || name == "drawer_file_manager" || name == "drawer_sync" ||
                name == "drawer_terminal" || name == "drawer_notes") {

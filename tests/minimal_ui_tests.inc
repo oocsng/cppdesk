@@ -296,6 +296,108 @@ void testUiRowsGlide() {
 
 } // namespace
 
+size_t countOf(const std::string& ops, const std::string& what) {
+    size_t n = 0;
+    for (size_t p = ops.find(what); p != std::string::npos; p = ops.find(what, p + 1)) ++n;
+    return n;
+}
+
+// One bar on a session: the everyday controls in it, everything else in the menu, in three groups
+void testUiSessionBar() {
+    UiBench b(5020, "session_view");
+    for (float w : { 1280.0f, 900.0f }) {
+        b.w = w;
+        b.settle();
+        for (const char* id : { "sess_sidebar", "tab_plus_btn", "sess_input_toggle", "sess_audio_btn", "sess_chat", "sess_fullscreen", "sess_more", "sess_disconnect" }) {
+            const auto r = b.app->regionRect(id);
+            TEST_ASSERT(r.has_value() && r->bottom <= theme::barHeight);
+        }
+    }
+    TEST_ASSERT(b.click("sess_more"));
+    std::string ops = b.settle();
+    for (const char* id : { "sess_profile", "sess_scale", "sess_match_res", "sess_hud_btn", "sess_taskmgr", "sess_whiteboard_btn", "sess_tunnels_btn",
+                            "sess_voice_intercom", "sess_palette", "sess_screenshot", "sess_record", "sess_rewind" }) TEST_ASSERT(b.has(id));
+    TEST_ASSERT(drawsText(ops, "Picture") && drawsText(ops, "Tools") && drawsText(ops, "Capture"));
+    TEST_ASSERT(b.click("sess_whiteboard_btn"));   // it runs, the menu closes, and it is ticked next time
+    b.settle();
+    TEST_ASSERT(!b.has("sess_whiteboard_btn"));
+    TEST_ASSERT(b.click("sess_more"));
+    const std::string board = b.settle();
+    TEST_ASSERT(b.click("sess_whiteboard_btn"));
+    b.settle();
+    TEST_ASSERT(b.click("sess_more"));
+    TEST_ASSERT(countOf(board, "strokePath") > countOf(b.settle(), "strokePath"));
+}
+
+// What must never hide in a menu: a running recording, a live microphone, someone on this desk, End, and the tab in use
+void testUiSessionBarWhenBusy() {
+    UiBench b(5021, "session_busy");   // ten tabs, recording, intercom on, someone connected to this desk
+    b.w = 900.0f;
+    const std::string ops = b.settle();
+    TEST_ASSERT(b.has("sess_rec_timer") && b.has("sess_mic_live") && b.has("sess_disconnect") && b.has("sess_more"));
+    TEST_ASSERT(drawsText(ops, "1:15"));
+    const auto tab = b.app->regionRect("tab_chip_10"), end = b.app->regionRect("sess_disconnect"), side = b.app->regionRect("sess_sidebar");
+    TEST_ASSERT(tab.has_value() && tab->width() >= 89.0f);
+    TEST_ASSERT(end && end->right <= 900.0f && tab && tab->right < end->left);
+    if (!side) return;
+    bool dot = false;   // the sidebar button is marked while someone is connected here
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {
+        float x = 0.0f, y = 0.0f;
+        if (std::sscanf(line.c_str(), "fillEllipse %f %f", &x, &y) == 2 && side->contains(x, y)) dot = true;
+    }
+    TEST_ASSERT(dot);
+}
+
+// The sidebar makes room for a session and comes back over the picture when asked
+void testUiSessionSidebar() {
+    UiBench b(5022, "session_view");
+    TEST_ASSERT(!b.has("side_settings"));
+    TEST_ASSERT(b.click("sess_sidebar"));
+    b.settle();
+    TEST_ASSERT(b.has("side_settings"));
+    b.moveTo(800.0f, 500.0f);
+    b.app->onMouseButton(MouseButtonId::Left, true, 800.0f, 500.0f);
+    b.app->onMouseButton(MouseButtonId::Left, false, 800.0f, 500.0f);
+    b.settle();
+    TEST_ASSERT(!b.has("side_settings"));
+    TEST_ASSERT(b.click("sess_sidebar"));
+    b.settle();
+    TEST_ASSERT(b.click("side_settings"));
+    b.settle();
+    TEST_ASSERT(b.has("side_settings") && !b.has("sess_disconnect"));
+}
+
+// The picture fills the window below the bar: no margin, frame or shadow
+void testUiSessionPicture() {
+    UiBench b(5023, "session_view");
+    const std::string ops = b.settle();
+    const size_t at = ops.rfind("drawImage ");
+    TEST_ASSERT(at != std::string::npos);
+    if (at == std::string::npos) return;
+    int image = 0;
+    ui::Rect r{};
+    TEST_ASSERT(std::sscanf(ops.c_str() + at, "drawImage %d %f %f %f %f", &image, &r.left, &r.top, &r.right, &r.bottom) == 5);
+    TEST_ASSERT(std::fabs(r.left) < 0.6f && std::fabs(r.right - 1280.0f) < 0.6f);
+    TEST_ASSERT(r.top >= theme::barHeight && r.bottom <= 800.0f && std::fabs((r.bottom - r.top) - 720.0f) < 0.6f);
+}
+
+// Every step of a connection says what is going on, in words, with a way out
+void testUiSessionStates() {
+    const std::pair<const char*, const char*> states[] = {
+        { "session_waiting", "Waiting for Office" }, { "session_error", "Couldn't connect to Office" }, { "session_reconnecting", "Reconnecting to Office" } };
+    for (const auto& [state, words] : states) {
+        UiBench b(5024, state);
+        TEST_ASSERT(drawsText(b.settle(), words));
+        TEST_ASSERT(b.has("sess_state_close"));
+    }
+    UiBench b(5024, "session_error");
+    TEST_ASSERT(drawsText(b.settle(), "Error"));   // the tab says it too, not by colour alone
+    TEST_ASSERT(b.click("sess_state_close"));
+    b.settle();
+    TEST_ASSERT(b.has("side_settings") && !b.has("sess_disconnect"));
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -307,4 +409,9 @@ void testMinimalUi() {
     testUiHomePassword();
     testUiHomeMoreMenu();
     testUiRowsGlide();
+    testUiSessionBar();
+    testUiSessionBarWhenBusy();
+    testUiSessionSidebar();
+    testUiSessionPicture();
+    testUiSessionStates();
 }

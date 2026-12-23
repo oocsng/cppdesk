@@ -100,6 +100,7 @@ fillRoundRect 1186.00 466.10 1204.00 484.10 r9.00 c1.00,1.00,1.00,1.00
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 fillRoundRect 0.00 0.00 220.00 800.00 r0.00 c0.16,0.16,0.17,1.00
 fillRoundRect 219.00 0.00 220.00 800.00 r0.00 c0.22,0.22,0.24,1.00
 fillRoundRect 10.00 710.00 210.00 711.00 r0.00 c0.22,0.22,0.24,1.00
@@ -138,4 +139,5 @@ strokePath M33.64,221.61 L35.88,221.61 c0.94,0.58,0.42,1.00 w1.29
 strokeEllipse 31.41 221.61 2.24 2.24 c0.94,0.58,0.42,1.00 w1.29
 drawText 48.00 202.00 200.00 234.00 BodyBold LC c0.96,0.96,0.97,1.00 |Settings
 popClip
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

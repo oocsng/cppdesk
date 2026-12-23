@@ -13053,31 +13053,6 @@ void testRecentCardButtonsClickable() {
     ops = frame();
     TEST_ASSERT(ops.find("|Office") == std::string::npos && ops.find("|No desks match") != std::string::npos);
 
-    {   // The session bar keeps the everyday controls; the rest sit under More, and a narrow window folds the bar's leftmost into More
-        AppUi s(id, net, shell, "");
-        ui::RecordingCanvas src;
-        s.applySnapshotState("session_more_menu");
-        auto draw = [&](int w) { for (int i = 0; i < 30; ++i) s.render(src, w, 800, 1.0 / 60.0); return src.serialize(); };
-        auto lineOf = [](const std::string& o, const std::string& text) {
-            std::istringstream in(o);
-            for (std::string line; std::getline(in, line);) if (line.rfind("drawText ", 0) == 0 && line.ends_with("|" + text)) return line;
-            return std::string();
-        };
-        std::string wide = draw(1280);
-        TEST_ASSERT(lineOf(wide, "Vol: 100%").find(" Small ") != std::string::npos);   // in the bar
-        TEST_ASSERT(lineOf(wide, "Record").find(" Body ") != std::string::npos);        // in the menu
-        std::string narrow = draw(900);
-        TEST_ASSERT(lineOf(narrow, "Vol: 100%").find(" Body ") != std::string::npos);
-        TEST_ASSERT(lineOf(narrow, "Fullscreen").find(" Small ") != std::string::npos);
-        if (const auto board = centre(narrow, "Board")) {
-            s.onMouseMove(board->first, board->second);
-            draw(900);
-            s.onMouseButton(MouseButtonId::Left, true, board->first, board->second);
-            s.onMouseButton(MouseButtonId::Left, false, board->first, board->second);
-        }
-        narrow = draw(900);
-        TEST_ASSERT(narrow.find("|Whiteboard active") != std::string::npos && narrow.find("|Record") == std::string::npos);
-    }
     std::filesystem::remove(id.configFilePath(), ec);
 }
 
@@ -13767,13 +13742,13 @@ void testAvatarFallbackAndSplitNames() {
     TEST_ASSERT(ops.find("\xC2\xB7  PC1\n") != std::string::npos);                  // the computer, not the whole wire name
     TEST_ASSERT(ops.find("|Jane \xC2\xB7 PC1") == std::string::npos);
     TEST_ASSERT(imageLines(ops).empty());
-    const auto initials = [](const std::string& s) {   // "|J" lines: the row's initial, plus the rail's own avatar (Jane)
+    const auto initials = [](const std::string& s) {   // "|J" lines: the row's initial
         size_t n = 0;
         for (size_t p = s.find("|J\n"); p != std::string::npos; p = s.find("|J\n", p + 1)) ++n;
         return n;
     };
     const size_t withInitial = initials(ops);
-    TEST_ASSERT(withInitial == 2);                                                    // the initial of the username
+    TEST_ASSERT(withInitial == 1);                                                    // the initial of the username
 
     std::vector<uint8_t> px(96u * 96u * 4u, 0x80);
     ops = render(TileCodec::encodeJpeg(px.data(), 96, 96, 85));
@@ -13782,7 +13757,7 @@ void testAvatarFallbackAndSplitNames() {
     float l = 0, t = 0, r = 0, b = 0;
     TEST_ASSERT(std::sscanf(imgs[0].c_str(), "drawImage %*d %f %f %f %f", &l, &t, &r, &b) == 4);
     TEST_ASSERT(r - l == 36.0f && b - t == 36.0f);                                  // the 18px avatar rect
-    TEST_ASSERT(initials(ops) == withInitial - 1);                                    // the row shows the picture, the rail keeps its initial
+    TEST_ASSERT(initials(ops) == withInitial - 1);                                    // the row shows the picture instead
 
     // A CJK name draws its whole 3-byte first character as the initial, not a cut one
     {

@@ -276,6 +276,8 @@ private:
     // Whether the host's microphone is open for a viewer, redrawn when it changes.
     bool                    hostMicLiveSeen_ = false;
     std::optional<bool>     snapshotHostMicLive_;
+    std::optional<ViewerConnectionState> snapshotViewerState_;
+    bool                    snapshotSessionBusy_ = false;   // a recording and the intercom, without starting either
     bool currentHostMicLive() const {
         return snapshotHostMicLive_ ? *snapshotHostMicLive_ : network_.isHostMicLive();
     }
@@ -320,11 +322,13 @@ private:
     void undoHomeRemove();
     void openHomeMenu(const HomeRow& row, float x, float y);
     void drawHomeMenu(float winW, float winH);
-    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; };
+    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
     void drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, int active);
     void drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
                          bool& open, float animT, float winW, float winH, const std::string& idPrefix);
-    void drawSessionTabBar(const UiRect& bounds, float alpha = 1.0f);
+    void drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats);
+    void drawSessionState(const UiRect& stage, const ViewerSessionStats& stats, float t, float overPicture, bool active);
+    void endSession();
     void drawRemoteSessionView(const UiRect& bounds, float alpha = 1.0f);
     void drawSettingsView(const UiRect& bounds, float alpha = 1.0f);
     void drawGlideSettings(float cx, float crx, float& cy);
@@ -562,6 +566,9 @@ private:
     UiRect                  sideListRect_{};
     float                   sideScroll_ = 0.0f;
     float                   sideMaxScroll_ = 0.0f;
+    float                   sideShown_ = 0.0f;   // how much of the sidebar is on screen
+    bool                    sideOpen_ = false;                  // opened over a session
+    float                   sessTabScroll_ = 0.0f;
     bool                    deskPopover_ = false;      // the This desk panel: copy, new code, password
     float                   deskPopoverT_ = 0.0f;
     float                   deskPopoverVel_ = 0.0f;
