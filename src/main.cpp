@@ -51,7 +51,7 @@ static void prepareSnapshotIdentity(cppdesk::IdentityManager& id) {
         cfg << "desk_id=482910375\n" << "totp_secret=JBSWY3DPEHPK3PXP\n";
     }
     id.loadOrCreate();
-    id.setSessionCode("k7m2qp");
+    id.setSessionCode("k7m2qpx4");
 }
 
 #if defined(_WIN32)

@@ -201,15 +201,15 @@ void testDeskIdAndCrypto() {
     TEST_ASSERT(hostReloaded.verifyChallengeResponse(clientId, nonce, validResp, sessionKey, kdfSalt, kdfIter));
     TEST_ASSERT(!hostReloaded.verifyChallengeResponse(clientId, nonce, wrongResp, sessionKey, kdfSalt, kdfIter));
 
-    // Verify dynamic 6-char One-Time Session Code authentication & regeneration
+    // Verify dynamic 8-char One-Time Session Code authentication & regeneration
     std::string code1 = hostReloaded.sessionCode();
-    TEST_ASSERT(code1.size() == 6);
+    TEST_ASSERT(code1.size() == 8);
     auto codeResp1 = CryptoUtils::bindChallengeResponse(
         sessionKey, CryptoUtils::computeChallengeResponse(code1, kdfSalt, kdfIter, hostReloaded.deskId(), clientId, nonce));
     TEST_ASSERT(hostReloaded.verifyChallengeResponse(clientId, nonce, codeResp1, sessionKey, kdfSalt, kdfIter));
 
     std::string code2 = hostReloaded.regenerateSessionCode();
-    TEST_ASSERT(code2.size() == 6);
+    TEST_ASSERT(code2.size() == 8);
     hostReloaded.getAuthKdfParams(kdfSalt, kdfIter);
     auto codeResp2 = CryptoUtils::bindChallengeResponse(
         sessionKey, CryptoUtils::computeChallengeResponse(code2, kdfSalt, kdfIter, hostReloaded.deskId(), clientId, nonce));
@@ -11275,7 +11275,7 @@ void testUiGoldens() {
         cfg << "desk_id=482910375\n" << "totp_secret=JBSWY3DPEHPK3PXP\n" << "receive_dir=cppdesk_ui_golden_recv\n";
     }
     id.loadOrCreate();
-    id.setSessionCode("k7m2qp");
+    id.setSessionCode("k7m2qpx4");
     NetworkEngine net(id);
     FakeShell shell;
     shell.elevation = false;   // an elevated CI runner must not change the dashboard

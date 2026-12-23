@@ -43,17 +43,14 @@ namespace cppdesk {
 
 namespace {
 
-std::string generateRandomSixCharCode() {
+std::string generateSessionCode() {
     const char* chars = "23456789abcdefghjkmnpqrstuvwxyz";
-    uint8_t rnd[6] = {};
+    uint8_t rnd[8] = {};
     if (!CryptoUtils::randomBytes(rnd, sizeof(rnd))) {
         return "";
     }
     std::string code;
-    code.reserve(6);
-    for (int i = 0; i < 6; ++i) {
-        code.push_back(chars[rnd[i] % 31]);
-    }
+    for (const uint8_t r : rnd) code.push_back(chars[r % 31]);
     CryptoUtils::secureZero(rnd, sizeof(rnd));
     return code;
 }
@@ -519,7 +516,7 @@ IdentityManager::IdentityManager(int instanceId)
     : instanceId_(std::max(1, instanceId))
 {
     listenPort_ = static_cast<uint16_t>(DEFAULT_HOST_PORT + (instanceId_ - 1));
-    sessionCode_ = generateRandomSixCharCode();
+    sessionCode_ = generateSessionCode();
 
 #if defined(_WIN32)
     char compName[MAX_COMPUTERNAME_LENGTH + 1] = {};
@@ -831,7 +828,7 @@ bool IdentityManager::loadOrCreate() {
         }
 
         if (sessionCode_.empty()) {
-            sessionCode_ = generateRandomSixCharCode();
+            sessionCode_ = generateSessionCode();
         }
         bool hasSessionSalt = false;
         for (uint8_t b : sessionSalt_) {
@@ -1126,7 +1123,7 @@ void IdentityManager::setUnattendedPassword(const std::string& newPassword) {
 }
 
 std::string IdentityManager::regenerateSessionCode() {
-    std::string code = generateRandomSixCharCode();
+    std::string code = generateSessionCode();
     std::array<uint8_t, 16> newSalt{};
     bool hasNewSalt = CryptoUtils::randomBytes(newSalt.data(), newSalt.size());
     std::lock_guard<std::mutex> stateLock(stateMutex_);
