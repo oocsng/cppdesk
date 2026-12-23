@@ -7879,6 +7879,19 @@ void checkCanvasBackend() {
         canvas.detach();
     }
 
+    {   // A circle drawn after text is only a circle: no line runs to it from where the text began.
+        TargetT target(200, 100);
+        CanvasT canvas;
+        canvas.attach(target.handle(), 1.0f);
+        canvas.beginFrame(200, 100, ui::rgba(0, 0, 0));
+        canvas.drawText("Hi", {10, 5, 60, 25}, ui::FontRole::Body, ui::rgba(255, 255, 255), ui::HAlign::Leading, ui::VAlign::Center);
+        canvas.strokeEllipse(170, 80, 10, 10, ui::rgba(255, 255, 255), 2.0f);
+        canvas.endFrame();
+        TEST_ASSERT(target.anyBrighter(158, 68, 182, 92, 128));
+        TEST_ASSERT(!target.anyBrighter(70, 20, 150, 90, 40));
+        canvas.detach();
+    }
+
     {   // Image resize and dirty-rectangle update.
         TargetT target(64, 64);
         CanvasT canvas;

@@ -264,6 +264,7 @@ void CairoCanvas::drawText(std::string_view utf8, Rect r, FontRole font, Color c
     setColor(c);
     cairo_move_to(cr_, x, y);
     pango_cairo_show_layout(cr_, l);
+    cairo_new_path(cr_);   // else the pen stays at the word, and the next arc draws a line from it
     cairo_restore(cr_);
     g_object_unref(l);
 }

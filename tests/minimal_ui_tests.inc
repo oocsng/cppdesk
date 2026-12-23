@@ -589,6 +589,134 @@ void testUiDialogFades() {
     TEST_ASSERT(drawsText(b.settle(), "Keyboard shortcuts"));
 }
 
+// What the final review found: nothing important hidden, nothing clicked or typed into unseen
+void testUiReviewFindings() {
+    const KeyEvent f11{ 0x7A, 0, true, false };
+    {   // A panel in a session leaves the bar free: the recording, the live microphone and End stay in reach
+        for (float width : { 1280.0f, 900.0f }) {
+            UiBench b(5050, "session_busy");
+            b.w = width;
+            b.settle();
+            TEST_ASSERT(b.click("sess_chat"));
+            b.settle();
+            for (const char* c : { "drawer_scrim_dismiss", "sess_rec_timer", "sess_mic_live", "sess_disconnect" }) TEST_ASSERT(b.has(c));
+        }
+    }
+    {   // F11 closes what floats, so nothing unseen holds the mouse
+        UiBench b(5051, "session_view");
+        TEST_ASSERT(b.click("sess_sidebar"));
+        b.settle();
+        b.app->onKey(f11);
+        b.settle();
+        b.app->onKey(f11);
+        b.settle();
+        TEST_ASSERT(b.has("sess_fullscreen") && !b.has("side_scrim") && !b.has("side_settings"));
+        UiBench m(5051, "session_fullscreen");
+        TEST_ASSERT(m.click("island_qual_btn"));
+        m.settle();
+        m.app->onKey(f11);
+        m.settle();
+        m.app->onKey(f11);
+        m.settle();
+        TEST_ASSERT(m.has("island_qual_btn") && !m.has("drop_q_low"));
+    }
+    {   // A row scrolled under the header takes no clicks there
+        UiBench b(5052, "home_desks");
+        b.h = 280.0f;
+        b.settle();
+        TEST_ASSERT(b.click("home_row_0"));
+        b.settle();
+        const auto field = b.app->regionRect("btn_connect");
+        TEST_ASSERT(field.has_value());
+        for (int i = 0; i < 12 && field; ++i) {
+            b.app->onWheel(0.0f, -20.0f, 640.0f, 240.0f);
+            b.settle();
+            TEST_ASSERT(b.has("btn_connect"));
+            for (const char* c : { "home_conn_0", "home_more_0" }) {
+                const auto r = b.app->regionRect(c);
+                TEST_ASSERT(!r || r->top >= field->bottom);
+            }
+        }
+    }
+    {   // This desk opens on top of the Files panel
+        UiBench b(5053, "dashboard_light");
+        TEST_ASSERT(b.click("side_files"));
+        b.settle();
+        TEST_ASSERT(b.click("desk_block"));
+        b.settle();
+        TEST_ASSERT(b.has("btn_regen_code") && b.has("btn_copy_id"));
+    }
+    {   // Full screen hides the sidebar only behind a session
+        UiBench b(5054, "home_desks");
+        b.app->onKey(f11);
+        b.settle();
+        TEST_ASSERT(b.has("side_settings") && b.has("desk_block"));
+    }
+    {   // A name card leaves with the pointer
+        UiBench b(5055, "session_view");
+        const auto r = b.app->regionRect("sess_fullscreen");
+        TEST_ASSERT(r.has_value());
+        if (r) b.moveTo(r->centerX(), r->centerY());
+        TEST_ASSERT(b.settle().find(" Tooltip ") != std::string::npos);
+        b.app->onMouseLeave();
+        TEST_ASSERT(b.settle().find(" Tooltip ") == std::string::npos);
+    }
+    {   // Tab on Home goes between the two boxes you can see
+        UiBench b(5056, "home_desks");
+        b.id.setUnattendedPassword("keepme");
+        TEST_ASSERT(b.click("field_remote_id"));
+        b.app->onText("\t");
+        b.settle();
+        TEST_ASSERT(b.has("field_remote_pw"));
+        b.app->onText("\t");
+        b.app->onText("401");
+        TEST_ASSERT(drawsText(b.settle(), "401"));
+        b.app->onText("\b\b\b");
+        b.app->applySnapshotState("settings_network");
+        b.settle();
+        TEST_ASSERT(b.click("field_relay_srv_sett"));
+        b.app->onText("\t777");
+        b.settle();
+        b.app->applySnapshotState("home_desks");
+        TEST_ASSERT(!drawsText(b.settle(), "777"));
+    }
+    {   // Picking the session you are in shows it
+        UiBench b(5057, "session_view");
+        TEST_ASSERT(b.click("sess_sidebar"));
+        b.settle();
+        TEST_ASSERT(b.click("side_open_" + std::to_string(b.app->sessionTabsForTest().activeTabId())));
+        b.settle();
+        TEST_ASSERT(!b.has("side_scrim") && !b.has("side_settings"));
+    }
+    {   // Closing This desk over a session does not leave typing in Home's box
+        UiBench b(5058, "session_view");
+        TEST_ASSERT(b.click("sess_sidebar"));
+        b.settle();
+        TEST_ASSERT(b.click("desk_block"));
+        b.settle();
+        TEST_ASSERT(b.click("btn_set_local_pass"));
+        b.settle();
+        b.app->onText("hunter2\r");   // saved: the box closes and lets go of the keyboard
+        b.settle();
+        TEST_ASSERT(b.has("btn_set_local_pass") && !b.app->isTextInputFocused());
+        TEST_ASSERT(b.click("btn_set_local_pass"));
+        b.settle();
+        b.app->onKey(KeyEvent{ 0x1B, 0x01, true, false });
+        b.settle();
+        TEST_ASSERT(!b.has("btn_copy_id") && !b.app->isTextInputFocused());
+    }
+    {   // The longest menu fits a small full screen
+        UiBench b(5059, "session_fullscreen");
+        b.w = 960.0f;
+        b.h = 540.0f;
+        b.settle();
+        TEST_ASSERT(b.click("island_more_btn"));
+        b.settle();
+        const auto r = b.app->regionRect("island_help_btn");
+        TEST_ASSERT(r && r->bottom <= 540.0f && r->height() >= 20.0f);
+    }
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -611,4 +739,5 @@ void testMinimalUi() {
     testUiLongTextInField();
     testUiFullScreenBar();
     testUiDialogFades();
+    testUiReviewFindings();
 }

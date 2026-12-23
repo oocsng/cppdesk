@@ -744,6 +744,7 @@ void AppUi::drawFrame(float width, float height) {
     // A session takes the whole window: the sidebar slides away, and comes back over the picture when asked
     const bool hasSession = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
     const bool inSession = hasSession && activeTab_ == ActiveTab::RemoteSession;
+    if (!inSession) sessMore_ = showDisplayMenu_ = showAdminMenu_ = showQualityMenu_ = showAudioVolumePopup_ = false;
     if (!inSession && sideOpen_) {   // the page under an open sidebar changed: it is simply there now
         sideOpen_ = false;
         widgetAnims_["side_page"].toggleT = theme::sidebarWidth;
@@ -752,7 +753,8 @@ void AppUi::drawFrame(float width, float height) {
     if (inSession && !sideOpen_ && deskPopover_) closeDeskPopover();
     const float sidePage = glideTo("side_page", inSession ? 0.0f : theme::sidebarWidth);
     const float sideOver = glideTo("side_over", sideOpen_ ? theme::sidebarWidth : 0.0f);
-    const float railW = isFullscreen_ ? 0.0f : sidePage;
+    const bool bare = isFullscreen_ && inSession;   // only a full-screen session goes without the sidebar
+    const float railW = bare ? 0.0f : sidePage;
     UiRect contentBounds = { railW, topOffset, width, height };
 
     // Pages fade in where they stand: no slide, no scale
@@ -791,7 +793,7 @@ void AppUi::drawFrame(float width, float height) {
     canvas_->popClip();
 
     // The sidebar draws after the page so its buttons win any overlap
-    sideShown_ = isFullscreen_ ? 0.0f : std::max(sidePage, sideOver);
+    sideShown_ = bare ? 0.0f : std::max(sidePage, sideOver);
     if (sideShown_ > 0.5f) {
         const float w = theme::sidebarWidth, shift = sideShown_ - w;
         if (inSession && sideOver > 0.5f) {
@@ -804,20 +806,21 @@ void AppUi::drawFrame(float width, float height) {
         drawSidebar(height);
         canvas_->setTransform(ui::Transform2D::identity());
         for (size_t i = firstRegion; i < clickRegions_.size(); ++i) clickRegions_[i].rect = clickRegions_[i].rect.offset(shift, 0.0f);
-        if (deskPopover_ || deskPopoverT_ > 0.004f) drawDeskPopover(width, height);
     }
 
     // Floating macOS Side Sheet Drawer
     if (drawerAnimT_ > 0.004f) {
         float scrimAlpha = std::clamp(drawerAnimT_, 0.0f, 1.0f) * 0.18f;
-        fillRoundRect(contentBounds, 0.0f, rgba(0, 0, 0, scrimAlpha));
+        // In a session the panel starts under the bar: recording, microphone and End are never covered
+        const float panelTop = inSession && !isFullscreen_ ? theme::barHeight : topOffset;
+        fillRoundRect({ contentBounds.left, panelTop, contentBounds.right, contentBounds.bottom }, 0.0f, rgba(0, 0, 0, scrimAlpha));
 
         float drawerW = std::min(drawerWidth_, width * 0.48f);
-        UiRect drawerBounds = { width - drawerW - 14.0f, topOffset + 12.0f, width - 14.0f, height - 14.0f };
+        UiRect drawerBounds = { width - drawerW - 14.0f, panelTop + 12.0f, width - 14.0f, height - 14.0f };
 
         // Interactive scrim dismiss region outside the drawer
         if (drawerAnimT_ > 0.01f) {
-            UiRect scrimRect = { railW, topOffset, std::max(railW, width - drawerW - 14.0f), height };
+            UiRect scrimRect = { railW, panelTop, std::max(railW, width - drawerW - 14.0f), height };
             clickRegions_.push_back({ scrimRect, "drawer_scrim_dismiss", [this]() {
                 if (drawerTab_ == DrawerTab::Diagnostics) {
                     network_.setDiagnosticsActive(false);
@@ -828,6 +831,7 @@ void AppUi::drawFrame(float width, float height) {
 
         drawFileTransferDrawer(drawerBounds, drawerAnimT_);
     }
+    if (sideShown_ > 0.5f && (deskPopover_ || deskPopoverT_ > 0.004f)) drawDeskPopover(width, height);
 
     if (activeTab_ == ActiveTab::RemoteSession && !isFullscreen_ && (sessMore_ || sessMoreAnimT_ > 0.004f)) {
         drawPopoverMenu(sessMoreItems_, sessMoreBtnRect_.right, sessMoreBtnRect_.bottom + 4.0f, true,
@@ -921,7 +925,7 @@ void AppUi::drawFrame(float width, float height) {
     // Live hover detection
     std::string newHoverId;
     bool newIsText = false;
-    for (auto it = clickRegions_.rbegin(); it != clickRegions_.rend(); ++it) {
+    for (auto it = clickRegions_.rbegin(); mouseInsideClient_ && it != clickRegions_.rend(); ++it) {
         if (it->rect.contains(mouseX_, mouseY_)) {
             newHoverId = it->id;
             newIsText = it->isTextInput;
@@ -1180,6 +1184,7 @@ void AppUi::drawSidebar(float height) {
                              activeTab_ == ActiveTab::RemoteSession && tab.id == sessionTabs_.activeTabId(), [this, id = tab.id]() {
                 switchToSessionTab(id);
                 switchTab(ActiveTab::RemoteSession);
+                sideOpen_ = false;
             } });
         }
         if (fleet_.size() > 0) {
@@ -1347,9 +1352,14 @@ float AppUi::drawDeskBlock(float height) {
 
 void AppUi::closeDeskPopover() {
     deskPopover_ = false;
+    endPasswordEdit();
+}
+
+// The box closes, so typing must not stay in it
+void AppUi::endPasswordEdit() {
     editingLocalPass_ = false;
     localPasswordEdit_.clear();
-    if (focusedField_ == FocusedField::LocalPassword) focusedField_ = FocusedField::RemoteId;
+    if (focusedField_ == FocusedField::LocalPassword) focusedField_ = activeTab_ == ActiveTab::Dashboard ? FocusedField::RemoteId : FocusedField::None;
 }
 
 void AppUi::drawDeskPopover(float winW, float winH) {
@@ -1404,15 +1414,13 @@ void AppUi::drawDeskPopover(float winW, float winH) {
         drawButton("btn_show_local_pass", { lx, by, lx + 60.0f, by + 32.0f }, showLocalPassword_ ? "Hide" : "Show",
                    COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() { showLocalPassword_ = !showLocalPassword_; }, ui::FontRole::Small);
         drawButton("btn_cancel_local_pass", { rx - 146.0f, by, rx - 76.0f, by + 32.0f }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
-            editingLocalPass_ = false;
-            localPasswordEdit_.clear();
-            if (focusedField_ == FocusedField::LocalPassword) focusedField_ = FocusedField::RemoteId;
+            endPasswordEdit();
         }, ui::FontRole::Small);
         drawButton("btn_save_local_pass", { rx - 70.0f, by, rx, by + 32.0f }, "Save", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.0f, [this]() {
             if (!localPasswordEdit_.empty()) {
                 identity_.setUnattendedPassword(localPasswordEdit_);
                 showToast("Password saved");
-                editingLocalPass_ = false;
+                endPasswordEdit();
             } else {
                 showToast("Enter a password first", true);
             }
@@ -1669,13 +1677,15 @@ void AppUi::drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, i
 void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
                             bool& open, float animT, float winW, float winH, const std::string& idPrefix) {
     if (items.empty()) return;
-    const float itemH = 32.0f, pad = 6.0f, groupH = 27.0f;
+    const float pad = 6.0f, groupH = 27.0f;
     float w = 212.0f;
     for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.label, ui::FontRole::Body)) + 2.0f * pad + 20.0f + (e.checked ? 24.0f : 0.0f)));
     const bool sep = items.back().danger;
     float groups = 0.0f;
     for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
-    const float h = pad * 2.0f + itemH * static_cast<float>(items.size()) + groupH * groups + (sep ? 9.0f : 0.0f);
+    const float fixedH = pad * 2.0f + groupH * groups + (sep ? 9.0f : 0.0f);
+    const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 22.0f, 32.0f);   // closer rows on a small screen
+    const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
     const float top = (anchorY + h > winH - 8.0f) ? std::max(8.0f, anchorY - h) : anchorY;
     const UiRect menu = { left, top, left + w, top + h };
@@ -1976,6 +1986,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
                 cx -= 24.0f;
             }
             if (showActions) {
+                const size_t firstRegion = clickRegions_.size();
                 const UiRect more = { cx - 32.0f, rr.centerY() - 16.0f, cx, rr.centerY() + 16.0f };
                 drawIconButton(oid, more, UiIcon::Dots, "More", false, [this, i, more]() {
                     if (i < homeRows_.size()) {
@@ -1987,6 +1998,10 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
                 drawButton(cid, conn, "Connect", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.0f, [this, i]() {
                     if (i < homeRows_.size()) connectHomeRow(homeRows_[i], homeSel_ == static_cast<int>(i));   // the box shows for the selected row
                 }, ui::FontRole::Small);
+                for (size_t k = firstRegion; k < clickRegions_.size(); ++k) {   // no clicks where the list is cut off
+                    clickRegions_[k].rect.top = std::max(clickRegions_[k].rect.top, listR.top);
+                    clickRegions_[k].rect.bottom = std::min(clickRegions_[k].rect.bottom, listR.bottom);
+                }
             } else {
                 auto status = [&](const std::string& s) {
                     const float sw = canvas_->measureTextWidth(s, ui::FontRole::Small) + 2.0f;
@@ -3421,7 +3436,7 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
                 totpEnrollCodeEdit_.clear();
                 totpEnrollSuccess_ = false;
                 totpSetupOpen_ = true;
-                totpEnrollFeedback_ = "New key made. Enter a code from it to turn this on again.";
+                totpEnrollFeedback_ = "New key made. Enter its code to turn this on.";
                 showToast("New 2FA key generated", false, 1800);
             }, ui::FontRole::Small);
         }, true },
@@ -3444,7 +3459,7 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
                                showToast("Two-Factor Authentication Enabled");
                            } else {
                                totpEnrollSuccess_ = false;
-                               totpEnrollFeedback_ = "That code didn't match. Check your phone's clock.";
+                               totpEnrollFeedback_ = "Wrong code. Check your phone's clock.";
                                showToast("Invalid 2FA code", true);
                            }
                        }, ui::FontRole::Small);
@@ -5451,8 +5466,9 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
 
     // Toolbar
     drawText("Do it on all", { lx, y, rx - 460.0f, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-    drawText(fleetTypeAll_ ? "Typing goes to every PC." : "Typing goes to the highlighted PC. Click a PC to pick it.",
-             { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    const char* typing = fleetTypeAll_ ? "Typing goes to every PC." : "Typing goes to the highlighted PC. Click a PC to pick it.";
+    if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > rx - 460.0f - lx) typing = "Click a PC to type in it.";
+    drawText(typing, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     UiRect closeBtn = { rx - 80.0f, y + 4.0f, rx, y + 36.0f };
     drawButton("fleet_close", closeBtn, "Close",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.5f, [this]() {
@@ -7643,7 +7659,8 @@ void AppUi::onCharInput(char16_t ch) {
         } else if (focusedField_ == FocusedField::LocalPassword && !localPasswordEdit_.empty()) {
             identity_.setUnattendedPassword(localPasswordEdit_);
             showToast("Password saved");
-            editingLocalPass_ = false;
+            endPasswordEdit();
+            return;   // the edited text is gone
         } else if (focusedField_ == FocusedField::RelayServer && !relayServerEdit_.empty()) {
             identity_.setRelayServerAddress(relayServerEdit_);
             showToast("Relay server saved");
@@ -7689,7 +7706,7 @@ void AppUi::onCharInput(char16_t ch) {
                     showToast("Two-Factor Authentication Enabled");
                 } else {
                     totpEnrollSuccess_ = false;
-                    totpEnrollFeedback_ = "That code didn't match. Check your phone's clock.";
+                    totpEnrollFeedback_ = "Wrong code. Check your phone's clock.";
                     showToast("Invalid 2FA code", true);
                 }
             } else {
@@ -7710,12 +7727,10 @@ void AppUi::onCharInput(char16_t ch) {
             focusedField_ = FocusedField::OmnibarInput;
         } else if (showRunTaskModal_) {
             focusedField_ = (focusedField_ == FocusedField::RunTaskCommand) ? FocusedField::RunTaskWorkingDir : FocusedField::RunTaskCommand;
-        } else if (focusedField_ == FocusedField::RemoteId) focusedField_ = FocusedField::RemotePassword;
-        else if (focusedField_ == FocusedField::RemotePassword) focusedField_ = FocusedField::LocalPassword;
-        else if (focusedField_ == FocusedField::LocalPassword) focusedField_ = FocusedField::RelayServer;
-        else if (focusedField_ == FocusedField::PrivacyBrand) focusedField_ = FocusedField::PrivacyNotice;
+        } else if (focusedField_ == FocusedField::PrivacyBrand) focusedField_ = FocusedField::PrivacyNotice;
         else if (focusedField_ == FocusedField::PrivacyNotice) focusedField_ = FocusedField::PrivacyBrand;
-        else focusedField_ = FocusedField::RemoteId;
+        else if (activeTab_ == ActiveTab::Dashboard && !showFileDrawer_ && !deskPopover_ && !anyModalActive())   // never into a box you cannot see
+            focusedField_ = focusedField_ == FocusedField::RemoteId ? FocusedField::RemotePassword : FocusedField::RemoteId;
     } else if (ch == 22) {
         if (focusedField_ == FocusedField::ChatInput) {
             std::vector<uint8_t> jpeg;
@@ -8665,7 +8680,9 @@ void AppUi::toggleFullscreen() {
     }
     if (shell_->setFullscreen(!isFullscreen_)) {
         isFullscreen_ = !isFullscreen_;
-        sessMore_ = false;
+        // What floats belongs to the bar that is going away; left open unseen it would hold the mouse
+        sessMore_ = sideOpen_ = showDisplayMenu_ = showAdminMenu_ = showQualityMenu_ = showAudioVolumePopup_ = false;
+        if (deskPopover_) closeDeskPopover();
     }
 }
 

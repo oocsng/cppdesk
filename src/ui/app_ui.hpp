@@ -298,6 +298,7 @@ private:
     float drawDeskBlock(float height);
     void drawDeskPopover(float winW, float winH);
     void closeDeskPopover();
+    void endPasswordEdit();
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
     void drawSessionsEmptyView(const UiRect& bounds, float alpha);
     void drawDashboardView(const UiRect& bounds, float alpha = 1.0f);
