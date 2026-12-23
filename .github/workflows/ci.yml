@@ -63,7 +63,7 @@ jobs:
           sudo apt-get install -y cmake g++ xvfb libzstd-dev libssl-dev libx11-dev libxtst-dev libxext-dev libxrandr-dev libjpeg-dev libcairo2-dev libpango1.0-dev libpipewire-0.3-dev libpulse-dev dbus pkg-config
       - name: Build and run the test suite
         # The capture and input tests need an X server.
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" ./build.sh --test
+        run: xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" ./build.sh --test
       - name: Real PipeWire check
         # The video receiver against a live PipeWire with a test source (a solid blue 320x240 picture must arrive).
         run: |
@@ -94,7 +94,7 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12 -DCMAKE_C_COMPILER=gcc-12
           cmake --build build --target CppDeskTests CppDesk -j 4
       - name: Run the test suite
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" build/CppDeskTests
+        run: xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" build/CppDeskTests
 
   linux-sanitizers:
     runs-on: ubuntu-latest
@@ -116,7 +116,7 @@ jobs:
         env:
           ASAN_OPTIONS: alloc_dealloc_mismatch=0:detect_leaks=0
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" build/CppDeskTests
+        run: xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" build/CppDeskTests
 
   fuzz:
     # Pinned, so that the clang version and its libFuzzer package stay available.

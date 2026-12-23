@@ -94,7 +94,7 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j 4
       - name: Test
-        run: cd build && xvfb-run -a -s "-screen 0 1920x1080x24" ./CppDeskTests
+        run: cd build && xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" ./CppDeskTests
       # The package names must stay as they are; src/net/linux_updater.cpp matches them and verifies the SHA-256 digest.
       - name: Package
         run: bash scripts/package_linux.sh build out "$VERSION"
