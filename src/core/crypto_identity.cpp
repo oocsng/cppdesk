@@ -663,6 +663,8 @@ bool IdentityManager::loadOrCreate() {
                 }
             } else if (key == "relay_auth_key") {
                 settings_.relayAuthKey = val;
+            } else if (key == "local_relay") {
+                settings_.localRelay = (val == "1" || val == "true");
             } else if (key == "display_name") {
                 settings_.displayName = val;
             } else if (key == "stun_server") {
@@ -910,6 +912,7 @@ bool IdentityManager::save() const {
         out << "unattended_verifier=" << sanitizeIniLine(unattendedVerifier_) << "\n";
         out << "relay_server=" << sanitizeIniLine(settings_.relayServer.empty() ? relayServerAddr_ : settings_.relayServer) << "\n";
         out << "relay_auth_key=" << sanitizeIniLine(settings_.relayAuthKey) << "\n";
+        out << "local_relay=" << (settings_.localRelay ? "1" : "0") << "\n";
         out << "stun_server=" << sanitizeIniLine(settings_.stunServer) << "\n";
         out << "display_name=" << sanitizeIniLine(settings_.displayName) << "\n";
         out << "relay_mode=" << static_cast<int>(settings_.relayMode) << "\n";

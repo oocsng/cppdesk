@@ -21,6 +21,7 @@
 #include "../src/net/relay_owner.hpp"
 #include "../src/net/fleet_manager.hpp"
 #include "../src/core/win_compat.hpp"
+#include "../src/core/system_program.hpp"
 #include "../src/ui/recording_canvas.hpp"
 #include "../src/ui/app_ui.hpp"
 #include "../src/ui/vk_codes.hpp"
@@ -13114,6 +13115,7 @@ void testOsAssignedPorts() {
 #include "fix_tests_i.inc"
 #include "fix_tests_j.inc"
 #include "fix_tests_k.inc"
+#include "fix_tests_l.inc"
 #include "minimal_ui_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
@@ -13987,6 +13989,7 @@ int main(int argc, char** argv) {
         testFixesJ(); std::cout << "Fix tests J done\n" << std::flush;
         testFixesH(); std::cout << "Fix tests H done\n" << std::flush;
         testFixesK(); std::cout << "Fix tests K done\n" << std::flush;
+        testFixesL(); std::cout << "Fix tests L done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";

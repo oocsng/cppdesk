@@ -1,4 +1,5 @@
 #include "command_palette.hpp"
+#include "../core/system_program.hpp"
 #include <algorithm>
 #include <cctype>
 #include <thread>
@@ -405,6 +406,7 @@ bool CommandPaletteManager::executeSync(const std::string& cmdLine,
         cmdW.assign(cmdLine.begin(), cmdLine.end());
     }
 
+    cmdW = withSystemProgram(cmdW);
     std::vector<wchar_t> cmdBuf(cmdW.begin(), cmdW.end());
     cmdBuf.push_back(L'\0');
 
@@ -440,7 +442,7 @@ bool CommandPaletteManager::executeSync(const std::string& cmdLine,
         TRUE,
         CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
         nullptr,
-        nullptr,
+        systemDirectory().c_str(),   // not the app's folder: cmd runs programs lying in its own
         &six.StartupInfo,
         &pi
     );

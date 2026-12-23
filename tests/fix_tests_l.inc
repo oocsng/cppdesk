@@ -1,0 +1,205 @@
+// Regression tests for the security review before 1.1.0. FixHWire, FixHHost and FixHListener are in fix_tests_h.inc.
+
+#include "../src/net/network_internal.hpp"
+
+namespace {
+
+// After a drop the viewer dials again by itself: only the PC the session was with may get the credentials
+void fixL_ReconnectIdentity() {
+    std::cout << "[FIX-L] a reconnect answered by another PC...\n" << std::flush;
+    FixHHost me(4980);
+    TEST_ASSERT(me.net->startViewerOnly());
+    PairingKey real, other;
+    TEST_ASSERT(real.generate() && other.generate());
+    FixHListener l;
+    FixHWire host;
+    uint8_t mode = 0xFF;
+    std::string digest;
+    auto serve = [&](const PairingKey* key) {
+        mode = 0xFF;
+        host.hostKey = key;
+        const uintptr_t s = l.accept(15000);
+        return s != ~uintptr_t(0) && host.loginAsHost(s, 500000021ULL, AuthResultCode::Accepted, mode, digest);
+    };
+    auto connected = [&] { return fixHWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Connected; }, 5000); };
+    me.net->connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw");
+    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    host.close();
+    TEST_ASSERT(!serve(&other) && mode == 0xFF);
+    TEST_ASSERT(!serve(nullptr) && mode == 0xFF);
+    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    me.net->disconnectViewer();
+}
+
+// Before the login a stranger holds the only session: not for long, and not with much memory
+void fixL_LoginLimits() {
+    std::cout << "[FIX-L] a login that never ends...\n" << std::flush;
+    FixHHost host(4981);
+    host.net->setLoginTimeoutForTest(1500);
+    TEST_ASSERT(host.net->start());
+    auto slotFree = [&] { return host.net->hostSessionSlotFreeForTest(); };
+    auto start = [&](FixHWire& w, uint32_t payloadSize) {
+        FrameHeader h{};
+        h.magic = PROTOCOL_MAGIC;
+        h.type = static_cast<uint8_t>(PacketType::HELLO);
+        h.payloadSize = payloadSize;
+        return fixHDial(w, host.net->hostListenPort()) && ::send(toSocket(w.sock), reinterpret_cast<const char*>(&h), sizeof(h), 0) == sizeof(h);
+    };
+    {
+        FixHWire slow;
+        TEST_ASSERT(start(slow, 5000) && fixHWait([&] { return !slotFree(); }, 2000));
+        std::atomic<bool> stop{false};
+        std::thread trickle([&] {
+            while (!stop.load() && ::send(toSocket(slow.sock), "x", 1, 0) == 1) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        });
+        TEST_ASSERT(fixHWait(slotFree, 4000));
+        stop = true;
+        trickle.join();
+    }
+    TEST_ASSERT(fixHWait(slotFree, 9000));
+    host.net->setLoginTimeoutForTest(6000);
+    {
+        FixHWire big;
+        TEST_ASSERT(start(big, 1024 * 1024));
+        char c;
+        TEST_ASSERT(big.readable(2000) && ::recv(toSocket(big.sock), &c, 1, 0) <= 0);   // hung up on
+    }
+    TEST_ASSERT(fixHWait(slotFree, 9000));
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+}
+
+// A viewer that stops reading: the first packet that cannot be sent ends the session, the ones behind it do not each wait
+void fixL_StuckSends() {
+    std::cout << "[FIX-L] a viewer that stopped reading...\n" << std::flush;
+    FixHHost host(4982);
+    host.net->setHostSendTimeoutForTest(1500);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 4096));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+    std::vector<std::thread> senders;
+    for (int i = 0; i < 8; ++i) senders.emplace_back([&] { while (host.net->sendChatMessage(std::string(2000, 'x'))) {} });
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 7000));
+    for (auto& t : senders) t.join();
+}
+
+// A PC that lost power or network answers nothing: the system notices, without waiting for the idle limit
+void fixL_DeadPeerOptions() {
+    std::cout << "[FIX-L] keepalive on a session...\n" << std::flush;
+    FixHListener l;
+    FixHWire w;
+    TEST_ASSERT(fixHDial(w, l.port));
+    net_detail::noticeDeadPeer(toSocket(w.sock));
+    int on = 0, idle = 0;
+    socklen_t len = sizeof(on);
+    getsockopt(toSocket(w.sock), SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<char*>(&on), &len);
+    TEST_ASSERT(on != 0);
+    len = sizeof(idle);
+#if defined(__APPLE__)
+    getsockopt(toSocket(w.sock), IPPROTO_TCP, TCP_KEEPALIVE, &idle, &len);
+#else
+    getsockopt(toSocket(w.sock), IPPROTO_TCP, TCP_KEEPIDLE, reinterpret_cast<char*>(&idle), &len);
+#endif
+    TEST_ASSERT(idle > 0 && idle <= 15);
+}
+
+// Turned off in Settings, the relay stays off after a restart
+void fixL_RelayStaysOff() {
+    std::cout << "[FIX-L] the relay on this desk...\n" << std::flush;
+    FixHHost host(1);   // only the first instance runs a relay; its config is still in a temp dir
+    TEST_ASSERT(host.net->start() && host.net->isLocalRelayRunning());
+    host.net->stop();
+    AppSettings s = host.id.settings();
+    s.localRelay = false;
+    host.id.updateSettings(s);
+    IdentityManager again(1);
+    again.setConfigPathForTest(host.dir / "id.ini");
+    again.loadOrCreate();
+    TEST_ASSERT(!again.settings().localRelay);
+    NetworkEngine net(again);
+    TEST_ASSERT(net.start() && !net.isLocalRelayRunning());
+}
+
+#if defined(_WIN32)
+// Another program cannot take over the relay's port
+void fixL_RelayPort() {
+    std::cout << "[FIX-L] the relay's port...\n" << std::flush;
+    RelayServer relay;
+    TEST_ASSERT(relay.start());
+    const uint16_t port = relay.port();
+    for (const uint32_t ip : {uint32_t(INADDR_ANY), uint32_t(INADDR_LOOPBACK)}) {
+        const socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        const int on = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(ip);
+        a.sin_port = htons(port);
+        TEST_ASSERT(bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0);
+        socket_close(s);
+    }
+    FixHWire w;
+    TEST_ASSERT(fixHDial(w, port));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    relay.stop();
+    setOsAssignedPortsForTest(false);
+    TEST_ASSERT(relay.start(port));   // off and on again in Settings
+    setOsAssignedPortsForTest(true);
+}
+
+// The portable app often runs from Downloads: a cmd.exe lying next to it is not the one that is started
+void fixL_SystemPrograms() {
+    std::cout << "[FIX-L] programs next to the app...\n" << std::flush;
+    wchar_t self[MAX_PATH] = {}, sys[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    GetSystemDirectoryW(sys, MAX_PATH);
+    const auto planted = std::filesystem::path(self).parent_path() / "cmd.exe";
+    TEST_ASSERT(!std::filesystem::exists(planted));
+    if (std::filesystem::exists(planted)) return;
+    std::error_code ec;
+    std::filesystem::copy_file(std::filesystem::path(sys) / "hostname.exe", planted, ec);
+    TEST_ASSERT(!ec);
+    int32_t code = -1;
+    std::string out;
+    TEST_ASSERT(CommandPaletteManager::executeSync("cmd.exe /c echo fixl-real", code, out));
+    TEST_ASSERT(out.find("fixl-real") != std::string::npos);
+    TEST_ASSERT(CommandPaletteManager::executeSync("cmd.exe /c cd", code, out));   // cmd looks in its own folder first
+    TEST_ASSERT(_stricmp(out.substr(0, out.find_first_of("\r\n")).c_str(), std::filesystem::path(sys).string().c_str()) == 0);
+    {
+        FixHHost host(4984);
+        TEST_ASSERT(host.net->start());
+        FixHWire v;
+        TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+        v.send(PacketType::TERMINAL_DATA, fixHTerminalInput("if /i \"%CD%\"==\"%USERPROFILE%\" echo fixl-term"));
+        std::string term;
+        TEST_ASSERT(v.waitFor(PacketType::TERMINAL_DATA, 5000, [&](const std::vector<uint8_t>& p) {
+            term.append(p.begin() + static_cast<std::ptrdiff_t>(std::min(p.size(), sizeof(TerminalDataHeader))), p.end());
+            return term.find("fixl-term") != std::string::npos;
+        }));
+    }
+    TEST_ASSERT(fixHWait([&] { std::filesystem::remove(planted, ec); return !std::filesystem::exists(planted); }, 5000));
+
+    const std::wstring dir = sys;
+    TEST_ASSERT(systemProgram(L"taskmgr") == dir + L"\\taskmgr.exe");
+    TEST_ASSERT(systemProgram(L"powershell.exe") == dir + L"\\WindowsPowerShell\\v1.0\\powershell.exe");
+    TEST_ASSERT(withSystemProgram(L"cmd.exe /c dir") == L"\"" + dir + L"\\cmd.exe\" /c dir");
+    for (const wchar_t* asIs : {L"no-such-program-here /x", L"\"C:\\a b\\cmd.exe\" /c dir", L"C:\\x\\cmd.exe", L".\\cmd.exe", L""})
+        TEST_ASSERT(withSystemProgram(asIs) == asIs);
+}
+#endif
+
+} // namespace
+
+void testFixesL() {
+    std::cout << "[TEST FIXES L] Security review...\n" << std::flush;
+    fixL_ReconnectIdentity();
+    fixL_LoginLimits();
+    fixL_StuckSends();
+    fixL_DeadPeerOptions();
+    fixL_RelayStaysOff();
+#if defined(_WIN32)
+    fixL_RelayPort();
+    fixL_SystemPrograms();
+#endif
+}

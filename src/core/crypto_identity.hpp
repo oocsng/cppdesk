@@ -47,6 +47,7 @@ struct AppSettings {
     // Self-Hosted Relay & STUN Configuration
     std::string   relayServer = "127.0.0.1:50999";
     std::string   relayAuthKey = "";
+    bool          localRelay = true;                     // this desk runs a relay for others
     std::string   stunServer = "stun.l.google.com:19302";
     uint8_t       relayMode = 0;                         // 0 = Auto, 1 = Self-Hosted, 2 = Direct LAN
 

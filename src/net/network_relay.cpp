@@ -55,8 +55,13 @@ bool RelayServer::start(uint16_t port) {
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (ls == INVALID_SOCKET) return false;
 
-    int reuse = 1;
-    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+    int on = 1;
+#if defined(_WIN32)
+    // SO_REUSEADDR here would let any other program take the port over
+    setsockopt(ls, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof(on));
+#else
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+#endif
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;

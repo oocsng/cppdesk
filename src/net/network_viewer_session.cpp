@@ -263,6 +263,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     uint16_t resolvedPort = DEFAULT_HOST_PORT;
     uintptr_t activeVSock = ~uintptr_t(0);
 
+    std::optional<PairingKey::PublicKey> sessionHostKey;   // what the PC of this session proved to be
     bool refused = false;   // a person said no: asking again would only bring up the same question
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
         SOCKET connectedSock = INVALID_SOCKET;
@@ -598,6 +599,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             // A required paired PC (dialled by a spoofable ip:port) must be exactly that PC, logged in with its keys.
             if (requirePairedDeskId != 0 && (remoteId != requirePairedDeskId || pairing == ViewerPairingDecision::Legacy))
                 pairing = ViewerPairingDecision::RefuseIdentityChanged;
+            // Nobody watches a reconnect, and it sends the password or the restart token by itself
+            if (isReconnecting && sessionHostKey && !(viewerHostKeyVerified_ && viewerHostPairingKey_ == *sessionHostKey))
+                pairing = ViewerPairingDecision::RefuseIdentityChanged;
             if (pairing == ViewerPairingDecision::RefuseIdentityChanged ||
                 pairing == ViewerPairingDecision::RefuseNoPairingSupport) {
                 if (!isReconnecting) {
@@ -800,6 +804,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
 
                     viewerLetIn_.store(true);
+                    if (viewerHostKeyVerified_) sessionHostKey = viewerHostPairingKey_;
                     // Clear handshake timeout once connected; AES-256-GCM cipher is already active.
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);

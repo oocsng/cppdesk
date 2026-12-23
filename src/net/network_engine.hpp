@@ -447,6 +447,8 @@ public:
     // slot until its session thread has unwound, and a dial in that gap is answered "host busy".
     bool hostSessionSlotFreeForTest() const { return activeHostClientSock_.load() == ~uintptr_t(0); }
     void setHostIdleTimeoutForTest(uint32_t ms) { hostIdleTimeoutMs_.store(ms); }
+    void setHostSendTimeoutForTest(uint32_t ms) { hostSendTimeoutMs_.store(ms); }
+    void setLoginTimeoutForTest(uint32_t ms) { loginTimeoutMs_.store(ms); }
     void setHostLoopHookForTest(std::function<void()> hook) { hostLoopHook_ = std::move(hook); }   // before start()
     void setTunnelFlushTimeoutForTest(uint32_t ms) { tunnelFlushTimeoutMs_.store(ms); }
     size_t hostTunnelCountForTest() const {
@@ -588,7 +590,9 @@ public:
         FrameHeader& outHeader,
         std::vector<uint8_t>& outPayload,
         AesGcmSessionCipher* cipher = nullptr,
-        uint64_t* recvSeq = nullptr);
+        uint64_t* recvSeq = nullptr,
+        size_t maxPayload = MAX_PACKET_PAYLOAD_SIZE,
+        uint64_t deadlineMs = 0);   // the whole packet by then; 0: no deadline
 
 private:
     // Background worker loops
@@ -667,6 +671,8 @@ private:
     HostSessionStatus           hostStatus_;
     std::atomic<uint8_t>        hostLivePermissions_{PERM_ALL};
     std::atomic<uint32_t>       hostIdleTimeoutMs_{120000};
+    std::atomic<uint32_t>       hostSendTimeoutMs_{10000};
+    std::atomic<uint32_t>       loginTimeoutMs_{8000};   // for each packet before the login is through
 
     // Viewer session
     mutable std::mutex          viewerThreadMutex_;

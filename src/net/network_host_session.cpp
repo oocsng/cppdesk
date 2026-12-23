@@ -325,8 +325,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
     }
 
     try {
-        // Apply 8-second handshake socket timeout to prevent half-open stalls
-        setSocketTimeoutMs(toWinSock(clientSock), 8000);
+        // Until the login is through the caller is a stranger holding the only session: little time, little memory
+        setSocketTimeoutMs(toWinSock(clientSock), static_cast<int>(loginTimeoutMs_.load()));
+        constexpr size_t kMaxLoginPayload = 64 * 1024;   // a profile picture and some names
+        const auto loginDeadline = [this] { return nowTickMs() + loginTimeoutMs_.load(); };
 
         // Initialize Ephemeral ECDH (NIST P-256) for forward secrecy
         EcdhKeyExchange hostEcdh;
@@ -338,7 +340,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         // 1. Receive HELLO
         FrameHeader hdr{};
         std::vector<uint8_t> handshakePayload;
-        if (!recvFrame(clientSock, hdr, handshakePayload) || static_cast<PacketType>(hdr.type) != PacketType::HELLO) {
+        if (!recvFrame(clientSock, hdr, handshakePayload, nullptr, nullptr, kMaxLoginPayload, loginDeadline()) || static_cast<PacketType>(hdr.type) != PacketType::HELLO) {
             cleanup();
             return;
         }
@@ -429,7 +431,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         uint64_t hostRecvSeq = 0;
 
         // 3. Receive AUTH_RESPONSE (encrypted)
-        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq) ||
+        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq, kMaxLoginPayload, loginDeadline()) ||
             static_cast<PacketType>(hdr.type) != PacketType::AUTH_RESPONSE) {
             cleanup();
             return;
@@ -525,7 +527,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     setSocketTimeoutMs(toWinSock(clientSock), 45000);
 
                     while (totpAttempts < maxTotpAttempts && running_.load()) {
-                        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq)) {
+                        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq, kMaxLoginPayload, nowTickMs() + 45000)) {
                             recordAuthResultForIp(rateKey, false);
                             cleanup();
                             return;
@@ -663,7 +665,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         // From here the reader watches for a viewer that vanished; this timeout covers one that stops mid-packet.
         const uint32_t idleLimitMs = hostIdleTimeoutMs_.load();
         setSocketTimeoutMs(toWinSock(clientSock), static_cast<int>(idleLimitMs));
-        setSocketSendTimeoutMs(toWinSock(clientSock), 10000);
+        setSocketSendTimeoutMs(toWinSock(clientSock), static_cast<int>(hostSendTimeoutMs_.load()));
+        noticeDeadPeer(toWinSock(clientSock));
         std::string sasFingerprint = CryptoUtils::sessionFingerprintHex(hostSessionKey_);
 
         hostLivePermissions_.store(grantedPerms);

@@ -6,7 +6,8 @@ We provide security updates and patches for the following versions:
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | Yes                |
+| 1.1.x   | Yes                |
+| 1.0.x   | No, update to 1.1.x |
 
 We strongly recommend always running the latest stable release to receive security enhancements, crypto hardening, and critical protocol updates.
 
@@ -91,6 +92,16 @@ CppDesk sends network traffic only to these **4** destinations:
 4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp` and `src/net/linux_updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Windows and Linux download an update only when you press the update button; macOS never does.
 
 The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
+
+## Open Ports
+
+While the app runs, other computers that can reach yours can connect to these ports:
+
+1. **TCP 50990** (or the next free one): incoming sessions. A caller must pass the password, pairing or your approval, and has 8 seconds for each login step. Only one caller fits at a time, so someone on your network can keep the port busy by calling again and again, but cannot get in that way.
+2. **UDP 50998**: discovery on the local network.
+3. **TCP 50999**: a small relay, so other desks can meet through this one. It is on by default and has no key unless you set one in **Settings > Network**, where **Run a relay on this desk** also turns it off for good. Sessions that pass through it stay encrypted between the two desks.
+
+If CppDesk loses a session, it reconnects only to a PC that proves the same key as before. Hosts from before pairing have no key to prove, so this check does not cover them.
 
 What CppDesk does **not** do:
 - No telemetry or analytics.

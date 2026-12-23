@@ -18,6 +18,7 @@
 #include <cerrno>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -95,6 +96,27 @@ inline void setSocketTimeoutMs(socket_t s, int timeoutMs) {
 #endif
 }
 
+// A peer that lost power or network never says goodbye: the system gives the connection up after about 30 seconds
+inline void noticeDeadPeer(socket_t s) {
+    const auto set = [s](int level, int name, int value) {
+        setsockopt(s, level, name, reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    set(SOL_SOCKET, SO_KEEPALIVE, 1);
+#if defined(__APPLE__)
+    set(IPPROTO_TCP, TCP_KEEPALIVE, 15);
+    set(IPPROTO_TCP, TCP_RXT_CONNDROPTIME, 30);
+#else
+    set(IPPROTO_TCP, TCP_KEEPIDLE, 15);
+#endif
+    set(IPPROTO_TCP, TCP_KEEPINTVL, 5);
+    set(IPPROTO_TCP, TCP_KEEPCNT, 3);
+#if defined(_WIN32)
+    set(IPPROTO_TCP, TCP_MAXRT, 30);
+#elif defined(__linux__)
+    set(IPPROTO_TCP, TCP_USER_TIMEOUT, 30000);
+#endif
+}
+
 inline bool sendAllBytes(socket_t s, const void* buf, size_t len) {
     const char* p = static_cast<const char*>(buf);
     size_t sentTotal = 0;
@@ -118,10 +140,17 @@ inline std::wstring utf8ToWide(const std::string& str) {
 }
 #endif
 
-inline bool recvAllBytes(socket_t s, void* buf, size_t len) {
+inline bool recvAllBytes(socket_t s, void* buf, size_t len, uint64_t deadlineMs = 0) {
     char* p = static_cast<char*>(buf);
     size_t gotTotal = 0;
     while (gotTotal < len) {
+        if (deadlineMs) {
+            const uint64_t now = nowTickMs();
+            pollfd_t pfd{};
+            pfd.fd = s;
+            pfd.events = POLLIN;
+            if (now >= deadlineMs || socketPoll(&pfd, 1, static_cast<int>(deadlineMs - now)) <= 0) return false;
+        }
         int chunk = static_cast<int>(std::min<size_t>(len - gotTotal, 65536));
         int n = recv(s, p + gotTotal, chunk, 0);
         if (n <= 0) return false;

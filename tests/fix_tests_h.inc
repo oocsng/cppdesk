@@ -10,6 +10,7 @@ struct FixHWire {
     std::mutex mu;
     uint8_t perms = 0;   // what the host granted
     int result = -1;     // the AuthResultCode it sent
+    const PairingKey* hostKey = nullptr;   // loginAsHost: the key it proves, none for a host from before pairing
     int sendLateMs = 0;  // loginAsViewer: send one more packet after this long, and only then read the answer
 
     ~FixHWire() { close(); }
@@ -120,7 +121,16 @@ struct FixHWire {
         w.writeU16(static_cast<uint16_t>(pub.size()));
         w.writeBytes(pub.data(), pub.size());
         w.writeString("");
-        w.writeU8(AUTH_CAP_BOUND_RESPONSE);
+        w.writeU8(hostKey ? AUTH_CAP_BOUND_RESPONSE | AUTH_CAP_PAIRING : AUTH_CAP_BOUND_RESPONSE);
+        if (hostKey) {
+            PairingKey::Signature sig{};
+            if (!hostKey->sign(CryptoUtils::pairingTranscript('H', hostId, viewerId, nonce, pub, viewerPub), sig)) return false;
+            w.writeU8(PAIR_FLAG_ALLOW_NEW);
+            w.writeU16(static_cast<uint16_t>(hostKey->publicKey().size()));
+            w.writeBytes(hostKey->publicKey().data(), hostKey->publicKey().size());
+            w.writeU16(static_cast<uint16_t>(sig.size()));
+            w.writeBytes(sig.data(), sig.size());
+        }
         const std::array<uint8_t, 16> salt{};
         w.writeBytes(salt.data(), salt.size());
         w.writeU32(CryptoUtils::kMinPbkdf2Iterations);
@@ -974,6 +984,7 @@ void fixH_VanishedViewer() {
     std::cout << "[FIX-H] net 14: a viewer that vanished...\n" << std::flush;
     FixHHost host(4958);
     host.net->setHostIdleTimeoutForTest(1500);
+    host.net->setHostSendTimeoutForTest(2000);   // it may vanish in the middle of a picture
     TEST_ASSERT(host.net->start());
     {
         FixHWire v;

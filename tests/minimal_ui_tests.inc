@@ -820,6 +820,16 @@ void testUiSmallThings() {
     }
 }
 
+// Turned off here, the relay must not be back at the next start
+void testUiRelaySwitch() {
+    UiBench b(5098, "settings_network");
+    TEST_ASSERT(b.id.settings().localRelay && b.click("sett_toggle_relay") && b.net->isLocalRelayRunning());
+    b.settle();
+    TEST_ASSERT(b.click("sett_toggle_relay") && !b.net->isLocalRelayRunning() && !b.id.settings().localRelay);
+    b.settle();
+    TEST_ASSERT(b.click("sett_toggle_relay") && b.id.settings().localRelay);
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -844,4 +854,5 @@ void testMinimalUi() {
     testUiDialogFades();
     testUiReviewFindings();
     testUiSmallThings();
+    testUiRelaySwitch();
 }

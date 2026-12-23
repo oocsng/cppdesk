@@ -76,6 +76,7 @@ $CommonFlags = @(
     "-O2",
     "-Wall",
     "-Wextra",
+    "-fstack-protector-strong",
     "-DNOMINMAX",
     "-DUNICODE",
     "-D_UNICODE",

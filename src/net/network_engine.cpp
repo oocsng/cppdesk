@@ -167,12 +167,14 @@ bool NetworkEngine::sendFrame(
             return false;
         }
 
-        return sendScatterGather(s, &hdr, sizeof(hdr), tl_encryptedPayload.data(), tl_encryptedPayload.size());
+        if (sendScatterGather(s, &hdr, sizeof(hdr), tl_encryptedPayload.data(), tl_encryptedPayload.size())) return true;
     } else {
         hdr.payloadSize = static_cast<uint32_t>(payloadLen);
         if (sendSeq) (*sendSeq)++;
-        return sendScatterGather(s, &hdr, sizeof(hdr), payload, payloadLen);
+        if (sendScatterGather(s, &hdr, sizeof(hdr), payload, payloadLen)) return true;
     }
+    socket_shutdown(s);   // half a packet may be out, so nothing can follow; whoever waits to send must not wait as long again
+    return false;
 }
 
 bool NetworkEngine::recvFrame(
@@ -180,16 +182,18 @@ bool NetworkEngine::recvFrame(
     FrameHeader& outHeader,
     std::vector<uint8_t>& outPayload,
     AesGcmSessionCipher* cipher,
-    uint64_t* recvSeq)
+    uint64_t* recvSeq,
+    size_t maxPayload,
+    uint64_t deadlineMs)
 {
     SOCKET s = toWinSock(sock);
     if (s == INVALID_SOCKET) return false;
 
-    if (!recvAllBytes(s, &outHeader, sizeof(outHeader))) {
+    if (!recvAllBytes(s, &outHeader, sizeof(outHeader), deadlineMs)) {
         return false;
     }
     const bool expectEncrypted = (cipher && cipher->isInitialized() && recvSeq);
-    const size_t maxWirePayload = expectEncrypted ? (MAX_PACKET_PAYLOAD_SIZE + 28) : MAX_PACKET_PAYLOAD_SIZE;
+    const size_t maxWirePayload = expectEncrypted ? (maxPayload + 28) : maxPayload;
     if (outHeader.magic != PROTOCOL_MAGIC || outHeader.payloadSize > maxWirePayload) {
         return false;
     }
@@ -202,7 +206,7 @@ bool NetworkEngine::recvFrame(
 
         thread_local std::vector<uint8_t> tl_encryptedPayload;
         tl_encryptedPayload.resize(outHeader.payloadSize);
-        if (!recvAllBytes(s, tl_encryptedPayload.data(), outHeader.payloadSize)) {
+        if (!recvAllBytes(s, tl_encryptedPayload.data(), outHeader.payloadSize, deadlineMs)) {
             return false;
         }
 
@@ -215,7 +219,7 @@ bool NetworkEngine::recvFrame(
     } else {
         outPayload.resize(outHeader.payloadSize);
         if (outHeader.payloadSize > 0) {
-            if (!recvAllBytes(s, outPayload.data(), outHeader.payloadSize)) {
+            if (!recvAllBytes(s, outPayload.data(), outHeader.payloadSize, deadlineMs)) {
                 return false;
             }
         }
@@ -424,7 +428,7 @@ bool NetworkEngine::start() {
         udpSock_.store(fromWinSock(us));
     }
 
-    if (identity_.instanceId() == 1) {
+    if (identity_.instanceId() == 1 && identity_.settings().localRelay) {
         localRelay_.setAuthKey(identity_.settings().relayAuthKey);
         localRelay_.start(DEFAULT_RELAY_PORT);
     }
