@@ -440,6 +440,10 @@ bool NetworkEngine::start() {
         uint16_t candidate = static_cast<uint16_t>(basePort + offset);
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == INVALID_SOCKET) continue;
+#if !defined(_WIN32)
+        int reuse = 1;   // a session just ended holds the port for a minute; on Windows it does not, and this would share the port
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+#endif
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;

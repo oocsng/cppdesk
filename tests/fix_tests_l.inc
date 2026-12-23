@@ -208,6 +208,32 @@ void fixL_DisconnectStuckViewer() {
     fixL_DisconnectStuck(*host.net, v, [&] { host.net->disconnectHostClient(); });
 }
 
+#if !defined(_WIN32)
+// The side that ends a session holds the port for a minute: a host started again must still get its own port
+void fixL_SamePortAgain() {
+    std::cout << "[FIX-L] a host started again after ending a session...\n" << std::flush;
+    FixHHost host(4988);
+    TEST_ASSERT(host.net->start());
+    const uint16_t port = host.net->hostListenPort();
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(port, 400000001ULL));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+    std::thread viewer([&] {   // leaves once the host has said goodbye
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        while (v.readable(5000) && v.recv(h, p)) {}
+        v.close();
+    });
+    host.net->disconnectHostClient();
+    viewer.join();
+    host.net->stop();
+    setOsAssignedPortsForTest(false);   // the saved port, as in the app
+    const bool started = host.net->start();
+    setOsAssignedPortsForTest(true);
+    TEST_ASSERT(started && host.net->hostListenPort() == port);
+}
+#endif
+
 // Logs the engine in as a viewer on a host played by hand
 bool fixL_ConnectToFake(NetworkEngine& net, const FixHListener& l, FixHWire& host) {
     uint8_t mode = 0xFF;
@@ -470,6 +496,9 @@ void testFixesL() {
     fixL_SlowDrainWindows();
 #endif
     fixL_DisconnectStuckViewer();
+#if !defined(_WIN32)
+    fixL_SamePortAgain();
+#endif
     fixL_DisconnectSaysGoodbye();
     fixL_DisconnectStuckHost();
     fixL_DeadPeerOptions();
