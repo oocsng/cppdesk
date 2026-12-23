@@ -3996,9 +3996,12 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                        std::vector<uint8_t> jpeg;
                        uint32_t w = 0, h = 0;
                        if (ClipboardManager::getClipboardImageJpeg(jpeg, w, h)) {
-                           network_.sendChatImage(jpeg, w, h, chatInput_);
-                           chatInput_.clear();
-                           showToast("Sent image from clipboard");
+                           if (network_.sendChatImage(jpeg, w, h, chatInput_)) {
+                               chatInput_.clear();
+                               showToast("Sent image from clipboard");
+                           } else {
+                               showChatNotSent();
+                           }
                        } else {
                            showToast("No image in clipboard (copy image first)", true);
                        }
@@ -7803,9 +7806,12 @@ void AppUi::onCharInput(char16_t ch) {
             std::vector<uint8_t> jpeg;
             uint32_t w = 0, h = 0;
             if (ClipboardManager::getClipboardImageJpeg(jpeg, w, h)) {
-                network_.sendChatImage(jpeg, w, h, chatInput_);
-                chatInput_.clear();
-                showToast("Sent image from clipboard");
+                if (network_.sendChatImage(jpeg, w, h, chatInput_)) {
+                    chatInput_.clear();
+                    showToast("Sent image from clipboard");
+                } else {
+                    showChatNotSent();
+                }
                 shell_->invalidate();
                 return;
             }
@@ -8514,8 +8520,12 @@ void AppUi::sendChatFromInput() {
         chatInput_.clear();
         shell_->invalidate();
     } else {
-        showToast("Connect to a remote desk first", true);
+        showChatNotSent();
     }
+}
+
+void AppUi::showChatNotSent() {
+    showToast(network_.isCallerWaiting() ? "Not sent: the caller has not been let in yet" : "Connect to a remote desk first", true);
 }
 
 void AppUi::sendTerminalFromInput() {

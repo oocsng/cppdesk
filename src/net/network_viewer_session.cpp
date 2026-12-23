@@ -589,7 +589,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
             chalReader.readBytes(challengeSalt.data(), challengeSalt.size());
             challengeIterations = chalReader.readU32();
-            if (challengeIterations < CryptoUtils::kMinPbkdf2Iterations ||
+            if (challengeIterations < CryptoUtils::kViewerMinPbkdf2Iterations ||
                 challengeIterations > CryptoUtils::kMaxPbkdf2Iterations) {
                 if (!isReconnecting) {
                     setStatus(ViewerConnectionState::Error, "Host sent invalid KDF parameters.");

@@ -430,6 +430,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 return;
             }
             hostSendSeq_ = 0;
+            hostLetIn_.store(false);
             hostEncrypted_.store(true);
         }
         uint64_t hostRecvSeq = 0;
@@ -665,6 +666,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             cleanup();
             return;
         }
+        hostLetIn_.store(true);   // after the answer, which must be the first thing the viewer reads
 
         // From here the reader watches for a viewer that vanished; this timeout covers one that stops mid-packet.
         const uint32_t idleLimitMs = hostIdleTimeoutMs_.load();
