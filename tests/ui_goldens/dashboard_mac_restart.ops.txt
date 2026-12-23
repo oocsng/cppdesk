@@ -25,9 +25,9 @@ fillRoundRect 219.00 0.00 220.00 800.00 r0.00 c0.91,0.91,0.92,1.00
 fillRoundRect 10.00 500.00 210.00 501.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 20.00 510.00 200.00 532.00 BodyBold LC c0.11,0.11,0.12,1.00 |Allow screen sharing
 drawText 20.00 534.00 200.00 630.00 Tooltip LC c0.35,0.35,0.36,1.00 |macOS needs your permission before CppDesk can show your screen to someone. Turn it on below. If you just turned Screen Recording on, restart CppDesk so macOS applies it.
-drawText 20.00 640.00 138.00 668.00 BodyBold LC c0.11,0.11,0.12,1.00 |Screen Recording
-fillRoundRect 140.00 640.00 200.00 668.00 r7.00 c0.77,0.33,0.18,1.00
-drawText 140.00 640.00 200.00 668.00 Small CC c1.00,1.00,1.00,1.00 |Allow...
+drawText 20.00 640.00 142.00 668.00 BodyBold LC c0.11,0.11,0.12,1.00 |Screen Recording
+fillRoundRect 144.00 640.00 200.00 668.00 r7.00 c0.77,0.33,0.18,1.00
+drawText 144.00 640.00 200.00 668.00 Small CC c1.00,1.00,1.00,1.00 |Allow...
 drawText 20.00 670.00 200.00 686.00 Tooltip LC c0.35,0.35,0.36,1.00 |lets others see your screen
 fillRoundRect 20.00 698.00 200.00 730.00 r7.00 c0.77,0.33,0.18,1.00
 drawText 20.00 698.00 200.00 730.00 Small CC c1.00,1.00,1.00,1.00 |Restart CppDesk

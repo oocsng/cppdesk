@@ -1191,6 +1191,60 @@ void testUiShortcutsByMouse() {
     TEST_ASSERT(!b.has("island_fs_btn") && b.has("btn_connect"));
 }
 
+// The wider built-in font in a narrow window, and hint text on the surfaces that are always dark
+void testUiWiderFont() {
+    // The drawText call for these words: where, and in what colour
+    auto textOf = [](const std::string& ops, const std::string& words) {
+        std::pair<ui::Rect, ui::Color> t{};
+        std::istringstream in(ops);
+        for (std::string line; std::getline(in, line);) {
+            if (line.rfind("drawText ", 0) != 0 || !line.ends_with("|" + words)) continue;
+            std::sscanf(line.c_str(), "drawText %f %f %f %f", &t.first.left, &t.first.top, &t.first.right, &t.first.bottom);
+            std::sscanf(line.c_str() + line.find(" c") + 2, "%f,%f,%f", &t.second.r, &t.second.g, &t.second.b);
+        }
+        return t;
+    };
+
+    UiBench files(5070, "drawer_file_manager");
+    TEST_ASSERT(drawsText(files.settle(), "Type a path, press Enter"));
+    files.w = 900.0f;
+    files.h = 600.0f;
+    TEST_ASSERT(drawsText(files.settle(), "Type a path"));
+
+    UiBench picture(5071, "settings_display");
+    picture.w = 900.0f;
+    picture.h = 600.0f;
+    const std::string cards = picture.settle();
+    const auto name = textOf(cards, "Low bandwidth").first;
+    const auto card = picture.app->regionRect("sett_prof_low");
+    float bars = 1e9f;   // the leftmost signal bar beside the name
+    std::istringstream in(cards);
+    for (std::string line; std::getline(in, line);) {
+        ui::Rect r{};
+        if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f", &r.left, &r.top, &r.right, &r.bottom) == 4 && card &&
+            r.right - r.left < 3.5f && r.left > card->centerX() && card->contains(r.left, r.top)) bars = std::min(bars, r.left);
+    }
+    TEST_ASSERT(bars - name.left >= 105.0f && bars < 1e9f);   // Inter draws the name 97 wide, plus room to breathe
+
+    UiBench mac(5072, "dashboard_mac_permissions");
+    const std::string perms = mac.settle();
+    const auto label = textOf(perms, "Screen Recording").first;
+    const auto allow = mac.app->regionRect("btn_perm_screen");
+    TEST_ASSERT(allow && allow->left - label.left >= 123.0f);   // 115 of words, plus room to breathe
+
+    // Hint text on the dark console and player is readable in the light theme (WCAG AA)
+    auto luminance = [](const ui::Color& c) {
+        auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+        return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+    };
+    for (const auto& [state, words] : { std::pair<const char*, const char*>{ "drawer_terminal", "Run a command on the remote desk." },
+                                        std::pair<const char*, const char*>{ "modal_recording_player", "Open a recording to play it, go through it or cut a clip." } }) {
+        UiBench b(5073, state);
+        const auto hint = textOf(b.settle(), words).second;
+        TEST_ASSERT((luminance(hint) + 0.05f) / (luminance(ui::Color{ 28 / 255.0f, 28 / 255.0f, 30 / 255.0f, 1.0f }) + 0.05f) >= 4.5f);
+    }
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -1223,4 +1277,5 @@ void testMinimalUi() {
     testUiSessionLockSetting();
     testUiShortcutsGoRemote();
     testUiShortcutsByMouse();
+    testUiWiderFont();
 }

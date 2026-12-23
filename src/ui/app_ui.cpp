@@ -3280,10 +3280,10 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
             fillRoundRect(a, 8.0f, withAlpha(COL_PRIMARY_ACCENT, 0.10f * onT));
             strokeRoundRect(a, 8.0f, withAlpha(COL_PRIMARY_ACCENT, onT), 1.5f);
         }
-        drawText(name, { a.left + 12.0f, a.top + 11.0f, a.right - 29.0f, a.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
-        drawText(sets, { a.left + 12.0f, a.top + 32.0f, a.right - 8.0f, a.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        drawText(name, { a.left + 10.0f, a.top + 11.0f, a.right - 27.0f, a.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        drawText(sets, { a.left + 10.0f, a.top + 32.0f, a.right - 8.0f, a.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
         for (int i = 0; i < 4; ++i) {
-            const float bx = a.right - 26.0f + 4.5f * static_cast<float>(i), by = a.top + 27.0f;
+            const float bx = a.right - 24.0f + 4.5f * static_cast<float>(i), by = a.top + 27.0f;
             fillRoundRect({ bx, by - 4.0f - 2.5f * static_cast<float>(i), bx + 3.0f, by }, 1.0f,
                           i <= level ? lerpColor(COL_TEXT_SECONDARY, COL_PRIMARY_ACCENT, onT) : withAlpha(COL_TEXT_MUTED, 0.35f));
         }
@@ -4084,7 +4084,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         if (lines.empty()) {
             drawText("Run a command on the remote desk.",
                      { termBox.left + 14.0f, termBox.centerY() - 14.0f, termBox.right - 14.0f, termBox.centerY() + 14.0f },
-                     ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
+                     ui::FontRole::Small, rgba(174, 174, 180), ui::HAlign::Center);
         } else {
             float lineH = 18.0f;
             int maxVisible = std::max(1, static_cast<int>((termBox.height() - 16.0f) / lineH));
@@ -5889,7 +5889,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         UiRect pathField = { upBtn.right + 4.0f, py, refreshBtn.left - 4.0f, py + 28.0f };
         drawTextField(idp + "path", paneIdx == 0 ? FocusedField::FileBrowserLocalPath : FocusedField::FileBrowserRemotePath,
                       pathField, paneIdx == 0 ? fileBrowserInputLocalPath_ : fileBrowserInputRemotePath_,
-                      "Type a path, press Enter", false);
+                      pathField.width() >= 180.0f ? "Type a path, press Enter" : "Type a path", false);
         py += 34.0f;
 
         UiRect listBox = { px, py, prx, area.bottom - 22.0f };
@@ -6553,7 +6553,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
         }
     } else {
         drawText("Open a recording to play it, go through it or cut a clip.",
-                 viewport, ui::FontRole::Body, COL_TEXT_MUTED,
+                 viewport, ui::FontRole::Body, rgba(174, 174, 180, alpha),
                  ui::HAlign::Center, ui::VAlign::Center);
     }
 
@@ -9031,7 +9031,7 @@ float AppUi::drawHostPermissionCard(float x, float rx, float y, const ui::HostPe
         y += 10.0f;
         const size_t colon = row.label.find(": ");
         if (draw) {
-            const float btnW = 60.0f;
+            const float btnW = 56.0f;
             drawText(row.label.substr(0, colon), { x, y, rx - btnW - 2.0f, y + 28.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
             drawButton(row.which == ui::HostPermission::ScreenRecording ? "btn_perm_screen" : "btn_perm_access",
                        { rx - btnW, y, rx, y + 28.0f }, "Allow...",

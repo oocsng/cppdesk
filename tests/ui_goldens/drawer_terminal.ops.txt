@@ -93,7 +93,7 @@ drawText 1113.00 112.00 1171.00 140.00 Small CC c0.11,0.11,0.12,1.00 |whoami
 drawText 1192.00 112.00 1246.00 140.00 Small CC c0.35,0.35,0.36,1.00 |Clear
 fillRoundRect 891.00 150.00 1246.00 722.00 r11.00 c0.11,0.11,0.12,1.00
 strokeRoundRect 891.00 150.00 1246.00 722.00 r11.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 905.00 422.00 1232.00 450.00 Small CC c0.39,0.39,0.41,1.00 |Run a command on the remote desk.
+drawText 905.00 422.00 1232.00 450.00 Small CC c0.68,0.68,0.71,1.00 |Run a command on the remote desk.
 fillRoundRect 891.00 734.00 1170.00 772.00 r8.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 891.00 734.00 1170.00 772.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
 drawText 903.00 736.00 1158.00 770.00 Body LC c0.39,0.39,0.41,1.00 |Command...
