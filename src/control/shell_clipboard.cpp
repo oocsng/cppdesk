@@ -111,7 +111,23 @@ CurrentOffer& currentOffer() {
     return *o;
 }
 
+std::timed_mutex& clipboardMutex() {
+    static std::timed_mutex* m = new std::timed_mutex;   // never destroyed, like the thread
+    return *m;
+}
+
 } // namespace
+
+OpenedClipboard::OpenedClipboard(int attempts) : onlyThread_(clipboardMutex(), std::chrono::seconds(1)) {
+    for (int i = 0; onlyThread_ && !open_ && i < attempts; ++i) {
+        if (i > 0) Sleep(5);
+        open_ = OpenClipboard(nullptr) != 0;
+    }
+}
+
+OpenedClipboard::~OpenedClipboard() {
+    if (open_) CloseClipboard();
+}
 
 bool ShellClipboard::initializeOle() {
     HRESULT hr = OleInitialize(nullptr);
@@ -141,16 +157,14 @@ bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFi
     outFiles.clear();
     outFullPaths.clear();
     if (!IsClipboardFormatAvailable(CF_HDROP)) return false;
-    if (!OpenClipboard(nullptr)) {
+    const OpenedClipboard clipboard;
+    if (!clipboard) {
         if (outBusy) *outBusy = true;
         return false;
     }
 
     HANDLE hDrop = GetClipboardData(CF_HDROP);
-    if (!hDrop) {
-        CloseClipboard();
-        return false;
-    }
+    if (!hDrop) return false;
 
     HDROP h = static_cast<HDROP>(hDrop);
     UINT count = DragQueryFileW(h, 0xFFFFFFFF, nullptr, 0);
@@ -177,7 +191,6 @@ bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFi
             }
         }
     }
-    CloseClipboard();
     return !outFiles.empty();
 }
 

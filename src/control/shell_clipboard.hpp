@@ -27,6 +27,21 @@ using VirtualChunkReadFn = std::function<bool(uint32_t fileIndex, uint64_t offse
 
 #if defined(_WIN32)
 
+// The clipboard, open for this thread until the end of the scope. OpenClipboard(nullptr) also lets in a second thread of
+// this process, which then frees the data the first one is still reading; so only one thread at a time gets here.
+class OpenedClipboard {
+public:
+    explicit OpenedClipboard(int attempts = 1);
+    ~OpenedClipboard();
+    OpenedClipboard(const OpenedClipboard&) = delete;
+    OpenedClipboard& operator=(const OpenedClipboard&) = delete;
+    explicit operator bool() const { return open_; }
+
+private:
+    std::unique_lock<std::timed_mutex> onlyThread_;
+    bool open_ = false;
+};
+
 class ShellClipboard {
 public:
     static bool initializeOle();

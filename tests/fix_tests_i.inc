@@ -150,7 +150,8 @@ private:
 bool fixICopyFile(const std::wstring& path) {
     const size_t bytes = sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t);
     for (int attempt = 0; attempt < 100; ++attempt) {
-        if (!OpenClipboard(nullptr)) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
+        const OpenedClipboard clipboard;
+        if (!clipboard) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
         HGLOBAL mem = GlobalAlloc(GHND, bytes);
         auto* drop = static_cast<DROPFILES*>(GlobalLock(mem));
         drop->pFiles = sizeof(DROPFILES);
@@ -158,9 +159,7 @@ bool fixICopyFile(const std::wstring& path) {
         std::memcpy(drop + 1, path.data(), path.size() * sizeof(wchar_t));
         GlobalUnlock(mem);
         EmptyClipboard();
-        const bool ok = SetClipboardData(CF_HDROP, mem) != nullptr;
-        CloseClipboard();
-        return ok;
+        return SetClipboardData(CF_HDROP, mem) != nullptr;
     }
     return false;
 }
@@ -498,10 +497,8 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
 bool fixIEmptyClipboard() {
 #if defined(_WIN32)
     return fixIWait([] {
-        if (!OpenClipboard(nullptr)) return false;
-        const bool ok = EmptyClipboard() != 0;
-        CloseClipboard();
-        return ok;
+        const OpenedClipboard clipboard;
+        return clipboard && EmptyClipboard() != 0;
     }, 2000);
 #else
     return ClipboardManager::setClipboardUtf8("");
@@ -511,6 +508,21 @@ bool fixIEmptyClipboard() {
 // Windows refuses the clipboard for a moment while anything else has it open
 bool fixICopyText(const std::string& text) {
     return fixIWait([&] { return ClipboardManager::setClipboardUtf8(text); }, 2000);
+}
+
+// Every session and the window read the clipboard on their own thread, often at the same moment
+void testFixesI_ClipboardFromManyThreads() {
+    const std::string text(MAX_CLIPBOARD_TEXT, 'm');
+    TEST_ASSERT(fixICopyText(text));
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 4; ++t) {
+        readers.emplace_back([&] {
+            for (int i = 0; i < 100; ++i) wrong += ClipboardManager::getClipboardUtf8() != text;
+        });
+    }
+    for (auto& t : readers) t.join();
+    TEST_ASSERT(wrong == 0);
 }
 
 // Copied text over 64 KB: whole in both directions over a slow link, and only to a desk new enough to read it
@@ -917,6 +929,7 @@ void testFixesI() {
     testFixesI_NameTakenMeanwhile(base);
     testFixesI_Sessions(base);
     testFixesI_ClipboardBelongsToSession(base);
+    testFixesI_ClipboardFromManyThreads();
     testFixesI_Clipboard(base);
     testFixesI_LongClipboard(base);
     testFixesI_LongClipboardPieces();

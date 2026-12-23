@@ -410,15 +410,8 @@ std::string ClipboardManager::getClipboardUtf8() {
     if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
         return {};
     }
-    bool opened = false;
-    for (int i = 0; i < 8; ++i) {
-        if (OpenClipboard(nullptr)) {
-            opened = true;
-            break;
-        }
-        Sleep(5);
-    }
-    if (!opened) {
+    const OpenedClipboard clipboard(8);
+    if (!clipboard) {
         return {};
     }
 
@@ -435,7 +428,6 @@ std::string ClipboardManager::getClipboardUtf8() {
             GlobalUnlock(hData);
         }
     }
-    CloseClipboard();
     return result;
 }
 
@@ -445,22 +437,14 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
     int wLen = MultiByteToWideChar(CP_UTF8, 0, utf8Text.c_str(), -1, nullptr, 0);
     if (wLen <= 0) return false;
 
-    bool opened = false;
-    for (int i = 0; i < 8; ++i) {
-        if (OpenClipboard(nullptr)) {
-            opened = true;
-            break;
-        }
-        Sleep(5);
-    }
-    if (!opened) {
+    const OpenedClipboard clipboard(8);
+    if (!clipboard) {
         return false;
     }
     EmptyClipboard();
 
     HGLOBAL hGlobal = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(wLen) * sizeof(wchar_t));
     if (!hGlobal) {
-        CloseClipboard();
         return false;
     }
 
@@ -478,7 +462,6 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
         GlobalFree(hGlobal);
     }
 
-    CloseClipboard();
     return ok;
 }
 
@@ -486,19 +469,18 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint
     if (!IsClipboardFormatAvailable(CF_BITMAP)) {
         return false;
     }
-    if (!OpenClipboard(nullptr)) {
+    const OpenedClipboard clipboard;
+    if (!clipboard) {
         return false;
     }
 
     HBITMAP hBmp = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP));
     if (!hBmp) {
-        CloseClipboard();
         return false;
     }
 
     BITMAP bm{};
     if (!GetObjectW(hBmp, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0) {
-        CloseClipboard();
         return false;
     }
 
@@ -550,7 +532,6 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint
     DeleteDC(hdcDst);
     DeleteDC(hdcSrc);
     ReleaseDC(nullptr, hdcScreen);
-    CloseClipboard();
 
     if (encoded.empty()) {
         return false;
