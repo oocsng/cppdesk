@@ -127,10 +127,10 @@ void testUiSegmentSlides() {
 // A control without words shows its name after a short rest of the pointer, on every screen
 void testUiHoverNames() {
     UiBench b(5003, "settings_permissions");
-    const auto row = b.app->regionRect("sett_auto_accept");
+    const auto row = b.app->regionRect("sett_def_perm_input");
     TEST_ASSERT(row.has_value());
     if (!row) return;
-    const std::string help = "Skip the prompt. Anyone with the password or code gets in.";
+    const std::string help = "They can move your mouse and type.";
     auto tips = [&](const std::string& ops) { return ops.find(" Tooltip ") != std::string::npos && drawsText(ops, help); };
     b.moveTo(row->centerX(), row->centerY());
     std::string ops;
@@ -140,6 +140,20 @@ void testUiHoverNames() {
     TEST_ASSERT(tips(ops));
     b.moveTo(2.0f, 799.0f);
     TEST_ASSERT(!tips(b.settle()));
+
+    // A row whose control has its own buttons explains itself on its name, and only there
+    UiBench p(5003, "settings_display");
+    const std::string about = "Finds this desk's public address.";
+    p.app->applySnapshotState("settings_network");
+    auto shown = [&](const std::string& ops) { return ops.find(" Tooltip ") != std::string::npos && drawsText(ops, about); };
+    TEST_ASSERT(!shown(p.settle()));
+    const auto stun = p.app->regionRect("field_stun_srv_sett");
+    TEST_ASSERT(stun.has_value());
+    if (!stun) return;
+    p.moveTo(stun->left - 60.0f, stun->centerY());
+    TEST_ASSERT(shown(p.settle()));
+    p.moveTo(stun->centerX(), stun->centerY());
+    TEST_ASSERT(!shown(p.settle()));
 }
 
 // The way out and the live microphone stay in view while someone is connected, however short or full the window is
@@ -160,6 +174,8 @@ void testUiSidebarKeepsTheGuest() {
         }
     }
     // The list above gives way: it scrolls to its last row
+    b.app->switchTabForTest(ActiveTab::Dashboard);
+    b.settle();
     TEST_ASSERT(!b.has("side_settings"));
     b.moveTo(100.0f, 60.0f);
     for (int i = 0; i < 12; ++i) b.app->onWheel(0.0f, -120.0f, 100.0f, 60.0f);
@@ -193,6 +209,8 @@ void testUiSidebarNavigates() {
     TEST_ASSERT(b.has("home_row_0") && !b.has("home_row_1"));   // one favorite
     TEST_ASSERT(b.click("side_settings"));
     TEST_ASSERT(!drawsText(b.settle(), "Desk ID or name") && !b.has("btn_connect"));
+    TEST_ASSERT(b.click("side_back"));
+    b.settle();
     TEST_ASSERT(b.click("side_desks_All"));
     b.settle();
     TEST_ASSERT(b.has("btn_connect") && b.has("home_row_2"));
@@ -365,7 +383,10 @@ void testUiSessionSidebar() {
     b.settle();
     TEST_ASSERT(b.click("side_settings"));
     b.settle();
-    TEST_ASSERT(b.has("side_settings") && !b.has("sess_disconnect"));
+    TEST_ASSERT(b.has("sett_page_general") && !b.has("sess_disconnect"));
+    TEST_ASSERT(b.click("side_back"));   // back to where Settings was opened from
+    b.settle();
+    TEST_ASSERT(b.has("sess_disconnect"));
 }
 
 // The picture fills the window below the bar: no margin, frame or shadow
@@ -398,6 +419,89 @@ void testUiSessionStates() {
     TEST_ASSERT(b.has("side_settings") && !b.has("sess_disconnect"));
 }
 
+// Five pages instead of eleven, and every setting is still on one of them
+void testUiSettingsPages() {
+    UiBench b(5030, "settings_appearance");
+    const std::pair<const char*, std::vector<const char*>> pages[] = {
+        { "sett_page_general", { "General", "Username", "Theme", "Reduce motion", "Show remote cursor", "Show frame rate in the session bar", "Flash the taskbar",
+                                 "Play a sound for requests", "Check for updates", "Release notes", "GitHub", "License", "Received files", "Clear", "Reset" } },
+        { "sett_page_picture", { "Picture and sound", "Connection preset", "Frame rate", "Adjust automatically on slow connections", "Picture quality", "Scaling",
+                                 "Use the graphics card", "Placeholder screen for headless host", "Microphone", "Test microphone", "Speakers", "Play test sound",
+                                 "Default volume", "Mute remote audio by default" } },
+        { "sett_page_access", { "Access", "Accept without asking", "Allow mouse and keyboard control", "Allow clipboard sharing", "Allow file transfers",
+                                "Shared sync folder", "Lock computer when session ends", "Allow pairing", "Paired desks", "Desks this one can enter",
+                                "Require a code for unattended access" } },
+        { "sett_page_network", { "Network", "Relay server", "Auth key", "STUN server", "Test & Ping", "Save & Apply", "Run a relay on this desk" } },
+        { "sett_page_glide", { "Glide" } },
+    };
+    for (const auto& [page, words] : pages) {
+        TEST_ASSERT(b.click(page));
+        const std::string ops = b.settle();
+        for (const char* w : words) {
+            if (!drawsText(ops, w)) std::cout << "  missing: " << w << "\n";
+            TEST_ASSERT(drawsText(ops, w));
+        }
+    }
+    TEST_ASSERT(b.click("side_back"));
+    b.settle();
+    TEST_ASSERT(b.has("btn_connect"));
+}
+
+// Every block can be reached in the smallest window, and the page scrolls to its very end
+void testUiSettingsScroll() {
+    const std::pair<const char*, const char*> blocks[] = {
+        { "settings_profile", "sett_profile_pick" }, { "settings_appearance", "sett_theme_dark" }, { "settings_system", "sett_notif_sound" }, { "settings_about", "sett_check_updates_top" },
+        { "settings_display", "sett_prof_low" }, { "settings_audio", "sett_mic_test" }, { "settings_permissions", "sett_auto_accept" },
+        { "settings_2fa", "sett_totp_verify" }, { "settings_network", "sett_apply_relay" } };
+    for (const auto& [state, control] : blocks) {
+        UiBench b(5031, state);
+        b.w = 900.0f;
+        b.h = 600.0f;
+        b.app->applySnapshotState(state);
+        b.settle();
+        const auto r = b.app->regionRect(control);
+        if (!r) std::cout << "  not in view: " << control << "\n";
+        TEST_ASSERT(r && r->top >= 0.0f && r->bottom <= 600.0f && r->left > theme::sidebarWidth && r->right <= 900.0f);
+    }
+    UiBench b(5032, "settings_appearance");
+    b.w = 900.0f;
+    b.h = 600.0f;
+    b.settle();
+    TEST_ASSERT(!b.has("sett_reset_defaults"));
+    for (int i = 0; i < 40; ++i) b.app->onWheel(0.0f, -120.0f, 600.0f, 300.0f);
+    b.settle();
+    TEST_ASSERT(b.has("sett_reset_defaults"));
+}
+
+// Text longer than its box shows its beginning until you type in it, then its end
+void testUiLongTextInField() {
+    UiBench n(5034, "settings_privacy");
+    if (!n.has("field_cloak_keywords")) return;   // the block exists only on Windows
+    auto textLeft = [&](const std::string& ops) {
+        std::istringstream in(ops);
+        float l = 9999.0f;
+        for (std::string line; std::getline(in, line);) {
+            if (line.rfind("drawText ", 0) == 0 && line.find(", Authenticator, ") != std::string::npos) std::istringstream(line.substr(9)) >> l;
+        }
+        return l;
+    };
+    const auto r = n.app->regionRect("field_cloak_keywords");
+    const float rest = textLeft(n.settle());
+    TEST_ASSERT(rest > r->left && rest < r->right);
+    TEST_ASSERT(n.click("field_cloak_keywords"));
+    TEST_ASSERT(textLeft(n.settle()) < r->left);
+}
+
+// Opening the page must not open the microphone, and what weakens security says so without a hover
+void testUiSettingsSafety() {
+    UiBench b(5033, "settings_audio");
+    TEST_ASSERT(b.has("sett_mic_test") && !b.net->isVoiceMonitoring());
+    UiBench a(5033, "settings_permissions");
+    const std::string ops = a.settle();
+    TEST_ASSERT(drawsText(ops, "Skip the prompt. Anyone with the password or code gets in."));
+    TEST_ASSERT(drawsText(ops, "Desks that got in once can come back without a password. Off by default."));
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -414,4 +518,8 @@ void testMinimalUi() {
     testUiSessionSidebar();
     testUiSessionPicture();
     testUiSessionStates();
+    testUiSettingsPages();
+    testUiSettingsScroll();
+    testUiSettingsSafety();
+    testUiLongTextInField();
 }

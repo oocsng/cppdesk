@@ -9175,7 +9175,7 @@ void testShellCapabilityGating() {
     FakeShell all;
     std::string sysAll = renderAppState(id, net, all, "settings_system");
     std::string dashAll = renderAppState(id, net, all, "dashboard_light");
-    TEST_ASSERT(sysAll.find("|Uninstall") != std::string::npos);
+    TEST_ASSERT(sysAll.find("|Install\n") != std::string::npos);
     TEST_ASSERT(sysAll.find("Windows service") != std::string::npos);
     TEST_ASSERT(sysAll.find("Windows notifications") != std::string::npos);
 
@@ -9183,7 +9183,7 @@ void testShellCapabilityGating() {
     none.service = none.elevation = none.shortcut = none.actionCenter = none.tray = false;
     std::string sysNone = renderAppState(id, net, none, "settings_system");
     std::string deskNone = renderAppState(id, net, none, "desk_popover");
-    TEST_ASSERT(sysNone.find("|Uninstall") == std::string::npos);
+    TEST_ASSERT(sysNone.find("|Install\n") == std::string::npos);
     TEST_ASSERT(sysNone.find("Windows service") == std::string::npos);
     TEST_ASSERT(sysNone.find("Windows notifications") == std::string::npos);
     TEST_ASSERT(sysNone.find("Minimize to the tray") == std::string::npos);
@@ -9242,7 +9242,7 @@ void testAppUiRendersEveryScreenHeadless() {
     TEST_ASSERT(paired.find("|Paired desks") != std::string::npos);
     TEST_ASSERT(paired.find("|Desks this one can enter") != std::string::npos);
     TEST_ASSERT(paired.find("|Forget") != std::string::npos);
-    TEST_ASSERT(paired.find("|Office \xC2\xB7 555 000 111 \xC2\xB7 paired 2023-11-14") != std::string::npos);
+    TEST_ASSERT(paired.find("|Office\n") != std::string::npos && paired.find("|555 000 111 \xC2\xB7 paired 2023-11-14") != std::string::npos);
     TEST_ASSERT(paired.find("None yet") == std::string::npos);
     // The seeded peers never leak into another state, and the lists are empty by default.
     std::string plain = renderAppState(id, net, shell, "settings_permissions");
@@ -9511,14 +9511,14 @@ void testHostPermissionUi() {
         shell.hostPerms = { false, false };
         const std::string dash = renderAppState(id, net, shell, "dashboard_light");
         TEST_ASSERT(dash.find("|Allow screen sharing") == npos && dash.find("|This desk is ready") != npos);
-        TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("|Needs permission") == npos);
+        TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("|Needs permission") == npos);
         TEST_ASSERT(renderAppState(id, net, shell, "modal_approval").find("are off in macOS") == npos);
     }
     {   // Granted: no card, "Allowed" in settings, no warning.
         FakeShell shell;
         shell.hostPermsCap = true;
         TEST_ASSERT(renderAppState(id, net, shell, "dashboard_light").find("|Allow screen sharing") == npos);
-        TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("|Allowed") != npos);
+        TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("|Allowed") != npos);
         TEST_ASSERT(renderAppState(id, net, shell, "modal_approval").find("are off in macOS") == npos);
     }
     {   // Missing: the card replaces "This desk is ready", settings say what is off, the request dialog warns.
@@ -9527,7 +9527,7 @@ void testHostPermissionUi() {
         shell.hostPerms = { false, false };
         const std::string dash = renderAppState(id, net, shell, "dashboard_light");
         TEST_ASSERT(dash.find("|Allow screen sharing") != npos && dash.find("|This desk is ready") == npos);
-        TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("|Needs permission") != npos);
+        TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("|Needs permission") != npos);
         TEST_ASSERT(renderAppState(id, net, shell, "modal_approval").find("Screen Recording and Accessibility are off in macOS") != npos);
     }
 
@@ -9614,7 +9614,7 @@ void testWaylandShareNoticeUi() {
 
     {   // Nothing to say: nothing is drawn
         TEST_ASSERT(renderAppState(id, net, shell, "dashboard_light").find("|Screen sharing") == npos);
-        TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("WAYLAND SCREEN SHARING") == npos);
+        TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("Wayland screen sharing") == npos);
     }
     {   // Refused, in a session: the dashboard's session box says so, in plain words, on every platform
         const std::string denied = renderAppState(id, net, shell, "dashboard_wayland_denied");
@@ -9626,12 +9626,12 @@ void testWaylandShareNoticeUi() {
     }
     {   // Settings: the same words, labelled experimental; gone again when there is nothing to say
         net.setShareNoticeForTest({ShareState::Denied, ""});
-        const std::string settings = renderAppState(id, net, shell, "settings_system");
+        const std::string settings = renderAppState(id, net, shell, "settings_permissions");
         TEST_ASSERT(settings.find("|Wayland screen sharing (experimental)") != npos && settings.find("|Screen sharing is off") != npos);
         net.setShareNoticeForTest({ShareState::Running, ""});
-        TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("WAYLAND SCREEN SHARING") == npos);
+        TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("Wayland screen sharing") == npos);
         net.setShareNoticeForTest({});
-        TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("WAYLAND SCREEN SHARING") == npos);
+        TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("Wayland screen sharing") == npos);
     }
     {   // The restore token: loaded from the settings at start, saved by the tick once per change
         AppSettings s = id.settings();
@@ -11099,6 +11099,14 @@ void testPairingOfferEveryConnection() {
 
         // Back on the dashboard with A still connected, dial B. The UI does not tick until B is up, as when a quick
         // LAN handshake (or a busy message queue) beats the next timer tick: B still gets its own offer.
+        frame();
+        const auto bar = app.regionRect("sess_sidebar");   // the list is tucked away during a session
+        TEST_ASSERT(bar.has_value());
+        if (bar) {
+            app.onMouseMove(bar->centerX(), bar->centerY());
+            app.onMouseButton(MouseButtonId::Left, true, bar->centerX(), bar->centerY());
+            app.onMouseButton(MouseButtonId::Left, false, bar->centerX(), bar->centerY());
+        }
         TEST_ASSERT(clickText("All") && connected());
         app.onText(std::string(40, '\b') + "127.0.0.1:" + std::to_string(hostB.hostListenPort()));
         TEST_ASSERT(clickText("Connect"));
@@ -13482,12 +13490,9 @@ void testSettingsProfile() {
     app.onText("\x01");
     app.onText("  Kim  ");
     TEST_ASSERT(id.settings().displayName == "Jane");   // still typing
-    click("side_desks_All");                             // leaving the page saves, trimmed
+    click("side_back");                                  // leaving the page saves, trimmed
     TEST_ASSERT(id.settings().displayName == "Kim");
 
-    app.applySnapshotState("settings_appearance");
-    settle();
-    TEST_ASSERT(!shows(kHelper));
     app.applySnapshotState("settings_profile");
     settle();
     TEST_ASSERT(shows(kHelper));

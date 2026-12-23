@@ -1,91 +1,108 @@
 beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
 pushClip 220.00 0.00 1280.00 800.00
-fillRoundRect 224.00 12.00 462.00 804.00 r28.00 c0.00,0.00,0.00,0.01
-fillRoundRect 228.00 14.00 458.00 798.00 r24.00 c0.00,0.00,0.00,0.01
-fillRoundRect 231.00 15.50 455.00 793.50 r21.00 c0.00,0.00,0.00,0.01
-fillRoundRect 234.00 17.00 452.00 789.00 r18.00 c0.00,0.00,0.00,0.01
-fillRoundRect 236.00 18.00 450.00 786.00 r16.00 c0.00,0.00,0.00,0.01
-fillRoundRect 237.50 18.75 448.50 783.75 r14.50 c0.00,0.00,0.00,0.01
-fillRoundRect 224.00 12.00 462.00 804.00 r28.00 c0.00,0.00,0.00,0.02
-fillRoundRect 228.00 14.00 458.00 798.00 r24.00 c0.00,0.00,0.00,0.02
-fillRoundRect 231.00 15.50 455.00 793.50 r21.00 c0.00,0.00,0.00,0.02
-fillRoundRect 234.00 17.00 452.00 789.00 r18.00 c0.00,0.00,0.00,0.02
-fillRoundRect 236.00 18.00 450.00 786.00 r16.00 c0.00,0.00,0.00,0.02
-fillRoundRect 237.50 18.75 448.50 783.75 r14.50 c0.00,0.00,0.00,0.02
-fillRoundRect 238.00 18.00 448.00 782.00 r14.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 238.00 18.00 448.00 782.00 r14.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 254.00 32.00 432.00 56.00 Subheading LC c0.11,0.11,0.12,1.00 |Settings
-drawText 264.00 68.00 428.00 104.00 Body LC c0.35,0.35,0.36,1.00 |Profile
-drawText 264.00 108.00 428.00 144.00 Body LC c0.35,0.35,0.36,1.00 |Appearance
-drawText 264.00 148.00 428.00 184.00 Body LC c0.35,0.35,0.36,1.00 |Display & quality
-drawText 264.00 188.00 428.00 224.00 Body LC c0.35,0.35,0.36,1.00 |Audio & voice
-fillRoundRect 250.00 228.00 436.00 264.00 r8.00 c0.96,0.96,0.96,1.00
-fillRoundRect 250.00 237.00 253.00 255.00 r1.50 c0.77,0.33,0.18,1.00
-drawText 264.00 228.00 428.00 264.00 BodyBold LC c0.11,0.11,0.12,1.00 |Permissions
-drawText 264.00 268.00 428.00 304.00 Body LC c0.35,0.35,0.36,1.00 |Two-factor sign-in
-drawText 264.00 308.00 428.00 344.00 Body LC c0.35,0.35,0.36,1.00 |Network
-drawText 264.00 348.00 428.00 384.00 Body LC c0.35,0.35,0.36,1.00 |Privacy
-drawText 264.00 388.00 428.00 424.00 Body LC c0.35,0.35,0.36,1.00 |System
-drawText 264.00 428.00 428.00 464.00 Body LC c0.35,0.35,0.36,1.00 |About
-drawText 264.00 468.00 428.00 504.00 Body LC c0.35,0.35,0.36,1.00 |Glide
-drawText 250.00 754.00 436.00 772.00 Small CC c0.39,0.39,0.41,1.00 |v1.0.4
-fillRoundRect 448.00 11.10 1276.00 803.10 r30.00 c0.00,0.00,0.00,0.01
-fillRoundRect 452.00 13.10 1272.00 797.10 r26.00 c0.00,0.00,0.00,0.01
-fillRoundRect 455.00 14.60 1269.00 792.60 r23.00 c0.00,0.00,0.00,0.01
-fillRoundRect 458.00 16.10 1266.00 788.10 r20.00 c0.00,0.00,0.00,0.01
-fillRoundRect 460.00 17.10 1264.00 785.10 r18.00 c0.00,0.00,0.00,0.01
-fillRoundRect 461.50 17.85 1262.50 782.85 r16.50 c0.00,0.00,0.00,0.01
-fillRoundRect 448.00 11.10 1276.00 803.10 r30.00 c0.00,0.00,0.00,0.02
-fillRoundRect 452.00 13.10 1272.00 797.10 r26.00 c0.00,0.00,0.00,0.02
-fillRoundRect 455.00 14.60 1269.00 792.60 r23.00 c0.00,0.00,0.00,0.02
-fillRoundRect 458.00 16.10 1266.00 788.10 r20.00 c0.00,0.00,0.00,0.02
-fillRoundRect 460.00 17.10 1264.00 785.10 r18.00 c0.00,0.00,0.00,0.02
-fillRoundRect 461.50 17.85 1262.50 782.85 r16.50 c0.00,0.00,0.00,0.02
-fillRoundRect 462.00 17.10 1262.00 781.10 r16.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 462.00 17.10 1262.00 781.10 r16.00 c0.91,0.91,0.92,1.00 w1.00
-pushClip 462.00 17.10 1262.00 781.10
-drawText 486.00 37.10 1238.00 61.10 Heading LC c0.11,0.11,0.12,1.00 |Permissions
-drawText 486.00 62.10 1238.00 78.10 Small LC c0.35,0.35,0.36,1.00 |What people who connect to this desk can do.
-fillRoundRect 486.00 84.10 1238.00 316.10 r12.00 c0.96,0.96,0.96,1.00
-strokeRoundRect 486.00 84.10 1238.00 316.10 r12.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 502.00 92.10 1222.00 106.10 BodyBold LC c0.11,0.11,0.12,1.00 |When someone connects
-drawText 502.00 110.10 1172.00 134.10 Body LC c0.11,0.11,0.12,1.00 |Automatically accept incoming connections
-fillRoundRect 1184.00 111.10 1222.00 133.10 r11.00 c0.85,0.85,0.87,1.00
-fillRoundRect 1186.00 114.10 1204.00 132.10 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1186.00 113.10 1204.00 131.10 r9.00 c1.00,1.00,1.00,1.00
-drawText 502.00 138.10 1172.00 162.10 Body LC c0.11,0.11,0.12,1.00 |Allow mouse and keyboard control
-fillRoundRect 1184.00 139.10 1222.00 161.10 r11.00 c0.77,0.33,0.18,1.00
-fillRoundRect 1202.00 142.10 1220.00 160.10 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1202.00 141.10 1220.00 159.10 r9.00 c1.00,1.00,1.00,1.00
-drawText 502.00 166.10 1172.00 190.10 Body LC c0.11,0.11,0.12,1.00 |Allow clipboard sharing
-fillRoundRect 1184.00 167.10 1222.00 189.10 r11.00 c0.77,0.33,0.18,1.00
-fillRoundRect 1202.00 170.10 1220.00 188.10 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1202.00 169.10 1220.00 187.10 r9.00 c1.00,1.00,1.00,1.00
-drawText 502.00 194.10 1172.00 218.10 Body LC c0.11,0.11,0.12,1.00 |Allow file transfers
-fillRoundRect 1184.00 195.10 1222.00 217.10 r11.00 c0.77,0.33,0.18,1.00
-fillRoundRect 1202.00 198.10 1220.00 216.10 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1202.00 197.10 1220.00 215.10 r9.00 c1.00,1.00,1.00,1.00
-drawText 502.00 228.10 632.00 242.10 Small LC c0.11,0.11,0.12,1.00 |Shared sync folder
-drawText 632.00 228.10 1078.00 242.10 Small LC c0.39,0.39,0.41,1.00 |Not chosen, so folder sync is off
-fillRoundRect 1086.00 222.10 1160.00 248.10 r6.00 c0.94,0.94,0.95,1.00
-drawText 1086.00 222.10 1160.00 248.10 Small CC c0.11,0.11,0.12,1.00 |Choose…
-drawText 502.00 254.10 1172.00 278.10 Body LC c0.11,0.11,0.12,1.00 |Lock computer when session ends
-fillRoundRect 1184.00 255.10 1222.00 277.10 r11.00 c0.85,0.85,0.87,1.00
-fillRoundRect 1186.00 258.10 1204.00 276.10 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1186.00 257.10 1204.00 275.10 r9.00 c1.00,1.00,1.00,1.00
-drawText 502.00 282.10 1172.00 306.10 Body LC c0.11,0.11,0.12,1.00 |Allow pairing
-fillRoundRect 1184.00 283.10 1222.00 305.10 r11.00 c0.85,0.85,0.87,1.00
-fillRoundRect 1186.00 286.10 1204.00 304.10 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1186.00 285.10 1204.00 303.10 r9.00 c1.00,1.00,1.00,1.00
-fillRoundRect 486.00 328.10 1238.00 390.10 r12.00 c0.96,0.96,0.96,1.00
-strokeRoundRect 486.00 328.10 1238.00 390.10 r12.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 502.00 336.10 1222.00 350.10 BodyBold LC c0.11,0.11,0.12,1.00 |Paired desks
-drawText 502.00 354.10 1222.00 382.10 Small LC c0.39,0.39,0.41,1.00 |None yet
-fillRoundRect 486.00 402.10 1238.00 464.10 r12.00 c0.96,0.96,0.96,1.00
-strokeRoundRect 486.00 402.10 1238.00 464.10 r12.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 502.00 410.10 1222.00 424.10 BodyBold LC c0.11,0.11,0.12,1.00 |Desks this one can enter
-drawText 502.00 428.10 1222.00 456.10 Small LC c0.39,0.39,0.41,1.00 |None yet
+pushClip 220.00 0.00 1280.00 800.00
+drawText 440.00 48.00 1060.00 86.00 Title LC c0.11,0.11,0.12,1.00 |Access
+drawText 440.00 104.00 1060.00 124.00 BodyBold LC c0.11,0.11,0.12,1.00 |When someone connects
+fillRoundRect 440.00 132.00 1060.00 440.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 132.00 994.00 194.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 152.00 1044.00 174.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 155.00 1026.00 173.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 154.00 1026.00 172.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 143.00 994.00 163.00 Body LC c0.11,0.11,0.12,1.00 |Accept without asking
+drawText 456.00 163.00 994.00 181.00 Small LC c0.35,0.35,0.36,1.00 |Skip the prompt. Anyone with the password or code gets in.
+fillRoundRect 456.00 194.00 1044.00 195.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 194.00 994.00 240.00 Body LC c0.11,0.11,0.12,1.00 |Allow mouse and keyboard control
+fillRoundRect 1006.00 206.00 1044.00 228.00 r11.00 c0.77,0.33,0.18,1.00
+fillRoundRect 1024.00 209.00 1042.00 227.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1024.00 208.00 1042.00 226.00 r9.00 c1.00,1.00,1.00,1.00
+fillRoundRect 456.00 240.00 1044.00 241.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 240.00 994.00 286.00 Body LC c0.11,0.11,0.12,1.00 |Allow clipboard sharing
+fillRoundRect 1006.00 252.00 1044.00 274.00 r11.00 c0.77,0.33,0.18,1.00
+fillRoundRect 1024.00 255.00 1042.00 273.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1024.00 254.00 1042.00 272.00 r9.00 c1.00,1.00,1.00,1.00
+fillRoundRect 456.00 286.00 1044.00 287.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 286.00 994.00 332.00 Body LC c0.11,0.11,0.12,1.00 |Allow file transfers
+fillRoundRect 1006.00 298.00 1044.00 320.00 r11.00 c0.77,0.33,0.18,1.00
+fillRoundRect 1024.00 301.00 1042.00 319.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1024.00 300.00 1042.00 318.00 r9.00 c1.00,1.00,1.00,1.00
+fillRoundRect 456.00 332.00 1044.00 333.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 976.00 348.00 1044.00 378.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 976.00 348.00 1044.00 378.00 Small CC c0.11,0.11,0.12,1.00 |Choose…
+drawText 456.00 343.00 964.00 363.00 Body LC c0.11,0.11,0.12,1.00 |Shared sync folder
+drawText 456.00 363.00 964.00 381.00 Small LC c0.35,0.35,0.36,1.00 |Not chosen, so folder sync is off
+fillRoundRect 456.00 394.00 1044.00 395.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 394.00 994.00 440.00 Body LC c0.11,0.11,0.12,1.00 |Lock computer when session ends
+fillRoundRect 1006.00 406.00 1044.00 428.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 409.00 1026.00 427.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 408.00 1026.00 426.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 440.00 468.00 1060.00 488.00 BodyBold LC c0.11,0.11,0.12,1.00 |Pairing
+fillRoundRect 440.00 496.00 1060.00 558.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 496.00 994.00 558.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 516.00 1044.00 538.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 519.00 1026.00 537.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 518.00 1026.00 536.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 507.00 994.00 527.00 Body LC c0.11,0.11,0.12,1.00 |Allow pairing
+drawText 456.00 527.00 994.00 545.00 Small LC c0.35,0.35,0.36,1.00 |Desks that got in once can come back without a password. Off by default.
+drawText 440.00 586.00 1060.00 606.00 BodyBold LC c0.11,0.11,0.12,1.00 |Paired desks
+fillRoundRect 440.00 614.00 1060.00 658.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 614.00 1044.00 658.00 Body LC c0.39,0.39,0.41,1.00 |None yet
+drawText 440.00 686.00 1060.00 706.00 BodyBold LC c0.11,0.11,0.12,1.00 |Desks this one can enter
+fillRoundRect 440.00 714.00 1060.00 758.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 714.00 1044.00 758.00 Body LC c0.39,0.39,0.41,1.00 |None yet
+drawText 440.00 786.00 1060.00 806.00 BodyBold LC c0.11,0.11,0.12,1.00 |Two-factor sign-in
+fillRoundRect 440.00 814.00 1060.00 876.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 814.00 994.00 876.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 834.00 1044.00 856.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 837.00 1026.00 855.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 836.00 1026.00 854.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 825.00 994.00 845.00 Body LC c0.11,0.11,0.12,1.00 |Require a code for unattended access
+drawText 456.00 845.00 994.00 863.00 Small LC c0.35,0.35,0.36,1.00 |Ask for a code from an authenticator app when someone connects while you are away.
+drawText 440.00 904.00 1060.00 924.00 BodyBold LC c0.11,0.11,0.12,1.00 |Privacy screen
+fillRoundRect 440.00 932.00 1060.00 1078.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 932.00 692.00 982.00 Body LC c0.11,0.11,0.12,1.00 |Name on it
+fillRoundRect 704.00 941.00 1044.00 973.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 704.00 941.00 1044.00 973.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
+pushClip 715.00 943.00 1032.00 971.00
+drawText 716.00 943.00 1032.00 971.00 Body LC c0.11,0.11,0.12,1.00 |CppDesk Enterprise Security
 popClip
+fillRoundRect 456.00 982.00 1044.00 983.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 982.00 692.00 1032.00 Body LC c0.11,0.11,0.12,1.00 |Message
+fillRoundRect 704.00 991.00 972.00 1023.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 704.00 991.00 972.00 1023.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
+pushClip 715.00 993.00 960.00 1021.00
+drawText 716.00 993.00 1229.00 1021.00 Body LC c0.11,0.11,0.12,1.00 |Privacy screen is on. Move the mouse or press a key on this PC to end it.
+popClip
+fillRoundRect 980.00 991.00 1044.00 1023.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 980.00 991.00 1044.00 1023.00 Small CC c0.11,0.11,0.12,1.00 |Save
+fillRoundRect 456.00 1032.00 1044.00 1033.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 1032.00 994.00 1078.00 Body LC c0.11,0.11,0.12,1.00 |Show this desk's ID on the privacy screen
+fillRoundRect 1006.00 1044.00 1044.00 1066.00 r11.00 c0.77,0.33,0.18,1.00
+fillRoundRect 1024.00 1047.00 1042.00 1065.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1024.00 1046.00 1042.00 1064.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 440.00 1106.00 1060.00 1126.00 BodyBold LC c0.11,0.11,0.12,1.00 |Sensitive windows
+fillRoundRect 440.00 1134.00 1060.00 1280.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 1134.00 994.00 1180.00 Body LC c0.11,0.11,0.12,1.00 |Hide sensitive windows from the remote view
+fillRoundRect 1006.00 1146.00 1044.00 1168.00 r11.00 c0.77,0.33,0.18,1.00
+fillRoundRect 1024.00 1149.00 1042.00 1167.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1024.00 1148.00 1042.00 1166.00 r9.00 c1.00,1.00,1.00,1.00
+fillRoundRect 456.00 1180.00 1044.00 1181.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 1180.00 792.00 1230.00 Body LC c0.11,0.11,0.12,1.00 |How they look
+fillRoundRect 804.00 1189.00 1044.00 1221.00 r8.00 c0.94,0.94,0.95,1.00
+fillRoundRect 806.00 1192.00 924.00 1220.00 r6.50 c0.00,0.00,0.00,0.10
+fillRoundRect 806.00 1191.00 924.00 1219.00 r6.50 c1.00,1.00,1.00,1.00
+drawText 806.00 1191.00 924.00 1219.00 Small CC c0.11,0.11,0.12,1.00 |Solid block
+drawText 924.00 1191.00 1042.00 1219.00 Small CC c0.35,0.35,0.36,1.00 |Pixelate
+fillRoundRect 456.00 1230.00 1044.00 1231.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 1230.00 632.00 1280.00 Body LC c0.11,0.11,0.12,1.00 |Window titles
+fillRoundRect 644.00 1239.00 972.00 1271.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 644.00 1239.00 972.00 1271.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
+pushClip 655.00 1241.00 960.00 1269.00
+drawText 656.00 1241.00 1211.00 1269.00 Body LC c0.11,0.11,0.12,1.00 |KeePass, Bitwarden, 1Password, Authenticator, Credential, Wallet, .env, Banking
+popClip
+fillRoundRect 980.00 1239.00 1044.00 1271.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 980.00 1239.00 1044.00 1271.00 Small CC c0.11,0.11,0.12,1.00 |Save
+popClip
+fillRoundRect 1269.00 8.00 1275.00 487.51 r3.00 c0.39,0.39,0.41,0.35
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
@@ -102,30 +119,32 @@ fillEllipse 194.00 753.00 1.12 1.12 c0.39,0.39,0.41,1.00
 fillEllipse 197.85 753.00 1.12 1.12 c0.39,0.39,0.41,1.00
 drawText 20.00 765.00 200.00 783.00 Small LC c0.35,0.35,0.36,1.00 |Code k7m2qp
 pushClip 0.00 0.00 219.00 710.00
-fillRoundRect 10.00 202.00 210.00 234.00 r7.00 c0.92,0.92,0.93,1.00
-drawText 20.00 12.00 200.00 36.00 Small LC c0.39,0.39,0.41,1.00 |Desks
-strokeRoundRect 21.69 45.98 36.31 55.44 r1.72 c0.66,0.26,0.12,1.00 w1.29
-strokePath M29.00,55.44 L29.00,58.45 c0.66,0.26,0.12,1.00 w1.29
-strokePath M25.56,58.45 L32.44,58.45 c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 36.00 200.00 68.00 Body LC c0.11,0.11,0.12,1.00 |All
-setTransform 7.22 0.00 0.00 7.22 29.00 84.52
-strokePath M-0.00,-1.00 L0.25,-0.34 L0.95,-0.31 L0.40,0.13 L0.59,0.81 L-0.00,0.42 L-0.59,0.81 L-0.40,0.13 L-0.95,-0.31 L-0.25,-0.34 Z c0.66,0.26,0.12,1.00 w0.18
-setTransform 1.00 0.00 0.00 1.00 0.00 0.00
-drawText 48.00 68.00 200.00 100.00 Body LC c0.11,0.11,0.12,1.00 |Favorites
-fillEllipse 29.00 120.82 1.38 1.38 c0.66,0.26,0.12,1.00
-strokePath M25.99,117.81 A32.01,117.81,4.26,cw,small c0.66,0.26,0.12,1.00 w1.29
-strokePath M23.24,115.05 A34.76,115.05,8.17,cw,small c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 100.00 200.00 132.00 Body LC c0.11,0.11,0.12,1.00 |Nearby
-drawText 20.00 146.00 200.00 170.00 Small LC c0.39,0.39,0.41,1.00 |More
-strokePath M21.69,191.59 L21.69,180.41 L26.42,180.41 L28.31,182.73 L36.31,182.73 L36.31,191.59 Z c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 170.00 200.00 202.00 Body LC c0.11,0.11,0.12,1.00 |Files
-strokePath M22.12,214.39 L24.36,214.39 c0.66,0.26,0.12,1.00 w1.29
-strokePath M28.83,214.39 L35.88,214.39 c0.66,0.26,0.12,1.00 w1.29
-strokeEllipse 26.59 214.39 2.24 2.24 c0.66,0.26,0.12,1.00 w1.29
-strokePath M22.12,221.61 L29.17,221.61 c0.66,0.26,0.12,1.00 w1.29
-strokePath M33.64,221.61 L35.88,221.61 c0.66,0.26,0.12,1.00 w1.29
-strokeEllipse 31.41 221.61 2.24 2.24 c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 202.00 200.00 234.00 BodyBold LC c0.11,0.11,0.12,1.00 |Settings
+fillRoundRect 10.00 146.00 210.00 178.00 r7.00 c0.92,0.92,0.93,1.00
+strokePath M31.41,22.84 L26.25,28.00 L31.41,33.16 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 12.00 200.00 44.00 Body LC c0.11,0.11,0.12,1.00 |Back
+drawText 20.00 58.00 200.00 82.00 Small LC c0.39,0.39,0.41,1.00 |Settings
+strokePath M22.12,94.39 L24.36,94.39 c0.66,0.26,0.12,1.00 w1.29
+strokePath M28.83,94.39 L35.88,94.39 c0.66,0.26,0.12,1.00 w1.29
+strokeEllipse 26.59 94.39 2.24 2.24 c0.66,0.26,0.12,1.00 w1.29
+strokePath M22.12,101.61 L29.17,101.61 c0.66,0.26,0.12,1.00 w1.29
+strokePath M33.64,101.61 L35.88,101.61 c0.66,0.26,0.12,1.00 w1.29
+strokeEllipse 31.41 101.61 2.24 2.24 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 82.00 200.00 114.00 Body LC c0.11,0.11,0.12,1.00 |General
+strokeRoundRect 21.69 123.98 36.31 133.44 r1.72 c0.66,0.26,0.12,1.00 w1.29
+strokePath M29.00,133.44 L29.00,136.45 c0.66,0.26,0.12,1.00 w1.29
+strokePath M25.56,136.45 L32.44,136.45 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 114.00 200.00 146.00 Body LC c0.11,0.11,0.12,1.00 |Picture and sound
+strokeRoundRect 23.84 160.97 34.16 168.54 r1.72 c0.66,0.26,0.12,1.00 w1.29
+strokePath M25.90,160.97 L25.90,158.56 A32.10,158.56,3.10,cw,small L32.10,160.97 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 146.00 200.00 178.00 BodyBold LC c0.11,0.11,0.12,1.00 |Access
+strokeEllipse 29.00 194.00 6.71 6.71 c0.66,0.26,0.12,1.00 w1.29
+strokeEllipse 29.00 194.00 2.92 6.71 c0.66,0.26,0.12,1.00 w1.29
+strokePath M22.29,194.00 L35.71,194.00 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 178.00 200.00 210.00 Body LC c0.11,0.11,0.12,1.00 |Network
+strokePath M22.12,226.00 L35.88,226.00 c0.66,0.26,0.12,1.00 w1.29
+strokePath M25.04,222.90 L21.95,226.00 L25.04,229.10 c0.66,0.26,0.12,1.00 w1.29
+strokePath M32.96,222.90 L36.05,226.00 L32.96,229.10 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 210.00 200.00 242.00 Body LC c0.11,0.11,0.12,1.00 |Glide
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

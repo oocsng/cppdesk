@@ -61,19 +61,7 @@ enum class ActiveTab : uint8_t {
     Fleet         = 3     // "Do it on all": a grid of paired PCs
 };
 
-enum class SettingsSection : uint8_t {
-    Appearance      = 0,
-    DisplayQuality  = 1,
-    AudioVoice      = 2,
-    Permissions     = 3,
-    TwoFactorAuth   = 4,
-    NetworkRelay    = 5,
-    CurtainPrivacy  = 6,
-    SystemService   = 7,
-    About           = 8,
-    Glide           = 9,
-    Profile         = 10
-};
+enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide };
 
 enum class FocusedField : uint8_t {
     None            = 0,
@@ -332,7 +320,22 @@ private:
     void drawRemoteSessionView(const UiRect& bounds, float alpha = 1.0f);
     void drawSettingsView(const UiRect& bounds, float alpha = 1.0f);
     void drawGlideSettings(float cx, float crx, float& cy);
-    void drawSettingsProfile(float cx, float crx, float& cy);
+    // One row of a settings group. "opening": its height is animated, so its content is clipped to it.
+    struct SettingRow { float height; std::function<void(const UiRect&)> draw; bool opening = false; };
+    void drawGroup(const std::string& title, const std::vector<SettingRow>& rows, float x, float rx, float& y);
+    SettingRow switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp = false);
+    SettingRow controlRow(std::string label, float controlW, std::function<void(const UiRect&)> control, std::string help = {});
+    SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
+    template <class F> void changeSettings(F change) {
+        AppSettings s = identity_.settings();
+        change(s);
+        identity_.updateSettings(s);
+    }
+    void openSettingsPage(SettingsPage page);
+    void drawSettingsGeneral(float x, float rx, float& y);
+    void drawSettingsPictureSound(float x, float rx, float& y);
+    void drawSettingsAccess(float x, float rx, float& y);
+    void drawSettingsNetwork(float x, float rx, float& y);
     void commitDisplayName();                       // normalises displayNameEdit_ and saves it when it changed
     void setOwnPicture(const std::string& path);    // picks, normalises and stores the own picture, then tells peers
     std::string ownAvatarName() const;              // the username, else the computer name
@@ -376,7 +379,6 @@ private:
     void drawSparkline(const UiRect& r, const float* values, size_t count, float maxVal, ui::Color color, float alpha = 1.0f);
     void drawIconStar(float cx, float cy, float radius, bool filled, ui::Color color);
     void drawIconClose(float cx, float cy, float halfSize, ui::Color color, float strokeWidth = 1.6f);
-    void drawIconTheme(float cx, float cy, float radius, bool isDark, ui::Color color);
     void fillRoundRect(const UiRect& r, float radius, ui::Color color);
     void strokeRoundRect(const UiRect& r, float radius, ui::Color color, float strokeWidth = 1.0f);
     void drawText(const std::string& utf8, const UiRect& r, ui::FontRole font, ui::Color color,
@@ -631,8 +633,11 @@ private:
     float                   diagnosticsScrollOffset_ = 0.0f;
 
     // Settings Tab vertical scroll & section state
-    SettingsSection              settingsSection_ = SettingsSection::Appearance;
-    bool                         voiceMonitorAttempted_ = false;
+    SettingsPage                 settingsPage_ = SettingsPage::General;
+    ActiveTab                    settingsBack_ = ActiveTab::Dashboard;   // where Settings was opened from
+    std::string                  settingsJump_;                          // a block to scroll to once it is drawn
+    std::optional<float>         settingsJumpY_;
+    bool                         totpSetupOpen_ = false;
     std::vector<AudioDeviceDesc> cachedInputDevices_;
     std::vector<AudioDeviceDesc> cachedOutputDevices_;
     bool                         showAudioInputMenu_ = false;

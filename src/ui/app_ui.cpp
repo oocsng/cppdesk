@@ -106,6 +106,7 @@ void AppUi::hardResetViewerUiState() {
 
 void AppUi::switchTab(ActiveTab newTab) {
     if (activeTab_ == newTab) return;
+    if (newTab == ActiveTab::Settings) settingsBack_ = activeTab_;
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab
         if (fleetKeepOnLeave_ && fleet_.size() > 0) {
@@ -117,7 +118,6 @@ void AppUi::switchTab(ActiveTab newTab) {
     }
     if (activeTab_ == ActiveTab::Settings && newTab != ActiveTab::Settings) {
         network_.stopVoiceMonitor();
-        voiceMonitorAttempted_ = false;
         systemServiceCacheValid_ = false;
         showAudioInputMenu_ = false;
         showAudioOutputMenu_ = false;
@@ -381,7 +381,9 @@ bool AppUi::stepAnimations(float dt) {
     // 8. Hover tooltip
     // The pointer has to rest for a moment first; once one name shows, the next control's name follows at once
     const auto tip = std::find_if(activeTooltips_.begin(), activeTooltips_.end(),
-                                  [&](const TooltipHitRegion& tr) { return tr.id == hoveredWidgetId_; });
+                                  [&](const TooltipHitRegion& tr) {   // no id: words beside a control, not a control
+                                      return tr.id == hoveredWidgetId_ && (!tr.id.empty() || tr.rect.contains(mouseX_, mouseY_));
+                                  });
     const bool overTip = tip != activeTooltips_.end() && !mouseLeftDown_;
     tooltipRestSec_ = overTip ? tooltipRestSec_ + dt : 0.0f;
     const bool hasTooltipHover = overTip && (tooltipRestSec_ >= 0.5f || tooltipAnimT_ > 0.05f);
@@ -469,28 +471,6 @@ void AppUi::drawIconClose(float cx, float cy, float halfSize, ui::Color color, f
     brushColor_ = color;
     canvas_->drawLine((ui::Point{cx - halfSize, cy - halfSize}).x, (ui::Point{cx - halfSize, cy - halfSize}).y, (ui::Point{cx + halfSize, cy + halfSize}).x, (ui::Point{cx + halfSize, cy + halfSize}).y, brushColor_, strokeWidth);
     canvas_->drawLine((ui::Point{cx + halfSize, cy - halfSize}).x, (ui::Point{cx + halfSize, cy - halfSize}).y, (ui::Point{cx - halfSize, cy + halfSize}).x, (ui::Point{cx - halfSize, cy + halfSize}).y, brushColor_, strokeWidth);
-}
-
-void AppUi::drawIconTheme(float cx, float cy, float radius, bool isDark, ui::Color color) {
-    if (!canvas_) return;
-    brushColor_ = color;
-    if (!isDark) {
-        // Sun icon (circle + 8 rays)
-        float coreR = radius * 0.52f;
-        canvas_->strokeEllipse((ui::Point{cx, cy}).x, (ui::Point{cx, cy}).y, coreR, coreR, brushColor_, 1.5f);
-        constexpr float PI = 3.14159265f;
-        for (int i = 0; i < 8; ++i) {
-            float a = i * (PI * 0.25f);
-            float r0 = radius * 0.74f;
-            float r1 = radius * 1.02f;
-            canvas_->drawLine((ui::Point{cx + r0 * std::cos(a), cy + r0 * std::sin(a)}).x, (ui::Point{cx + r0 * std::cos(a), cy + r0 * std::sin(a)}).y, (ui::Point{cx + r1 * std::cos(a), cy + r1 * std::sin(a)}).x, (ui::Point{cx + r1 * std::cos(a), cy + r1 * std::sin(a)}).y, brushColor_, 1.4f);
-        }
-    } else {
-        // Crescent indicator (outer ring + inner offset circle)
-        canvas_->fillEllipse((ui::Point{cx, cy}).x, (ui::Point{cx, cy}).y, radius * 0.78f, radius * 0.78f, brushColor_);
-        brushColor_ = COL_SEC_BTN_BG;
-        canvas_->fillEllipse((ui::Point{cx + radius * 0.32f, cy - radius * 0.24f}).x, (ui::Point{cx + radius * 0.32f, cy - radius * 0.24f}).y, radius * 0.62f, radius * 0.62f, brushColor_);
-    }
 }
 
 void AppUi::releaseImage(ui::ImageId& id) {
@@ -661,7 +641,9 @@ void AppUi::drawTextField(
 
     // Rest: a flat fill. Focus: a soft ring outside and a thin accent line
     if (fT > 0.01f) fillRoundRect(r.inflate(3.0f * fT, 3.0f * fT), 8.0f + 3.0f * fT, withAlpha(COL_PRIMARY_ACCENT, 0.22f * fT));
-    fillRoundRect(r, 8.0f, lerpColor(lerpColor(COL_BG_INPUT, COL_SEC_BTN_HV, hT * 0.4f), COL_BG_INPUT_FOCUS, fT));
+    const bool onGroup = activeTab_ == ActiveTab::Settings;   // a grey block hides a grey field
+    fillRoundRect(r, 8.0f, lerpColor(lerpColor(onGroup ? COL_BG_INPUT_FOCUS : COL_BG_INPUT, COL_SEC_BTN_HV, hT * 0.4f), COL_BG_INPUT_FOCUS, fT));
+    if (onGroup) strokeRoundRect(r, 8.0f, withAlpha(COL_BORDER_ALT, 1.0f - fT), 1.0f);
     if (fT > 0.01f) strokeRoundRect(r, 8.0f, withAlpha(COL_BORDER_FOCUS, fT), 1.0f);
 
     const UiRect textR = { r.left + 12.0f, r.top + 2.0f, r.right - 12.0f, r.bottom - 2.0f };
@@ -672,9 +654,9 @@ void AppUi::drawTextField(
             display.clear();
             for (size_t i = 0; i < value.size(); ++i) display += "\xE2\x80\xA2";
         }
-        // Text wider than the field scrolls so its end (where typing happens) stays in view
+        // Text wider than the field shows its beginning, and while typing its end
         const float textW = canvas_->measureTextWidth(display, ui::FontRole::Body);
-        const UiRect shown = textW > textR.width() - 2.0f ? UiRect{ textR.right - textW - 2.0f, textR.top, textR.right, textR.bottom } : textR;
+        const UiRect shown = textW > textR.width() - 2.0f && !focused ? UiRect{ textR.left, textR.top, textR.left + textW + 2.0f, textR.bottom } : textW > textR.width() - 2.0f ? UiRect{ textR.right - textW - 2.0f, textR.top, textR.right, textR.bottom } : textR;
         canvas_->pushClip(ui::Rect{ textR.left - 1.0f, textR.top, textR.right, textR.bottom });
         if (!display.empty()) drawText(display, shown, ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
         if (focused) {   // the caret fades in and out instead of blinking
@@ -745,9 +727,9 @@ void AppUi::drawToggleSwitch(
 
 void AppUi::drawFrame(float width, float height) {
     clickRegions_.clear();
-    // Blur saves the name: focus moved on, or the Profile page was left with the field still focused
+    // Blur saves the name: focus moved on, or the page was left with the field still focused
     const bool nameFocused = focusedField_ == FocusedField::DisplayName && activeTab_ == ActiveTab::Settings &&
-                             settingsSection_ == SettingsSection::Profile;
+                             settingsPage_ == SettingsPage::General;
     if (displayNameWasFocused_ && !nameFocused) {
         commitDisplayName();
         if (focusedField_ == FocusedField::DisplayName) focusedField_ = FocusedField::None;
@@ -1198,9 +1180,33 @@ void AppUi::drawSidebar(float height) {
     rows.push_back({ "side_files", "Files", UiIcon::Folder, unreadChat > 0 ? unreadChat : transfers, false, [this]() { selectRailItem(2); } });
     rows.push_back({ "side_settings", "Settings", UiIcon::Gear, 0, activeTab_ == ActiveTab::Settings, [this]() { selectRailItem(3); } });
 
+    // Settings brings its own list: the five pages, with the way back on top
+    const bool settings = activeTab_ == ActiveTab::Settings;
+    if (settings) {
+        rows.clear();
+        rows.push_back({ "side_back", "Back", UiIcon::Back, 0, false, [this]() { switchTab(settingsBack_ == ActiveTab::Fleet && fleet_.size() == 0 ? ActiveTab::Dashboard : settingsBack_); } });
+        rows.push_back({ "", "Settings" });
+        const std::tuple<const char*, const char*, UiIcon, SettingsPage> pages[] = {
+            { "sett_page_general", "General", UiIcon::Gear, SettingsPage::General },
+            { "sett_page_picture", "Picture and sound", UiIcon::Monitor, SettingsPage::PictureSound },
+            { "sett_page_access", "Access", UiIcon::Lock, SettingsPage::Access },
+            { "sett_page_network", "Network", UiIcon::Globe, SettingsPage::Network },
+            { "sett_page_glide", "Glide", UiIcon::Glide, SettingsPage::Glide } };
+        for (const auto& [id, label, icon, page] : pages) {
+            rows.push_back({ id, label, icon, 0, settingsPage_ == page, [this, p = page]() { openSettingsPage(p); } });
+        }
+    }
+
     const float listBottom = drawDeskBlock(height);
     sideListRect_ = { 0.0f, 0.0f, w - 1.0f, listBottom };
     canvas_->pushClip(sideListRect_);
+    // The two lists trade places: the new one fades in, coming from the side it lives on
+    const float mode = glideTo("side_mode", settings ? 100.0f : 0.0f) * 0.01f, inT = settings ? mode : 1.0f - mode;
+    const ui::Transform2D outer = canvas_->transform();
+    if (inT < 0.999f) {
+        canvas_->setTransform(ui::Transform2D::translation((settings ? 24.0f : -24.0f) * (1.0f - inT), 0.0f) * outer);
+        canvas_->pushOpacity(inT);
+    }
 
     const float rowH = 32.0f, headH = 24.0f, gap = 14.0f;
     float y = 12.0f;
@@ -1216,10 +1222,11 @@ void AppUi::drawSidebar(float height) {
     sideScroll_ = std::clamp(sideScroll_, 0.0f, sideMaxScroll_);
 
     if (selTop) {   // one highlight that slides to the chosen row
-        const float top = glideTo("side_selection", *selTop) - sideScroll_;
+        const float top = glideTo(settings ? "sett_selection" : "side_selection", *selTop) - sideScroll_;
         fillRoundRect({ 10.0f, top, w - 10.0f, top + rowH }, 7.0f, COL_BG_SELECTED);
     } else {
         widgetAnims_.erase("side_selection");
+        widgetAnims_.erase("sett_selection");
     }
     for (size_t i = 0; i < rows.size(); ++i) {
         Row& r = rows[i];
@@ -1240,6 +1247,10 @@ void AppUi::drawSidebar(float height) {
         const float countW = count.empty() ? 0.0f : canvas_->measureTextWidth(count, ui::FontRole::Small) + 8.0f;
         drawText(r.label, { ar.left + 38.0f, ar.top, ar.right - 10.0f - countW, ar.bottom }, r.on ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_PRIMARY);
         if (!count.empty()) drawText(count, { ar.right - 10.0f - countW, ar.top, ar.right - 10.0f, ar.bottom }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
+    }
+    if (inT < 0.999f) {
+        canvas_->popOpacity();
+        canvas_->setTransform(outer);
     }
     canvas_->popClip();
 }
@@ -1642,7 +1653,9 @@ void AppUi::drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, i
 void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
                             bool& open, float animT, float winW, float winH, const std::string& idPrefix) {
     if (items.empty()) return;
-    const float w = 212.0f, itemH = 32.0f, pad = 6.0f, groupH = 27.0f;
+    const float itemH = 32.0f, pad = 6.0f, groupH = 27.0f;
+    float w = 212.0f;
+    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.label, ui::FontRole::Body)) + 2.0f * pad + 20.0f + (e.checked ? 24.0f : 0.0f)));
     const bool sep = items.back().danger;
     float groups = 0.0f;
     for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
@@ -1681,7 +1694,7 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
                        open = false;
                        act();
                    }, ui::FontRole::Body);
-        drawText(e.label, { r.left + 10.0f, r.top, r.right - 10.0f, r.bottom }, ui::FontRole::Body,
+        drawText(e.label, { r.left + 10.0f, r.top, r.right - (e.checked ? 30.0f : 10.0f), r.bottom }, ui::FontRole::Body,
                  e.danger ? COL_DANGER_TEXT : COL_TEXT_PRIMARY);
         if (e.checked) drawIcon(UiIcon::Check, r.right - 16.0f, r.centerY(), COL_TEXT_ACCENT, 0.9f);
         y += itemH;
@@ -2740,11 +2753,9 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
 
 // Settings > Glide: click a paired PC to pick it, then an edge slot to place it there (or an occupied slot with nothing picked to clear it).
 void AppUi::drawGlideSettings(float cx, float crx, float& cy) {
-    drawText("Glide", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-    cy += 25.0f;
     drawText("Push your mouse off a screen edge to control the paired PC you put there.",
-             { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    cy += 22.0f;
+             { cx, cy, crx, cy + 20.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY);
+    cy += 36.0f;
 
     const bool cursorKnown = shell_->cursorScreenPos().has_value();
     const char* note = nullptr;
@@ -2758,8 +2769,9 @@ void AppUi::drawGlideSettings(float cx, float crx, float& cy) {
 
     const std::vector<PairedPeer> hosts = identity_.pairedHosts();
     if (hosts.empty()) {
-        drawText("Pair with a PC first: connect to it normally and choose Pair.",
-                 { cx, cy + 6.0f, crx, cy + 26.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY);
+        drawGroup("", { { 52.0f, [this](const UiRect& r) {
+            drawText("Pair with a PC first: connect to it normally and choose Pair.", r, ui::FontRole::Body, COL_TEXT_SECONDARY);
+        } } }, cx, crx, cy);
         return;
     }
     if (std::none_of(hosts.begin(), hosts.end(), [&](const PairedPeer& h) { return h.deskId == glidePickedDesk_; }))
@@ -2775,15 +2787,13 @@ void AppUi::drawGlideSettings(float cx, float crx, float& cy) {
     };
     const AppSettings s = identity_.settings();
 
-    // Left: "This PC" with an edge slot on each side
+    // "This PC" with an edge slot on each side
     // shortcut: a hostname wider than the slot is clipped, not shortened; add an ellipsis helper if long names matter
-    const float slotW = 136.0f, slotH = 46.0f, diaW = 460.0f, diaH = 250.0f;
-    UiRect dia = { cx, cy, cx + diaW, cy + diaH };
-    fillRoundRect(dia, 12.0f, COL_BG_SUBTLE);
-    strokeRoundRect(dia, 12.0f, COL_BORDER);
+    const float slotW = 150.0f, slotH = 46.0f, diaH = 236.0f;
+    UiRect dia = { cx, cy, crx, cy + diaH };
+    fillRoundRect(dia, 10.0f, COL_BG_SUBTLE);
     UiRect me = { dia.centerX() - 60.0f, dia.centerY() - 28.0f, dia.centerX() + 60.0f, dia.centerY() + 28.0f };
-    fillRoundRect(me, 10.0f, COL_BG_CARD);
-    strokeRoundRect(me, 10.0f, COL_BORDER_ALT);
+    fillRoundRect(me, 10.0f, COL_BG_SELECTED);
     drawText("This PC", me, ui::FontRole::BodyBold, COL_TEXT_PRIMARY, ui::HAlign::Center, ui::VAlign::Center);
 
     struct Slot { GlideEdge edge; const char* id; UiRect rect; };
@@ -2805,26 +2815,26 @@ void AppUi::drawGlideSettings(float cx, float crx, float& cy) {
                        glidePickedDesk_ = 0;
                        identity_.updateSettings(ns);
                    }, ui::FontRole::Small);
+        if (!filled) strokeRoundRect(sl.rect, 8.0f, COL_BORDER_ALT, 1.0f);   // a place to click
     }
 
-    // Right: the paired PCs
-    const float rowH = 38.0f;
-    UiRect list = { dia.right + 14.0f, cy, crx, cy + std::max(diaH, 46.0f + rowH * static_cast<float>(hosts.size()) + 8.0f) };
-    fillRoundRect(list, 12.0f, COL_BG_SUBTLE);
-    strokeRoundRect(list, 12.0f, COL_BORDER);
-    drawText("Pick a PC, then click an edge.", { list.left + 16.0f, list.top + 12.0f, list.right - 16.0f, list.top + 30.0f },
-             ui::FontRole::Small, COL_TEXT_ACCENT);
-    float ry = list.top + 40.0f;
+    cy = dia.bottom + 28.0f;
+
+    drawText("Pick a PC, then click an edge.", { cx, cy, crx, cy + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    cy += 28.0f;
+    std::vector<SettingRow> rows;
     for (const auto& h : hosts) {
-        const bool picked = h.deskId == glidePickedDesk_;
-        drawButton("glide_pc_" + std::to_string(h.deskId), { list.left + 12.0f, ry, list.right - 12.0f, ry + rowH - 6.0f }, peerName(h.hostname),
-                   picked ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, picked ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                   picked ? COL_TEXT_ON_ACCENT : (online(h.deskId) ? COL_TEXT_PRIMARY : COL_TEXT_MUTED),
-                   8.0f, [this, id = h.deskId]() { glidePickedDesk_ = (glidePickedDesk_ == id) ? 0 : id; },
-                   ui::FontRole::Small);
-        ry += rowH;
+        rows.push_back({ 46.0f, [this, h, here = online(h.deskId)](const UiRect& r) {
+            const bool picked = h.deskId == glidePickedDesk_;
+            drawButton("glide_pc_" + std::to_string(h.deskId), { r.left - 10.0f, r.top + 4.0f, r.right + 10.0f, r.bottom - 4.0f }, "",
+                       picked ? COL_BG_SELECTED : ui::Color{ 0, 0, 0, 0 }, picked ? COL_BG_SELECTED : withAlpha(COL_BG_SELECTED, 0.6f), COL_TEXT_PRIMARY,
+                       8.0f, [this, id = h.deskId]() { glidePickedDesk_ = (glidePickedDesk_ == id) ? 0 : id; });
+            drawText(peerName(h.hostname), { r.left, r.top, r.right - 80.0f, r.bottom }, ui::FontRole::Body, here ? COL_TEXT_PRIMARY : COL_TEXT_MUTED);
+            if (picked) drawIcon(UiIcon::Check, r.right - 8.0f, r.centerY(), COL_TEXT_ACCENT, 0.9f);
+            else if (!here) drawText("Offline", { r.right - 80.0f, r.top, r.right, r.bottom }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
+        } });
     }
-    cy = list.bottom + 14.0f;
+    drawGroup("", rows, cx, crx, cy);
 }
 
 void AppUi::commitDisplayName() {
@@ -2863,774 +2873,553 @@ void AppUi::setOwnPicture(const std::string& path) {
     showToast("Picture updated");
 }
 
-void AppUi::drawSettingsProfile(float cx, float crx, float& cy) {
-    drawText("Profile", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-    cy += 25.0f;
-    drawText("Your name and picture, as the people you connect with see them.",
-             { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    cy += 30.0f;
-
-    drawAvatar(cx + 32.0f, cy + 32.0f, 32.0f, identity_.deskId(), ownAvatarName(), 1.0f);
-    const float by = cy + 16.0f;
-    drawButton("sett_profile_pick", { cx + 84.0f, by, cx + 234.0f, by + 32.0f }, "Change picture...",
-               COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                   shell_->chooseOpenFile("Choose a picture", "JPEG images", "*.jpg;*.jpeg",
-                                          [this](std::optional<std::string> path) { if (path) setOwnPicture(*path); });
-               }, ui::FontRole::Small);
-    std::error_code ec;
-    if (std::filesystem::exists(identity_.ownPicturePath(), ec)) {
-        drawButton("sett_profile_remove", { cx + 242.0f, by, cx + 322.0f, by + 32.0f }, "Remove",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                       std::error_code rec;
-                       std::filesystem::remove(identity_.ownPicturePath(), rec);
-                       network_.sendProfilePicture();
-                   }, ui::FontRole::Small);
+// ========== SETTINGS ==========
+// A page is a column of groups; a group is a rounded block of rows with thin lines between them.
+void AppUi::drawGroup(const std::string& title, const std::vector<SettingRow>& rows, float x, float rx, float& y) {
+    float h = 0.0f;
+    for (const SettingRow& r : rows) h += r.height;
+    if (h < 1.0f) return;
+    if (!settingsJump_.empty() && settingsJump_ == title) settingsJumpY_ = y;
+    if (!title.empty()) {
+        drawText(title, { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+        y += 28.0f;
     }
-    cy += 80.0f;
-
-    drawText("Name", { cx, cy, cx + 60.0f, cy + 32.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-    const UiRect field = { cx + 64.0f, cy, cx + 64.0f + 260.0f, cy + 32.0f };
-    drawTextField("field_display_name", FocusedField::DisplayName, field, displayNameEdit_, identity_.hostname(), false);
-    drawText("Shown to anyone you connect with", { field.right + 14.0f, cy, crx, cy + 32.0f },
-             ui::FontRole::Small, COL_TEXT_SECONDARY);
-    cy += 48.0f;
+    fillRoundRect({ x, y, rx, y + h }, 10.0f, COL_BG_SUBTLE);
+    float ry = y;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const float bottom = ry + rows[i].height;
+        if (rows[i].height > 1.0f) {
+            if (i > 0) fillRoundRect({ x + 16.0f, ry, rx - 16.0f, ry + 1.0f }, 0.0f, COL_BORDER);
+            if (rows[i].opening) canvas_->pushClip({ x, ry, rx, bottom });
+            rows[i].draw({ x + 16.0f, ry, rx - 16.0f, bottom });
+            if (rows[i].opening) canvas_->popClip();
+        }
+        ry = bottom;
+    }
+    y = ry + 28.0f;
 }
 
-void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
-    if (alpha <= 0.01f) return;
-
-    float sL = std::clamp(tabEnterStaggerT_, 0.0f, 1.15f);
-    float sR = std::clamp((tabEnterStaggerT_ - 0.05f) * 1.12f, 0.0f, 1.15f);
-    float staggerL = (1.0f - sL) * 12.0f;
-    float staggerR = (1.0f - sR) * 14.0f;
-
-    float pad = 18.0f;
-    float navW = 210.0f;
-
-    // Sidebar navigation card on left
-    UiRect navCard = UiRect{ bounds.left + pad, bounds.top + pad, bounds.left + pad + navW, bounds.bottom - pad }.offset(0.0f, staggerL);
-    drawCardShadow(navCard, 14.0f, 0.35f * alpha);
-    drawCardSurface(navCard, 14.0f, alpha);
-
-    // Sidebar header
-    float navPad = 12.0f;
-    float navY = navCard.top + 16.0f;
-    drawText("Settings", { navCard.left + 16.0f, navY - 2.0f, navCard.right - 16.0f, navY + 22.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
-    navY += 34.0f;
-
-    struct NavItem {
-        SettingsSection section;
-        const char* id;
-        const char* label;
-    };
-    static const NavItem navItems[] = {
-        { SettingsSection::Profile,        "sett_sec_profile", "Profile" },
-        { SettingsSection::Appearance,     "sett_sec_app",    "Appearance" },
-        { SettingsSection::DisplayQuality, "sett_sec_disp",   "Display & quality" },
-        { SettingsSection::AudioVoice,     "sett_sec_audio",  "Audio & voice" },
-        { SettingsSection::Permissions,    "sett_sec_perm",   "Permissions" },
-        { SettingsSection::TwoFactorAuth,  "sett_sec_totp",   "Two-factor sign-in" },
-        { SettingsSection::NetworkRelay,   "sett_sec_net",    "Network" },
-        { SettingsSection::CurtainPrivacy, "sett_sec_priv",   "Privacy" },
-        { SettingsSection::SystemService,  "sett_sec_svc",    "System" },
-        { SettingsSection::About,          "sett_sec_about",  "About" },
-        { SettingsSection::Glide,          "sett_sec_glide",  "Glide" },
-    };
-
-    for (const auto& item : navItems) {
-        // The curtain and privacy cloak only exist in the Windows host.
-        if (item.section == SettingsSection::CurtainPrivacy && !onWindowsShell()) continue;
-        UiRect itemRect = { navCard.left + navPad, navY, navCard.right - navPad, navY + 36.0f };
-        bool isActive = (settingsSection_ == item.section);
-
-        drawButton(item.id, itemRect, "",
-                   isActive ? COL_BG_SUBTLE : ui::Color{ 0, 0, 0, 0 },
-                   isActive ? COL_BG_SUBTLE : COL_SEC_BTN_HV,
-                   COL_TEXT_PRIMARY,
-                   8.0f, [this, sec = item.section]() {
-                       if (settingsSection_ == SettingsSection::AudioVoice && sec != SettingsSection::AudioVoice) {
-                           network_.stopVoiceMonitor();
-                           voiceMonitorAttempted_ = false;
-                       }
-                       if (sec == SettingsSection::SystemService || settingsSection_ == SettingsSection::SystemService) {
-                           systemServiceCacheValid_ = false;
-                       }
-                       showAudioInputMenu_ = false;
-                       showAudioOutputMenu_ = false;
-                       settingsSection_ = sec;
-                       settingsScrollOffset_ = 0.0f;
-                       settingsScrollTarget_ = 0.0f;
-                       settingsScrollVel_ = 0.0f;
-                   }, ui::FontRole::Small);
-        // Same marker as the rail: a short accent bar on the current page
-        if (isActive) fillRoundRect({ itemRect.left, itemRect.top + 9.0f, itemRect.left + 3.0f, itemRect.bottom - 9.0f }, 1.5f, COL_PRIMARY_ACCENT);
-        drawText(item.label, { itemRect.left + 14.0f, itemRect.top, itemRect.right - 8.0f, itemRect.bottom },
-                 isActive ? ui::FontRole::BodyBold : ui::FontRole::Body, isActive ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY,
-                 ui::HAlign::Leading, ui::VAlign::Center);
-
-        navY += 40.0f;
-    }
-
-    // Version label at bottom of sidebar
-    UiRect verRect = { navCard.left + 12.0f, navCard.bottom - 28.0f, navCard.right - 12.0f, navCard.bottom - 10.0f };
-    drawText("v" + std::string(CPP_DESK_VERSION), verRect, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
-
-    // Right content pane calculation
-    float sectionContentH = 340.0f;
-    std::vector<PairedPeer> pairedViewers, pairedHosts;   // copies; the lists can change under us
-    if (settingsSection_ == SettingsSection::Permissions) {
-        pairedViewers = identity_.pairedViewers();
-        pairedHosts = identity_.pairedHosts();
-    }
-    switch (settingsSection_) {
-        case SettingsSection::Appearance:     sectionContentH = 372.0f; break;
-        case SettingsSection::DisplayQuality: sectionContentH = 550.0f; break;
-        case SettingsSection::AudioVoice:     sectionContentH = 380.0f; break;
-        // 280 + the Allow pairing row (28) + two list boxes (46 + 28 per row, one row when empty)
-        case SettingsSection::Permissions:    sectionContentH = 308.0f + 92.0f + 28.0f * (std::max<size_t>(1, pairedViewers.size()) + std::max<size_t>(1, pairedHosts.size())); break;
-        case SettingsSection::TwoFactorAuth:  sectionContentH = 360.0f; break;
-        case SettingsSection::NetworkRelay:   sectionContentH = 320.0f; break;
-        case SettingsSection::CurtainPrivacy: sectionContentH = 440.0f; break;
-        case SettingsSection::SystemService:  sectionContentH = 360.0f; break;
-        case SettingsSection::About:          sectionContentH = 350.0f; break;
-        case SettingsSection::Glide:          sectionContentH = 330.0f + 38.0f * identity_.pairedHosts().size(); break;
-        case SettingsSection::Profile:        sectionContentH = 230.0f; break;
-    }
-
-    float availContentH = navCard.height();
-    settingsMaxScroll_ = std::max(0.0f, sectionContentH - availContentH);
-    settingsScrollTarget_ = std::clamp(settingsScrollTarget_, 0.0f, settingsMaxScroll_);
-    settingsScrollOffset_ = std::clamp(settingsScrollOffset_, 0.0f, settingsMaxScroll_);
-    float scrollY = -settingsScrollOffset_;
-
-    float rightPad = (settingsMaxScroll_ > 0.5f) ? (pad + 14.0f) : pad;
-    UiRect contentPane = UiRect{ navCard.right + 14.0f, bounds.top + pad, bounds.right - rightPad, bounds.bottom - pad }.offset(0.0f, staggerR);
-
-    drawCardShadow(contentPane, 16.0f, 0.35f * alpha);
-    drawCardSurface(contentPane, 16.0f, alpha);
-
-    size_t rightPaneClickStart = clickRegions_.size();
-    size_t rightPaneTooltipStart = activeTooltips_.size();
-
-    canvas_->pushClip(ui::Rect{contentPane.left, contentPane.top, contentPane.right, contentPane.bottom});
-
-    const AppSettings s = identity_.settings();
-    float cPad = 24.0f;
-    float cx = contentPane.left + cPad;
-    float crx = contentPane.right - cPad;
-    float cy = contentPane.top + 20.0f + scrollY;
-    float innerW = crx - cx;
-
-    if (settingsSection_ == SettingsSection::Appearance) {
-        drawText("Appearance", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("Theme, motion and what the session view shows.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        // 1. Theme Segmented Box
-        UiRect themeBox = { cx, cy, crx, cy + 68.0f };
-        fillRoundRect(themeBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(themeBox, 12.0f, COL_BORDER);
-
-        drawText("Theme", { themeBox.left + 16.0f, themeBox.top + 8.0f, themeBox.right - 16.0f, themeBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-        auto setTheme = [this](bool dark) {
-            AppSettings ns = identity_.settings();
-            ns.darkTheme = dark;
-            identity_.updateSettings(ns);
-            applyWindowThemeAttribute();
-        };
-        drawSegmented({ themeBox.left + 16.0f, themeBox.top + 30.0f, themeBox.right - 16.0f, themeBox.top + 62.0f },
-                      { { "sett_theme_light", "Light", false, [setTheme]() { setTheme(false); } },
-                        { "sett_theme_dark", "Dark", false, [setTheme]() { setTheme(true); } } },
-                      s.darkTheme ? 1 : 0);
-
-        cy = themeBox.bottom + 14.0f;
-
-        // Reduce motion: follow the OS, or force it on or off
-        UiRect motionBox = { cx, cy, crx, cy + 68.0f };
-        fillRoundRect(motionBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(motionBox, 12.0f, COL_BORDER);
-        drawText("Reduce motion", { motionBox.left + 16.0f, motionBox.top + 8.0f, motionBox.right - 16.0f, motionBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-        static const char* const motionLabels[3] = { "System", "On", "Off" };
-        std::vector<MenuEntry> motionSegs;
-        for (uint8_t m = 0; m < 3; ++m) {
-            motionSegs.push_back({ std::string("sett_motion_") + motionLabels[m], motionLabels[m], false, [this, m]() {
-                AppSettings ns = identity_.settings();
-                ns.reduceMotion = m;
-                identity_.updateSettings(ns);
-            } });
+// A switch with its help on hover, or always in view when it is about security.
+AppUi::SettingRow AppUi::switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp) {
+    return { showHelp ? 62.0f : 46.0f, [=, this](const UiRect& r) {
+        if (!showHelp) {
+            drawToggleSwitch(id, r, on, label, act, help);
+            return;
         }
-        drawSegmented({ motionBox.left + 16.0f, motionBox.top + 30.0f, motionBox.right - 16.0f, motionBox.top + 62.0f },
-                      motionSegs, s.reduceMotion);
-        cy = motionBox.bottom + 14.0f;
+        drawToggleSwitch(id, r, on, "", act, "");
+        drawText(label, { r.left, r.top + 11.0f, r.right - 50.0f, r.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        drawText(help, { r.left, r.top + 31.0f, r.right - 50.0f, r.top + 49.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    } };
+}
 
-        // 2. Cursor & HUD Box
-        UiRect curBox = { cx, cy, crx, cy + 86.0f };
-        fillRoundRect(curBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(curBox, 12.0f, COL_BORDER);
+// A name on the left, a control of a fixed width on the right.
+AppUi::SettingRow AppUi::controlRow(std::string label, float controlW, std::function<void(const UiRect&)> control, std::string help) {
+    return { 50.0f, [=, this](const UiRect& r) {
+        const UiRect c = { r.right - controlW, r.centerY() - 16.0f, r.right, r.centerY() + 16.0f };
+        drawText(label, { r.left, r.top, c.left - 12.0f, r.bottom }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        if (!help.empty()) activeTooltips_.push_back({ { r.left, r.top, c.left, r.bottom }, help, "" });
+        control(c);
+    } };
+}
 
-        drawText("Session view", { curBox.left + 16.0f, curBox.top + 8.0f, curBox.right - 16.0f, curBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+// A name, a line about it, and buttons. A checked button is the main one.
+AppUi::SettingRow AppUi::actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot, bool isPath) {
+    return { detail.empty() ? 50.0f : 62.0f, [=, this](const UiRect& r) {
+        float right = r.right;
+        for (auto b = buttons.rbegin(); b != buttons.rend(); ++b) {
+            const float w = std::ceil(canvas_->measureTextWidth(b->label, ui::FontRole::Small)) + 26.0f;
+            drawButton(b->id, { right - w, r.centerY() - 15.0f, right, r.centerY() + 15.0f }, b->label,
+                       b->checked ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, b->checked ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
+                       b->checked ? COL_TEXT_ON_ACCENT : b->danger ? COL_DANGER_TEXT : COL_TEXT_PRIMARY, 7.0f, b->act, ui::FontRole::Small);
+            right -= w + 8.0f;
+        }
+        const float textR = right - 4.0f;
+        if (detail.empty()) {
+            drawText(label, { r.left, r.top, textR, r.bottom }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            return;
+        }
+        drawText(label, { r.left, r.top + 11.0f, textR, r.top + 31.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+        const float dl = r.left + (dot ? 14.0f : 0.0f);
+        if (dot) drawPulseDot(r.left + 4.0f, r.top + 40.0f, 3.5f, *dot);
+        drawText(isPath ? keepTail(detail, textR - dl) : detail, { dl, r.top + 31.0f, textR, r.top + 49.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    } };
+}
 
-        drawToggleSwitch("sett_show_cursor", { curBox.left + 16.0f, curBox.top + 26.0f, curBox.right - 16.0f, curBox.top + 52.0f },
-                         s.showRemoteCursor, "Show remote cursor", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.showRemoteCursor = !ns.showRemoteCursor;
-                             identity_.updateSettings(ns);
-                         }, "Draw the remote pointer over the picture.");
+void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
+    const AppSettings s = identity_.settings();
 
-        drawToggleSwitch("sett_show_hud", { curBox.left + 16.0f, curBox.top + 54.0f, curBox.right - 16.0f, curBox.top + 80.0f },
-                         s.showSessionHud, "Show frame rate in session bar", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.showSessionHud = !ns.showSessionHud;
-                             identity_.updateSettings(ns);
-                         }, "Frame rate, delay and speed, live.");
-
-        cy = curBox.bottom + 14.0f;
+    std::error_code ec;
+    std::vector<MenuEntry> pictureButtons = { { "sett_profile_pick", "Change picture...", false, [this]() {
+        shell_->chooseOpenFile("Choose a picture", "JPEG images", "*.jpg;*.jpeg",
+                               [this](std::optional<std::string> path) { if (path) setOwnPicture(*path); });
+    } } };
+    if (std::filesystem::exists(identity_.ownPicturePath(), ec)) {
+        pictureButtons.push_back({ "sett_profile_remove", "Remove", false, [this]() {
+            std::error_code rec;
+            std::filesystem::remove(identity_.ownPicturePath(), rec);
+            network_.sendProfilePicture();
+        } });
     }
-    else if (settingsSection_ == SettingsSection::DisplayQuality) {
-        drawText("Display & quality", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("How sharp and smooth the remote screen looks.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
+    const SettingRow pictureRow = actionRow("", "", pictureButtons);
+    drawGroup("Profile", {
+        { 68.0f, [this, pictureRow](const UiRect& r) {
+            drawAvatar(r.left + 22.0f, r.centerY(), 22.0f, identity_.deskId(), ownAvatarName(), 1.0f);
+            drawText("Shown to anyone you connect with", { r.left + 58.0f, r.top, r.right - 200.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+            pictureRow.draw(r);
+        } },
+        controlRow("Username", 260.0f, [this](const UiRect& c) {
+            drawTextField("field_display_name", FocusedField::DisplayName, c, displayNameEdit_, identity_.hostname(), false);
+        }),
+    }, x, rx, y);
 
-        // 1. Connection Quality Profiles
-        UiRect profBox = { cx, cy, crx, cy + 68.0f };
-        fillRoundRect(profBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(profBox, 12.0f, COL_BORDER);
+    auto setTheme = [this](bool dark) {
+        changeSettings([&](AppSettings& ns) { ns.darkTheme = dark; });
+        applyWindowThemeAttribute();
+    };
+    auto setMotion = [this](uint8_t m) { changeSettings([&](AppSettings& ns) { ns.reduceMotion = m; }); };
+    drawGroup("Appearance", {
+        controlRow("Theme", 180.0f, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_theme_light", "Light", false, [setTheme]() { setTheme(false); } },
+                               { "sett_theme_dark", "Dark", false, [setTheme]() { setTheme(true); } } }, s.darkTheme ? 1 : 0);
+        }),
+        controlRow("Reduce motion", 240.0f, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_motion_System", "System", false, [setMotion]() { setMotion(0); } },
+                               { "sett_motion_On", "On", false, [setMotion]() { setMotion(1); } },
+                               { "sett_motion_Off", "Off", false, [setMotion]() { setMotion(2); } } }, s.reduceMotion);
+        }, "Fewer moving parts: things change at once instead of sliding."),
+    }, x, rx, y);
 
-        ConnectionProfile curProf = inferConnectionProfile(s.defaultQuality, s.targetFps, s.adaptiveFps);
-        drawText(curProf == ConnectionProfile::Custom ? "Connection preset \xC2\xB7 custom" : "Connection preset",
-                 { profBox.left + 16.0f, profBox.top + 8.0f, profBox.right - 16.0f, profBox.top + 22.0f },
-                 ui::FontRole::BodyBold, (curProf == ConnectionProfile::Custom) ? COL_WARNING : COL_TEXT_PRIMARY);
+    drawGroup("During a session", {
+        switchRow("sett_show_cursor", "Show remote cursor", s.showRemoteCursor,
+                  [this]() { changeSettings([](AppSettings& ns) { ns.showRemoteCursor = !ns.showRemoteCursor; }); }, "Draw the remote pointer over the picture."),
+        switchRow("sett_show_hud", "Show frame rate in the session bar", s.showSessionHud,
+                  [this]() { changeSettings([](AppSettings& ns) { ns.showSessionHud = !ns.showSessionHud; }); }, "Pictures per second, live, beside the desk's name."),
+    }, x, rx, y);
 
-        auto applyProfUi = [this](ConnectionProfile cp) {
-            AppSettings ns = identity_.settings();
+    std::vector<SettingRow> notify;
+    if (shell_->has(ui::Capability::ActionCenterToasts)) {
+        notify.push_back(switchRow("sett_push_notif", "Windows notifications", s.enablePushNotifications,
+                                   [this]() { changeSettings([](AppSettings& ns) { ns.enablePushNotifications = !ns.enablePushNotifications; }); },
+                                   "Show a banner when a session starts or ends."));
+    }
+    notify.push_back(switchRow("sett_taskbar_flash", "Flash the taskbar", s.enableTaskbarFlash,
+                               [this]() { changeSettings([](AppSettings& ns) { ns.enableTaskbarFlash = !ns.enableTaskbarFlash; }); },
+                               "Flash CppDesk in the taskbar when someone asks to connect."));
+    notify.push_back(switchRow("sett_notif_sound", "Play a sound for requests", s.enableNotificationSounds,
+                               [this]() { changeSettings([](AppSettings& ns) { ns.enableNotificationSounds = !ns.enableNotificationSounds; }); },
+                               "A short chime when someone asks to connect."));
+    if (shell_->has(ui::Capability::TrayIcon)) {
+        notify.push_back(switchRow("sett_min_to_tray", "Minimize to the tray", s.minimizeToTray,
+                                   [this]() { changeSettings([](AppSettings& ns) { ns.minimizeToTray = !ns.minimizeToTray; }); },
+                                   onWindowsShell() ? "Minimizing hides CppDesk in the notification area." : "Minimizing hides CppDesk in the tray."));
+    }
+    if (onWindowsShell()) {
+        if (!systemServiceCacheValid_) refreshSystemServiceCache();
+        const bool isUriReg = cachedUriProtocolReg_;
+        notify.push_back(switchRow("sett_reg_uri", "Open cppdesk:// links", isUriReg, [this, isUriReg]() {
+            if (ShortcutManager::setUriProtocolRegistered(!isUriReg)) {
+                cachedUriProtocolReg_ = !isUriReg;
+                showToast(!isUriReg ? "Registered cppdesk:// URL protocol" : "Unregistered cppdesk:// URL protocol");
+            } else {
+                showToast("Failed to update cppdesk:// URL protocol", true);
+            }
+            refreshSystemServiceCache();
+        }, "Links like cppdesk://123456789 in a browser open here."));
+    }
+    drawGroup("Notifications", notify, x, rx, y);
+
+    if (shell_->has(ui::Capability::WindowsService)) {
+        if (!systemServiceCacheValid_) refreshSystemServiceCache();
+        const ui::ServiceState st = cachedServiceState_;
+        auto act = [this](ui::ServiceAction what, const char* done, const char* failed) {
+            return [this, what, done, failed]() {
+                if (shell_->runServiceAction(what)) showToast(done);
+                else showToast(failed, true);
+                refreshSystemServiceCache();
+            };
+        };
+        // Only what makes sense right now
+        std::vector<MenuEntry> buttons;
+        if (st == ui::ServiceState::NotInstalled) {
+            buttons.push_back({ "sett_svc_install", "Install", false, act(ui::ServiceAction::Install, "Service installed successfully", "Failed to install service (Admin required)") });
+        } else {
+            if (st == ui::ServiceState::Stopped) buttons.push_back({ "sett_svc_start", "Start", false, act(ui::ServiceAction::Start, "Service started", "Failed to start service (Admin required)") });
+            if (st == ui::ServiceState::Running) buttons.push_back({ "sett_svc_stop", "Stop", false, act(ui::ServiceAction::Stop, "Service stopped", "Failed to stop service") });
+            buttons.push_back({ "sett_svc_uninstall", "Uninstall", true, act(ui::ServiceAction::Uninstall, "Service uninstalled", "Failed to uninstall service (Admin required)") });
+        }
+        drawGroup("Windows service", {
+            actionRow("Reach this desk before anyone signs in",
+                      st == ui::ServiceState::Running ? "Running" : st == ui::ServiceState::Stopped ? "Stopped" : st == ui::ServiceState::Pending ? "Pending..." : "Not installed",
+                      buttons, st == ui::ServiceState::Running ? COL_SUCCESS : st == ui::ServiceState::NotInstalled ? COL_TEXT_MUTED : COL_WARNING),
+        }, x, rx, y);
+    }
+
+    drawGroup("Your data", {
+        actionRow("Received files", network_.fileTransferManager().receiveDirectory(), {
+            { "sett_recv_dir_change", "Change", false, [this]() {
+                shell_->chooseFolder("Choose where received files go", [this](std::optional<std::string> path) {
+                    if (!path) return;
+                    changeSettings([&](AppSettings& ns) { ns.receiveDir = *path; });
+                    network_.applyReceiveDirectory();
+                    showToast("Received files will go to " + std::filesystem::path(*path).filename().string());
+                });
+            } },
+            { "sett_open_recv", "Open", false, [this]() { network_.fileTransferManager().openReceiveDirectoryInExplorer(); } } }, std::nullopt, true),
+        actionRow("History", "The desks you connected to.", { { "sett_clear_recents", "Clear", false, [this]() {
+            identity_.clearRecentSessions();
+            showToast("History cleared");
+        } } }),
+        actionRow("All settings", "Put everything back to how it was at first.", { { "sett_reset_defaults", "Reset", true, [this]() {
+                identity_.resetSettingsToDefault();
+                network_.applyReceiveDirectory();
+                const auto& ds = identity_.settings();
+                relayServerEdit_ = ds.relayServer.empty() ? identity_.relayServerAddress() : ds.relayServer;
+                relayAuthKeyEdit_ = ds.relayAuthKey;
+                stunServerEdit_ = ds.stunServer;
+                relayModeEdit_ = ds.relayMode;
+                privacyBrandEdit_ = ds.privacyBrandName;
+                privacyNoticeEdit_ = ds.privacyCustomNotice;
+                privacyKeywordsEdit_ = ds.privacyCloakKeywords;
+                displayNameEdit_ = ds.displayName;
+                totpEnrollCodeEdit_.clear();
+                totpEnrollFeedback_.clear();
+                totpEnrollSuccess_ = false;
+                applyWindowThemeAttribute();
+                scaleMode_ = static_cast<ScaleMode>(std::clamp<int>(ds.defaultScaleMode, 0, 3));
+                network_.setAudioVolume(ds.defaultAudioVolume);
+                network_.setAudioMuted(ds.audioMutedDefault);
+                network_.setVoiceInputDevice(ds.audioInputDeviceId);
+                network_.setVoiceOutputDevice(ds.audioOutputDeviceId);
+                network_.setAutoAcceptIncoming(ds.autoAcceptIncoming, PERM_ALL);
+                network_.setSessionFpsConfig(ds.targetFps, ds.adaptiveFps);
+                network_.configurePrivacyCurtain(ds.privacyCustomNotice, ds.privacyBrandName, ds.privacyShowDeskId);
+                network_.configurePrivacyCloak(ds.privacyCloakEnabled, ds.privacyCloakStyle, ds.privacyCloakKeywords);
+                network_.setRelayAddressAndReconnect(relayServerEdit_);
+                updateTotpQrMatrix();
+                showToast("Settings restored to defaults");
+            } } }),
+    }, x, rx, y);
+
+    drawGroup("About", {
+        { 68.0f, [this](const UiRect& r) {
+            const UiRect icon = { r.left, r.centerY() - 20.0f, r.left + 40.0f, r.centerY() + 20.0f };
+            ensureAppIconImage();
+            if (appIconBitmap_.valid()) {
+                canvas_->drawImage(appIconBitmap_, { icon.left, icon.top, icon.right, icon.bottom }, 1.0f);
+            } else {
+                fillRoundRect(icon, 10.0f, COL_PRIMARY_ACCENT);
+                drawText("CD", icon, ui::FontRole::Subheading, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
+            }
+            const float w = std::ceil(canvas_->measureTextWidth("Check for updates", ui::FontRole::Small)) + 26.0f;
+            const UiRect check = { r.right - w, r.centerY() - 15.0f, r.right, r.centerY() + 15.0f };
+            drawButton("sett_check_updates_top", check, isCheckingUpdates_ ? "Checking..." : "Check for updates", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
+                       COL_TEXT_PRIMARY, 7.0f, [this]() { triggerUpdateCheck(true); }, ui::FontRole::Small);
+            const float tx = icon.right + 14.0f;
+            drawText("CppDesk v" + std::string(CPP_DESK_VERSION), { tx, r.top + 13.0f, check.left - 12.0f, r.top + 34.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+            drawPulseDot(tx + 4.0f, r.top + 45.0f, 3.5f, latestUpdateInfo_.updateRequired ? COL_DANGER : isCheckingUpdates_ ? COL_WARNING : COL_SUCCESS);
+            drawText(updateStatusText_, { tx + 14.0f, r.top + 35.0f, check.left - 12.0f, r.top + 55.0f }, ui::FontRole::Small,
+                     latestUpdateInfo_.updateRequired ? COL_DANGER_TEXT : COL_TEXT_SECONDARY);
+        } },
+        actionRow("Free and open source", onWindowsShell() ? "Fast, secure remote desktop for Windows" : "Fast, secure remote desktop", {
+            { "sett_view_release_top", "Release notes", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/releases/latest"); } },
+            { "sett_about_github", "GitHub", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk"); } },
+            { "sett_about_license", "License", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/blob/main/LICENSE"); } } }),
+    }, x, rx, y);
+}
+
+void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
+    const AppSettings s = identity_.settings();
+    const float wide = 384.0f;
+
+    auto setProfile = [this](ConnectionProfile cp) {
+        QualityPreset qp; uint8_t fps; bool adap;
+        getProfileSettings(cp, qp, fps, adap);
+        changeSettings([&](AppSettings& ns) {
             ns.connectionProfile = cp;
-            QualityPreset qp; uint8_t fps; bool adap;
-            getProfileSettings(cp, qp, fps, adap);
             ns.defaultQuality = qp;
             ns.targetFps = fps;
             ns.adaptiveFps = adap;
-            identity_.updateSettings(ns);
-            network_.applyConnectionProfile(cp);
-            showToast(std::string("Applied ") + connectionProfileName(cp) + " profile");
-        };
-
-        static const ConnectionProfile kProfiles[] = { ConnectionProfile::LowBandwidth, ConnectionProfile::BalancedBandwidth,
-                                                       ConnectionProfile::HighBandwidth, ConnectionProfile::VeryHighBandwidth };
-        static const char* const kProfIds[] = { "sett_prof_low", "sett_prof_bal", "sett_prof_high", "sett_prof_ultra" };
-        static const char* const kProfLabels[] = { "Low bandwidth", "Balanced", "High", "Very high" };
-        std::vector<MenuEntry> profSegs;
-        int profOn = -1;
-        for (int i = 0; i < 4; ++i) {
-            if (curProf == kProfiles[i]) profOn = i;
-            profSegs.push_back({ kProfIds[i], kProfLabels[i], false, [applyProfUi, cp = kProfiles[i]]() { applyProfUi(cp); } });
+        });
+        network_.applyConnectionProfile(cp);
+        showToast(std::string("Applied ") + connectionProfileName(cp) + " profile");
+    };
+    auto setFps = [this](uint8_t fps) {
+        changeSettings([&](AppSettings& ns) { ns.targetFps = fps; });
+        network_.setSessionFpsConfig(fps, identity_.settings().adaptiveFps);
+    };
+    auto setQuality = [this](QualityPreset qp) {
+        changeSettings([&](AppSettings& ns) { ns.defaultQuality = qp; });
+        const AppSettings ns = identity_.settings();
+        const auto st = network_.viewerStats();
+        if (st.state == ViewerConnectionState::Connected) {
+            network_.requestVideoSettings(qp, st.activeMonitorIndex, true, ns.targetFps, ns.adaptiveFps ? 1 : 0);
         }
-        drawSegmented({ profBox.left + 16.0f, profBox.top + 30.0f, profBox.right - 16.0f, profBox.top + 62.0f }, profSegs, profOn);
+    };
+    auto setScale = [this](uint8_t mode) {
+        changeSettings([&](AppSettings& ns) { ns.defaultScaleMode = mode; });
+        scaleMode_ = static_cast<ScaleMode>(mode);
+    };
+    const ConnectionProfile prof = inferConnectionProfile(s.defaultQuality, s.targetFps, s.adaptiveFps);
+    const uint8_t fps = clampTargetFps(s.targetFps);
 
-        cy = profBox.bottom + 12.0f;
+    drawGroup("Picture", {
+        controlRow("Connection preset", wide, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_prof_low", "Low bandwidth", false, [=]() { setProfile(ConnectionProfile::LowBandwidth); } },
+                               { "sett_prof_bal", "Balanced", false, [=]() { setProfile(ConnectionProfile::BalancedBandwidth); } },
+                               { "sett_prof_high", "High", false, [=]() { setProfile(ConnectionProfile::HighBandwidth); } },
+                               { "sett_prof_ultra", "Very high", false, [=]() { setProfile(ConnectionProfile::VeryHighBandwidth); } } },
+                          prof == ConnectionProfile::LowBandwidth ? 0 : prof == ConnectionProfile::BalancedBandwidth ? 1 :
+                          prof == ConnectionProfile::HighBandwidth ? 2 : prof == ConnectionProfile::VeryHighBandwidth ? 3 : -1);
+        }, "Sets the frame rate and quality below in one go. None is marked when you mixed your own."),
+        controlRow("Frame rate", wide, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_fps_15", "15 FPS", false, [=]() { setFps(15); } }, { "sett_fps_30", "30 FPS", false, [=]() { setFps(30); } },
+                               { "sett_fps_45", "45 FPS", false, [=]() { setFps(45); } }, { "sett_fps_60", "60 FPS", false, [=]() { setFps(60); } } },
+                          fps == 15 ? 0 : fps == 30 ? 1 : fps == 45 ? 2 : fps == 60 ? 3 : -1);
+        }),
+        switchRow("sett_adaptive_fps", "Adjust automatically on slow connections", s.adaptiveFps, [this]() {
+            changeSettings([](AppSettings& ns) { ns.adaptiveFps = !ns.adaptiveFps; });
+            const AppSettings ns = identity_.settings();
+            network_.setSessionFpsConfig(ns.targetFps, ns.adaptiveFps);
+        }, "Lowers the frame rate when the network is busy, so input stays quick."),
+        controlRow("Picture quality", wide, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_q_fast", "Fast", false, [=]() { setQuality(QualityPreset::LowBandwidth); } },
+                               { "sett_q_bal", "Balanced", false, [=]() { setQuality(QualityPreset::Balanced); } },
+                               { "sett_q_ultra", "High", false, [=]() { setQuality(QualityPreset::Ultra); } } },
+                          s.defaultQuality == QualityPreset::LowBandwidth ? 0 : s.defaultQuality == QualityPreset::Balanced ? 1 : s.defaultQuality == QualityPreset::Ultra ? 2 : -1);
+        }),
+        controlRow("Scaling", wide, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_sc_fit", "Fit", false, [=]() { setScale(0); } }, { "sett_sc_fill", "Fill", false, [=]() { setScale(3); } },
+                               { "sett_sc_str", "Stretch", false, [=]() { setScale(1); } }, { "sett_sc_orig", "1:1", false, [=]() { setScale(2); } } },
+                          s.defaultScaleMode == 0 ? 0 : s.defaultScaleMode == 3 ? 1 : s.defaultScaleMode == 1 ? 2 : s.defaultScaleMode == 2 ? 3 : -1);
+        }),
+    }, x, rx, y);
 
-        // 2. Frame Rate
-        UiRect fpsBox = { cx, cy, crx, cy + 106.0f };
-        fillRoundRect(fpsBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(fpsBox, 12.0f, COL_BORDER);
+    drawGroup("Graphics", {
+        switchRow("sett_hw_accel", "Use the graphics card", s.hardwareAcceleration, [this]() {
+            changeSettings([this](AppSettings& ns) {
+                pendingHwAccelChoice_ = !ns.hardwareAcceleration;
+                ns.hardwareAcceleration = pendingHwAccelChoice_;
+            });
+            showHwAccelRestartModal_ = true;
+        }, "Faster drawing with Direct3D 11. Turn it off if the picture glitches."),
+        switchRow("sett_auto_virtual_display", "Placeholder screen for headless host", s.autoVirtualDisplay,
+                  [this]() { changeSettings([](AppSettings& ns) { ns.autoVirtualDisplay = !ns.autoVirtualDisplay; }); },
+                  "Shows a placeholder picture when the host has no monitor. No virtual display driver is included."),
+    }, x, rx, y);
 
-        drawText("Frame rate",
-                 { fpsBox.left + 16.0f, fpsBox.top + 8.0f, fpsBox.right - 16.0f, fpsBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    if (cachedInputDevices_.empty()) cachedInputDevices_ = VoiceIntercom::enumerateInputDevices();
+    if (cachedOutputDevices_.empty()) cachedOutputDevices_ = VoiceIntercom::enumerateOutputDevices();
+    auto nameOf = [](const auto& devices, auto id) {
+        for (const auto& d : devices) if (d.id == id) return d.name;
+        return std::string("System Default");
+    };
+    auto deviceButton = [this](const char* id, const UiRect& r, const std::string& name, bool& open, bool& other) {
+        drawButton(id, r, "", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [&open, &other]() { open = !open; other = false; }, ui::FontRole::Small);
+        drawText(name, { r.left + 12.0f, r.top, r.right - 26.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY);
+        const float cx = r.right - 14.0f, cy = r.centerY();
+        ui::Path p;
+        p.moveTo(cx - 3.5f, cy - 1.8f);
+        p.lineTo(cx, cy + 1.8f);
+        p.lineTo(cx + 3.5f, cy - 1.8f);
+        canvas_->strokePath(p, COL_TEXT_SECONDARY, 1.4f);
+    };
+    const float besideW = 116.0f;
+    auto withButton = [besideW](const UiRect& c) { return std::pair<UiRect, UiRect>{ { c.left, c.top, c.right - besideW - 8.0f, c.bottom }, { c.right - besideW, c.top, c.right, c.bottom } }; };
 
-        uint8_t curFps = clampTargetFps(s.targetFps);
-        auto setFpsAction = [this](uint8_t fpsVal) {
-            AppSettings ns = identity_.settings();
-            ns.targetFps = fpsVal;
-            identity_.updateSettings(ns);
-            network_.setSessionFpsConfig(fpsVal, ns.adaptiveFps);
-        };
-
-        static const uint8_t kFps[] = { 15, 30, 45, 60 };
-        std::vector<MenuEntry> fpsSegs;
-        int fpsOn = -1;
-        for (int i = 0; i < 4; ++i) {
-            if (curFps == kFps[i]) fpsOn = i;
-            fpsSegs.push_back({ "sett_fps_" + std::to_string(kFps[i]), std::to_string(kFps[i]) + " FPS", false,
-                                [setFpsAction, f = kFps[i]]() { setFpsAction(f); } });
-        }
-        drawSegmented({ fpsBox.left + 16.0f, fpsBox.top + 30.0f, fpsBox.right - 16.0f, fpsBox.top + 62.0f }, fpsSegs, fpsOn);
-
-        drawToggleSwitch("sett_adaptive_fps", { fpsBox.left + 16.0f, fpsBox.top + 68.0f, fpsBox.right - 16.0f, fpsBox.top + 98.0f },
-                         s.adaptiveFps, "Adjust automatically on slow connections", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.adaptiveFps = !ns.adaptiveFps;
-                             identity_.updateSettings(ns);
-                             network_.setSessionFpsConfig(ns.targetFps, ns.adaptiveFps);
-                         }, "Lowers the frame rate when the network is busy, so input stays quick.");
-
-        cy = fpsBox.bottom + 12.0f;
-
-        // 3. Quality & Scaling
-        UiRect qualBox = { cx, cy, crx, cy + 114.0f };
-        fillRoundRect(qualBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(qualBox, 12.0f, COL_BORDER);
-
-        drawText("Picture quality and scaling", { qualBox.left + 16.0f, qualBox.top + 8.0f, qualBox.right - 16.0f, qualBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        QualityPreset defQ = s.defaultQuality;
-        auto setQualAction = [this](QualityPreset qp) {
-            AppSettings ns = identity_.settings();
-            ns.defaultQuality = qp;
-            identity_.updateSettings(ns);
-            auto st = network_.viewerStats();
-            if (st.state == ViewerConnectionState::Connected) {
-                network_.requestVideoSettings(qp, st.activeMonitorIndex, true, ns.targetFps, ns.adaptiveFps ? 1 : 0);
+    // The microphone opens only when asked, and the page says so while it is on
+    const bool testing = network_.isVoiceMonitoring();
+    const float meterT = glideTo("mic_meter", testing ? 100.0f : 0.0f) * 0.01f;
+    drawGroup("Sound", {
+        controlRow("Microphone", wide, [=, this](const UiRect& c) {
+            const auto [device, test] = withButton(c);
+            audioInputBtnRect_ = device;
+            deviceButton("sett_audio_in_dropdown", device, nameOf(cachedInputDevices_, s.audioInputDeviceId), showAudioInputMenu_, showAudioOutputMenu_);
+            drawButton("sett_mic_test", test, testing ? "Stop test" : "Test microphone", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, testing]() {
+                if (testing) network_.stopVoiceMonitor();
+                else if (!network_.startVoiceMonitor()) showToast("Failed to open microphone", true);
+            }, ui::FontRole::Small);
+        }),
+        { 42.0f * meterT, [this](const UiRect& r) {
+            drawText("Input level", { r.left, r.top, r.left + 120.0f, r.top + 42.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            const UiRect track = { r.right - 384.0f, r.top + 18.0f, r.right, r.top + 24.0f };
+            fillRoundRect(track, 3.0f, COL_SEC_BTN_HV);
+            const float raw = network_.voiceIntercomInputLevel();
+            const float target = raw > 0.0001f ? std::clamp((20.0f * std::log10(raw) + 45.0f) / 45.0f, 0.0f, 1.0f) : 0.0f;
+            vuSmoothLevel_ = target > vuSmoothLevel_ ? target : vuSmoothLevel_ * 0.82f + target * 0.18f;
+            if (vuSmoothLevel_ > 0.01f) {
+                fillRoundRect({ track.left, track.top, track.left + track.width() * vuSmoothLevel_, track.bottom }, 3.0f,
+                              vuSmoothLevel_ > 0.85f ? COL_DANGER : vuSmoothLevel_ > 0.65f ? COL_WARNING : COL_SUCCESS);
             }
-        };
-
-        drawSegmented({ qualBox.left + 16.0f, qualBox.top + 30.0f, qualBox.right - 16.0f, qualBox.top + 62.0f },
-                      { { "sett_q_ultra", "High", false, [setQualAction]() { setQualAction(QualityPreset::Ultra); } },
-                        { "sett_q_bal", "Balanced", false, [setQualAction]() { setQualAction(QualityPreset::Balanced); } },
-                        { "sett_q_fast", "Fast", false, [setQualAction]() { setQualAction(QualityPreset::LowBandwidth); } } },
-                      defQ == QualityPreset::Ultra ? 0 : defQ == QualityPreset::Balanced ? 1 : defQ == QualityPreset::LowBandwidth ? 2 : -1);
-
-        const uint8_t defScale = s.defaultScaleMode;
-        auto setScaleAction = [this](uint8_t scMode) {
-            AppSettings ns = identity_.settings();
-            ns.defaultScaleMode = scMode;
-            identity_.updateSettings(ns);
-            scaleMode_ = static_cast<ScaleMode>(scMode);
-        };
-
-        drawSegmented({ qualBox.left + 16.0f, qualBox.top + 72.0f, qualBox.right - 16.0f, qualBox.top + 104.0f },
-                      { { "sett_sc_fit", "Fit", false, [setScaleAction]() { setScaleAction(0); } },
-                        { "sett_sc_fill", "Fill", false, [setScaleAction]() { setScaleAction(3); } },
-                        { "sett_sc_str", "Stretch", false, [setScaleAction]() { setScaleAction(1); } },
-                        { "sett_sc_orig", "1:1", false, [setScaleAction]() { setScaleAction(2); } } },
-                      defScale == 0 ? 0 : defScale == 3 ? 1 : defScale == 1 ? 2 : defScale == 2 ? 3 : -1);
-
-        cy = qualBox.bottom + 12.0f;
-
-        // 4. Graphics Acceleration & Virtual Display
-        UiRect ovBox = { cx, cy, crx, cy + 88.0f };
-        fillRoundRect(ovBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(ovBox, 12.0f, COL_BORDER);
-
-        drawText("Graphics", { ovBox.left + 16.0f, ovBox.top + 8.0f, ovBox.right - 16.0f, ovBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        drawToggleSwitch("sett_hw_accel", { ovBox.left + 16.0f, ovBox.top + 26.0f, ovBox.right - 16.0f, ovBox.top + 52.0f },
-                         s.hardwareAcceleration, "Use the graphics card", [this]() {
-                             AppSettings ns = identity_.settings();
-                             pendingHwAccelChoice_ = !ns.hardwareAcceleration;
-                             ns.hardwareAcceleration = pendingHwAccelChoice_;
-                             identity_.updateSettings(ns);
-                             showHwAccelRestartModal_ = true;
-                         }, "Faster drawing with Direct3D 11. Turn it off if the picture glitches.");
-
-        drawToggleSwitch("sett_auto_virtual_display", { ovBox.left + 16.0f, ovBox.top + 54.0f, ovBox.right - 16.0f, ovBox.top + 80.0f },
-                         s.autoVirtualDisplay, "Placeholder screen for headless host", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.autoVirtualDisplay = !ns.autoVirtualDisplay;
-                             identity_.updateSettings(ns);
-                         }, "Shows a placeholder picture when the host has no monitor. No virtual display driver is included.");
-
-        cy = ovBox.bottom + 12.0f;
-    }
-    else if (settingsSection_ == SettingsSection::AudioVoice) {
-        if (!voiceMonitorAttempted_) {
-            voiceMonitorAttempted_ = true;
-            if (!network_.startVoiceMonitor()) {
-                // Microphone unavailable; VU meter remains at zero.
-            }
-        }
-
-        drawText("Audio & voice", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("Your microphone, your speakers and the default volume.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        if (cachedInputDevices_.empty()) cachedInputDevices_ = VoiceIntercom::enumerateInputDevices();
-        if (cachedOutputDevices_.empty()) cachedOutputDevices_ = VoiceIntercom::enumerateOutputDevices();
-
-        // 1. Microphone Input Device & Live VU Meter
-        UiRect inBox = { cx, cy, crx, cy + 96.0f };
-        fillRoundRect(inBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(inBox, 12.0f, COL_BORDER);
-
-        drawText("Microphone",
-                 { inBox.left + 16.0f, inBox.top + 8.0f, inBox.right - 16.0f, inBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        std::string activeInputName = "System Default";
-        for (const auto& dev : cachedInputDevices_) {
-            if (dev.id == s.audioInputDeviceId) {
-                activeInputName = dev.name;
-                break;
-            }
-        }
-
-        UiRect inBtnRect = { inBox.left + 16.0f, inBox.top + 25.0f, inBox.right - 16.0f, inBox.top + 53.0f };
-        audioInputBtnRect_ = inBtnRect;
-        std::string inBtnLabel = activeInputName + "  ▾";
-        drawButton("sett_audio_in_dropdown", inBtnRect, inBtnLabel,
-                   showAudioInputMenu_ ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                   showAudioInputMenu_ ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                   showAudioInputMenu_ ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                   6.0f, [this]() {
-                       showAudioInputMenu_ = !showAudioInputMenu_;
-                       showAudioOutputMenu_ = false;
-                   }, ui::FontRole::Small, showAudioInputMenu_ ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT);
-
-        // Live VU Meter Bar
-        drawText("Input level", { inBox.left + 16.0f, inBox.top + 64.0f, inBox.left + 90.0f, inBox.top + 82.0f },
-                 ui::FontRole::Small, COL_TEXT_SECONDARY);
-        UiRect vuTrack = { inBox.left + 95.0f, inBox.top + 69.0f, inBox.right - 16.0f, inBox.top + 77.0f };
-        fillRoundRect(vuTrack, 4.0f, COL_STAGE_BG);
-        strokeRoundRect(vuTrack, 4.0f, COL_BORDER, 1.0f);
-
-        float rawLevel = network_.voiceIntercomInputLevel();
-        float targetVu = 0.0f;
-        if (rawLevel > 0.0001f) {
-            float db = 20.0f * std::log10(rawLevel);
-            targetVu = std::clamp((db + 45.0f) / 45.0f, 0.0f, 1.0f);
-        }
-        if (targetVu > vuSmoothLevel_) vuSmoothLevel_ = targetVu;
-        else vuSmoothLevel_ = vuSmoothLevel_ * 0.82f + targetVu * 0.18f;
-
-        float vuWidth = vuTrack.width() * vuSmoothLevel_;
-        if (vuWidth > 0.0f) {
-            ui::Color vuCol = (vuSmoothLevel_ > 0.85f) ? COL_DANGER : ((vuSmoothLevel_ > 0.65f) ? rgba(255, 185, 0, 1.0f) : COL_SUCCESS);
-            fillRoundRect({ vuTrack.left, vuTrack.top, vuTrack.left + vuWidth, vuTrack.bottom }, 4.0f, vuCol);
-        }
-
-        cy = inBox.bottom + 12.0f;
-
-        // 2. Output Device & Test Chime
-        UiRect outBox = { cx, cy, crx, cy + 68.0f };
-        fillRoundRect(outBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(outBox, 12.0f, COL_BORDER);
-
-        drawText("Speakers",
-                 { outBox.left + 16.0f, outBox.top + 8.0f, outBox.right - 16.0f, outBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        std::string activeOutputName = "System Default";
-        for (const auto& dev : cachedOutputDevices_) {
-            if (dev.id == s.audioOutputDeviceId) {
-                activeOutputName = dev.name;
-                break;
-            }
-        }
-
-        UiRect chimeBtnRect = { outBox.right - 104.0f, outBox.top + 26.0f, outBox.right - 16.0f, outBox.top + 52.0f };
-        drawButton("sett_audio_test_chime", chimeBtnRect, "Play test sound",
-                   COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 6.0f, [this]() {
-                       shell_->playAlertSound();
-                   }, ui::FontRole::Small);
-
-        UiRect outBtnRect = { outBox.left + 16.0f, outBox.top + 26.0f, chimeBtnRect.left - 10.0f, outBox.top + 52.0f };
-        audioOutputBtnRect_ = outBtnRect;
-        std::string outBtnLabel = activeOutputName + "  ▾";
-        drawButton("sett_audio_out_dropdown", outBtnRect, outBtnLabel,
-                   showAudioOutputMenu_ ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                   showAudioOutputMenu_ ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                   showAudioOutputMenu_ ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                   6.0f, [this]() {
-                       showAudioOutputMenu_ = !showAudioOutputMenu_;
-                       showAudioInputMenu_ = false;
-                   }, ui::FontRole::Small, showAudioOutputMenu_ ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT);
-
-        cy = outBox.bottom + 12.0f;
-
-        // 3. Playback Defaults: Volume Slider & Mute Toggle
-        UiRect defBox = { cx, cy, crx, cy + 96.0f };
-        fillRoundRect(defBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(defBox, 12.0f, COL_BORDER);
-
-        drawText("Volume",
-                 { defBox.left + 16.0f, defBox.top + 8.0f, defBox.right - 16.0f, defBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float vy = defBox.top + 32.0f;
-        drawText("Default volume", { defBox.left + 16.0f, vy - 4.0f, defBox.left + 115.0f, vy + 16.0f },
-                 ui::FontRole::Small, COL_TEXT_SECONDARY);
-        UiRect volTrack = { defBox.left + 120.0f, vy, defBox.right - 64.0f, vy + 8.0f };
-        fillRoundRect(volTrack, 4.0f, COL_STAGE_BG);
-        strokeRoundRect(volTrack, 4.0f, COL_BORDER, 1.0f);
-        float fillW = volTrack.width() * (static_cast<float>(s.defaultAudioVolume) / 100.0f);
-        if (fillW > 0.0f) {
-            fillRoundRect({ volTrack.left, volTrack.top, volTrack.left + fillW, volTrack.bottom }, 4.0f, COL_PRIMARY_ACCENT);
-        }
-        float thumbX = volTrack.left + fillW;
-        brushColor_ = COL_PRIMARY_ACCENT;
-        canvas_->fillEllipse((ui::Point{thumbX, volTrack.centerY()}).x, (ui::Point{thumbX, volTrack.centerY()}).y, 6.0f, 6.0f, brushColor_);
-        brushColor_ = rgba(255, 255, 255, 0.85f);
-        canvas_->strokeEllipse((ui::Point{thumbX, volTrack.centerY()}).x, (ui::Point{thumbX, volTrack.centerY()}).y, 6.0f, 6.0f, brushColor_, 1.5f);
-
-        UiRect volValRect = { volTrack.right + 10.0f, vy - 6.0f, defBox.right - 16.0f, vy + 14.0f };
-        drawText(std::to_string(s.defaultAudioVolume) + "%", volValRect, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
-
-        UiRect volClickZone = volTrack.inflate(0.0f, 8.0f);
-        clickRegions_.push_back(ClickRegion{ volClickZone, "sett_audio_vol_slider", [this, volTrack]() {
-            if (volTrack.width() > 1.0f) {
-                float frac = (mouseX_ - volTrack.left) / volTrack.width();
-                int newVol = std::clamp(static_cast<int>(frac * 100.0f + 0.5f), 0, 100);
-                AppSettings ns = identity_.settings();
-                ns.defaultAudioVolume = static_cast<uint8_t>(newVol);
-                identity_.updateSettings(ns);
+        }, true },
+        controlRow("Speakers", wide, [=, this](const UiRect& c) {
+            const auto [device, test] = withButton(c);
+            audioOutputBtnRect_ = device;
+            deviceButton("sett_audio_out_dropdown", device, nameOf(cachedOutputDevices_, s.audioOutputDeviceId), showAudioOutputMenu_, showAudioInputMenu_);
+            drawButton("sett_audio_test_chime", test, "Play test sound", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                       [this]() { shell_->playAlertSound(); }, ui::FontRole::Small);
+        }),
+        controlRow("Default volume", wide, [=, this](const UiRect& c) {
+            const UiRect track = { c.left + 8.0f, c.centerY() - 2.0f, c.right - 52.0f, c.centerY() + 2.0f };
+            const float at = track.left + track.width() * (static_cast<float>(s.defaultAudioVolume) / 100.0f);
+            fillRoundRect(track, 2.0f, COL_SEC_BTN_HV);
+            fillRoundRect({ track.left, track.top, at, track.bottom }, 2.0f, COL_PRIMARY_ACCENT);
+            canvas_->fillEllipse(at, c.centerY() + 1.0f, 9.0f, 9.0f, rgba(0, 0, 0, 0.16f));
+            canvas_->fillEllipse(at, c.centerY(), 8.5f, 8.5f, rgba(255, 255, 255));
+            drawText(std::to_string(s.defaultAudioVolume) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
+            clickRegions_.push_back(ClickRegion{ track.inflate(8.0f, 12.0f), "sett_audio_vol_slider", [this, track]() {
+                const int vol = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
+                changeSettings([&](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(vol); });
                 identity_.saveConfig();
-                network_.setAudioVolume(newVol);
-            }
-        }, false });
+                network_.setAudioVolume(vol);
+            }, false });
+        }),
+        switchRow("sett_audio_mute_default", "Mute remote audio by default", s.audioMutedDefault, [this]() {
+            changeSettings([](AppSettings& ns) { ns.audioMutedDefault = !ns.audioMutedDefault; });
+            identity_.saveConfig();
+            network_.setAudioMuted(identity_.settings().audioMutedDefault);
+        }, "Start every session with the remote sound off."),
+    }, x, rx, y);
+}
 
-        float my = defBox.top + 60.0f;
-        drawToggleSwitch("sett_audio_mute_default", { defBox.left + 16.0f, my, defBox.right - 16.0f, my + 24.0f },
-                         s.audioMutedDefault, "Mute remote audio by default", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.audioMutedDefault = !ns.audioMutedDefault;
-                             identity_.updateSettings(ns);
-                             identity_.saveConfig();
-                             network_.setAudioMuted(ns.audioMutedDefault);
-                         }, "Start every session with the remote sound off.");
+void AppUi::drawSettingsAccess(float x, float rx, float& y) {
+    const AppSettings s = identity_.settings();
 
-        cy = defBox.bottom + 12.0f;
-    }
-    else if (settingsSection_ == SettingsSection::Permissions) {
-        drawText("Permissions", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("What people who connect to this desk can do.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        UiRect permBox = { cx, cy, crx, cy + 232.0f };
-        fillRoundRect(permBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(permBox, 12.0f, COL_BORDER);
-
-        drawText("When someone connects",
-                 { permBox.left + 16.0f, permBox.top + 8.0f, permBox.right - 16.0f, permBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float py = permBox.top + 26.0f;
-        drawToggleSwitch("sett_auto_accept", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
-                         s.autoAcceptIncoming, "Automatically accept incoming connections", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.autoAcceptIncoming = !ns.autoAcceptIncoming;
-                             identity_.updateSettings(ns);
-                             network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
-                         }, "Skip the prompt. Anyone with the password or code gets in.");
-        py += 28.0f;
-
-        drawToggleSwitch("sett_def_perm_input", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
-                         (s.defaultPermissions & PERM_INPUT) != 0, "Allow mouse and keyboard control", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.defaultPermissions ^= PERM_INPUT;
-                             identity_.updateSettings(ns);
-                             network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
-                         }, "They can move your mouse and type.");
-        py += 28.0f;
-
-        drawToggleSwitch("sett_def_perm_clip", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
-                         (s.defaultPermissions & PERM_CLIPBOARD) != 0, "Allow clipboard sharing", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.defaultPermissions ^= PERM_CLIPBOARD;
-                             identity_.updateSettings(ns);
-                             network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
-                         }, "Copy on one desk, paste on the other.");
-        py += 28.0f;
-
-        drawToggleSwitch("sett_def_perm_file", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
-                         (s.defaultPermissions & PERM_FILE_TRANSFER) != 0, "Allow file transfers", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.defaultPermissions ^= PERM_FILE_TRANSFER;
-                             identity_.updateSettings(ns);
-                             network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
-                         }, "Send files both ways during a session.");
-        py += 28.0f;
-
-        // The one folder that folder sync may read, change or delete in; needs file transfers as well
-        {
-            UiRect clearBtn = { permBox.right - 16.0f - 56.0f, py, permBox.right - 16.0f, py + 26.0f };
-            UiRect chooseBtn = { clearBtn.left - 6.0f - 74.0f, py, clearBtn.left - 6.0f, py + 26.0f };
-            const float folderLeft = permBox.left + 16.0f + 130.0f;
-            drawText("Shared sync folder", { permBox.left + 16.0f, py + 6.0f, folderLeft, py + 20.0f },
-                     ui::FontRole::Small, COL_TEXT_PRIMARY);
-            drawText(s.syncFolder.empty() ? "Not chosen, so folder sync is off" : keepTail(s.syncFolder, chooseBtn.left - 8.0f - folderLeft),
-                     { folderLeft, py + 6.0f, chooseBtn.left - 8.0f, py + 20.0f },
-                     ui::FontRole::Small, s.syncFolder.empty() ? COL_TEXT_MUTED : COL_TEXT_PRIMARY);
-            drawButton("sett_sync_folder_choose", chooseBtn, "Choose\xE2\x80\xA6",
-                       COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                           shell_->chooseFolder("Choose the folder others may sync with", [this](std::optional<std::string> path) {
-                               if (!path) return;
-                               AppSettings ns = identity_.settings();
-                               ns.syncFolder = *path;
-                               identity_.updateSettings(ns);
-                           });
-                       }, ui::FontRole::Small);
-            if (!s.syncFolder.empty()) {
-                drawButton("sett_sync_folder_clear", clearBtn, "Clear",
-                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                               AppSettings ns = identity_.settings();
-                               ns.syncFolder.clear();
-                               identity_.updateSettings(ns);
-                           }, ui::FontRole::Small);
-            }
-        }
-        py += 32.0f;
-
-        drawToggleSwitch("sett_lock_disc", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
-                         s.lockWorkstationOnDisconnect, "Lock computer when session ends", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.lockWorkstationOnDisconnect = !ns.lockWorkstationOnDisconnect;
-                             identity_.updateSettings(ns);
-                         }, "Lock this desk as soon as they disconnect.");
-        py += 28.0f;
-
-        drawToggleSwitch("sett_allow_pairing", { permBox.left + 16.0f, py, permBox.right - 16.0f, py + 24.0f },
-                         s.allowPairing, "Allow pairing", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.allowPairing = !ns.allowPairing;
-                             identity_.updateSettings(ns);
-                         }, "Desks that got in once can come back without a password. Off by default.");
-
-        cy = permBox.bottom + 12.0f;
-
-        auto drawPairedList = [&](const char* heading, const std::vector<PairedPeer>& peers, bool viewers) {
-            UiRect box = { cx, cy, crx, cy + 34.0f + 28.0f * static_cast<float>(std::max<size_t>(1, peers.size())) };
-            fillRoundRect(box, 12.0f, COL_BG_SUBTLE);
-            strokeRoundRect(box, 12.0f, COL_BORDER);
-            drawText(heading, { box.left + 16.0f, box.top + 8.0f, box.right - 16.0f, box.top + 22.0f },
-                     ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-            float ry = box.top + 26.0f;
-            if (peers.empty()) {
-                drawText("None yet", { box.left + 16.0f, ry, box.right - 16.0f, ry + 28.0f },
-                         ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Leading, ui::VAlign::Center);
-            }
-            for (const auto& p : peers) {
-                std::time_t when = static_cast<std::time_t>(p.pairedAtUnix);
-                std::tm tmUtc{};
-                bool tmOk = false;
-#ifdef _WIN32
-                tmOk = (gmtime_s(&tmUtc, &when) == 0);
-#else
-                tmOk = (gmtime_r(&when, &tmUtc) != nullptr);
-#endif
-                char date[16] = {};
-                if (when <= 0 || !tmOk || std::strftime(date, sizeof(date), "%Y-%m-%d", &tmUtc) == 0) {
-                    std::snprintf(date, sizeof(date), "unknown");
-                }
-                drawText(peerName(p.hostname) + " \xC2\xB7 " + CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
-                         { box.left + 16.0f, ry, box.right - 96.0f, ry + 28.0f },
-                         ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Center);
-                uint64_t deskId = p.deskId;
-                drawButton((viewers ? "forget_viewer_" : "forget_host_") + std::to_string(deskId),
-                           { box.right - 80.0f, ry + 3.0f, box.right - 16.0f, ry + 25.0f }, "Forget",
-                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, deskId, viewers]() {
-                               if (viewers) identity_.removePairedViewer(deskId);
-                               else identity_.removePairedHost(deskId);
-                           }, ui::FontRole::Small);
-                ry += 28.0f;
-            }
-            cy = box.bottom + 12.0f;
+    if (hostPermissionsActive()) {   // what macOS has allowed, with a button for each one that is still off
+        auto permission = [this](ui::HostPermission which, const char* name, bool granted, const char* id) {
+            std::vector<MenuEntry> buttons;
+            if (!granted) buttons.push_back({ id, "Allow...", false, [this, which]() { openHostPermission(which); }, {}, true });
+            return actionRow(name, granted ? "Allowed" : "Needs permission", buttons, granted ? COL_SUCCESS : COL_WARNING);
         };
-        drawPairedList("Paired desks", pairedViewers, true);
-        drawPairedList("Desks this one can enter", pairedHosts, false);
+        drawGroup("macOS permissions", {
+            permission(ui::HostPermission::ScreenRecording, "Screen Recording", hostPerms_.screenRecording, "sett_perm_screen"),
+            permission(ui::HostPermission::Accessibility, "Accessibility", hostPerms_.accessibility, "sett_perm_access"),
+        }, x, rx, y);
     }
-    else if (settingsSection_ == SettingsSection::TwoFactorAuth) {
-        drawText("Two-Factor Authentication", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("Ask for a code from an authenticator app when someone connects while you are away.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
+    const wayland::NoticeText share = wayland::describeShareNotice(currentShareNotice());
+    if (share.visible) {
+        const float bodyH = canvas_->measureTextBlock(share.body, ui::FontRole::Small, rx - x - 32.0f).y;
+        drawGroup("Wayland screen sharing (experimental)", { { 48.0f + bodyH, [this, share](const UiRect& r) {
+            drawText(share.title, { r.left, r.top + 10.0f, r.right, r.top + 30.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(share.body, { r.left, r.top + 34.0f, r.right, r.bottom - 14.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        } } }, x, rx, y);
+    }
 
-        UiRect totpBox = { cx, cy, crx, cy + 246.0f };
-        fillRoundRect(totpBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(totpBox, 12.0f, COL_BORDER);
+    auto allow = [this](uint8_t bit) {
+        return [this, bit]() {
+            changeSettings([&](AppSettings& ns) { ns.defaultPermissions ^= bit; });
+            const AppSettings ns = identity_.settings();
+            network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
+        };
+    };
+    std::vector<MenuEntry> syncButtons = { { "sett_sync_folder_choose", "Choose\xE2\x80\xA6", false, [this]() {
+        shell_->chooseFolder("Choose the folder others may sync with", [this](std::optional<std::string> path) {
+            if (path) changeSettings([&](AppSettings& ns) { ns.syncFolder = *path; });
+        });
+    } } };
+    if (!s.syncFolder.empty()) {
+        syncButtons.push_back({ "sett_sync_folder_clear", "Clear", false, [this]() { changeSettings([](AppSettings& ns) { ns.syncFolder.clear(); }); } });
+    }
+    drawGroup("When someone connects", {
+        switchRow("sett_auto_accept", "Accept without asking", s.autoAcceptIncoming, [this]() {
+            changeSettings([](AppSettings& ns) { ns.autoAcceptIncoming = !ns.autoAcceptIncoming; });
+            const AppSettings ns = identity_.settings();
+            network_.setAutoAcceptIncoming(ns.autoAcceptIncoming, ns.defaultPermissions);
+        }, "Skip the prompt. Anyone with the password or code gets in.", true),
+        switchRow("sett_def_perm_input", "Allow mouse and keyboard control", (s.defaultPermissions & PERM_INPUT) != 0, allow(PERM_INPUT), "They can move your mouse and type."),
+        switchRow("sett_def_perm_clip", "Allow clipboard sharing", (s.defaultPermissions & PERM_CLIPBOARD) != 0, allow(PERM_CLIPBOARD), "Copy on one desk, paste on the other."),
+        switchRow("sett_def_perm_file", "Allow file transfers", (s.defaultPermissions & PERM_FILE_TRANSFER) != 0, allow(PERM_FILE_TRANSFER), "Send files both ways during a session."),
+        // The one folder that folder sync may read, change or delete in; needs file transfers as well
+        actionRow("Shared sync folder", s.syncFolder.empty() ? "Not chosen, so folder sync is off" : s.syncFolder, syncButtons, std::nullopt, true),
+        switchRow("sett_lock_disc", "Lock computer when session ends", s.lockWorkstationOnDisconnect,
+                  [this]() { changeSettings([](AppSettings& ns) { ns.lockWorkstationOnDisconnect = !ns.lockWorkstationOnDisconnect; }); },
+                  "Lock this desk as soon as they disconnect."),
+    }, x, rx, y);
 
-        drawText("Authenticator app",
-                 { totpBox.left + 16.0f, totpBox.top + 8.0f, totpBox.right - 16.0f, totpBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    drawGroup("Pairing", {
+        switchRow("sett_allow_pairing", "Allow pairing", s.allowPairing,
+                  [this]() { changeSettings([](AppSettings& ns) { ns.allowPairing = !ns.allowPairing; }); },
+                  "Desks that got in once can come back without a password. Off by default.", true),
+    }, x, rx, y);
+    auto pairedList = [&](const char* title, const std::vector<PairedPeer>& peers, bool viewers) {
+        std::vector<SettingRow> rows;
+        for (const PairedPeer& p : peers) {
+            const std::time_t when = static_cast<std::time_t>(p.pairedAtUnix);
+            std::tm tmUtc{};
+            bool tmOk = false;
+#ifdef _WIN32
+            tmOk = (gmtime_s(&tmUtc, &when) == 0);
+#else
+            tmOk = (gmtime_r(&when, &tmUtc) != nullptr);
+#endif
+            char date[16] = {};
+            if (when <= 0 || !tmOk || std::strftime(date, sizeof(date), "%Y-%m-%d", &tmUtc) == 0) std::snprintf(date, sizeof(date), "unknown");
+            rows.push_back(actionRow(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
+                                     { { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
+                                         if (viewers) identity_.removePairedViewer(id);
+                                         else identity_.removePairedHost(id);
+                                     } } }));
+        }
+        if (rows.empty()) {
+            rows.push_back({ 44.0f, [this](const UiRect& r) { drawText("None yet", r, ui::FontRole::Body, COL_TEXT_MUTED); } });
+        }
+        drawGroup(title, rows, x, rx, y);
+    };
+    pairedList("Paired desks", identity_.pairedViewers(), true);
+    pairedList("Desks this one can enter", identity_.pairedHosts(), false);
 
-        drawToggleSwitch("sett_totp_enable",
-                         { totpBox.left + 16.0f, totpBox.top + 26.0f, totpBox.right - 16.0f, totpBox.top + 50.0f },
-                         s.totpEnabled, "Require 2FA code for unattended access", [this, s]() {
-                             if (s.totpEnabled) {
-                                 AppSettings ns = identity_.settings();
-                                 ns.totpEnabled = false;
-                                 identity_.updateSettings(ns);
-                                 totpEnrollSuccess_ = false;
-                                 totpEnrollFeedback_ = "2FA disabled.";
-                                 showToast("Two-Factor Authentication Disabled");
-                             } else {
-                                 showToast("Verify a 6-digit code below to enable 2FA", true);
-                             }
-                         }, "Enforce a 6-digit TOTP authenticator code challenge for incoming unattended logins.");
-
-        UiRect qrRect = { totpBox.left + 16.0f, totpBox.top + 56.0f, totpBox.left + 126.0f, totpBox.top + 166.0f };
-        renderQrCodeDirect2D(qrRect, totpQrMatrix_, totpQrMatrixSize_, alpha);
-
-        float totpInfoX = qrRect.right + 12.0f;
-        float totpInfoRx = totpBox.right - 16.0f;
-
-        drawText("Secret key", { totpInfoX, qrRect.top, totpInfoRx, qrRect.top + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-
-        std::string curSecret = s.totpSecret.empty() ? identity_.totpManager().getSecretBase32() : s.totpSecret;
-        std::string formattedKey = TotpManager::formatBase32Secret(curSecret);
-
-        UiRect keyBox = { totpInfoX, qrRect.top + 18.0f, totpInfoRx - 64.0f, qrRect.top + 46.0f };
-        fillRoundRect(keyBox, 6.0f, COL_BG_INPUT);
-        strokeRoundRect(keyBox, 6.0f, COL_BORDER);
-        drawText(formattedKey, { keyBox.left + 8.0f, keyBox.top, keyBox.right - 8.0f, keyBox.bottom },
-                 ui::FontRole::Mono, COL_TEXT_PRIMARY, ui::HAlign::Leading);
-
-        UiRect copyBtn = { keyBox.right + 6.0f, keyBox.top, totpInfoRx, keyBox.bottom };
-        drawButton("sett_totp_copy", copyBtn, "Copy",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, curSecret]() {
-                       ClipboardManager::setClipboardUtf8(curSecret);
-                       showToast("Secret key copied to clipboard");
-                   }, ui::FontRole::Small);
-
-        UiRect regenBtn = { totpInfoX, keyBox.bottom + 8.0f, totpInfoRx, keyBox.bottom + 36.0f };
-        drawButton("sett_totp_regen", regenBtn, "New key",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                       identity_.totpManager().generateNewSecret();
-                       std::string newSecret = identity_.totpManager().getSecretBase32();
-                       AppSettings ns = identity_.settings();
-                       ns.totpSecret = newSecret;
-                       ns.totpEnabled = false;
-                       identity_.updateSettings(ns);
-                       updateTotpQrMatrix();
-                       totpEnrollCodeEdit_.clear();
-                       totpEnrollSuccess_ = false;
-                       totpEnrollFeedback_ = "New key generated. Enter 6-digit code below to re-enable.";
-                       showToast("New 2FA key generated", false, 1800);
-                   }, ui::FontRole::Small);
-
-        float verifyY = qrRect.bottom + 10.0f;
-        drawText("Code from your app", { totpBox.left + 16.0f, verifyY, totpBox.right - 16.0f, verifyY + 16.0f },
-                 ui::FontRole::Small, COL_TEXT_SECONDARY);
-        verifyY += 18.0f;
-
-        float testFieldW = 120.0f;
-        UiRect testField = { totpBox.left + 16.0f, verifyY, totpBox.left + 16.0f + testFieldW, verifyY + 30.0f };
-        drawTextField("field_totp_enroll", FocusedField::TotpEnrollTestCode, testField,
-                      totpEnrollCodeEdit_, "000000", false);
-
-        float vBtnW = 124.0f;
-        UiRect verifyBtn = { testField.right + 8.0f, verifyY, testField.right + 8.0f + vBtnW, verifyY + 30.0f };
-        drawButton("sett_totp_verify", verifyBtn, s.totpEnabled ? "Verified" : "Verify & Enable",
-                   s.totpEnabled ? COL_SEC_BTN_BG : COL_PRIMARY_ACCENT,
-                   s.totpEnabled ? COL_SEC_BTN_HV : COL_PRIMARY_ACCENT_HV,
-                   s.totpEnabled ? COL_TEXT_PRIMARY : COL_TEXT_ON_ACCENT, 6.0f, [this]() {
-                       if (totpEnrollCodeEdit_.size() == 6) {
-                           if (identity_.totpManager().verifyCode(totpEnrollCodeEdit_)) {
-                               AppSettings ns = identity_.settings();
-                               ns.totpEnabled = true;
-                               identity_.updateSettings(ns);
+    // The key and the code box open when they are needed
+    const float setupT = glideTo("totp_setup", s.totpEnabled || totpSetupOpen_ ? 100.0f : 0.0f) * 0.01f;
+    const std::string secret = s.totpSecret.empty() ? identity_.totpManager().getSecretBase32() : s.totpSecret;
+    drawGroup("Two-factor sign-in", {
+        switchRow("sett_totp_enable", "Require a code for unattended access", s.totpEnabled, [this, on = s.totpEnabled]() {
+            if (on) {
+                changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
+                totpEnrollSuccess_ = false;
+                totpSetupOpen_ = false;
+                totpEnrollFeedback_.clear();
+                showToast("Two-Factor Authentication Disabled");
+            } else {
+                totpSetupOpen_ = !totpSetupOpen_;
+            }
+        }, "Ask for a code from an authenticator app when someone connects while you are away.", true),
+        { 142.0f * setupT, [this, secret](const UiRect& r) {
+            const UiRect qr = { r.left, r.top + 16.0f, r.left + 110.0f, r.top + 126.0f };
+            renderQrCodeDirect2D(qr, totpQrMatrix_, totpQrMatrixSize_, 1.0f);
+            const float kx = qr.right + 18.0f;
+            drawText("Scan this with your authenticator app, or type the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
+            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
+                ClipboardManager::setClipboardUtf8(secret);
+                showToast("Secret key copied to clipboard");
+            }, ui::FontRole::Small);
+            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+                identity_.totpManager().generateNewSecret();
+                changeSettings([this](AppSettings& ns) {
+                    ns.totpSecret = identity_.totpManager().getSecretBase32();
+                    ns.totpEnabled = false;
+                });
+                updateTotpQrMatrix();
+                totpEnrollCodeEdit_.clear();
+                totpEnrollSuccess_ = false;
+                totpSetupOpen_ = true;
+                totpEnrollFeedback_ = "New key made. Enter a code from it to turn this on again.";
+                showToast("New 2FA key generated", false, 1800);
+            }, ui::FontRole::Small);
+        }, true },
+        { 64.0f * setupT, [this, on = s.totpEnabled](const UiRect& r) {
+            const UiRect verify = { r.right - 116.0f, r.top + 16.0f, r.right, r.top + 48.0f };
+            const UiRect field = { verify.left - 128.0f, verify.top, verify.left - 8.0f, verify.bottom };
+            drawText("Code from your app", { r.left, r.top + 12.0f, field.left - 12.0f, r.top + 32.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(!totpEnrollFeedback_.empty() ? totpEnrollFeedback_ : on ? "Two-factor sign-in is on." : "Enter it to turn this on.",
+                     { r.left, r.top + 32.0f, field.left - 12.0f, r.top + 50.0f }, ui::FontRole::Small,
+                     totpEnrollSuccess_ ? COL_SUCCESS : totpEnrollFeedback_.empty() ? COL_TEXT_SECONDARY : COL_DANGER_TEXT);
+            drawTextField("field_totp_enroll", FocusedField::TotpEnrollTestCode, field, totpEnrollCodeEdit_, "000000", false);
+            drawButton("sett_totp_verify", verify, on ? "Verified" : "Verify & Enable", on ? COL_SEC_BTN_BG : COL_PRIMARY_ACCENT, on ? COL_SEC_BTN_HV : COL_PRIMARY_ACCENT_HV,
+                       on ? COL_TEXT_PRIMARY : COL_TEXT_ON_ACCENT, 7.0f, [this]() {
+                           if (totpEnrollCodeEdit_.size() != 6) {
+                               totpEnrollFeedback_ = "Enter all 6 digits.";
+                           } else if (identity_.totpManager().verifyCode(totpEnrollCodeEdit_)) {
+                               changeSettings([](AppSettings& ns) { ns.totpEnabled = true; });
                                totpEnrollSuccess_ = true;
                                totpEnrollFeedback_ = "Code accepted. Two-factor sign-in is on.";
                                showToast("Two-Factor Authentication Enabled");
@@ -3639,818 +3428,218 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
                                totpEnrollFeedback_ = "That code didn't match. Check your phone's clock.";
                                showToast("Invalid 2FA code", true);
                            }
-                       } else {
-                           totpEnrollFeedback_ = "Enter all 6 digits.";
-                       }
-                   }, ui::FontRole::Small);
-
-        UiRect fbRect = { verifyBtn.right + 8.0f, verifyY, totpBox.right - 16.0f, verifyY + 30.0f };
-        ui::Color fbCol = totpEnrollSuccess_ ? COL_SUCCESS : (totpEnrollFeedback_.empty() ? COL_TEXT_MUTED : COL_DANGER_TEXT);
-        drawText(totpEnrollFeedback_.empty() ? (s.totpEnabled ? "2FA Active" : "Verification required") : totpEnrollFeedback_,
-                 fbRect, ui::FontRole::Small, fbCol, ui::HAlign::Leading);
-
-        cy = totpBox.bottom + 12.0f;
-    }
-    else if (settingsSection_ == SettingsSection::NetworkRelay) {
-        drawText("Network", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("How this desk reaches others that are not on the same network.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        UiRect netBox = { cx, cy, crx, cy + 196.0f };
-        fillRoundRect(netBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(netBox, 12.0f, COL_BORDER);
-
-        drawText("Relay server",
-                 { netBox.left + 16.0f, netBox.top + 8.0f, netBox.left + 240.0f, netBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float presetW = 54.0f;
-        float presetH = 20.0f;
-        float prX = netBox.right - 16.0f;
-        UiRect lanPreset = { prX - presetW, netBox.top + 5.0f, prX, netBox.top + 5.0f + presetH };
-        UiRect localPreset = { lanPreset.left - 4.0f - 64.0f, netBox.top + 5.0f, lanPreset.left - 4.0f, netBox.top + 5.0f + presetH };
-
-        drawButton("sett_pre_loc", localPreset, "Localhost",
-                   (relayModeEdit_ == 1) ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                   (relayModeEdit_ == 1) ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                   (relayModeEdit_ == 1) ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                   5.0f, [this]() {
-                       relayServerEdit_ = "127.0.0.1:50999";
-                       stunServerEdit_ = "stun.l.google.com:19302";
-                       relayModeEdit_ = 1;
-                   }, ui::FontRole::Small);
-
-        drawButton("sett_pre_lan", lanPreset, "LAN",
-                   (relayModeEdit_ == 2) ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                   (relayModeEdit_ == 2) ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                   (relayModeEdit_ == 2) ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                   5.0f, [this]() {
-                       relayServerEdit_ = "127.0.0.1:50999";
-                       stunServerEdit_ = "";
-                       relayModeEdit_ = 2;
-                   }, ui::FontRole::Small);
-
-        float row1Y = netBox.top + 28.0f;
-        UiRect relayField = { netBox.left + 16.0f, row1Y, netBox.right - 16.0f, row1Y + 30.0f };
-        drawTextField("field_relay_srv_sett", FocusedField::RelayServer, relayField,
-                      relayServerEdit_, "Relay host:port (e.g. 127.0.0.1:50999)", false);
-
-        float row2Y = row1Y + 34.0f;
-        float halfFieldW = (innerW - 32.0f - 8.0f) * 0.5f;
-        UiRect keyField = { netBox.left + 16.0f, row2Y, netBox.left + 16.0f + halfFieldW, row2Y + 30.0f };
-        UiRect stunField = { keyField.right + 8.0f, row2Y, netBox.right - 16.0f, row2Y + 30.0f };
-
-        drawTextField("field_relay_key_sett", FocusedField::RelayAuthKey, keyField,
-                      relayAuthKeyEdit_, "Auth key (optional)", true);
-        drawTextField("field_stun_srv_sett", FocusedField::StunServer, stunField,
-                      stunServerEdit_, "STUN server (e.g. stun.l.google.com:19302)", false);
-
-        float row3Y = row2Y + 34.0f;
-        float thirdBtnW = (innerW - 32.0f - 16.0f) / 3.0f;
-        UiRect pingBtn = { netBox.left + 16.0f, row3Y, netBox.left + 16.0f + thirdBtnW, row3Y + 30.0f };
-        UiRect saveBtn = { pingBtn.right + 8.0f, row3Y, pingBtn.right + 8.0f + thirdBtnW, row3Y + 30.0f };
-        UiRect toggleRelayBtn = { saveBtn.right + 8.0f, row3Y, netBox.right - 16.0f, row3Y + 30.0f };
-
-        bool isDiagActive = network_.isNetworkDiagnosticRunning();
-        drawButton("sett_ping_btn", pingBtn, isDiagActive ? "Testing..." : "Test & Ping",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
-                       network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_);
-                   }, ui::FontRole::Small);
-
-        drawButton("sett_apply_relay", saveBtn, "Save & Apply",
-                   COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.0f, [this]() {
-                       AppSettings ns = identity_.settings();
-                       ns.relayServer = relayServerEdit_;
-                       ns.relayAuthKey = relayAuthKeyEdit_;
-                       ns.stunServer = stunServerEdit_;
-                       ns.relayMode = relayModeEdit_;
-                       identity_.updateSettings(ns);
-                       network_.setRelayAddressAndReconnect(relayServerEdit_);
-                       showToast("Network settings applied & reconnected");
-                   }, ui::FontRole::Small);
-
-        bool relayRunning = network_.isLocalRelayRunning();
-        drawButton("sett_toggle_relay", toggleRelayBtn, relayRunning ? "Relay: ON" : "Relay: OFF",
-                   relayRunning ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                   relayRunning ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                   relayRunning ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                   7.0f, [this, relayRunning]() {
-                       if (relayRunning) {
-                           network_.stopLocalRelayServer();
-                           showToast("Local relay stopped");
-                       } else if (network_.startLocalRelayServer(DEFAULT_RELAY_PORT)) {
-                           showToast("Local relay started on :50999");
-                       } else {
-                           showToast("Relay port already in use", true);
-                       }
-                   }, ui::FontRole::Small, relayRunning ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT);
-
-        float row4Y = row3Y + 33.0f;
-        RelayProbeResult rDiag;
-        StunNatResult sDiag;
-        bool hasResult = network_.getNetworkDiagnosticResult(rDiag, sDiag);
-
-        ui::Color dotCol = COL_TEXT_MUTED;
-        std::string diagText;
-        if (isDiagActive) {
-            dotCol = COL_WARNING;
-            diagText = "Testing the relay and your network\xE2\x80\xA6";
-        } else if (hasResult) {
-            if (rDiag.reachable) {
-                dotCol = COL_SUCCESS;
-                diagText = "Relay: " + rDiag.message + (sDiag.success ? ("  |  NAT: " + sDiag.publicIp + ":" + std::to_string(sDiag.publicPort)) : ("  |  " + sDiag.natTypeDescription));
-            } else {
-                dotCol = COL_DANGER;
-                diagText = "Relay: " + rDiag.message + ("  |  " + sDiag.natTypeDescription);
-            }
-        } else {
-            dotCol = COL_TEXT_SECONDARY;
-            std::string modeName = (relayModeEdit_ == 0) ? "Auto" : (relayModeEdit_ == 1 ? "Self-Hosted" : "Direct LAN");
-            diagText = "Mode: " + modeName + "  |  Ready to probe network";
-        }
-
-        drawPulseDot(netBox.left + 22.0f, row4Y + 14.0f, 3.8f, dotCol, alpha);
-        UiRect diagTextRect = { netBox.left + 32.0f, row4Y, netBox.right - 16.0f, row4Y + 28.0f };
-        drawText(diagText, diagTextRect, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Leading);
-
-        cy = netBox.bottom + 12.0f;
-    }
-    else if (settingsSection_ == SettingsSection::CurtainPrivacy) {
-        drawText("Privacy", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("What people at this desk see while you work, and which windows stay hidden.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        UiRect privBox = { cx, cy, crx, cy + 128.0f };
-        fillRoundRect(privBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(privBox, 12.0f, COL_BORDER);
-
-        drawText("Privacy screen",
-                 { privBox.left + 16.0f, privBox.top + 8.0f, privBox.right - 16.0f, privBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float py1 = privBox.top + 25.0f;
-        float pSaveW = 68.0f;
-        UiRect brandField = { privBox.left + 16.0f, py1, privBox.right - 16.0f - pSaveW - 8.0f, py1 + 28.0f };
-        UiRect privSaveBtn = { privBox.right - 16.0f - pSaveW, py1, privBox.right - 16.0f, py1 + 28.0f };
-
-        drawTextField("field_priv_brand", FocusedField::PrivacyBrand, brandField,
-                      privacyBrandEdit_, "Organization name", false);
-
-        drawButton("sett_priv_save", privSaveBtn, "Save",
-                   COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 6.0f, [this]() {
-                       AppSettings ns = identity_.settings();
-                       ns.privacyBrandName = privacyBrandEdit_.empty() ? "CppDesk Enterprise Security" : privacyBrandEdit_;
-                       ns.privacyCustomNotice = privacyNoticeEdit_.empty() ? "Privacy screen is on. Move the mouse or press a key on this PC to end it." : privacyNoticeEdit_;
-                       identity_.updateSettings(ns);
-                       network_.configurePrivacyCurtain(ns.privacyCustomNotice, ns.privacyBrandName, ns.privacyShowDeskId);
-                       showToast("Privacy screen updated");
-                   }, ui::FontRole::Small);
-
-        float py2 = py1 + 32.0f;
-        UiRect noticeField = { privBox.left + 16.0f, py2, privBox.right - 16.0f, py2 + 28.0f };
-        drawTextField("field_priv_notice", FocusedField::PrivacyNotice, noticeField,
-                      privacyNoticeEdit_, "Message on the privacy screen", false);
-
-        float py3 = py2 + 32.0f;
-        UiRect showIdToggle = { privBox.left + 16.0f, py3, privBox.right - 16.0f, py3 + 24.0f };
-        drawToggleSwitch("sett_priv_show_id", showIdToggle, s.privacyShowDeskId, "Show this desk's ID on the privacy screen", [this]() {
-            AppSettings ns = identity_.settings();
-            ns.privacyShowDeskId = !ns.privacyShowDeskId;
-            identity_.updateSettings(ns);
-            network_.configurePrivacyCurtain(ns.privacyCustomNotice, ns.privacyBrandName, ns.privacyShowDeskId);
-        }, "People at this desk can read the ID off the screen.");
-
-        cy = privBox.bottom + 12.0f;
-
-        // 2. Privacy Cloak Sensitive Window & PII Auto-Redaction Card
-        UiRect cloakBox = { cx, cy, crx, cy + 184.0f };
-        fillRoundRect(cloakBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(cloakBox, 12.0f, COL_BORDER);
-
-        drawText("Hide sensitive windows",
-                 { cloakBox.left + 16.0f, cloakBox.top + 8.0f, cloakBox.right - 16.0f, cloakBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float cy1 = cloakBox.top + 26.0f;
-        drawToggleSwitch("sett_cloak_enable", { cloakBox.left + 16.0f, cy1, cloakBox.right - 16.0f, cy1 + 24.0f },
-                         s.privacyCloakEnabled, "Hide sensitive windows from the remote view", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.privacyCloakEnabled = !ns.privacyCloakEnabled;
-                             identity_.updateSettings(ns);
-                             network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
-                             showToast(ns.privacyCloakEnabled ? "Sensitive windows hidden" : "Sensitive windows shown");
-                         }, "Windows whose titles match the list below are covered before the picture leaves this desk.");
-
-        float cy2 = cy1 + 30.0f;
-        drawText("How they look", { cloakBox.left + 16.0f, cy2, cloakBox.left + 160.0f, cy2 + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        auto setCloakStyle = [this](uint8_t style) {
-            AppSettings ns = identity_.settings();
-            ns.privacyCloakStyle = style;
-            identity_.updateSettings(ns);
-            network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
-            showToast(style == 0 ? "Hidden windows show as a solid block" : "Hidden windows are pixelated");
-        };
-        drawSegmented({ cloakBox.left + 16.0f, cy2 + 18.0f, cloakBox.right - 16.0f, cy2 + 46.0f },
-                      { { "sett_cloak_style_char", "Solid block", false, [setCloakStyle]() { setCloakStyle(0); } },
-                        { "sett_cloak_style_mos", "Pixelate", false, [setCloakStyle]() { setCloakStyle(1); } } },
-                      s.privacyCloakStyle == 0 ? 0 : 1);
-
-        float cy3 = cy2 + 52.0f;
-        drawText("Window titles to hide, separated by commas", { cloakBox.left + 16.0f, cy3, cloakBox.right - 16.0f, cy3 + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        float cSaveW = 68.0f;
-        UiRect kwField = { cloakBox.left + 16.0f, cy3 + 18.0f, cloakBox.right - 16.0f - cSaveW - 8.0f, cy3 + 48.0f };
-        UiRect kwSaveBtn = { cloakBox.right - 16.0f - cSaveW, cy3 + 18.0f, cloakBox.right - 16.0f, cy3 + 48.0f };
-
-        drawTextField("field_cloak_keywords", FocusedField::PrivacyKeywords, kwField,
-                      privacyKeywordsEdit_, "Keywords (e.g. KeePass, Bitwarden, .env)...", false);
-
-        drawButton("sett_cloak_save", kwSaveBtn, "Save",
-                   COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 6.0f, [this]() {
-                       AppSettings ns = identity_.settings();
-                       ns.privacyCloakKeywords = privacyKeywordsEdit_;
-                       identity_.updateSettings(ns);
-                       network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
-                       showToast("Window list saved");
-                   }, ui::FontRole::Small);
-
-        cy = cloakBox.bottom + 12.0f;
-    }
-    else if (settingsSection_ == SettingsSection::SystemService) {
-        drawText("System", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText(onWindowsShell() ? "Run CppDesk as a Windows service, and choose how it gets your attention."
-                                  : "Choose how CppDesk gets your attention and opens links.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        const wayland::NoticeText shareText = wayland::describeShareNotice(currentShareNotice());
-        if (shareText.visible) {
-            const float bodyH = canvas_->measureTextBlock(shareText.body, ui::FontRole::Small, crx - cx - 32.0f).y;
-            UiRect shareBox = { cx, cy, crx, cy + 62.0f + bodyH };
-            fillRoundRect(shareBox, 12.0f, COL_BG_SUBTLE);
-            strokeRoundRect(shareBox, 12.0f, COL_BORDER);
-            drawText("Wayland screen sharing (experimental)",
-                     { shareBox.left + 16.0f, shareBox.top + 8.0f, shareBox.right - 16.0f, shareBox.top + 22.0f },
-                     ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-            drawText(shareText.title, { shareBox.left + 16.0f, shareBox.top + 28.0f, shareBox.right - 16.0f, shareBox.top + 50.0f },
-                     ui::FontRole::Body, COL_TEXT_PRIMARY);
-            drawText(shareText.body, { shareBox.left + 16.0f, shareBox.top + 52.0f, shareBox.right - 16.0f, shareBox.top + 52.0f + bodyH },
-                     ui::FontRole::Small, COL_TEXT_SECONDARY);
-            cy = shareBox.bottom + 12.0f;
-        }
-
-        if (hostPermissionsActive()) {
-            // Mac permissions: what macOS has allowed, with a button for each one that is still off.
-            UiRect permBox = { cx, cy, crx, cy + 112.0f };
-            fillRoundRect(permBox, 12.0f, COL_BG_SUBTLE);
-            strokeRoundRect(permBox, 12.0f, COL_BORDER);
-            drawText("macOS permissions", { permBox.left + 16.0f, permBox.top + 8.0f, permBox.right - 16.0f, permBox.top + 22.0f },
-                     ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-            struct PermRow { ui::HostPermission which; const char* name; bool granted; const char* id; };
-            const PermRow permRows[] = {
-                { ui::HostPermission::ScreenRecording, "Screen Recording", hostPerms_.screenRecording, "sett_perm_screen" },
-                { ui::HostPermission::Accessibility, "Accessibility", hostPerms_.accessibility, "sett_perm_access" },
-            };
-            float py = permBox.top + 28.0f;
-            for (const PermRow& r : permRows) {
-                drawPulseDot(permBox.left + 22.0f, py + 12.0f, 3.8f, r.granted ? COL_SUCCESS : COL_WARNING, alpha);
-                drawText(r.name, { permBox.left + 34.0f, py, permBox.left + 190.0f, py + 24.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
-                drawText(r.granted ? "Allowed" : "Needs permission", { permBox.left + 190.0f, py, permBox.right - 112.0f, py + 24.0f },
-                         ui::FontRole::Small, r.granted ? COL_SUCCESS : COL_WARNING);
-                if (!r.granted) {
-                    drawButton(r.id, { permBox.right - 96.0f, py, permBox.right - 16.0f, py + 26.0f }, "Allow...",
-                               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.0f,
-                               [this, which = r.which]() { openHostPermission(which); }, ui::FontRole::Small);
-                }
-                py += 36.0f;
-            }
-            cy = permBox.bottom + 12.0f;
-        }
-
-        if (shell_->has(ui::Capability::WindowsService)) {
-            // 1. Windows System Service
-            UiRect svcBox = { cx, cy, crx, cy + 78.0f };
-            fillRoundRect(svcBox, 12.0f, COL_BG_SUBTLE);
-            strokeRoundRect(svcBox, 12.0f, COL_BORDER);
-
-            drawText("Windows service",
-                     { svcBox.left + 16.0f, svcBox.top + 8.0f, svcBox.left + 240.0f, svcBox.top + 22.0f },
-                     ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-            if (!systemServiceCacheValid_) {
-                refreshSystemServiceCache();
-            }
-            ui::ServiceState svcState = cachedServiceState_;
-            std::string svcStateLabel = (svcState == ui::ServiceState::Running) ? "Running" :
-                                        (svcState == ui::ServiceState::Stopped) ? "Stopped" :
-                                        (svcState == ui::ServiceState::Pending) ? "Pending..." : "Not installed";
-            ui::Color svcStateCol = (svcState == ui::ServiceState::Running) ? COL_SUCCESS :
-                                       (svcState == ui::ServiceState::Stopped || svcState == ui::ServiceState::Pending) ? COL_WARNING : COL_TEXT_MUTED;
-
-            drawPulseDot(svcBox.right - 100.0f, svcBox.top + 15.0f, 3.8f, svcStateCol, alpha);
-            drawText(svcStateLabel, { svcBox.right - 90.0f, svcBox.top + 7.0f, svcBox.right - 16.0f, svcBox.top + 23.0f },
-                     ui::FontRole::Small, svcStateCol, ui::HAlign::Leading);
-
-            float sBtnTop = svcBox.top + 28.0f;
-            float sBtnBot = svcBox.top + 64.0f;
-            float sQuarterW = (innerW - 32.0f - 24.0f) / 4.0f;
-
-            UiRect installBtn   = { svcBox.left + 16.0f, sBtnTop, svcBox.left + 16.0f + sQuarterW, sBtnBot };
-            UiRect uninstallBtn = { installBtn.right + 8.0f, sBtnTop, installBtn.right + 8.0f + sQuarterW, sBtnBot };
-            UiRect startBtn     = { uninstallBtn.right + 8.0f, sBtnTop, uninstallBtn.right + 8.0f + sQuarterW, sBtnBot };
-            UiRect stopBtn      = { startBtn.right + 8.0f, sBtnTop, svcBox.right - 16.0f, sBtnBot };
-
-            bool isInstalled = (svcState != ui::ServiceState::NotInstalled);
-            bool isRunning = (svcState == ui::ServiceState::Running);
-
-            drawButton("sett_svc_install", installBtn, "Install",
-                       !isInstalled ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                       !isInstalled ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                       !isInstalled ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                       7.0f, [this, isInstalled]() {
-                           if (!isInstalled) {
-                               if (shell_->runServiceAction(ui::ServiceAction::Install)) {
-                                   showToast("Service installed successfully");
-                               } else {
-                                   showToast("Failed to install service (Admin required)", true);
-                               }
-                               refreshSystemServiceCache();
-                           } else {
-                               showToast("Service already installed");
-                           }
-                       }, ui::FontRole::Small, !isInstalled ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT);
-
-            drawButton("sett_svc_uninstall", uninstallBtn, "Uninstall",
-                       COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY,
-                       7.0f, [this, isInstalled]() {
-                           if (isInstalled) {
-                               if (shell_->runServiceAction(ui::ServiceAction::Uninstall)) {
-                                   showToast("Service uninstalled");
-                               } else {
-                                   showToast("Failed to uninstall service (Admin required)", true);
-                               }
-                               refreshSystemServiceCache();
-                           } else {
-                               showToast("Service not installed");
-                           }
                        }, ui::FontRole::Small);
+        }, true },
+    }, x, rx, y);
 
-            drawButton("sett_svc_start", startBtn, "Start",
-                       (isInstalled && !isRunning) ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                       (isInstalled && !isRunning) ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                       (isInstalled && !isRunning) ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                       7.0f, [this, isInstalled, isRunning]() {
-                           if (isInstalled && !isRunning) {
-                               if (shell_->runServiceAction(ui::ServiceAction::Start)) {
-                                   showToast("Service started");
-                               } else {
-                                   showToast("Failed to start service (Admin required)", true);
-                               }
-                               refreshSystemServiceCache();
-                           } else if (!isInstalled) {
-                               showToast("Install service first", true);
-                           }
-                       }, ui::FontRole::Small, (isInstalled && !isRunning) ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT);
+    if (!onWindowsShell()) return;   // the privacy screen and hidden windows only exist in the Windows host
+    auto savePrivacy = [this]() {
+        const AppSettings ns = identity_.settings();
+        network_.configurePrivacyCurtain(ns.privacyCustomNotice, ns.privacyBrandName, ns.privacyShowDeskId);
+    };
+    auto saveCloak = [this]() {
+        const AppSettings ns = identity_.settings();
+        network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
+    };
+    drawGroup("Privacy screen", {
+        controlRow("Name on it", 340.0f, [this](const UiRect& c) {
+            drawTextField("field_priv_brand", FocusedField::PrivacyBrand, c, privacyBrandEdit_, "Organization name", false);
+        }, "What people at this desk see while you work."),
+        controlRow("Message", 340.0f, [=, this](const UiRect& c) {
+            drawTextField("field_priv_notice", FocusedField::PrivacyNotice, { c.left, c.top, c.right - 72.0f, c.bottom }, privacyNoticeEdit_, "Message on the privacy screen", false);
+            drawButton("sett_priv_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [=, this]() {
+                changeSettings([this](AppSettings& ns) {
+                    ns.privacyBrandName = privacyBrandEdit_.empty() ? "CppDesk Enterprise Security" : privacyBrandEdit_;
+                    ns.privacyCustomNotice = privacyNoticeEdit_.empty() ? "Privacy screen is on. Move the mouse or press a key on this PC to end it." : privacyNoticeEdit_;
+                });
+                savePrivacy();
+                showToast("Privacy screen updated");
+            }, ui::FontRole::Small);
+        }),
+        switchRow("sett_priv_show_id", "Show this desk's ID on the privacy screen", s.privacyShowDeskId, [=, this]() {
+            changeSettings([](AppSettings& ns) { ns.privacyShowDeskId = !ns.privacyShowDeskId; });
+            savePrivacy();
+        }, "People at this desk can read the ID off the screen."),
+    }, x, rx, y);
 
-            drawButton("sett_svc_stop", stopBtn, "Stop",
-                       isRunning ? COL_DANGER : COL_SEC_BTN_BG,
-                       isRunning ? COL_DANGER_HV : COL_SEC_BTN_HV,
-                       isRunning ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                       7.0f, [this, isRunning]() {
-                           if (isRunning) {
-                               if (shell_->runServiceAction(ui::ServiceAction::Stop)) {
-                                   showToast("Service stopped");
-                               } else {
-                                   showToast("Failed to stop service", true);
-                               }
-                               refreshSystemServiceCache();
-                           }
-                       }, ui::FontRole::Small, isRunning ? COL_TEXT_ON_ACCENT : COL_TEXT_ACCENT);
+    auto setCloakStyle = [=, this](uint8_t style) {
+        changeSettings([&](AppSettings& ns) { ns.privacyCloakStyle = style; });
+        saveCloak();
+        showToast(style == 0 ? "Hidden windows show as a solid block" : "Hidden windows are pixelated");
+    };
+    drawGroup("Sensitive windows", {
+        switchRow("sett_cloak_enable", "Hide sensitive windows from the remote view", s.privacyCloakEnabled, [=, this]() {
+            changeSettings([](AppSettings& ns) { ns.privacyCloakEnabled = !ns.privacyCloakEnabled; });
+            saveCloak();
+            showToast(identity_.settings().privacyCloakEnabled ? "Sensitive windows hidden" : "Sensitive windows shown");
+        }, "Windows whose titles match the list below are covered before the picture leaves this desk."),
+        controlRow("How they look", 240.0f, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_cloak_style_char", "Solid block", false, [setCloakStyle]() { setCloakStyle(0); } },
+                               { "sett_cloak_style_mos", "Pixelate", false, [setCloakStyle]() { setCloakStyle(1); } } }, s.privacyCloakStyle == 0 ? 0 : 1);
+        }),
+        controlRow("Window titles", 400.0f, [=, this](const UiRect& c) {
+            drawTextField("field_cloak_keywords", FocusedField::PrivacyKeywords, { c.left, c.top, c.right - 72.0f, c.bottom }, privacyKeywordsEdit_, "KeePass, Bitwarden, .env", false);
+            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [=, this]() {
+                changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
+                saveCloak();
+                showToast("Window list saved");
+            }, ui::FontRole::Small);
+        }, "Words in the titles of windows to hide, separated by commas."),
+    }, x, rx, y);
+}
 
-            cy = svcBox.bottom + 12.0f;
-        }
+void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
+    const bool testing = network_.isNetworkDiagnosticRunning();
+    RelayProbeResult relay;
+    StunNatResult nat;
+    ui::Color dot = COL_TEXT_MUTED;
+    std::string result = std::string("Mode: ") + (relayModeEdit_ == 0 ? "Auto" : relayModeEdit_ == 1 ? "Self-Hosted" : "Direct LAN");
+    if (testing) {
+        dot = COL_WARNING;
+        result = "Testing the relay and your network\xE2\x80\xA6";
+    } else if (network_.getNetworkDiagnosticResult(relay, nat)) {
+        dot = relay.reachable ? COL_SUCCESS : COL_DANGER;
+        result = "Relay: " + relay.message + "  |  " + (relay.reachable && nat.success ? "NAT: " + nat.publicIp + ":" + std::to_string(nat.publicPort) : nat.natTypeDescription);
+    }
+    auto preset = [this](const char* stun, uint8_t mode) {
+        return [this, stun, mode]() {
+            relayServerEdit_ = "127.0.0.1:50999";
+            stunServerEdit_ = stun;
+            relayModeEdit_ = mode;
+        };
+    };
+    drawText("How this desk reaches others that are not on the same network.", { x, y, rx, y + 20.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY);
+    y += 40.0f;
+    drawGroup("", {
+        controlRow("Fill in for", 200.0f, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_pre_loc", "Localhost", false, preset("stun.l.google.com:19302", 1) }, { "sett_pre_lan", "LAN", false, preset("", 2) } },
+                          relayModeEdit_ == 1 ? 0 : relayModeEdit_ == 2 ? 1 : -1);
+        }),
+        controlRow("Relay server", 340.0f, [this](const UiRect& c) {
+            drawTextField("field_relay_srv_sett", FocusedField::RelayServer, c, relayServerEdit_, "127.0.0.1:50999", false);
+        }),
+        controlRow("Auth key", 340.0f, [this](const UiRect& c) {
+            drawTextField("field_relay_key_sett", FocusedField::RelayAuthKey, c, relayAuthKeyEdit_, "Optional", true);
+        }),
+        controlRow("STUN server", 340.0f, [this](const UiRect& c) {
+            drawTextField("field_stun_srv_sett", FocusedField::StunServer, c, stunServerEdit_, "stun.l.google.com:19302", false);
+        }, "Finds this desk's public address."),
+        actionRow("Connection", result, {
+            { "sett_ping_btn", testing ? "Testing..." : "Test & Ping", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
+            { "sett_apply_relay", "Save & Apply", false, [this]() {
+                changeSettings([this](AppSettings& ns) {
+                    ns.relayServer = relayServerEdit_;
+                    ns.relayAuthKey = relayAuthKeyEdit_;
+                    ns.stunServer = stunServerEdit_;
+                    ns.relayMode = relayModeEdit_;
+                });
+                network_.setRelayAddressAndReconnect(relayServerEdit_);
+                showToast("Network settings applied & reconnected");
+            }, {}, true } }, dot),
+    }, x, rx, y);
 
-        // 2. Notifications & System Integration
-        UiRect notifBox = { cx, cy, crx, cy + 158.0f };
-        fillRoundRect(notifBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(notifBox, 12.0f, COL_BORDER);
-
-        drawText("Notifications",
-                 { notifBox.left + 16.0f, notifBox.top + 8.0f, notifBox.right - 16.0f, notifBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float ny = notifBox.top + 26.0f;
-        if (shell_->has(ui::Capability::ActionCenterToasts)) {
-            drawToggleSwitch("sett_push_notif", { notifBox.left + 16.0f, ny, notifBox.right - 16.0f, ny + 24.0f },
-                             s.enablePushNotifications, "Windows notifications", [this]() {
-                                 AppSettings ns = identity_.settings();
-                                 ns.enablePushNotifications = !ns.enablePushNotifications;
-                                 identity_.updateSettings(ns);
-                             }, "Show a banner when a session starts or ends.");
-            ny += 25.0f;
-        }
-
-        drawToggleSwitch("sett_taskbar_flash", { notifBox.left + 16.0f, ny, notifBox.right - 16.0f, ny + 24.0f },
-                         s.enableTaskbarFlash, "Flash the taskbar", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.enableTaskbarFlash = !ns.enableTaskbarFlash;
-                             identity_.updateSettings(ns);
-                         }, onWindowsShell() ? "Flash the Windows taskbar icon when background connection requests arrive."
-                                             : "Flash the taskbar entry when background connection requests arrive.");
-        ny += 25.0f;
-
-        drawToggleSwitch("sett_notif_sound", { notifBox.left + 16.0f, ny, notifBox.right - 16.0f, ny + 24.0f },
-                         s.enableNotificationSounds, "Play a sound for requests", [this]() {
-                             AppSettings ns = identity_.settings();
-                             ns.enableNotificationSounds = !ns.enableNotificationSounds;
-                             identity_.updateSettings(ns);
-                         }, "A short chime when someone asks to connect.");
-        ny += 25.0f;
-
-        if (shell_->has(ui::Capability::TrayIcon)) {
-            drawToggleSwitch("sett_min_to_tray", { notifBox.left + 16.0f, ny, notifBox.right - 16.0f, ny + 24.0f },
-                             s.minimizeToTray, "Minimize to the tray", [this]() {
-                                 AppSettings ns = identity_.settings();
-                                 ns.minimizeToTray = !ns.minimizeToTray;
-                                 identity_.updateSettings(ns);
-                             }, onWindowsShell() ? "Minimizing hides CppDesk in the notification area."
-                                                 : "Minimizing hides CppDesk in the tray.");
-            ny += 25.0f;
-        }
-
-        if (onWindowsShell()) {
-            if (!systemServiceCacheValid_) {
-                refreshSystemServiceCache();
+    const bool running = network_.isLocalRelayRunning();
+    drawGroup("", {
+        switchRow("sett_toggle_relay", "Run a relay on this desk", running, [this, running]() {
+            if (running) {
+                network_.stopLocalRelayServer();
+                showToast("Local relay stopped");
+            } else if (network_.startLocalRelayServer(DEFAULT_RELAY_PORT)) {
+                showToast("Local relay started on :50999");
+            } else {
+                showToast("Relay port already in use", true);
             }
-            bool isUriReg = cachedUriProtocolReg_;
-            drawToggleSwitch("sett_reg_uri", { notifBox.left + 16.0f, ny, notifBox.right - 16.0f, ny + 24.0f },
-                             isUriReg, "Open cppdesk:// links", [this, isUriReg]() {
-                                 if (ShortcutManager::setUriProtocolRegistered(!isUriReg)) {
-                                     cachedUriProtocolReg_ = !isUriReg;
-                                     showToast(!isUriReg ? "Registered cppdesk:// URL protocol" : "Unregistered cppdesk:// URL protocol");
-                                 } else {
-                                     showToast("Failed to update cppdesk:// URL protocol", true);
-                                 }
-                                 refreshSystemServiceCache();
-                             }, "Links like cppdesk://123456789 in a browser open here.");
-        }
+        }, "Other desks can meet through this one, on port 50999."),
+    }, x, rx, y);
+}
 
-        cy = notifBox.bottom + 12.0f;
+void AppUi::openSettingsPage(SettingsPage page) {
+    if (settingsPage_ == page) return;
+    network_.stopVoiceMonitor();
+    systemServiceCacheValid_ = false;
+    showAudioInputMenu_ = false;
+    showAudioOutputMenu_ = false;
+    settingsPage_ = page;
+    settingsScrollOffset_ = settingsScrollTarget_ = settingsScrollVel_ = 0.0f;
+    tabEnterStaggerT_ = 0.0f;   // the new page fades in
+}
+
+void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
+    if (alpha <= 0.01f) return;
+    const size_t firstRegion = clickRegions_.size(), firstTip = activeTooltips_.size();
+    canvas_->pushClip(bounds);
+    if (alpha < 0.995f) canvas_->pushOpacity(alpha);
+
+    const float colW = std::min(620.0f, bounds.width() - 64.0f);
+    const float x = std::floor(bounds.left + (bounds.width() - colW) * 0.5f), rx = x + colW;
+    const float start = bounds.top + std::min(48.0f, bounds.height() * 0.06f) - settingsScrollOffset_;
+    float y = start;
+    settingsJumpY_.reset();
+    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide" };
+    drawText(titles[static_cast<size_t>(settingsPage_)], { x, y, rx, y + 38.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
+    y += 56.0f;
+    switch (settingsPage_) {
+        case SettingsPage::General:      drawSettingsGeneral(x, rx, y); break;
+        case SettingsPage::PictureSound: drawSettingsPictureSound(x, rx, y); break;
+        case SettingsPage::Access:       drawSettingsAccess(x, rx, y); break;
+        case SettingsPage::Network:      drawSettingsNetwork(x, rx, y); break;
+        case SettingsPage::Glide:        drawGlideSettings(x, rx, y); break;
     }
-    else if (settingsSection_ == SettingsSection::About) {
-        drawText("About & Maintenance", { cx, cy, crx, cy + 24.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-        cy += 25.0f;
-        drawText("Version, updates and the data CppDesk keeps on this desk.",
-                 { cx, cy, crx, cy + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        cy += 22.0f;
-
-        // 1. Top Update Banner
-        UiRect updateBanner = { cx, cy, crx, cy + 66.0f };
-        drawCardShadow(updateBanner, 12.0f, alpha);
-        drawCardSurface(updateBanner, 12.0f, alpha);
-
-        float bPad = 16.0f;
-        UiRect iconBadge = { updateBanner.left + bPad, updateBanner.top + 13.0f, updateBanner.left + bPad + 40.0f, updateBanner.top + 53.0f };
-        ensureAppIconImage();
-        if (appIconBitmap_.valid()) {
-            drawCardShadow(iconBadge, 10.0f, 0.5f * alpha);
-            ui::Rect dst = ui::Rect{iconBadge.left, iconBadge.top, iconBadge.right, iconBadge.bottom};
-            canvas_->drawImage(appIconBitmap_, dst, alpha);
-        } else {
-            fillRoundRect(iconBadge, 10.0f, COL_PRIMARY_ACCENT);
-            drawText("CD", iconBadge, ui::FontRole::Subheading, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
-        }
-
-        float infoX = iconBadge.right + 14.0f;
-        UiRect titleRect = { infoX, updateBanner.top + 12.0f, updateBanner.right - 300.0f, updateBanner.top + 34.0f };
-        drawText("CppDesk v" + std::string(CPP_DESK_VERSION) +
-                     (onWindowsShell() ? "  •  Fast, secure remote desktop for Windows" : "  •  Fast, secure remote desktop"),
-                 titleRect, ui::FontRole::Subheading, COL_TEXT_PRIMARY, ui::HAlign::Leading);
-
-        float dotX = infoX + 5.0f;
-        float dotY = updateBanner.top + 45.0f;
-        ui::Color statusDotCol = latestUpdateInfo_.updateRequired ? COL_DANGER : (isCheckingUpdates_ ? COL_WARNING : COL_SUCCESS);
-        drawPulseDot(dotX, dotY, 3.8f, statusDotCol);
-
-        UiRect statusTextRect = { dotX + 11.0f, updateBanner.top + 35.0f, updateBanner.right - 300.0f, updateBanner.top + 55.0f };
-        ui::Color statusTxtCol = latestUpdateInfo_.updateRequired ? COL_DANGER_TEXT : COL_TEXT_SECONDARY;
-        drawText(updateStatusText_, statusTextRect, ui::FontRole::Small, statusTxtCol, ui::HAlign::Leading);
-
-        float btnH = 34.0f;
-        float btnY = updateBanner.top + (updateBanner.height() - btnH) * 0.5f;
-
-        float chkW = 140.0f;
-        UiRect chkBtn = { updateBanner.right - bPad - chkW, btnY, updateBanner.right - bPad, btnY + btnH };
-        drawButton("sett_check_updates_top", chkBtn, isCheckingUpdates_ ? "Checking..." : "Check for updates",
-                   COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT,
-                   8.0f, [this]() {
-                       triggerUpdateCheck(true);
-                   }, ui::FontRole::Small);
-
-        float relW = 110.0f;
-        UiRect relBtn = { chkBtn.left - 8.0f - relW, btnY, chkBtn.left - 8.0f, btnY + btnH };
-        drawButton("sett_view_release_top", relBtn, "Release notes",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY,
-                   8.0f, [this]() {
-                       shell_->openUrl("https://github.com/oocsng/cppdesk/releases/latest");
-                   }, ui::FontRole::Small);
-
-        cy = updateBanner.bottom + 14.0f;
-
-        // 2. About CppDesk Box
-        UiRect aboutBox = { cx, cy, crx, cy + 58.0f };
-        fillRoundRect(aboutBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(aboutBox, 12.0f, COL_BORDER);
-
-        float aPad = 16.0f;
-        drawText("About CppDesk",
-                 { aboutBox.left + aPad, aboutBox.top + 8.0f, aboutBox.right - aPad, aboutBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float aBtnW = 68.0f;
-        float aBtnH = 26.0f;
-        float aBtnRight = aboutBox.right - aPad;
-        float aBtnY = aboutBox.top + 16.0f;
-
-        UiRect licBtn = { aBtnRight - aBtnW, aBtnY, aBtnRight, aBtnY + aBtnH };
-        drawButton("sett_about_license", licBtn, "License",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                       shell_->openUrl("https://github.com/oocsng/cppdesk/blob/main/LICENSE");
-                   }, ui::FontRole::Small);
-
-        UiRect ghBtn = { licBtn.left - 8.0f - aBtnW, aBtnY, licBtn.left - 8.0f, aBtnY + aBtnH };
-        drawButton("sett_about_github", ghBtn, "GitHub",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                       shell_->openUrl("https://github.com/oocsng/cppdesk");
-                   }, ui::FontRole::Small);
-
-        UiRect aTextRect = { aboutBox.left + aPad, aboutBox.top + 28.0f, ghBtn.left - 12.0f, aboutBox.top + 48.0f };
-        drawText("CppDesk v" + std::string(CPP_DESK_VERSION) + " • Free & Open Source",
-                 aTextRect, ui::FontRole::Small, COL_TEXT_SECONDARY);
-
-        cy = aboutBox.bottom + 14.0f;
-
-        // 3. Data & Reset Actions
-        UiRect maintBox = { cx, cy, crx, cy + 114.0f };
-        fillRoundRect(maintBox, 12.0f, COL_BG_SUBTLE);
-        strokeRoundRect(maintBox, 12.0f, COL_BORDER);
-
-        drawText("Your data",
-                 { maintBox.left + 16.0f, maintBox.top + 8.0f, maintBox.right - 16.0f, maintBox.top + 22.0f },
-                 ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-
-        float mThirdW = (innerW - 32.0f - 16.0f) / 3.0f;
-        // Received-files folder row: label, current path (tail kept when it is too long), Change button
-        const float rowTop = maintBox.top + 28.0f;
-        UiRect chgBtn = { maintBox.right - 16.0f - 68.0f, rowTop, maintBox.right - 16.0f, rowTop + 26.0f };
-        const float pathLeft = maintBox.left + 16.0f + 140.0f;
-        drawText("Received files folder",
-                 { maintBox.left + 16.0f, rowTop + 6.0f, pathLeft, rowTop + 20.0f },
-                 ui::FontRole::Small, COL_TEXT_SECONDARY);
-        std::string recvShown = network_.fileTransferManager().receiveDirectory();
-        const float recvMaxW = chgBtn.left - 8.0f - pathLeft;
-        recvShown = keepTail(std::move(recvShown), recvMaxW);
-        drawText(recvShown, { pathLeft, rowTop + 6.0f, chgBtn.left - 8.0f, rowTop + 20.0f },
-                 ui::FontRole::Small, COL_TEXT_PRIMARY);
-        drawButton("sett_recv_dir_change", chgBtn, "Change",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this]() {
-                       shell_->chooseFolder("Choose where received files go", [this](std::optional<std::string> path) {
-                           if (!path) return;
-                           AppSettings ns = identity_.settings();
-                           ns.receiveDir = *path;
-                           identity_.updateSettings(ns);
-                           network_.applyReceiveDirectory();
-                           showToast("Received files will go to " + std::filesystem::path(*path).filename().string());
-                       });
-                   }, ui::FontRole::Small);
-
-        float mBtnTop = maintBox.top + 64.0f;
-        float mBtnBot = maintBox.top + 100.0f;
-
-        UiRect openRecvBtn = { maintBox.left + 16.0f, mBtnTop, maintBox.left + 16.0f + mThirdW, mBtnBot };
-        UiRect clearRecBtn = { openRecvBtn.right + 8.0f, mBtnTop, openRecvBtn.right + 8.0f + mThirdW, mBtnBot };
-        UiRect resetBtn    = { clearRecBtn.right + 8.0f, mBtnTop, maintBox.right - 16.0f, mBtnBot };
-
-        drawButton("sett_open_recv", openRecvBtn, "Received files",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                       network_.fileTransferManager().openReceiveDirectoryInExplorer();
-                   }, ui::FontRole::Small);
-
-        drawButton("sett_clear_recents", clearRecBtn, "Clear history",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                       identity_.clearRecentSessions();
-                       showToast("History cleared");
-                   }, ui::FontRole::Small);
-
-        drawButton("sett_reset_defaults", resetBtn, "Reset settings",
-                   COL_SEC_BTN_BG, COL_DANGER, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                       identity_.resetSettingsToDefault();
-                       network_.applyReceiveDirectory();
-                       const auto& ds = identity_.settings();
-                       relayServerEdit_ = ds.relayServer.empty() ? identity_.relayServerAddress() : ds.relayServer;
-                       relayAuthKeyEdit_ = ds.relayAuthKey;
-                       stunServerEdit_ = ds.stunServer;
-                       relayModeEdit_ = ds.relayMode;
-                       privacyBrandEdit_ = ds.privacyBrandName;
-                       privacyNoticeEdit_ = ds.privacyCustomNotice;
-                       privacyKeywordsEdit_ = ds.privacyCloakKeywords;
-                       displayNameEdit_ = ds.displayName;
-                       totpEnrollCodeEdit_.clear();
-                       totpEnrollFeedback_.clear();
-                       totpEnrollSuccess_ = false;
-                       applyWindowThemeAttribute();
-                       scaleMode_ = static_cast<ScaleMode>(std::clamp<int>(ds.defaultScaleMode, 0, 3));
-                       network_.setAudioVolume(ds.defaultAudioVolume);
-                       network_.setAudioMuted(ds.audioMutedDefault);
-                       network_.setVoiceInputDevice(ds.audioInputDeviceId);
-                       network_.setVoiceOutputDevice(ds.audioOutputDeviceId);
-                       network_.setAutoAcceptIncoming(ds.autoAcceptIncoming, PERM_ALL);
-                       network_.setSessionFpsConfig(ds.targetFps, ds.adaptiveFps);
-                       network_.configurePrivacyCurtain(ds.privacyCustomNotice, ds.privacyBrandName, ds.privacyShowDeskId);
-                       network_.configurePrivacyCloak(ds.privacyCloakEnabled, ds.privacyCloakStyle, ds.privacyCloakKeywords);
-                       network_.setRelayAddressAndReconnect(relayServerEdit_);
-                       updateTotpQrMatrix();
-                       showToast("Settings restored to defaults");
-                   }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
-
-        cy = maintBox.bottom + 12.0f;
-    }
-    else if (settingsSection_ == SettingsSection::Glide) {
-        drawGlideSettings(cx, crx, cy);
-    }
-    else if (settingsSection_ == SettingsSection::Profile) {
-        drawSettingsProfile(cx, crx, cy);
-    }
-
-    // Clamp hit-test regions inside contentPane viewport
-    for (size_t i = rightPaneClickStart; i < clickRegions_.size(); ++i) {
-        clickRegions_[i].rect.top = std::max(clickRegions_[i].rect.top, contentPane.top);
-        clickRegions_[i].rect.bottom = std::min(clickRegions_[i].rect.bottom, contentPane.bottom);
-        if (clickRegions_[i].rect.bottom <= clickRegions_[i].rect.top) {
-            clickRegions_[i].rect = { -10000.0f, -10000.0f, -10000.0f, -10000.0f };
-        }
-    }
-    for (size_t i = rightPaneTooltipStart; i < activeTooltips_.size(); ++i) {
-        activeTooltips_[i].rect.top = std::max(activeTooltips_[i].rect.top, contentPane.top);
-        activeTooltips_[i].rect.bottom = std::min(activeTooltips_[i].rect.bottom, contentPane.bottom);
-        if (activeTooltips_[i].rect.bottom <= activeTooltips_[i].rect.top) {
-            activeTooltips_[i].rect = { -10000.0f, -10000.0f, -10000.0f, -10000.0f };
-        }
-    }
-
+    if (alpha < 0.995f) canvas_->popOpacity();
     canvas_->popClip();
 
-    // Vertical Scrollbar for contentPane
+    // Nothing outside the pane takes a click or shows a name
+    auto keepInside = [&](UiRect& r) {
+        r.top = std::max(r.top, bounds.top);
+        r.bottom = std::min(r.bottom, bounds.bottom);
+        if (r.bottom <= r.top) r = { -10000.0f, -10000.0f, -10000.0f, -10000.0f };
+    };
+    for (size_t i = firstRegion; i < clickRegions_.size(); ++i) keepInside(clickRegions_[i].rect);
+    for (size_t i = firstTip; i < activeTooltips_.size(); ++i) keepInside(activeTooltips_[i].rect);
+
+    // The page is as tall as what was drawn
+    const float contentH = y - start + (start + settingsScrollOffset_ - bounds.top);
+    settingsMaxScroll_ = std::max(0.0f, contentH - bounds.height());
+    if (settingsJumpY_) {
+        settingsScrollOffset_ = settingsScrollTarget_ = std::max(0.0f, *settingsJumpY_ + settingsScrollOffset_ - bounds.top - 24.0f);
+        settingsJump_.clear();
+        inlineAnimActive_ = true;
+    }
+    settingsScrollTarget_ = std::clamp(settingsScrollTarget_, 0.0f, settingsMaxScroll_);
+    settingsScrollOffset_ = std::clamp(settingsScrollOffset_, 0.0f, settingsMaxScroll_);
+
+    settingsScrollTrackRect_ = {};
+    settingsScrollThumbRect_ = {};
     if (settingsMaxScroll_ > 0.5f) {
-        UiRect trackRect = { contentPane.right + 3.0f, contentPane.top + 6.0f, contentPane.right + 9.0f, contentPane.bottom - 6.0f };
-        float visRatio = std::clamp(contentPane.height() / sectionContentH, 0.12f, 1.0f);
-        float thumbH = std::max(36.0f, trackRect.height() * visRatio);
-        float scrollFrac = std::clamp(settingsScrollOffset_ / settingsMaxScroll_, 0.0f, 1.0f);
-        float thumbTop = trackRect.top + (trackRect.height() - thumbH) * scrollFrac;
-        UiRect thumbRect = { trackRect.left, thumbTop, trackRect.right, thumbTop + thumbH };
-
-        settingsScrollTrackRect_ = trackRect;
-        settingsScrollThumbRect_ = thumbRect;
-
-        bool hoverTrack = trackRect.inflate(4.0f, 2.0f).contains(mouseX_, mouseY_);
-        fillRoundRect(trackRect, 3.0f, withAlpha(COL_BORDER, (hoverTrack || draggingSettingsScrollbar_) ? 0.38f * alpha : 0.18f * alpha));
-
-        ui::Color thumbCol = (draggingSettingsScrollbar_ || hoverTrack)
-            ? withAlpha(COL_PRIMARY_ACCENT, 0.85f * alpha)
-            : withAlpha(COL_TEXT_MUTED, 0.55f * alpha);
-        fillRoundRect(thumbRect, 3.0f, thumbCol);
-    } else {
-        settingsScrollTrackRect_ = {};
-        settingsScrollThumbRect_ = {};
+        const UiRect track = { bounds.right - 11.0f, bounds.top + 8.0f, bounds.right - 5.0f, bounds.bottom - 8.0f };
+        const float thumbH = std::max(36.0f, track.height() * bounds.height() / contentH);
+        const float top = track.top + (track.height() - thumbH) * (settingsScrollOffset_ / settingsMaxScroll_);
+        settingsScrollTrackRect_ = track;
+        settingsScrollThumbRect_ = { track.left, top, track.right, top + thumbH };
+        const bool hot = draggingSettingsScrollbar_ || track.inflate(4.0f, 2.0f).contains(mouseX_, mouseY_);
+        fillRoundRect(settingsScrollThumbRect_, 3.0f, withAlpha(COL_TEXT_MUTED, (hot ? 0.75f : 0.35f) * alpha));
     }
 
-    // Floating Acrylic Dropdown: Microphone Selection
-    if (settingsSection_ == SettingsSection::AudioVoice && audioInputMenuAnimT_ > 0.005f) {
-        float inMenuAlpha = std::clamp(audioInputMenuAnimT_, 0.0f, 1.0f);
-        if (showAudioInputMenu_) {
-            clickRegions_.push_back(ClickRegion{ UiRect{ 0.0f, 0.0f, bounds.right, bounds.bottom }, "audio_in_menu_scrim", [this]() {
-                showAudioInputMenu_ = false;
-            }, false });
+    // The device lists open from their buttons
+    auto deviceMenu = [&](auto& devices, auto current, const UiRect& at, bool& open, float t, const std::string& prefix, const char* scrim, auto choose) {
+        if (settingsPage_ != SettingsPage::PictureSound || (!open && t < 0.005f)) return;
+        std::vector<MenuEntry> items;
+        for (size_t i = 0; i < devices.size(); ++i) {
+            items.push_back({ prefix + std::to_string(i) + "_" + std::to_string(devices[i].id), devices[i].name, false, [choose, dev = devices[i]]() { choose(dev); }, {}, devices[i].id == current });
         }
-
-        const auto& inDevs = cachedInputDevices_.empty()
-            ? (cachedInputDevices_ = VoiceIntercom::enumerateInputDevices())
-            : cachedInputDevices_;
-        float itemH = 32.0f;
-        float dropH = static_cast<float>(inDevs.size()) * itemH + 16.0f;
-        float dropW = std::max(audioInputBtnRect_.width(), 280.0f);
-        float dropLeft = audioInputBtnRect_.left;
-        float dropRight = dropLeft + dropW;
-        if (dropRight > bounds.right - 16.0f) {
-            dropRight = bounds.right - 16.0f;
-            dropLeft = std::max(bounds.left + 16.0f, dropRight - dropW);
-        }
-
-        float dropTop = audioInputBtnRect_.bottom + 4.0f;
-        if (dropTop + dropH > bounds.bottom - 16.0f && audioInputBtnRect_.top - dropH - 4.0f >= bounds.top) {
-            dropTop = audioInputBtnRect_.top - dropH - 4.0f;
-        }
-        UiRect baseDropRect = { dropLeft, dropTop, dropRight, dropTop + dropH };
-        UiRect dropRect = UiPlatform::popoverRect(baseDropRect, audioInputMenuAnimT_, baseDropRect.centerX(), baseDropRect.top);
-
-        if (showAudioInputMenu_) {
-            clickRegions_.push_back(ClickRegion{ dropRect, "audio_in_menu_absorb", []() {}, false });
-        }
-
-        drawCardShadow(dropRect, 14.0f, 0.95f * inMenuAlpha);
-        fillRoundRect(dropRect, 14.0f, withAlpha(COL_BG_CARD, 0.98f * inMenuAlpha));
-        strokeRoundRect(dropRect, 14.0f, withAlpha(COL_BORDER, inMenuAlpha), 1.2f);
-
-        float dy = dropRect.top + 8.0f;
-        const AppSettings curSettings = identity_.settings();
-        for (size_t i = 0; i < inDevs.size(); ++i) {
-            const auto& dev = inDevs[i];
-            bool isCur = (dev.id == curSettings.audioInputDeviceId);
-            UiRect itemR = { dropRect.left + 8.0f, dy, dropRect.right - 8.0f, dy + 28.0f };
-            std::string label = (isCur ? "✓  " : "    ") + dev.name;
-            std::string btnId = "sett_drop_in_" + std::to_string(i) + "_" + std::to_string(dev.id);
-
-            drawButton(btnId, itemR, label,
-                       isCur ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                       isCur ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                       isCur ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                       6.0f, [this, dev]() {
-                           AppSettings ns = identity_.settings();
-                           ns.audioInputDeviceId = dev.id;
-                           identity_.updateSettings(ns);
-                           network_.setVoiceInputDevice(dev.id);
-                           showAudioInputMenu_ = false;
-                           showToast("Selected Microphone: " + dev.name);
-                       }, ui::FontRole::Small);
-            dy += itemH;
-        }
-    }
-
-    // Floating Acrylic Dropdown: Speaker Selection
-    if (settingsSection_ == SettingsSection::AudioVoice && audioOutputMenuAnimT_ > 0.005f) {
-        float outMenuAlpha = std::clamp(audioOutputMenuAnimT_, 0.0f, 1.0f);
-        if (showAudioOutputMenu_) {
-            clickRegions_.push_back(ClickRegion{ UiRect{ 0.0f, 0.0f, bounds.right, bounds.bottom }, "audio_out_menu_scrim", [this]() {
-                showAudioOutputMenu_ = false;
-            }, false });
-        }
-
-        const auto& outDevs = cachedOutputDevices_.empty()
-            ? (cachedOutputDevices_ = VoiceIntercom::enumerateOutputDevices())
-            : cachedOutputDevices_;
-        float itemH = 32.0f;
-        float dropH = static_cast<float>(outDevs.size()) * itemH + 16.0f;
-        float dropW = std::max(audioOutputBtnRect_.width(), 280.0f);
-        float dropLeft = audioOutputBtnRect_.left;
-        float dropRight = dropLeft + dropW;
-        if (dropRight > bounds.right - 16.0f) {
-            dropRight = bounds.right - 16.0f;
-            dropLeft = std::max(bounds.left + 16.0f, dropRight - dropW);
-        }
-
-        float dropTop = audioOutputBtnRect_.bottom + 4.0f;
-        if (dropTop + dropH > bounds.bottom - 16.0f && audioOutputBtnRect_.top - dropH - 4.0f >= bounds.top) {
-            dropTop = audioOutputBtnRect_.top - dropH - 4.0f;
-        }
-        UiRect baseDropRect = { dropLeft, dropTop, dropRight, dropTop + dropH };
-        UiRect dropRect = UiPlatform::popoverRect(baseDropRect, audioOutputMenuAnimT_, baseDropRect.centerX(), baseDropRect.top);
-
-        if (showAudioOutputMenu_) {
-            clickRegions_.push_back(ClickRegion{ dropRect, "audio_out_menu_absorb", []() {}, false });
-        }
-
-        drawCardShadow(dropRect, 14.0f, 0.95f * outMenuAlpha);
-        fillRoundRect(dropRect, 14.0f, withAlpha(COL_BG_CARD, 0.98f * outMenuAlpha));
-        strokeRoundRect(dropRect, 14.0f, withAlpha(COL_BORDER, outMenuAlpha), 1.2f);
-
-        float dy = dropRect.top + 8.0f;
-        const AppSettings curSettings = identity_.settings();
-        for (size_t i = 0; i < outDevs.size(); ++i) {
-            const auto& dev = outDevs[i];
-            bool isCur = (dev.id == curSettings.audioOutputDeviceId);
-            UiRect itemR = { dropRect.left + 8.0f, dy, dropRect.right - 8.0f, dy + 28.0f };
-            std::string label = (isCur ? "✓  " : "    ") + dev.name;
-            std::string btnId = "sett_drop_out_" + std::to_string(i) + "_" + std::to_string(dev.id);
-
-            drawButton(btnId, itemR, label,
-                       isCur ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                       isCur ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
-                       isCur ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY,
-                       6.0f, [this, dev]() {
-                           AppSettings ns = identity_.settings();
-                           ns.audioOutputDeviceId = dev.id;
-                           identity_.updateSettings(ns);
-                           network_.setVoiceOutputDevice(dev.id);
-                           showAudioOutputMenu_ = false;
-                           showToast("Selected Speaker: " + dev.name);
-                       }, ui::FontRole::Small);
-            dy += itemH;
-        }
-    }
+        drawPopoverMenu(items, at.left, at.bottom + 4.0f, false, open, t, bounds.right, bounds.bottom, scrim);
+    };
+    const AppSettings s = identity_.settings();
+    deviceMenu(cachedInputDevices_, s.audioInputDeviceId, audioInputBtnRect_, showAudioInputMenu_, audioInputMenuAnimT_, "sett_drop_in_", "audio_in_menu", [this](const auto& dev) {
+        changeSettings([&](AppSettings& ns) { ns.audioInputDeviceId = dev.id; });
+        network_.setVoiceInputDevice(dev.id);
+        showToast("Selected Microphone: " + dev.name);
+    });
+    deviceMenu(cachedOutputDevices_, s.audioOutputDeviceId, audioOutputBtnRect_, showAudioOutputMenu_, audioOutputMenuAnimT_, "sett_drop_out_", "audio_out_menu", [this](const auto& dev) {
+        changeSettings([&](AppSettings& ns) { ns.audioOutputDeviceId = dev.id; });
+        network_.setVoiceOutputDevice(dev.id);
+        showToast("Selected Speaker: " + dev.name);
+    });
 }
 
 void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
@@ -10348,7 +9537,7 @@ void AppUi::onTick() {
             shell_->invalidate();
         }
     }
-    if (activeTab_ == ActiveTab::Settings && settingsSection_ == SettingsSection::SystemService &&
+    if (activeTab_ == ActiveTab::Settings && settingsPage_ == SettingsPage::General &&
         tickNow - lastSystemServicePollMs_ >= 1000) {
         const ui::ServiceState prevSvc = cachedServiceState_;
         const bool prevUri = cachedUriProtocolReg_;
@@ -10597,7 +9786,7 @@ void AppUi::onTick() {
     glideTick(tickNow, vStats, hostStatus.active);
 
     ++idleTickCounter_;
-    bool micMonitoringActive = (activeTab_ == ActiveTab::Settings && settingsSection_ == SettingsSection::AudioVoice && network_.isVoiceMonitoring());
+    bool micMonitoringActive = (activeTab_ == ActiveTab::Settings && network_.isVoiceMonitoring());
     if (inLiveSession || toastActive || micMonitoringActive || activeTab_ == ActiveTab::Fleet || (idleTickCounter_ % 4 == 0)) {
         shell_->invalidate();
     }
@@ -10890,9 +10079,9 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotSessionBusy_ = false;
     sideOpen_ = false;
     snapshotHostMicLive_.reset();
-    // The audio settings page would open the microphone; snapshots must not, and a live level meter
-    // would make the output differ run to run.
-    voiceMonitorAttempted_ = true;
+    settingsScrollOffset_ = settingsScrollTarget_ = settingsScrollVel_ = 0.0f;
+    settingsJump_.clear();
+    totpSetupOpen_ = false;
 
     auto setDark = [this](bool dark) {
         AppSettings s = identity_.settings();
@@ -10913,13 +10102,15 @@ void AppUi::applySnapshotState(const std::string& name) {
         }
         return f;
     };
-    const std::pair<const char*, SettingsSection> sections[] = {
-        { "settings_appearance", SettingsSection::Appearance }, { "settings_display", SettingsSection::DisplayQuality },
-        { "settings_audio", SettingsSection::AudioVoice }, { "settings_permissions", SettingsSection::Permissions },
-        { "settings_2fa", SettingsSection::TwoFactorAuth }, { "settings_network", SettingsSection::NetworkRelay },
-        { "settings_privacy", SettingsSection::CurtainPrivacy }, { "settings_system", SettingsSection::SystemService },
-        { "settings_about", SettingsSection::About }, { "settings_glide", SettingsSection::Glide },
-        { "settings_profile", SettingsSection::Profile },
+    // The page each state opens, and the block it scrolls to
+    struct SettingsState { const char* name; SettingsPage page; const char* block; };
+    const SettingsState settingsStates[] = {
+        { "settings_profile", SettingsPage::General, "" },          { "settings_appearance", SettingsPage::General, "Appearance" },
+        { "settings_system", SettingsPage::General, "Notifications" }, { "settings_about", SettingsPage::General, "About" },
+        { "settings_display", SettingsPage::PictureSound, "" },     { "settings_audio", SettingsPage::PictureSound, "Sound" },
+        { "settings_permissions", SettingsPage::Access, "" },       { "settings_2fa", SettingsPage::Access, "Two-factor sign-in" },
+        { "settings_privacy", SettingsPage::Access, "Privacy screen" },
+        { "settings_network", SettingsPage::Network, "" },          { "settings_glide", SettingsPage::Glide, "" },
     };
 
     // Pairing states seed these two peers; clear them so no other state shows them
@@ -11076,7 +10267,8 @@ void AppUi::applySnapshotState(const std::string& name) {
         pairOfferName_ = "Office";
     } else if (name == "settings_permissions_paired") {
         activeTab_ = ActiveTab::Settings;
-        settingsSection_ = SettingsSection::Permissions;
+        settingsPage_ = SettingsPage::Access;
+        settingsJump_ = "Pairing";
         PairedPeer p;
         p.hostname = "Office";
         p.pairedAtUnix = 1700000000;   // 2023-11-14, fixed so the render is stable
@@ -11168,7 +10360,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         toastExpireTick_ = UINT64_MAX;
     } else if (name == "tooltip") {
         activeTab_ = ActiveTab::Settings;
-        settingsSection_ = SettingsSection::Appearance;
+        settingsPage_ = SettingsPage::General;
         snapshotPerFrame_ = [](AppUi& a) {
             a.activeTooltipText_ = "Blend the interface between the light and dark palettes.";
             a.activeTooltipTargetRect_ = { 600.0f, 300.0f, 640.0f, 320.0f };
@@ -11176,12 +10368,13 @@ void AppUi::applySnapshotState(const std::string& name) {
             a.tooltipAnimVel_ = 0.0f;
         };
     } else {
-        for (const auto& sec : sections) {
-            if (name == sec.first) {
-                activeTab_ = ActiveTab::Settings;
-                settingsSection_ = sec.second;
-                if (sec.second == SettingsSection::Profile) focusedField_ = FocusedField::DisplayName;
-            }
+        for (const SettingsState& st : settingsStates) {
+            if (name != st.name) continue;
+            activeTab_ = ActiveTab::Settings;
+            settingsPage_ = st.page;
+            settingsJump_ = st.block;
+            if (name == "settings_profile") focusedField_ = FocusedField::DisplayName;
+            if (name == "settings_2fa") totpSetupOpen_ = true;
         }
     }
 }
