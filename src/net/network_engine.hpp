@@ -307,7 +307,11 @@ public:
     // Viewer: Outgoing connection & remote session control
     // requirePairedDeskId != 0: the host must prove it is that paired PC (pairing keys only, never a password or an
     // unpaired login), else the connection is refused before any credential is sent. Used by the grid.
-    bool connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId = 0);
+    // expectedHostKey (a tab dialling its PC again): that PC must prove this key, else nothing is sent to it.
+    bool connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId = 0,
+                         const std::optional<PairingKey::PublicKey>& expectedHostKey = {});
+    // What the PC of the last session proved to be (none for a PC from before pairing); kept after a disconnect.
+    std::optional<PairingKey::PublicKey> viewerHostKey() const;
     void disconnectViewer();
     bool isViewerActive() const { return viewerActive_.load(); }
 
@@ -686,6 +690,7 @@ private:
     std::array<uint8_t, 32>     viewerSessionKey_{};
     PairingKey::PublicKey       viewerHostPairingKey_{};         // the key the host advertised in this handshake
     bool                        viewerHostKeyVerified_ = false;  // ...and it signed this session's transcript with it
+    std::optional<PairingKey::PublicKey> viewerSessionHostKey_;   // viewerHostKey(); written under viewerStatsMutex_
     std::atomic<PairingRequestState> pairingState_{PairingRequestState::Idle};
     uint64_t                    viewerSendSeq_ = 0;
     std::atomic<bool>           viewerEncrypted_{false};

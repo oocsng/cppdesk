@@ -17,7 +17,13 @@ using namespace net_detail;
 
 // ---------------- Viewer Session Client ----------------
 
-bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId) {
+std::optional<PairingKey::PublicKey> NetworkEngine::viewerHostKey() const {
+    std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+    return viewerSessionHostKey_;
+}
+
+bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId,
+                                    const std::optional<PairingKey::PublicKey>& expectedHostKey) {
     disconnectViewer();
     std::lock_guard<std::mutex> vlk(viewerThreadMutex_);
     try {
@@ -31,6 +37,7 @@ bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std
     {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
         viewerStats_ = ViewerSessionStats{};
+        viewerSessionHostKey_ = expectedHostKey;
         pairingState_.store(PairingRequestState::Idle);
         viewerStats_.state = ViewerConnectionState::ResolvingId;
         viewerStats_.statusMessage = "Resolving address...";
@@ -263,8 +270,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     uint16_t resolvedPort = DEFAULT_HOST_PORT;
     uintptr_t activeVSock = ~uintptr_t(0);
 
-    std::optional<PairingKey::PublicKey> sessionHostKey;   // what the PC of this session proved to be
-    bool refused = false;   // a person said no: asking again would only bring up the same question
+    bool refused = false;   // a person said no, or another PC answered: asking again is no use
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
         SOCKET connectedSock = INVALID_SOCKET;
 
@@ -599,12 +605,17 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             // A required paired PC (dialled by a spoofable ip:port) must be exactly that PC, logged in with its keys.
             if (requirePairedDeskId != 0 && (remoteId != requirePairedDeskId || pairing == ViewerPairingDecision::Legacy))
                 pairing = ViewerPairingDecision::RefuseIdentityChanged;
-            // Nobody watches a reconnect, and it sends the password or the restart token by itself
-            if (isReconnecting && sessionHostKey && !(viewerHostKeyVerified_ && viewerHostPairingKey_ == *sessionHostKey))
-                pairing = ViewerPairingDecision::RefuseIdentityChanged;
+            // A reconnect or a tab sends the password or the restart token by itself: only to the PC it was with
+            const bool otherPc = viewerSessionHostKey_ &&
+                !(viewerHostKeyVerified_ && viewerHostPairingKey_ == *viewerSessionHostKey_);
+            if (otherPc) pairing = ViewerPairingDecision::RefuseIdentityChanged;
             if (pairing == ViewerPairingDecision::RefuseIdentityChanged ||
                 pairing == ViewerPairingDecision::RefuseNoPairingSupport) {
-                if (!isReconnecting) {
+                if (otherPc) {
+                    refused = true;
+                    cancelAutoReconnection();   // before "Error" shows
+                    setStatus(ViewerConnectionState::Error, "Another PC answered at this address, so the connection was refused. If you reinstalled that PC, close this tab and connect again.");
+                } else if (!isReconnecting) {
                     setStatus(ViewerConnectionState::Error, pairing == ViewerPairingDecision::RefuseIdentityChanged
                         ? "This PC's identity doesn't match the one you paired with, so the connection was refused. If it was reinstalled, forget the pairing and pair again."
                         : "This PC no longer offers pairing, so the connection was refused. Forget the pairing to connect with a password.");
@@ -804,7 +815,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
 
                     viewerLetIn_.store(true);
-                    if (viewerHostKeyVerified_) sessionHostKey = viewerHostPairingKey_;
+                    if (viewerHostKeyVerified_) {
+                        std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+                        viewerSessionHostKey_ = viewerHostPairingKey_;
+                    }
                     // Clear handshake timeout once connected; AES-256-GCM cipher is already active.
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);

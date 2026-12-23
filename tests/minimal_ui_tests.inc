@@ -830,6 +830,57 @@ void testUiRelaySwitch() {
     TEST_ASSERT(b.click("sett_toggle_relay") && b.id.settings().localRelay);
 }
 
+// Going back to a tab dials its saved address by itself: only the PC the tab was with may get the login
+void testUiTabKeepsItsPc() {
+    UiBench b(5210);
+    TEST_ASSERT(b.net->startViewerOnly());
+    PairingKey real, other, second;
+    TEST_ASSERT(real.generate() && other.generate() && second.generate());
+    FixHListener la, lb;
+    FixHWire ha, hb;
+    uint8_t mode = 0xFF;
+    std::string digest;
+    auto serve = [&](const FixHListener& l, FixHWire& host, const PairingKey& key) {
+        mode = 0xFF;
+        host.hostKey = &key;
+        const uintptr_t s = l.accept(15000);
+        return s != ~uintptr_t(0) && host.loginAsHost(s, 500000022ULL, AuthResultCode::Accepted, mode, digest);
+    };
+    auto connected = [&] { return fixHWait([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected; }, 5000); };
+    auto click = [&](const std::string& region) { b.settle(); return b.click(region); };
+    const std::string a = "127.0.0.1:" + std::to_string(la.port), c = "127.0.0.1:" + std::to_string(lb.port);
+    b.app->connectTo(a);
+    TEST_ASSERT(serve(la, ha, real) && connected());
+    b.app->connectTo(c);
+    TEST_ASSERT(serve(lb, hb, second) && connected());
+
+    TEST_ASSERT(click("tab_chip_1"));   // switching back
+    TEST_ASSERT(!serve(la, ha, other) && mode == 0xFF);
+    TEST_ASSERT(click("tab_chip_2"));
+    TEST_ASSERT(serve(lb, hb, second) && connected());
+
+    b.settle();
+    const auto chip = b.app->regionRect("tab_chip_2");   // closing a tab goes back to its neighbour
+    TEST_ASSERT(chip.has_value());
+    if (!chip) return;
+    b.moveTo(chip->centerX(), chip->centerY());
+    TEST_ASSERT(click("tab_close_2"));
+    TEST_ASSERT(!serve(la, ha, other) && mode == 0xFF);
+
+    b.app->connectTo(a);   // a connection the user starts takes the reinstalled PC
+    TEST_ASSERT(serve(la, ha, other) && connected());
+    b.app->onCloseRequested();   // to the tray: the tab keeps its PC
+    b.app->connectTo(c);
+    TEST_ASSERT(serve(lb, hb, second) && connected());
+    TEST_ASSERT(click("tab_chip_1"));
+    TEST_ASSERT(!serve(la, ha, real) && mode == 0xFF);
+    TEST_ASSERT(click("tab_chip_3"));
+    TEST_ASSERT(serve(lb, hb, second) && connected());
+    TEST_ASSERT(click("tab_chip_1"));
+    TEST_ASSERT(serve(la, ha, other) && connected());
+    b.net->disconnectViewer();
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -855,4 +906,5 @@ void testMinimalUi() {
     testUiReviewFindings();
     testUiSmallThings();
     testUiRelaySwitch();
+    testUiTabKeepsItsPc();
 }
