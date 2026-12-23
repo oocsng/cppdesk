@@ -210,8 +210,54 @@ void fixL_SystemPrograms() {
     TEST_ASSERT(systemProgram(L"taskmgr") == dir + L"\\taskmgr.exe");
     TEST_ASSERT(systemProgram(L"powershell.exe") == dir + L"\\WindowsPowerShell\\v1.0\\powershell.exe");
     TEST_ASSERT(withSystemProgram(L"cmd.exe /c dir") == L"\"" + dir + L"\\cmd.exe\" /c dir");
-    for (const wchar_t* asIs : {L"no-such-program-here /x", L"\"C:\\a b\\cmd.exe\" /c dir", L"C:\\x\\cmd.exe", L".\\cmd.exe", L""})
+    wchar_t win[MAX_PATH] = {};
+    GetSystemWindowsDirectoryW(win, MAX_PATH);
+    const std::wstring windir = win;
+    TEST_ASSERT(systemProgram(L"explorer.exe") == windir + L"\\explorer.exe");
+    TEST_ASSERT(systemProgram(L"regedit") == windir + L"\\regedit.exe");
+    if (std::filesystem::exists(dir + L"\\notepad.exe"))   // in both folders: System32 first
+        TEST_ASSERT(systemProgram(L"notepad") == dir + L"\\notepad.exe");
+    TEST_ASSERT(withSystemProgram(L"\"cmd.exe\" /k dir") == L"\"" + dir + L"\\cmd.exe\" /k dir");
+    TEST_ASSERT(withSystemProgram(L"\"explorer\"") == L"\"" + windir + L"\\explorer.exe\"");
+    for (const wchar_t* asIs : {L"no-such-program-here /x", L"\"C:\\a b\\cmd.exe\" /c dir", L"C:\\x\\cmd.exe", L".\\cmd.exe", L"",
+                                L"\"no-such-program-here\" /x", L"\"cmd.exe /c dir", L"\"", L"\"\" x", L"code .", L"python -V"})
         TEST_ASSERT(withSystemProgram(asIs) == asIs);
+}
+
+// A started program with no working folder gets the user's profile, not the app's: a console runs programs lying in its own
+void fixL_LaunchFolder() {
+    std::cout << "[FIX-L] the folder a started program gets...\n" << std::flush;
+    const auto dir = std::filesystem::temp_directory_path() / ("cppdesk_fix_l_launch_" + std::to_string(GetCurrentProcessId()));
+    const auto given = dir / "given";
+    std::filesystem::create_directories(given);
+    const auto was = std::filesystem::current_path();
+    std::filesystem::current_path(dir);   // what the program would inherit
+    auto utf8 = [](const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); };
+    IdentityManager id;
+    id.setConfigPathForTest(dir / "id.ini");
+    NetworkEngine net(id);
+    auto folderOf = [&](const std::string& workingDir) {
+        const auto out = dir / "cwd.txt";
+        std::error_code ec;
+        std::filesystem::remove(out, ec);
+        uint32_t pid = 0;
+        std::string err;
+        TEST_ASSERT(net.executeProcessLaunch("cmd.exe /u /c cd>\"" + utf8(out) + "\"", workingDir, PERM_INPUT, pid, err));
+        if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid)) {   // null: it has already ended
+            TEST_ASSERT(WaitForSingleObject(p, 30000) == WAIT_OBJECT_0);
+            CloseHandle(p);
+        }
+        std::ifstream f(out, std::ios::binary);
+        std::wstring text;
+        for (wchar_t c; f.read(reinterpret_cast<char*>(&c), sizeof(c)) && c != L'\r';) text += c;
+        std::cout << "  started in: " << utf8(text) << "\n";
+        return std::filesystem::path(text);
+    };
+    std::error_code ec;
+    TEST_ASSERT(std::filesystem::equivalent(folderOf(""), std::filesystem::path(_wgetenv(L"USERPROFILE")), ec));
+    TEST_ASSERT(std::filesystem::equivalent(folderOf(utf8(given)), given, ec));
+    std::filesystem::current_path(was);
+    TEST_ASSERT(fixHWait([&] { std::filesystem::remove_all(dir, ec); return !std::filesystem::exists(dir); }, 5000));
 }
 #endif
 
@@ -230,5 +276,6 @@ void testFixesL() {
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();
+    fixL_LaunchFolder();
 #endif
 }

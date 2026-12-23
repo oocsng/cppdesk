@@ -18,12 +18,20 @@ inline std::wstring systemDirectory() {
     return len < MAX_PATH ? std::wstring(dir, len) : std::wstring();
 }
 
+// Not GetWindowsDirectoryW, which is a per-user folder on a terminal server
+inline std::wstring windowsDirectory() {
+    wchar_t dir[MAX_PATH] = {};
+    const UINT len = GetSystemWindowsDirectoryW(dir, MAX_PATH);
+    return len < MAX_PATH ? std::wstring(dir, len) : std::wstring();
+}
+
 // The full path of a program that comes with Windows, or empty when it has none of that name
 inline std::wstring systemProgram(std::wstring name) {
     if (name.empty() || name.find_first_of(L"\\/:\"") != std::wstring::npos) return {};
     if (name.find(L'.') == std::wstring::npos) name += L".exe";
-    for (const wchar_t* sub : {L"\\", L"\\WindowsPowerShell\\v1.0\\"}) {
-        const std::wstring path = systemDirectory() + sub + name;
+    const std::wstring sys = systemDirectory();
+    for (const std::wstring& folder : {sys, sys + L"\\WindowsPowerShell\\v1.0", windowsDirectory()}) {
+        const std::wstring path = folder + L"\\" + name;
         const DWORD attrs = GetFileAttributesW(path.c_str());
         if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return path;
     }
@@ -32,9 +40,11 @@ inline std::wstring systemProgram(std::wstring name) {
 
 // The same command line, starting the program that comes with Windows if it names one
 inline std::wstring withSystemProgram(const std::wstring& commandLine) {
-    const size_t end = std::min(commandLine.find_first_of(L" \t"), commandLine.size());
-    const std::wstring path = systemProgram(commandLine.substr(0, end));
-    return path.empty() ? commandLine : L"\"" + path + L"\"" + commandLine.substr(end);
+    const bool quoted = commandLine.starts_with(L'"');
+    const size_t end = quoted ? commandLine.find(L'"', 1) : std::min(commandLine.find_first_of(L" \t"), commandLine.size());
+    if (end == std::wstring::npos) return commandLine;   // a quote that never closes
+    const std::wstring path = systemProgram(commandLine.substr(quoted, end - quoted));
+    return path.empty() ? commandLine : L"\"" + path + L"\"" + commandLine.substr(end + quoted);
 }
 
 } // namespace cppdesk
