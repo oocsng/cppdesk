@@ -7739,6 +7739,7 @@ void checkBuiltInFont(Canvas& canvas) {
     if (std::fabs(got - want) > 1.5f) std::cout << "  text is " << got << " wide, Inter is " << want << "\n";
     TEST_ASSERT(std::fabs(got - want) <= 1.5f);
     TEST_ASSERT(canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::BodyBold) > got + 1.0f);
+    TEST_ASSERT(std::fabs(canvas.measureTextWidth("1111111111", ui::FontRole::Body) - canvas.measureTextWidth("0000000000", ui::FontRole::Body)) < 0.5f);
 }
 #endif
 
@@ -8137,6 +8138,7 @@ void testCgCanvas() {
     checkCanvasBackend<ui::CGCanvas, CgTarget>();
     ui::CGCanvas canvas;
     checkBuiltInFont(canvas);
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y - 1.33f * theme::type::tooltip.size) < 0.5f);
 }
 #endif
 
