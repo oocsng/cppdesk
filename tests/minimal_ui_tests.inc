@@ -712,13 +712,16 @@ void testUiReviewFindings() {
         TEST_ASSERT(!b.has("btn_copy_id") && !b.app->isTextInputFocused());
     }
     {   // The longest menu fits a small full screen
-        UiBench b(5059, "session_fullscreen");
+        UiBench b(5059, "session_tabs_3");
+        b.app->onKey(KeyEvent{ 0x7A, 0, true, false });
         b.w = 960.0f;
         b.h = 540.0f;
         b.settle();
+        b.moveTo(480.0f, 2.0f);
+        b.settle();
         TEST_ASSERT(b.click("island_more_btn"));
         b.settle();
-        const auto r = b.app->regionRect("island_help_btn");
+        const auto r = b.app->regionRect("island_end_btn");
         TEST_ASSERT(r && r->bottom <= 540.0f && r->height() >= 20.0f);
     }
 }
@@ -1010,6 +1013,141 @@ void testUiSessionLockSetting() {
     TEST_ASSERT(b.has("sett_def_perm_file") && !b.has("sett_lock_disc") && !drawsText(ops, "Lock computer when session ends"));
 }
 
+// While you control the other PC, it gets the shortcuts CppDesk otherwise keeps. Only keys and the bar are used here:
+// a pointer over the picture would move the host's real cursor.
+void testUiShortcutsGoRemote() {
+    std::mutex m;
+    std::vector<std::pair<uint16_t, bool>> keys;   // what the other PC got
+    auto saw = [&](uint16_t vk, bool down) {
+        std::lock_guard<std::mutex> lk(m);
+        return std::find(keys.begin(), keys.end(), std::make_pair(vk, down)) != keys.end();
+    };
+    auto sink = [&](uint16_t vk, bool down) { std::lock_guard<std::mutex> lk(m); keys.emplace_back(vk, down); };
+    FixHHost host(4996), watched(4997);
+    AppSettings watchOnly = watched.id.settings();   // read when the host starts
+    watchOnly.defaultPermissions = static_cast<uint8_t>(PERM_ALL & ~PERM_INPUT);
+    watched.id.updateSettings(watchOnly);
+    for (FixHHost* h : { &host, &watched }) {
+        h->net->setHostKeySinkForTest(sink);
+        TEST_ASSERT(h->net->start());
+    }
+    UiBench b(5224);
+    b.net->setClipboardSyncEnabled(false);
+    TEST_ASSERT(b.net->startViewerOnly());
+    auto connect = [&](const FixHHost& h) {
+        b.app->connectTo("127.0.0.1:" + std::to_string(h.net->hostListenPort()));
+        TEST_ASSERT(fixHWait([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected; }, 5000));
+        b.settle();
+    };
+    auto press = [&](uint16_t vk, std::vector<uint16_t> mods = {}) {
+        { std::lock_guard<std::mutex> lk(m); keys.clear(); }
+        for (uint16_t mod : mods) { b.shell.held.insert(mod); b.app->onKey({ mod, 0, true, false }); }
+        b.app->onKey({ vk, 0, true, false });
+        b.app->onKey({ vk, 0, false, false });
+        for (uint16_t mod : mods) { b.shell.held.erase(mod); b.app->onKey({ mod, 0, false, false }); }
+        b.settle();
+    };
+    auto arrived = [&](uint16_t vk) { return fixHWait([&] { return saw(vk, true) && saw(vk, false); }, 2000); };
+    auto tabs = [&] { return b.app->sessionTabsForTest().tabCount(); };
+    // F11 is CppDesk's own: full screen and back
+    auto f11IsLocal = [&] {
+        press(VK_F11);
+        const bool on = b.shell.fullscreen;
+        if (on) press(VK_F11);
+        return on && !b.shell.fullscreen;
+    };
+
+    connect(host);
+    const std::vector<std::pair<uint16_t, std::vector<uint16_t>>> shortcuts = {
+        { 'W', { VK_CONTROL } }, { 'T', { VK_CONTROL } }, { VK_TAB, { VK_CONTROL } }, { VK_TAB, { VK_CONTROL, VK_SHIFT } },
+        { '1', { VK_CONTROL } }, { '4', { VK_CONTROL } }, { '9', { VK_CONTROL } }, { VK_F1, {} }, { VK_F11, {} },
+        { 'P', { VK_CONTROL, VK_SHIFT } }, { 'M', { VK_CONTROL, VK_SHIFT } }, { 'O', { VK_CONTROL, VK_SHIFT } } };
+    for (const auto& [vk, mods] : shortcuts) {
+        press(vk, mods);
+        const bool there = arrived(vk);
+        if (!there) std::cout << "  key " << vk << " did not arrive" << std::endl;
+        TEST_ASSERT(there);
+    }
+    TEST_ASSERT(tabs() == 1 && b.has("sess_disconnect") && !b.shell.fullscreen && !b.net->isAudioMuted());
+    TEST_ASSERT(!drawsText(b.settle(), "Keyboard shortcuts") && !b.app->isTextInputFocused());
+
+    // Ctrl+Alt+Enter is the way in and out of full screen
+    press(VK_RETURN, { VK_CONTROL, VK_MENU });
+    TEST_ASSERT(b.shell.fullscreen && !saw(VK_RETURN, true));
+    press(VK_RETURN, { VK_CONTROL, VK_MENU });
+    TEST_ASSERT(!b.shell.fullscreen);
+
+    // A menu, the drawing board, a dialog, view only: the shortcuts are CppDesk's again
+    TEST_ASSERT(b.click("sess_more"));
+    b.settle();
+    press('M', { VK_CONTROL, VK_SHIFT });
+    TEST_ASSERT(b.net->isAudioMuted() && !saw('M', true));
+    press(VK_ESCAPE);
+    for (const char* item : { "sess_whiteboard_btn", "sess_tunnels_btn" }) {
+        TEST_ASSERT(b.click("sess_more"));
+        b.settle();
+        TEST_ASSERT(b.click(item));
+        b.settle();
+        TEST_ASSERT(f11IsLocal());
+        if (std::string(item) == "sess_tunnels_btn") { press(VK_ESCAPE); continue; }
+        TEST_ASSERT(b.click("sess_more"));
+        b.settle();
+        TEST_ASSERT(b.click(item));
+        b.settle();
+    }
+    press(VK_F11);
+    TEST_ASSERT(arrived(VK_F11) && !b.shell.fullscreen);
+    press(VK_F8);
+    TEST_ASSERT(f11IsLocal());
+    press(VK_F8);
+    TEST_ASSERT(b.click("sess_chat"));   // the chat box has the keyboard
+    b.settle();
+    TEST_ASSERT(f11IsLocal());
+    press('W', { VK_CONTROL });
+    TEST_ASSERT(tabs() == 0 && !saw('W', true));
+
+    connect(watched);   // the other PC only lets us watch
+    TEST_ASSERT(f11IsLocal());
+    b.net->disconnectViewer();
+}
+
+// What lost its shortcut is still there for the mouse, in a window and in full screen
+void testUiShortcutsByMouse() {
+    {
+        UiBench b(5225, "session_view");
+        TEST_ASSERT(b.click("sess_more"));
+        b.settle();
+        TEST_ASSERT(b.click("island_help_btn"));
+        TEST_ASSERT(drawsText(b.settle(), "Ctrl + Alt + Enter"));
+    }
+    UiBench b(5226, "session_tabs_3");
+    b.app->onKey({ VK_F11, 0, true, false });
+    b.settle();
+    auto menu = [&] {
+        b.moveTo(640.0f, 2.0f);
+        b.settle();
+        const bool open = b.click("island_more_btn");
+        b.settle();
+        return open;
+    };
+    b.moveTo(640.0f, 2.0f);
+    b.settle();
+    const auto fs = b.app->regionRect("island_fs_btn");
+    TEST_ASSERT(fs.has_value());
+    if (fs) b.moveTo(fs->centerX(), fs->centerY());
+    TEST_ASSERT(drawsText(b.settle(), "Leave full screen (Ctrl+Alt+Enter)"));
+    auto& tabs = b.app->sessionTabsForTest();
+    const uint32_t was = tabs.activeTabId();
+    TEST_ASSERT(menu() && b.click("island_next_btn"));
+    TEST_ASSERT(tabs.activeTabId() != was);
+    TEST_ASSERT(menu() && b.click("island_end_btn"));
+    TEST_ASSERT(tabs.tabCount() == 2);
+    b.settle();
+    TEST_ASSERT(menu() && b.click("island_new_btn"));
+    b.settle();
+    TEST_ASSERT(!b.has("island_fs_btn") && b.has("btn_connect"));
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -1039,4 +1177,6 @@ void testMinimalUi() {
     testUiPrivacyScreen();
     testUiHostCannot();
     testUiSessionLockSetting();
+    testUiShortcutsGoRemote();
+    testUiShortcutsByMouse();
 }
