@@ -267,10 +267,11 @@ bool NetworkEngine::recvFrame(
 
         uint64_t pktSeq = 0;
         // Authenticate with AAD = outHeader and decrypt directly into outPayload
-        if (!cipher->decrypt(tl_encryptedPayload.data(), tl_encryptedPayload.size(), &outHeader, sizeof(outHeader), outPayload, &pktSeq)) {
-            return false; // Authentication tag mismatch or replay detected!
+        if (!cipher->decrypt(tl_encryptedPayload.data(), tl_encryptedPayload.size(), &outHeader, sizeof(outHeader), outPayload, &pktSeq) ||
+            pktSeq < *recvSeq) {   // numbers only go up; a gap is a frame the sender could not send
+            return false; // Authentication tag mismatch, replay or reordering
         }
-        *recvSeq = pktSeq;
+        *recvSeq = pktSeq + 1;
     } else {
         outPayload.resize(outHeader.payloadSize);
         if (outHeader.payloadSize > 0) {

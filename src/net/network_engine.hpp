@@ -599,7 +599,7 @@ public:
         FrameHeader& outHeader,
         std::vector<uint8_t>& outPayload,
         AesGcmSessionCipher* cipher = nullptr,
-        uint64_t* recvSeq = nullptr,
+        uint64_t* recvSeq = nullptr,   // the lowest number the next frame may carry: 0 with a new key, then kept
         size_t maxPayload = MAX_PACKET_PAYLOAD_SIZE,
         uint64_t deadlineMs = 0);   // the whole packet by then; 0: no deadline
 
