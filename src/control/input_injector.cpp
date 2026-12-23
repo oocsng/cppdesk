@@ -1,4 +1,5 @@
 #include "input_injector.hpp"
+#include "../core/system_program.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -607,7 +608,7 @@ bool InputInjector::relaunchAsAdmin(void* hwndParent) {
 bool InputInjector::executeSystemAction(SystemActionType action) {
     switch (action) {
         case SystemActionType::TaskManager:
-            ShellExecuteA(nullptr, "open", "taskmgr.exe", nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(nullptr, L"open", systemProgram(L"taskmgr").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return true;
 
         case SystemActionType::ShowDesktop:
@@ -635,7 +636,7 @@ bool InputInjector::executeSystemAction(SystemActionType action) {
             }
             if (!sasSucceeded) {
                 // Fallback: launch Task Manager
-                ShellExecuteA(nullptr, "open", "taskmgr.exe", nullptr, nullptr, SW_SHOWNORMAL);
+                ShellExecuteW(nullptr, L"open", systemProgram(L"taskmgr").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
             return true;
         }

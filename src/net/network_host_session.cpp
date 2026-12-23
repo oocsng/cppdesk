@@ -125,6 +125,13 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
         });
     }
     if ((newPermissions & PERM_INPUT) == 0) {
+        {
+            std::lock_guard<std::mutex> privacyLock(hostPrivacyMutex_);
+            if (isHostPrivacyModeActive()) {
+                setHostPrivacyMode(false);
+                tellViewerPrivacyOff();
+            }
+        }
         if (hostMicLive_.load()) stopVoiceIntercom(SessionTarget::Host);
         {
             // The viewer's own key-up and button-up are refused from here on.
@@ -152,6 +159,14 @@ void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
     }
 }
 
+void NetworkEngine::tellViewerPrivacyOff() {
+    PrivacyModeConfigPayload ack{};
+    ack.enable = 0;
+    ack.acknowledge = 1;
+    ack.blankMode = static_cast<uint8_t>(ScreenBlankManager::instance().currentBlankMode());
+    sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, &ack, sizeof(ack));
+}
+
 void NetworkEngine::endHostSession() {
     hostLivePermissions_.store(0);   // a token being written right now is dropped by makeRebootConfirm
 #if defined(_WIN32)
@@ -161,23 +176,27 @@ void NetworkEngine::endHostSession() {
 }
 
 void NetworkEngine::disconnectHostClient() {
-    stopVoiceIntercom(SessionTarget::Host);
+    {
+        const GoodbyeLimit limit(activeHostClientSock_.load());
+        stopVoiceIntercom(SessionTarget::Host);
+    }
     displayManager_.restoreResolution();
     clipFileMgr_.reset(SessionTarget::Host);
+    // The goodbye goes first: the session's threads cut the link as soon as they see the session ending
+    if (const uintptr_t live = activeHostClientSock_.load(); live != ~uintptr_t(0) && hostEncrypted_.load()) {
+        const GoodbyeLimit limit(live);
+        std::lock_guard<std::mutex> lock(hostCipherMutex_);
+        if (hostEncrypted_.load() && hostCipher_.isInitialized()) {
+            sendFrame(live, PacketType::DISCONNECT, 0, nullptr, 0, hostSendMutex_,
+                      &hostCipher_, &hostSendSeq_);
+        }
+        hostEncrypted_.store(false);
+    }
     uintptr_t cs = activeHostClientSock_.exchange(~uintptr_t(0));
     if (cs != ~uintptr_t(0)) {
-        bool enc = hostEncrypted_.exchange(false);
-        if (enc) {
-            std::unique_lock<std::mutex> lock(hostCipherMutex_, std::try_to_lock);
-            if (lock.owns_lock() && hostCipher_.isInitialized()) {
-                sendFrame(cs, PacketType::DISCONNECT, 0, nullptr, 0, hostSendMutex_,
-                          &hostCipher_, &hostSendSeq_);
-            }
-        }
+        hostEncrypted_.store(false);
         socket_t sock = toSocket(cs);
         if (sock != INVALID_SOCKET_VAL) {
-            linger l{1, 0};
-            setsockopt(sock, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&l), sizeof(l));
             // The host session thread exclusively owns closing clientSock after its worker threads join.
             socket_shutdown(sock);
         }
@@ -277,7 +296,6 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             voiceIntercom_.stopCapture();
             voiceIntercom_.stopPlayback();
         }
-        hostPrivacyModeActive_.store(false);
         ScreenBlankManager::instance().setEmergencyWakeCallback(nullptr);
         ScreenBlankManager::instance().disengageBlanking();
         ScreenBlankManager::wakeDisplays();
@@ -325,8 +343,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
     }
 
     try {
-        // Apply 8-second handshake socket timeout to prevent half-open stalls
-        setSocketTimeoutMs(toWinSock(clientSock), 8000);
+        // Until the login is through the caller is a stranger holding the only session: little time, little memory
+        setSocketTimeoutMs(toWinSock(clientSock), static_cast<int>(loginTimeoutMs_.load()));
+        constexpr size_t kMaxLoginPayload = 64 * 1024;   // a profile picture and some names
+        const auto loginDeadline = [this] { return nowTickMs() + loginTimeoutMs_.load(); };
 
         // Initialize Ephemeral ECDH (NIST P-256) for forward secrecy
         EcdhKeyExchange hostEcdh;
@@ -338,7 +358,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         // 1. Receive HELLO
         FrameHeader hdr{};
         std::vector<uint8_t> handshakePayload;
-        if (!recvFrame(clientSock, hdr, handshakePayload) || static_cast<PacketType>(hdr.type) != PacketType::HELLO) {
+        if (!recvFrame(clientSock, hdr, handshakePayload, nullptr, nullptr, kMaxLoginPayload, loginDeadline()) || static_cast<PacketType>(hdr.type) != PacketType::HELLO) {
             cleanup();
             return;
         }
@@ -424,12 +444,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 return;
             }
             hostSendSeq_ = 0;
+            hostLetIn_.store(false);
             hostEncrypted_.store(true);
         }
         uint64_t hostRecvSeq = 0;
 
         // 3. Receive AUTH_RESPONSE (encrypted)
-        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq) ||
+        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq, kMaxLoginPayload, loginDeadline()) ||
             static_cast<PacketType>(hdr.type) != PacketType::AUTH_RESPONSE) {
             cleanup();
             return;
@@ -525,7 +546,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     setSocketTimeoutMs(toWinSock(clientSock), 45000);
 
                     while (totpAttempts < maxTotpAttempts && running_.load()) {
-                        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq)) {
+                        if (!recvFrame(clientSock, hdr, handshakePayload, &hostRecvCipher_, &hostRecvSeq, kMaxLoginPayload, nowTickMs() + 45000)) {
                             recordAuthResultForIp(rateKey, false);
                             cleanup();
                             return;
@@ -589,7 +610,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 resultCode = isIpRateLimited(rateKey) ? AuthResultCode::RateLimited : AuthResultCode::InvalidPassword;
                 resultMsg = (resultCode == AuthResultCode::RateLimited)
                     ? "Too many failed password attempts. Locked for 60s."
-                    : "Invalid Unattended or Session Password";
+                    : "Wrong password or code.";
             }
         } else if (hasPassword != AUTH_MODE_NONE) {
             recordAuthResultForIp(rateKey, false);
@@ -659,11 +680,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             cleanup();
             return;
         }
+        hostLetIn_.store(true);   // after the answer, which must be the first thing the viewer reads
 
         // From here the reader watches for a viewer that vanished; this timeout covers one that stops mid-packet.
         const uint32_t idleLimitMs = hostIdleTimeoutMs_.load();
         setSocketTimeoutMs(toWinSock(clientSock), static_cast<int>(idleLimitMs));
-        setSocketSendTimeoutMs(toWinSock(clientSock), 10000);
+        setSocketSendTimeoutMs(toWinSock(clientSock), static_cast<int>(hostSendTimeoutMs_.load()));
+        noticeDeadPeer(toWinSock(clientSock));
         std::string sasFingerprint = CryptoUtils::sessionFingerprintHex(hostSessionKey_);
 
         hostLivePermissions_.store(grantedPerms);
@@ -694,14 +717,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
         // Register emergency wake callback for local physical interruptions
         ScreenBlankManager::instance().setEmergencyWakeCallback([this]() {
-            hostPrivacyModeActive_.store(false);
-            PrivacyModeConfigPayload ack{};
-            ack.enable = 0;
-            ack.acknowledge = 1;
-            ack.blankMode = static_cast<uint8_t>(ScreenBlankManager::instance().currentBlankMode());
-            ByteWriter w;
-            w.writeBytes(&ack, sizeof(ack));
-            sendHostEncryptedPacket(PacketType::PRIVACY_MODE_TOGGLE, 0, w.buffer().data(), w.buffer().size());
+            std::lock_guard<std::mutex> privacyLock(hostPrivacyMutex_);
+            tellViewerPrivacyOff();
         });
 
         // 5. Initialize ScreenCapturer & send encrypted VIDEO_CONFIG
@@ -740,6 +757,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 w.writeU8(m.isVirtual ? 1 : 0);
                 w.writeU32(m.virtualId);
             }
+            // Last, where 1.0.4 viewers never look: whether this PC can lock, restart and blank itself (Windows only).
+#if defined(_WIN32)
+            w.writeU8(1);
+#else
+            w.writeU8(0);
+#endif
             return w.takeBuffer();
         };
 
@@ -980,6 +1003,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
                 PacketType rpt = static_cast<PacketType>(rhdr.type);
                 uint8_t perms = hostLivePermissions_.load();
+                // The file browser does what someone at the desk could, so it needs mouse and keyboard as well
+                const bool mayBrowse = (perms & PERM_FILE_TRANSFER) && (perms & PERM_INPUT);
 
                 try {
                     ByteReader r(rpay);
@@ -1215,7 +1240,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             if (perms & PERM_CLIPBOARD) {
                                 uint32_t tid = 0;
                                 std::vector<VirtualFileEntry> files;
-                                if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
+                                if (!clipboardSyncEnabled_.load()) {
+                                    // The peer has replaced the files it listed before: a paste of them ends instead of waiting
+                                    clipFileMgr_.handleFileCancel(clipFileMgr_.activeTransferId(), 1, SessionTarget::Host);
+                                } else if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
                                     clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
                                         // Kept for pastes that may come after this session: nothing local to it may be captured
                                         return sendHostEncryptedPacket(t, 0, p.data(), p.size());
@@ -1229,11 +1257,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 if (r.hasRemaining(sizeof(ClipboardFileRequestHeader))) {
                                     ClipboardFileRequestHeader reqHdr{};
                                     r.readBytes(&reqHdr, sizeof(reqHdr));
-                                    clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
-                                        [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
-                                            enqueueHostPacket(t, 0, p, false);
-                                            return true;
-                                        }, SessionTarget::Host);
+                                    const auto reply = [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
+                                        enqueueHostPacket(t, 0, p, false);
+                                        return true;
+                                    };
+                                    if (!clipboardSyncEnabled_.load()) ClipboardFileTransferManager::refuseRequest(reqHdr.transferId, reply);
+                                    else clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
+                                        reply, SessionTarget::Host);
                                 }
                             }
                             break;
@@ -1352,7 +1382,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             break;
                         }
                         case PacketType::PRIVACY_MODE_TOGGLE: {
-                            if (perms & PERM_INPUT) {
+                            std::lock_guard<std::mutex> privacyLock(hostPrivacyMutex_);
+                            if (hostLivePermissions_.load() & PERM_INPUT) {   // read under the lock: it may just have been taken away
                                 if (r.hasRemaining(sizeof(PrivacyModeConfigPayload))) {
                                     PrivacyModeConfigPayload cp{};
                                     r.readBytes(&cp, sizeof(cp));
@@ -1571,7 +1602,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             break;
                         }
                         case PacketType::FILE_BROWSER_LIST_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
+                            if (mayBrowse) {
                                 FileBrowserListReqPayload req;
                                 if (deserializeFileBrowserListReq(rpay.data(), rpay.size(), req)) {
                                     FileBrowserListRespPayload resp;
@@ -1602,7 +1633,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             break;
                         }
                         case PacketType::FILE_BROWSER_ACTION_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
+                            if (mayBrowse) {
                                 FileBrowserActionReqPayload req;
                                 if (deserializeFileBrowserActionReq(rpay.data(), rpay.size(), req)) {
                                     FileBrowserActionRespPayload resp;
@@ -1645,7 +1676,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 resp.actionId = req.requestId;
                                 resp.actionType = 0;
                                 resp.statusCode = 1;
-                                if (!(perms & PERM_FILE_TRANSFER)) {
+                                if (!mayBrowse) {
                                     resp.message = "File access is not permitted for this session";
                                 } else {
 #if defined(_WIN32)

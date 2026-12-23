@@ -384,6 +384,8 @@ void hostDecidesWhatIsShared() {
         TEST_ASSERT(s.deletedCount == 4);                                // top.txt, photos and its two files
         TEST_ASSERT(!fs::exists(p.base / "outside" / "planted.txt"));
         TEST_ASSERT(get(p.base / "outside" / "secret.txt") == "secret" && fs::exists(p.shared / "way_out"));
+        std::error_code ec;
+        fs::remove(p.shared / "way_out", ec);                            // on Windows Server 2022 remove_all never ends on a dead link
     }
 }
 

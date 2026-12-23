@@ -21,6 +21,9 @@
 #ifndef VK_MENU
 #define VK_MENU 0x12
 #endif
+#ifndef VK_RMENU
+#define VK_RMENU 0xA5
+#endif
 #ifndef VK_ESCAPE
 #define VK_ESCAPE 0x1B
 #endif

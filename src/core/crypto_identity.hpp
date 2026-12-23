@@ -47,6 +47,7 @@ struct AppSettings {
     // Self-Hosted Relay & STUN Configuration
     std::string   relayServer = "127.0.0.1:50999";
     std::string   relayAuthKey = "";
+    bool          localRelay = true;                     // this desk runs a relay for others
     std::string   stunServer = "stun.l.google.com:19302";
     uint8_t       relayMode = 0;                         // 0 = Auto, 1 = Self-Hosted, 2 = Direct LAN
 
@@ -118,6 +119,8 @@ public:
     static constexpr uint32_t kDefaultPbkdf2Iterations = 200000;
     static constexpr uint32_t kMinPbkdf2Iterations     = 10000;
     static constexpr uint32_t kMaxPbkdf2Iterations     = 2000000;
+    // A viewer answers no challenge below this: what every released host asks for, so it does not rise with the default
+    static constexpr uint32_t kViewerMinPbkdf2Iterations = 200000;
     static constexpr size_t   kPbkdf2SaltLen           = 16;
 
     // PBKDF2-HMAC-SHA256 key derivation
@@ -358,7 +361,7 @@ public:
     bool hasStoredPasswordVerifier() const { std::lock_guard<std::mutex> lk(stateMutex_); return !unattendedVerifier_.empty(); }
     std::string passwordVerifier() const { std::lock_guard<std::mutex> lk(stateMutex_); return unattendedVerifier_; }
 
-    // Dynamic 6-character One-Time Session Password (in-memory only, regenerable anytime)
+    // Dynamic 8-character One-Time Session Password (in-memory only, regenerable anytime)
     std::string sessionCode() const { std::lock_guard<std::mutex> lk(stateMutex_); return sessionCode_; }
     std::string regenerateSessionCode();
     // Sets the session code directly; used by the UI snapshot harness for repeatable output.
@@ -424,7 +427,7 @@ private:
     std::string                     unattendedVerifier_; // PBKDF2-HMAC-SHA256 verifier persisted in config_*.ini
     std::array<uint8_t, 16>         sessionSalt_{};      // In-memory random salt for sessionCode_ when no unattended verifier is set
     uint32_t                        sessionIterations_ = CryptoUtils::kDefaultPbkdf2Iterations;
-    std::string                     sessionCode_;        // Dynamic 6-char One-Time Session Password
+    std::string                     sessionCode_;        // Dynamic 8-char One-Time Session Password
     std::string                     relayServerAddr_ = "127.0.0.1:50999";
     std::vector<RecentSessionEntry> recentSessions_;
     AppSettings                     settings_{};

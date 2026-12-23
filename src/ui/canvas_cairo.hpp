@@ -76,7 +76,7 @@ private:
     cairo_surface_t* measureSurface_ = nullptr;   // 1x1, so text can be measured outside a frame
     cairo_t* measureCr_ = nullptr;
     float scale_ = 1.0f;
-    std::array<PangoFontDescription*, 8> fonts_{};
+    std::array<PangoFontDescription*, 9> fonts_{};
     std::unordered_map<uint32_t, ImageEntry> images_;
     uint32_t nextImage_ = 1;
     Transform2D transform_{};

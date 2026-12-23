@@ -264,6 +264,9 @@ public:
     void handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32],
                          SessionTarget session = SessionTarget::Auto);
 
+    // Turns down a request for a file, so the paste on the other desk ends instead of waiting
+    static void refuseRequest(uint32_t transferId, const SendPacketFn& sendPacket);
+
     // Remote peer or local user cancelled transfer (0x3A)
     void handleFileCancel(uint32_t transferId, uint32_t reasonCode = 1, SessionTarget session = SessionTarget::Auto);
     void cancelActiveTransfer(const SendPacketFn& sendPacket = nullptr);

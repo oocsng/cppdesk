@@ -61,19 +61,7 @@ enum class ActiveTab : uint8_t {
     Fleet         = 3     // "Do it on all": a grid of paired PCs
 };
 
-enum class SettingsSection : uint8_t {
-    Appearance      = 0,
-    DisplayQuality  = 1,
-    AudioVoice      = 2,
-    Permissions     = 3,
-    TwoFactorAuth   = 4,
-    NetworkRelay    = 5,
-    CurtainPrivacy  = 6,
-    SystemService   = 7,
-    About           = 8,
-    Glide           = 9,
-    Profile         = 10
-};
+enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide };
 
 enum class FocusedField : uint8_t {
     None            = 0,
@@ -137,6 +125,12 @@ struct ClickRegion {
     bool                  isTextInput = false;
 };
 
+enum class UiIcon {
+    Grid, Star, Nearby, Tag, Monitor, Folder, Gear, Sidebar, Plus, Back, Pointer, Sound, SoundOff, Chat, Fullscreen,
+    Dots, Person, Lock, Globe, Glide, Mic, Check,
+    Power, Pin, Play, Pause, StepBack, StepForward
+};
+
 struct WidgetAnimState {
     float hoverT    = 0.0f;
     float hoverVel  = 0.0f;
@@ -146,9 +140,6 @@ struct WidgetAnimState {
     float focusVel  = 0.0f;
     float toggleT   = 0.0f;
     float toggleVel = 0.0f;
-    float rippleT   = 1.0f;
-    float rippleX   = 0.0f;
-    float rippleY   = 0.0f;
     bool  toggleInitialized = false;
 };
 
@@ -168,6 +159,8 @@ public:
 
     // Fixed UI states for snapshot and headless tests; applySnapshotState sets one up.
     static std::vector<std::string> snapshotStateNames();
+    // At most maxBytes of UTF-8 text with "..." at the end when cut, never inside a letter.
+    static std::string shorten(const std::string& s, size_t maxBytes);
     void applySnapshotState(const std::string& name);
     // Opens the "Do it on all" grid on these PCs: the picker's Open grid, and tests.
     void openFleetGrid(const std::vector<FleetMember>& members);
@@ -189,6 +182,16 @@ public:
     void onResized();
     void onTick();                    // every ~32 ms: connection state, notifications, idle repaint
     void onFrameReady();              // a decoded remote frame is waiting
+    // Where a control was last drawn, if a click on its middle reaches it (tests click controls that carry no words)
+    std::optional<UiRect> regionRect(const std::string& id) const {
+        for (auto it = clickRegions_.rbegin(); it != clickRegions_.rend(); ++it) {
+            if (it->id != id) continue;
+            for (auto over = clickRegions_.rbegin(); over != it; ++over)
+                if (over->rect.contains(it->rect.centerX(), it->rect.centerY())) return std::nullopt;
+            return it->rect;
+        }
+        return std::nullopt;
+    }
     bool claimFrameRedraw() { return !frameRedrawPending_.exchange(true); }   // any thread; true = post onFrameReady
     void onGraphicsLost();            // the canvas dropped every image
     void onCloseRequested();          // the window is about to close (not minimize to tray)
@@ -251,7 +254,8 @@ private:
     }
     void refreshHostPermissions();
     void openHostPermission(ui::HostPermission which);
-    void drawHostPermissionCard(const UiRect& box, const ui::HostPermissionCard& card, float alpha);
+    // Draws the card between x and rx from y down; returns its height (draw = false only measures)
+    float drawHostPermissionCard(float x, float rx, float y, const ui::HostPermissionCard& card, bool draw);
 
     // Screen sharing on a Wayland desktop: the notice the host session publishes, redrawn when it changes.
     wayland::ShareNotice    shareNoticeSeen_;
@@ -263,6 +267,8 @@ private:
     // Whether the host's microphone is open for a viewer, redrawn when it changes.
     bool                    hostMicLiveSeen_ = false;
     std::optional<bool>     snapshotHostMicLive_;
+    std::optional<ViewerConnectionState> snapshotViewerState_;
+    bool                    snapshotSessionBusy_ = false;   // a recording and the intercom, without starting either
     bool currentHostMicLive() const {
         return snapshotHostMicLive_ ? *snapshotHostMicLive_ : network_.isHostMicLive();
     }
@@ -288,29 +294,55 @@ private:
         std::string target, name, sub, hostname, endpoint, alias, tag, notes;
         bool        live = false, favorite = false, saved = false, paired = false;
     };
-    void drawNavRail(float height);
-    void drawRailIcon(int kind, float cx, float cy, ui::Color color);   // 0 home, 1 sessions, 2 files, 3 settings
+    // Slides the value kept under key to target, from wherever it is now; the first call starts at target
+    float glideTo(const std::string& key, float target);
+    void drawSidebar(float height);
+    float drawDeskBlock(float height);
+    void drawDeskPopover(float winW, float winH);
+    void closeDeskPopover();
+    void endPasswordEdit();
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
     void drawSessionsEmptyView(const UiRect& bounds, float alpha);
     void drawDashboardView(const UiRect& bounds, float alpha = 1.0f);
     void startUpdate();   // download and install where the shell can, else open the release page
-    void drawThisDeskPanel(const UiRect& panel, float alpha);
+    std::vector<HomeRow> collectDesks(size_t& savedCount) const;
     std::vector<HomeRow> buildHomeRows(size_t& nearbyStart) const;
+    static std::string sessionTabTitle(const SessionTab& tab);
     void connectHomeRow(const HomeRow& row, bool keepPassword);
     void connectFromHomeBar();
     void removeHomeDesk(const HomeRow& row);
     void undoHomeRemove();
     void openHomeMenu(const HomeRow& row, float x, float y);
     void drawHomeMenu(float winW, float winH);
-    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; };
+    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
     void drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, int active);
     void drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
                          bool& open, float animT, float winW, float winH, const std::string& idPrefix);
-    void drawSessionTabBar(const UiRect& bounds, float alpha = 1.0f);
+    void drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats);
+    void buildSessionMenu(const ViewerSessionStats& stats);
+    void sendSystemAction(SystemActionType action, const char* sent);   // refused where the host cannot do it
+    void togglePrivacyScreen();
+    void drawSessionState(const UiRect& stage, const ViewerSessionStats& stats, float t, float overPicture, bool active);
+    void endSession();
     void drawRemoteSessionView(const UiRect& bounds, float alpha = 1.0f);
     void drawSettingsView(const UiRect& bounds, float alpha = 1.0f);
     void drawGlideSettings(float cx, float crx, float& cy);
-    void drawSettingsProfile(float cx, float crx, float& cy);
+    // One row of a settings group. "opening": its height is animated, so its content is clipped to it.
+    struct SettingRow { float height; std::function<void(const UiRect&)> draw; bool opening = false; };
+    void drawGroup(const std::string& title, const std::vector<SettingRow>& rows, float x, float rx, float& y);
+    SettingRow switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp = false);
+    SettingRow controlRow(std::string label, float controlW, std::function<void(const UiRect&)> control, std::string help = {});
+    SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
+    template <class F> void changeSettings(F change) {
+        AppSettings s = identity_.settings();
+        change(s);
+        identity_.updateSettings(s);
+    }
+    void openSettingsPage(SettingsPage page);
+    void drawSettingsGeneral(float x, float rx, float& y);
+    void drawSettingsPictureSound(float x, float rx, float& y);
+    void drawSettingsAccess(float x, float rx, float& y);
+    void drawSettingsNetwork(float x, float rx, float& y);
     void commitDisplayName();                       // normalises displayNameEdit_ and saves it when it changed
     void setOwnPicture(const std::string& path);    // picks, normalises and stores the own picture, then tells peers
     std::string ownAvatarName() const;              // the username, else the computer name
@@ -349,12 +381,11 @@ private:
 
     // Primitive drawing & vector icon helpers
     void drawCardShadow(const UiRect& r, float radius, float intensity = 1.0f);
-    void drawCardSurface(const UiRect& r, float radius, float alpha, bool accentHeader = false);
+    void drawCardSurface(const UiRect& r, float radius, float alpha);
     void drawPulseDot(float cx, float cy, float baseRadius, ui::Color color, float alpha = 1.0f);
     void drawSparkline(const UiRect& r, const float* values, size_t count, float maxVal, ui::Color color, float alpha = 1.0f);
     void drawIconStar(float cx, float cy, float radius, bool filled, ui::Color color);
     void drawIconClose(float cx, float cy, float halfSize, ui::Color color, float strokeWidth = 1.6f);
-    void drawIconTheme(float cx, float cy, float radius, bool isDark, ui::Color color);
     void fillRoundRect(const UiRect& r, float radius, ui::Color color);
     void strokeRoundRect(const UiRect& r, float radius, ui::Color color, float strokeWidth = 1.0f);
     void drawText(const std::string& utf8, const UiRect& r, ui::FontRole font, ui::Color color,
@@ -363,8 +394,12 @@ private:
     void drawButton(const std::string& id, const UiRect& r, const std::string& label,
                     ui::Color bgColor, ui::Color hoverColor, ui::Color textColor,
                     float radius, std::function<void()> onClick, ui::FontRole font = ui::FontRole::BodyBold,
-                    bool hasBorder = false, ui::Color borderColor = ui::Color{0, 0, 0, 0},
                     ui::Color hoverTextColor = ui::Color{0, 0, 0, -1.0f});
+    // One line-drawn icon, 18 DIPs across at scale 1
+    void drawIcon(UiIcon icon, float cx, float cy, ui::Color color, float scale = 1.0f);
+    // A button that is only an icon; its name shows when the pointer rests on it. on = the feature is switched on
+    void drawIconButton(const std::string& id, const UiRect& r, UiIcon icon, const std::string& name, bool on,
+                        std::function<void()> onClick);
     UiRect getWidgetAnimRect(const std::string& id, const UiRect& r) const;
     void drawTextField(const std::string& id, FocusedField fieldType, const UiRect& r,
                        const std::string& value, const std::string& placeholder, bool maskPassword);
@@ -413,12 +448,15 @@ private:
     void refreshSystemServiceCache();
     void toggleScreenRecording();
     void sendChatFromInput();
+    void showChatNotSent();
     void sendTerminalFromInput();
     void toggleFullscreen();
     void toggleShortcutsModal();
     void openRecordingPlayer(const std::string& filePath = "");
     void closeRecordingPlayer();
     void switchToSessionTab(uint32_t tabId, bool force = false, bool silent = false);
+    void stepSessionTab(bool back);
+    bool controllingRemote() const;
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
     void hardResetViewerUiState();
     void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 3000);
@@ -537,10 +575,15 @@ private:
     float                   tabEnterStaggerVel_ = 0.0f;
 
     // Rail page indicator (its top edge springs between items)
-    float                   railIndY_ = 0.0f;
-    float                   railIndVel_ = 0.0f;
-    float                   railIndTarget_ = 0.0f;
-    bool                    railIndInit_ = false;
+    UiRect                  sideListRect_{};
+    float                   sideScroll_ = 0.0f;
+    float                   sideMaxScroll_ = 0.0f;
+    float                   sideShown_ = 0.0f;   // how much of the sidebar is on screen
+    bool                    sideOpen_ = false;                  // opened over a session
+    float                   sessTabScroll_ = 0.0f;
+    bool                    deskPopover_ = false;      // the This desk panel: copy, new code, password
+    float                   deskPopoverT_ = 0.0f;
+    float                   deskPopoverVel_ = 0.0f;
 
     float                   themeAnimT_ = 0.0f;
     float                   themeAnimVel_ = 0.0f;
@@ -565,6 +608,7 @@ private:
     float                   floatingToolbarY_ = -64.0f;
     float                   floatingToolbarVel_ = 0.0f;
     bool                    floatingToolbarPinned_ = false;
+    float                   islandHalfW_ = 230.0f;             // half the full-screen bar's width, as last drawn
     bool                    showDisplayMenu_ = false;
     bool                    showAdminMenu_ = false;
     bool                    showQualityMenu_ = false;
@@ -600,8 +644,12 @@ private:
     float                   diagnosticsScrollOffset_ = 0.0f;
 
     // Settings Tab vertical scroll & section state
-    SettingsSection              settingsSection_ = SettingsSection::Appearance;
-    bool                         voiceMonitorAttempted_ = false;
+    SettingsPage                 settingsPage_ = SettingsPage::General;
+    std::string                  settingsAsk_;   // the button whose question is showing
+    ActiveTab                    settingsBack_ = ActiveTab::Dashboard;   // where Settings was opened from
+    std::string                  settingsJump_;                          // a block to scroll to once it is drawn
+    std::optional<float>         settingsJumpY_;
+    bool                         totpSetupOpen_ = false;
     std::vector<AudioDeviceDesc> cachedInputDevices_;
     std::vector<AudioDeviceDesc> cachedOutputDevices_;
     bool                         showAudioInputMenu_ = false;
@@ -681,6 +729,10 @@ private:
     float                   homeMenuY_ = 0.0f;
     float                   homeMenuAnimT_ = 0.0f;
     float                   homeMenuAnimVel_ = 0.0f;
+    bool                    homeMore_ = false;         // the "..." by the title
+    UiRect                  homeMoreRect_{};
+    float                   homeMoreAnimT_ = 0.0f;
+    float                   homeMoreAnimVel_ = 0.0f;
     bool                    editingLocalPass_ = false;
     std::optional<RecentSessionEntry> undoRemoved_;    // the desk the toast's Undo puts back
     bool                    showAddressBookEditModal_ = false;
@@ -705,6 +757,11 @@ private:
     bool                    pairOfferShown_ = false;
     std::string             pairOfferName_;
     PairingRequestState     prevPairingState_ = PairingRequestState::Idle;
+
+    // The privacy screen: what was last said about it, and a request the host has not answered yet
+    bool                    privacyShown_ = false;
+    uint64_t                privacyAskedMs_ = 0;   // 0: nothing asked
+    uint32_t                privacyAnswersAtAsk_ = 0;
 
     // "Do it on all": Home's grid select, then the grid (ActiveTab::Fleet). Keys go to every PC while
     // fleetTypeAll_, else to fleetFocused_; the mouse only ever goes to the tile it is over.
@@ -815,6 +872,7 @@ private:
 
     // Multi-Session Tabbed Management (Feature 6)
     SessionTabManager       sessionTabs_;
+    uint32_t                dialedTabId_ = 0;   // the tab whose session network_ holds, or held last
 
     // Event-driven 60 FPS viewer frame presentation
     std::atomic<bool>       frameRedrawPending_{false};
@@ -878,11 +936,12 @@ private:
     std::string             privacyKeywordsEdit_;
 
     // Settings Hover Tooltips
-    struct TooltipHitRegion { UiRect rect; std::string text; };
+    struct TooltipHitRegion { UiRect rect; std::string text, id; };   // shown while the control with this id is hovered
     std::vector<TooltipHitRegion> activeTooltips_;
     std::string             activeTooltipText_;
     UiRect                  activeTooltipTargetRect_{};
     float                   tooltipAnimT_ = 0.0f;
+    float                   tooltipRestSec_ = 0.0f;   // how long the pointer has rested on the control
     float                   tooltipAnimVel_ = 0.0f;
 
     // Cached SystemService section state (avoid per-frame SCM RPC / Registry queries)

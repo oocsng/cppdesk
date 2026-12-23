@@ -80,7 +80,7 @@ private:
     bool inFrame_ = false;
     bool singularTransform_ = false;
     float scale_ = 1.0f;
-    std::array<CTFontRef, 8> fonts_{};
+    std::array<CTFontRef, 9> fonts_{};
     std::unordered_map<uint32_t, ImageEntry> images_;
     uint32_t nextImage_ = 1;
     Transform2D transform_{};

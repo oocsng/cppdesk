@@ -2,10 +2,16 @@
 #include "../capture/screen_blank_manager.hpp"
 #include "../capture/avatar_image.hpp"
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <mstcpip.h>
+#else
 #include <cerrno>
+#include <sys/ioctl.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/sockios.h>
+#endif
 #endif
 
 #include <algorithm>
@@ -40,6 +46,51 @@ void NetworkEngine::setTcpNoDelay(socket_t s) {
     socket_set_nosigpipe(s);
 }
 
+#if defined(_WIN32)
+// Bytes of this connection sent for the first time; 0 before Windows 10 1703, which cannot tell
+static uint64_t queuedBytes(SOCKET s) {
+    TCP_INFO_v0 info{};
+    DWORD version = 0, got = 0;
+    if (WSAIoctl(s, SIO_TCP_INFO, &version, sizeof(version), &info, sizeof(info), &got, nullptr, nullptr) != 0) return 0;
+    return info.BytesOut - info.BytesRetrans;
+}
+
+// Waits until WSASend takes data without blocking, since one that times out leaves the socket unusable. A shutdown from
+// another thread wakes neither WSAPoll nor WSASend, but an empty send fails after it.
+static bool waitForSendRoom(SOCKET s) {
+    pollfd_t pfd{};
+    pfd.fd = s;
+    pfd.events = POLLOUT;
+    if (socketPoll(&pfd, 1, 0) != 0) return true;
+    DWORD limit = 0;   // 0: none
+    int len = sizeof(limit);
+    getsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char*>(&limit), &len);
+    uint64_t sent = queuedBytes(s);
+    uint64_t deadline = nowTickMs() + limit;
+    while (socketPoll(&pfd, 1, 100) == 0) {
+        if (send(s, "", 0, 0) != 0) return false;
+        if (!limit || nowTickMs() < deadline) continue;
+        const uint64_t now = queuedBytes(s);
+        if (now < sent + 1024) return false;   // probing a peer that takes nothing counts too, a byte at a time
+        sent = now;
+        deadline = nowTickMs() + limit;
+    }
+    return true;
+}
+#else
+// Sent bytes the system still holds because the other side has not taken them yet
+static int queuedBytes(socket_t s) {
+    int n = 0;
+#if defined(__APPLE__)
+    socklen_t len = sizeof(n);
+    if (getsockopt(s, SOL_SOCKET, SO_NWRITE, &n, &len) != 0) return 0;
+#elif defined(__linux__)
+    if (ioctl(s, SIOCOUTQ, &n) != 0) return 0;
+#endif
+    return n;
+}
+#endif
+
 bool NetworkEngine::sendScatterGather(
     socket_t s,
     const void* hdrBuf,
@@ -68,6 +119,7 @@ bool NetworkEngine::sendScatterGather(
 
     while (totalSent < totalBytes) {
         DWORD bytesSent = 0;
+        if (!waitForSendRoom(s)) return false;
         int res = WSASend(s, &bufs[curBufIdx], numBufs - curBufIdx, &bytesSent, 0, nullptr, nullptr);
         if (res == SOCKET_ERROR || bytesSent == 0) {
             return false;
@@ -108,9 +160,12 @@ bool NetworkEngine::sendScatterGather(
     int curBufIdx = 0;
 
     while (totalSent < totalBytes) {
+        const int queued = queuedBytes(s);
         ssize_t bytesSent = writev(s, &bufs[curBufIdx], numBufs - curBufIdx);
         if (bytesSent <= 0) {
             if (bytesSent < 0 && (errno == EINTR)) continue;
+            // Timed out, but the link is only slow: the system takes nothing new until much of its queue is out
+            if (bytesSent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && queuedBytes(s) < queued) continue;
             return false;
         }
 
@@ -167,12 +222,14 @@ bool NetworkEngine::sendFrame(
             return false;
         }
 
-        return sendScatterGather(s, &hdr, sizeof(hdr), tl_encryptedPayload.data(), tl_encryptedPayload.size());
+        if (sendScatterGather(s, &hdr, sizeof(hdr), tl_encryptedPayload.data(), tl_encryptedPayload.size())) return true;
     } else {
         hdr.payloadSize = static_cast<uint32_t>(payloadLen);
         if (sendSeq) (*sendSeq)++;
-        return sendScatterGather(s, &hdr, sizeof(hdr), payload, payloadLen);
+        if (sendScatterGather(s, &hdr, sizeof(hdr), payload, payloadLen)) return true;
     }
+    socket_shutdown(s);   // half a packet may be out, so nothing can follow; whoever waits to send must not wait as long again
+    return false;
 }
 
 bool NetworkEngine::recvFrame(
@@ -180,16 +237,18 @@ bool NetworkEngine::recvFrame(
     FrameHeader& outHeader,
     std::vector<uint8_t>& outPayload,
     AesGcmSessionCipher* cipher,
-    uint64_t* recvSeq)
+    uint64_t* recvSeq,
+    size_t maxPayload,
+    uint64_t deadlineMs)
 {
     SOCKET s = toWinSock(sock);
     if (s == INVALID_SOCKET) return false;
 
-    if (!recvAllBytes(s, &outHeader, sizeof(outHeader))) {
+    if (!recvAllBytes(s, &outHeader, sizeof(outHeader), deadlineMs)) {
         return false;
     }
     const bool expectEncrypted = (cipher && cipher->isInitialized() && recvSeq);
-    const size_t maxWirePayload = expectEncrypted ? (MAX_PACKET_PAYLOAD_SIZE + 28) : MAX_PACKET_PAYLOAD_SIZE;
+    const size_t maxWirePayload = expectEncrypted ? (maxPayload + 28) : maxPayload;
     if (outHeader.magic != PROTOCOL_MAGIC || outHeader.payloadSize > maxWirePayload) {
         return false;
     }
@@ -202,20 +261,21 @@ bool NetworkEngine::recvFrame(
 
         thread_local std::vector<uint8_t> tl_encryptedPayload;
         tl_encryptedPayload.resize(outHeader.payloadSize);
-        if (!recvAllBytes(s, tl_encryptedPayload.data(), outHeader.payloadSize)) {
+        if (!recvAllBytes(s, tl_encryptedPayload.data(), outHeader.payloadSize, deadlineMs)) {
             return false;
         }
 
         uint64_t pktSeq = 0;
         // Authenticate with AAD = outHeader and decrypt directly into outPayload
-        if (!cipher->decrypt(tl_encryptedPayload.data(), tl_encryptedPayload.size(), &outHeader, sizeof(outHeader), outPayload, &pktSeq)) {
-            return false; // Authentication tag mismatch or replay detected!
+        if (!cipher->decrypt(tl_encryptedPayload.data(), tl_encryptedPayload.size(), &outHeader, sizeof(outHeader), outPayload, &pktSeq) ||
+            pktSeq < *recvSeq) {   // numbers only go up; a gap is a frame the sender could not send
+            return false; // Authentication tag mismatch, replay or reordering
         }
-        *recvSeq = pktSeq;
+        *recvSeq = pktSeq + 1;
     } else {
         outPayload.resize(outHeader.payloadSize);
         if (outHeader.payloadSize > 0) {
-            if (!recvAllBytes(s, outPayload.data(), outHeader.payloadSize)) {
+            if (!recvAllBytes(s, outPayload.data(), outHeader.payloadSize, deadlineMs)) {
                 return false;
             }
         }
@@ -227,6 +287,8 @@ bool NetworkEngine::sendHostEncryptedPacket(PacketType type, uint8_t flags, cons
     if (!hostEncrypted_.load() || activeHostClientSock_.load() == ~uintptr_t(0)) return false;
     std::lock_guard<std::mutex> lock(hostCipherMutex_);
     if (!hostEncrypted_.load() || !hostCipher_.isInitialized()) return false;
+    // Until then the caller is a stranger: it gets the login and nothing else
+    if (!hostLetIn_.load() && type != PacketType::AUTH_RESULT && type != PacketType::AUTH_WAITING) return false;
     uintptr_t cs = activeHostClientSock_.load();
     if (cs == ~uintptr_t(0)) return false;
     return sendFrame(cs, type, flags, payload, payloadLen, hostSendMutex_,
@@ -237,6 +299,8 @@ bool NetworkEngine::sendViewerEncryptedPacket(PacketType type, uint8_t flags, co
     if (!viewerEncrypted_.load() || viewerSock_.load() == ~uintptr_t(0)) return false;
     std::lock_guard<std::mutex> lock(viewerCipherMutex_);
     if (!viewerEncrypted_.load() || !viewerCipher_.isInitialized()) return false;
+    // Until then the host reads only the login, and hangs up on a key, a mouse move or anything else
+    if (!viewerLetIn_.load() && type != PacketType::AUTH_RESPONSE && type != PacketType::TOTP_VERIFY) return false;
     uintptr_t vs = viewerSock_.load();
     if (vs == ~uintptr_t(0)) return false;
     return sendFrame(vs, type, flags, payload, payloadLen, viewerSendMutex_,
@@ -379,6 +443,10 @@ bool NetworkEngine::start() {
         uint16_t candidate = static_cast<uint16_t>(basePort + offset);
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == INVALID_SOCKET) continue;
+#if !defined(_WIN32)
+        int reuse = 1;   // a session just ended holds the port for a minute; on Windows it does not, and this would share the port
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+#endif
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -422,9 +490,8 @@ bool NetworkEngine::start() {
         udpSock_.store(fromWinSock(us));
     }
 
-    if (identity_.instanceId() == 1) {
-        localRelay_.setAuthKey(identity_.settings().relayAuthKey);
-        localRelay_.start(DEFAULT_RELAY_PORT);
+    if (identity_.instanceId() == 1 && identity_.settings().localRelay) {
+        startLocalRelayServer(DEFAULT_RELAY_PORT);
     }
 
     running_.store(true);
@@ -453,7 +520,7 @@ void NetworkEngine::stop() {
         relayReconnectRequested_.store(true);
         socket_shutdown(toWinSock(relayControlSock_.load()));
         socket_shutdown(toWinSock(hostListenSock_.load()));
-        localRelay_.stop();
+        stopLocalRelayServer();
 
         try { if (discoveryThread_.joinable()) discoveryThread_.join(); } catch (...) {}
         try { if (relayRegThread_.joinable()) relayRegThread_.join(); } catch (...) {}
@@ -478,7 +545,6 @@ void NetworkEngine::stop() {
             stopHostAudioCapture();
             stopHostTerminal();
             stopHostTunnelProxy();
-            hostPrivacyModeActive_.store(false);
             ScreenBlankManager::instance().setEmergencyWakeCallback(nullptr);
             ScreenBlankManager::instance().disengageBlanking();
             ScreenBlankManager::wakeDisplays();
@@ -649,7 +715,15 @@ void NetworkEngine::discoveryLoop() {
 
 void NetworkEngine::relayRegistrationLoop() {
     std::vector<std::future<void>> refusals;   // beside this loop, which must keep pinging the relay and serving requests
+    // Another program's connection can hold the relay's port while the app starts, so it is tried again
+    auto retryLocalRelay = [this] {
+        std::lock_guard<std::mutex> lock(localRelayMutex_);
+        if (localRelay_.isRunning() || !running_.load() || identity_.instanceId() != 1 || !identity_.settings().localRelay) return;
+        localRelay_.setAuthKey(identity_.settings().relayAuthKey);
+        localRelay_.start(DEFAULT_RELAY_PORT);
+    };
     while (running_.load()) {
+        retryLocalRelay();
         std::string relayAddr = identity_.relayServerAddress();
         std::string rHost;
         uint16_t rPort = DEFAULT_RELAY_PORT;
@@ -700,6 +774,7 @@ void NetworkEngine::relayRegistrationLoop() {
         bool awaitingRegisterAck = true;
         bool challengeAnswered = false;
         while (running_.load() && !relayReconnectRequested_.load()) {
+            retryLocalRelay();   // a session with another relay stays in this loop
             SOCKET s = toWinSock(localRelaySock);
             if (s == INVALID_SOCKET) break;
 
@@ -783,11 +858,13 @@ void NetworkEngine::relayRegistrationLoop() {
 }
 
 bool NetworkEngine::startLocalRelayServer(uint16_t port) {
+    std::lock_guard<std::mutex> lock(localRelayMutex_);
     localRelay_.setAuthKey(identity_.settings().relayAuthKey);
     return localRelay_.start(port);
 }
 
 void NetworkEngine::stopLocalRelayServer() {
+    std::lock_guard<std::mutex> lock(localRelayMutex_);
     localRelay_.stop();
 }
 

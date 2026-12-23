@@ -2122,6 +2122,13 @@ void ClipboardFileTransferManager::handleFileRequest(uint32_t transferId, uint32
     }
 }
 
+void ClipboardFileTransferManager::refuseRequest(uint32_t transferId, const SendPacketFn& sendPacket) {
+    ClipboardFileCancelHeader cancelHdr{ transferId, 1 };
+    std::vector<uint8_t> pkt(sizeof(cancelHdr));
+    std::memcpy(pkt.data(), &cancelHdr, sizeof(cancelHdr));
+    sendPacket(PacketType::CLIPBOARD_FILE_CANCEL, pkt);
+}
+
 void ClipboardFileTransferManager::handleFileChunk(uint32_t transferId, uint32_t fileIndex, uint64_t offset, const uint8_t* data, size_t len, const uint8_t sha256[32],
                                                    SessionTarget session) {
     std::lock_guard<std::mutex> lock(state_->mutex);

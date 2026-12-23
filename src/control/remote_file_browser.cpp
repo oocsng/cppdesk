@@ -44,6 +44,27 @@ std::string wideToUtf8(const std::wstring& wstr) {
     WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, u.data(), len, nullptr, nullptr);
     return u;
 }
+
+// std::filesystem::remove_all goes through folder links (junctions) here: it deletes what they lead to, or never ends
+bool removeTree(const std::filesystem::path& p, std::error_code& ec) {
+    const DWORD attr = GetFileAttributesW(p.c_str());
+    const bool dir = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+    if (attr != INVALID_FILE_ATTRIBUTES && (dir ? RemoveDirectoryW(p.c_str()) : DeleteFileW(p.c_str()))) return true;   // a link goes here
+    const DWORD err = GetLastError();
+    if (!dir || err != ERROR_DIR_NOT_EMPTY) {
+        ec.assign(static_cast<int>(err), std::system_category());
+        return false;
+    }
+    std::vector<std::filesystem::path> inside;
+    for (std::filesystem::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) inside.push_back(it->path());
+    if (ec) return false;
+    for (const auto& child : inside) {
+        if (!removeTree(child, ec)) return false;
+    }
+    if (RemoveDirectoryW(p.c_str())) return true;
+    ec.assign(static_cast<int>(GetLastError()), std::system_category());
+    return false;
+}
 #else
 constexpr char kSep = '/';
 #endif
@@ -349,7 +370,11 @@ bool RemoteFileBrowserManager::deleteLocalItem(const std::string& path, std::str
         return false;
     }
 
+#if defined(_WIN32)
+    removeTree(target, ec);
+#else
     std::filesystem::remove_all(target, ec);
+#endif
     if (ec) {
         outError = "Failed to delete item: " + ec.message();
         return false;

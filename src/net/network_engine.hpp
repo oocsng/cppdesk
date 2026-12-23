@@ -122,6 +122,8 @@ struct ViewerSessionStats {
     CursorState           remoteCursor;
     uint32_t              reconnectAttempt = 0;
     bool                  privacyModeEngaged = false;
+    uint32_t              privacyAnswers = 0;    // how often the host answered about the privacy screen
+    std::optional<bool>   hostControlsPc;        // lock, restart, privacy screen; empty: a 1.0.4 host, which does not say
     bool                  audioMuted = false;
     int                   audioVolume = 100;
     float                 captureLatencyMs = 0.0f;
@@ -185,6 +187,8 @@ struct NetworkDiagnosticResult {
 
 // Test switch: while on, NetworkEngine::start() and RelayServer::start() bind port 0 and report the port the OS gave.
 void setOsAssignedPortsForTest(bool on);
+// With the switch above on, a relay binds this port instead of a free one, so a test can take it first; 0 ends that.
+void setRelayPortForTest(uint16_t port);
 
 class RelayServer {
 public:
@@ -293,6 +297,7 @@ public:
     void setAutoAcceptIncoming(bool autoAccept, uint8_t defaultPerms = PERM_ALL);
 
     HostSessionStatus hostSessionStatus() const;
+    bool isCallerWaiting() const { return activeHostClientSock_.load() != ~uintptr_t(0) && !hostLetIn_.load(); }
     void updateHostSessionPermissions(uint8_t newPermissions);
     void disconnectHostClient();
     void endHostSession();   // the host user ends it: unlike a restart, this also ends the viewer's right to come back
@@ -307,7 +312,11 @@ public:
     // Viewer: Outgoing connection & remote session control
     // requirePairedDeskId != 0: the host must prove it is that paired PC (pairing keys only, never a password or an
     // unpaired login), else the connection is refused before any credential is sent. Used by the grid.
-    bool connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId = 0);
+    // expectedHostKey (a tab dialling its PC again): that PC must prove this key, else nothing is sent to it.
+    bool connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId = 0,
+                         const std::optional<PairingKey::PublicKey>& expectedHostKey = {});
+    // What the PC of the last session proved to be (none for a PC from before pairing); kept after a disconnect.
+    std::optional<PairingKey::PublicKey> viewerHostKey() const;
     void disconnectViewer();
     bool isViewerActive() const { return viewerActive_.load(); }
 
@@ -447,6 +456,8 @@ public:
     // slot until its session thread has unwound, and a dial in that gap is answered "host busy".
     bool hostSessionSlotFreeForTest() const { return activeHostClientSock_.load() == ~uintptr_t(0); }
     void setHostIdleTimeoutForTest(uint32_t ms) { hostIdleTimeoutMs_.store(ms); }
+    void setHostSendTimeoutForTest(uint32_t ms) { hostSendTimeoutMs_.store(ms); }
+    void setLoginTimeoutForTest(uint32_t ms) { loginTimeoutMs_.store(ms); }
     void setHostLoopHookForTest(std::function<void()> hook) { hostLoopHook_ = std::move(hook); }   // before start()
     void setTunnelFlushTimeoutForTest(uint32_t ms) { tunnelFlushTimeoutMs_.store(ms); }
     size_t hostTunnelCountForTest() const {
@@ -588,7 +599,9 @@ public:
         FrameHeader& outHeader,
         std::vector<uint8_t>& outPayload,
         AesGcmSessionCipher* cipher = nullptr,
-        uint64_t* recvSeq = nullptr);
+        uint64_t* recvSeq = nullptr,   // the lowest number the next frame may carry: 0 with a new key, then kept
+        size_t maxPayload = MAX_PACKET_PAYLOAD_SIZE,
+        uint64_t deadlineMs = 0);   // the whole packet by then; 0: no deadline
 
 private:
     // Background worker loops
@@ -605,6 +618,7 @@ private:
 
     // Encrypted send helpers for active sessions
     bool sendHostEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
+    void tellViewerPrivacyOff();   // hold hostPrivacyMutex_
     bool sendViewerEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
     void sendSyncAbort(SessionTarget target);
     bool sendToSessionTarget(SessionTarget target, PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
@@ -627,6 +641,7 @@ private:
 
     // Relay registration & built-in server
     RelayServer                 localRelay_;
+    std::mutex                  localRelayMutex_;   // the switch, the retry and stop() start and stop it from their own threads
     std::thread                 relayRegThread_;
     std::atomic<uintptr_t>      relayControlSock_{~uintptr_t(0)};
     std::atomic<bool>           relayReconnectRequested_{false};
@@ -644,6 +659,7 @@ private:
     std::array<uint8_t, 32>     hostSessionKey_{};
     uint64_t                    hostSendSeq_ = 0;
     std::atomic<bool>           hostEncrypted_{false};
+    std::atomic<bool>           hostLetIn_{false};   // this caller's login was accepted
 
     struct BruteForceRecord {
         int      failedCount = 0;
@@ -667,6 +683,8 @@ private:
     HostSessionStatus           hostStatus_;
     std::atomic<uint8_t>        hostLivePermissions_{PERM_ALL};
     std::atomic<uint32_t>       hostIdleTimeoutMs_{120000};
+    std::atomic<uint32_t>       hostSendTimeoutMs_{10000};
+    std::atomic<uint32_t>       loginTimeoutMs_{8000};   // for each packet before the login is through
 
     // Viewer session
     mutable std::mutex          viewerThreadMutex_;
@@ -680,9 +698,11 @@ private:
     std::array<uint8_t, 32>     viewerSessionKey_{};
     PairingKey::PublicKey       viewerHostPairingKey_{};         // the key the host advertised in this handshake
     bool                        viewerHostKeyVerified_ = false;  // ...and it signed this session's transcript with it
+    std::optional<PairingKey::PublicKey> viewerSessionHostKey_;   // viewerHostKey(); written under viewerStatsMutex_
     std::atomic<PairingRequestState> pairingState_{PairingRequestState::Idle};
     uint64_t                    viewerSendSeq_ = 0;
     std::atomic<bool>           viewerEncrypted_{false};
+    std::atomic<bool>           viewerLetIn_{false};   // the host accepted this session's login
 
     mutable std::mutex          viewerStatsMutex_;
     ViewerSessionStats          viewerStats_;
@@ -756,7 +776,7 @@ private:
 #endif
 
     // Privacy Mode state
-    std::atomic<bool>       hostPrivacyModeActive_{false};
+    std::mutex              hostPrivacyMutex_;   // one word at a time about the privacy screen, so "off" never passes "on"
     std::atomic<bool>       viewerPrivacyModeActive_{false};
     mutable std::mutex      privacyCurtainMutex_;
     std::string             privacyCurtainNotice_;

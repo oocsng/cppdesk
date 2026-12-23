@@ -48,7 +48,7 @@ void release(T*& p) {
 D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwrite_(dwrite) {
     // The same families, sizes and weights the Windows UI has always used.
     struct Spec { const wchar_t* family; theme::type::Style style; bool wrap; };
-    const Spec specs[8] = {
+    const Spec specs[9] = {
         { L"Segoe UI", theme::type::hero, false },        // HeroId
         { L"Segoe UI", theme::type::heading, false },     // Heading
         { L"Segoe UI", theme::type::subheading, false },  // Subheading
@@ -57,6 +57,7 @@ D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwr
         { L"Segoe UI", theme::type::caption, false },     // Small
         { L"Consolas", theme::type::mono, false },        // Mono
         { L"Segoe UI", theme::type::tooltip, true },      // Tooltip
+        { L"Segoe UI", theme::type::title, false },       // Title
     };
     if (!dwrite_) return;
     for (size_t i = 0; i < formats_.size(); ++i) {

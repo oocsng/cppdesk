@@ -17,7 +17,13 @@ using namespace net_detail;
 
 // ---------------- Viewer Session Client ----------------
 
-bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId) {
+std::optional<PairingKey::PublicKey> NetworkEngine::viewerHostKey() const {
+    std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+    return viewerSessionHostKey_;
+}
+
+bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std::string& password, uint64_t requirePairedDeskId,
+                                    const std::optional<PairingKey::PublicKey>& expectedHostKey) {
     disconnectViewer();
     std::lock_guard<std::mutex> vlk(viewerThreadMutex_);
     try {
@@ -31,6 +37,7 @@ bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std
     {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
         viewerStats_ = ViewerSessionStats{};
+        viewerSessionHostKey_ = expectedHostKey;
         pairingState_.store(PairingRequestState::Idle);
         viewerStats_.state = ViewerConnectionState::ResolvingId;
         viewerStats_.statusMessage = "Resolving address...";
@@ -45,26 +52,30 @@ bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std
 }
 
 void NetworkEngine::disconnectViewer() {
+    {
+        const GoodbyeLimit limit(viewerSock_.load());
+        stopVoiceIntercom(SessionTarget::Viewer);
+    }
+    // The goodbye goes first: the session thread closes the socket as soon as it sees viewerActive_ false
+    if (const uintptr_t live = viewerSock_.load(); live != ~uintptr_t(0) && viewerEncrypted_.load()) {
+        const GoodbyeLimit limit(live);
+        std::lock_guard<std::mutex> lock(viewerCipherMutex_);
+        if (viewerEncrypted_.load() && viewerCipher_.isInitialized()) {
+            sendFrame(live, PacketType::DISCONNECT, 0, nullptr, 0, viewerSendMutex_,
+                      &viewerCipher_, &viewerSendSeq_);
+        }
+        viewerEncrypted_.store(false);
+    }
     viewerActive_.store(false);
     viewerTunnelActive_.store(false);
-    stopVoiceIntercom(SessionTarget::Viewer);
     viewerPrivacyModeActive_.store(false);
     whiteboardMgr_.clearAllStrokes();
     clipFileMgr_.reset(SessionTarget::Viewer);
     uintptr_t s = viewerSock_.exchange(~uintptr_t(0));
     if (s != ~uintptr_t(0)) {
-        bool enc = viewerEncrypted_.exchange(false);
-        if (enc) {
-            std::unique_lock<std::mutex> lock(viewerCipherMutex_, std::try_to_lock);
-            if (lock.owns_lock() && viewerCipher_.isInitialized()) {
-                sendFrame(s, PacketType::DISCONNECT, 0, nullptr, 0, viewerSendMutex_,
-                          &viewerCipher_, &viewerSendSeq_);
-            }
-        }
+        viewerEncrypted_.store(false);
         socket_t sock = toSocket(s);
         if (sock != INVALID_SOCKET_VAL) {
-            linger l{1, 0};
-            setsockopt(sock, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&l), sizeof(l));
             // The viewer session thread exclusively owns closing its socket once woken.
             socket_shutdown(sock);
         }
@@ -263,7 +274,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     uint16_t resolvedPort = DEFAULT_HOST_PORT;
     uintptr_t activeVSock = ~uintptr_t(0);
 
-    bool refused = false;   // a person said no: asking again would only bring up the same question
+    bool refused = false;   // a person said no, or another PC answered: asking again is no use
+    uint64_t viewerRecvSeq = 0;   // one count from the login packets through the session
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
         SOCKET connectedSock = INVALID_SOCKET;
 
@@ -578,7 +590,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
             chalReader.readBytes(challengeSalt.data(), challengeSalt.size());
             challengeIterations = chalReader.readU32();
-            if (challengeIterations < CryptoUtils::kMinPbkdf2Iterations ||
+            if (challengeIterations < CryptoUtils::kViewerMinPbkdf2Iterations ||
                 challengeIterations > CryptoUtils::kMaxPbkdf2Iterations) {
                 if (!isReconnecting) {
                     setStatus(ViewerConnectionState::Error, "Host sent invalid KDF parameters.");
@@ -598,9 +610,17 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             // A required paired PC (dialled by a spoofable ip:port) must be exactly that PC, logged in with its keys.
             if (requirePairedDeskId != 0 && (remoteId != requirePairedDeskId || pairing == ViewerPairingDecision::Legacy))
                 pairing = ViewerPairingDecision::RefuseIdentityChanged;
+            // A reconnect or a tab sends the password or the restart token by itself: only to the PC it was with
+            const bool otherPc = viewerSessionHostKey_ &&
+                !(viewerHostKeyVerified_ && viewerHostPairingKey_ == *viewerSessionHostKey_);
+            if (otherPc) pairing = ViewerPairingDecision::RefuseIdentityChanged;
             if (pairing == ViewerPairingDecision::RefuseIdentityChanged ||
                 pairing == ViewerPairingDecision::RefuseNoPairingSupport) {
-                if (!isReconnecting) {
+                if (otherPc) {
+                    refused = true;
+                    cancelAutoReconnection();   // before "Error" shows
+                    setStatus(ViewerConnectionState::Error, "Another PC answered at this address, so the connection was refused. If you reinstalled that PC, close this tab and connect again.");
+                } else if (!isReconnecting) {
                     setStatus(ViewerConnectionState::Error, pairing == ViewerPairingDecision::RefuseIdentityChanged
                         ? "This PC's identity doesn't match the one you paired with, so the connection was refused. If it was reinstalled, forget the pairing and pair again."
                         : "This PC no longer offers pairing, so the connection was refused. Forget the pairing to connect with a password.");
@@ -630,10 +650,11 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     return false;
                 }
                 viewerSendSeq_ = 0;
+                viewerLetIn_.store(false);
                 viewerEncrypted_.store(true);
                 sasFingerprint = CryptoUtils::sessionFingerprintHex(viewerSessionKey_);
             }
-            uint64_t viewerRecvSeq = 0;
+            viewerRecvSeq = 0;
             bool sentRebootToken = false;
 
             // 3. Compute & send AUTH_RESPONSE (encrypted)
@@ -798,6 +819,11 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         return false;
                     }
 
+                    viewerLetIn_.store(true);
+                    if (viewerHostKeyVerified_) {
+                        std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+                        viewerSessionHostKey_ = viewerHostPairingKey_;
+                    }
                     // Clear handshake timeout once connected; AES-256-GCM cipher is already active.
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);
@@ -925,7 +951,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         if (vSock == ~uintptr_t(0)) break;
 
         // 5. Connected! Receive encrypted video tiles, cursor updates, clipboard, files, and chat
-        uint64_t viewerRecvSeq = 0;
         uint64_t lastMetricTick = nowTickMs();
         uint64_t lastPingTick = 0;
         ClipboardTextSender outgoingText;
@@ -1036,6 +1061,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 }
                                 mons.push_back(m);
                             }
+                            std::optional<bool> controlsPc;
+                            if (r.hasRemaining(1)) controlsPc = r.readU8() != 0;
                             {
                                 std::lock_guard<std::mutex> lock(viewerFrameMutex_);
 
@@ -1055,6 +1082,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 viewerStats_.activeMonitorIndex = monIdx;
                                 viewerStats_.monitorCount = std::max<int>(1, static_cast<int>(mons.size()));
                                 viewerStats_.monitors = std::move(mons);
+                                viewerStats_.hostControlsPc = controlsPc;
                                 viewerStats_.frameWidth = fw;
                                 viewerStats_.frameHeight = fh;
                             }
@@ -1372,7 +1400,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             uint32_t tid = 0;
                             std::vector<VirtualFileEntry> files;
                             // Viewer-only: the host's copied files never take over this PC's clipboard.
-                            if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
+                            if (!clipboardSyncEnabled_.load()) {
+                                // The peer has replaced the files it listed before: a paste of them ends instead of waiting
+                                clipFileMgr_.handleFileCancel(clipFileMgr_.activeTransferId(), 1, SessionTarget::Viewer);
+                            } else if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
                                 clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
                                     return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
                                 }, SessionTarget::Viewer);
@@ -1383,10 +1414,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             if (r.hasRemaining(sizeof(ClipboardFileRequestHeader))) {
                                 ClipboardFileRequestHeader reqHdr{};
                                 r.readBytes(&reqHdr, sizeof(reqHdr));
-                                clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
-                                    [this](PacketType t, const std::vector<uint8_t>& p) {
-                                        return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
-                                    }, SessionTarget::Viewer);
+                                const auto reply = [this](PacketType t, const std::vector<uint8_t>& p) {
+                                    return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
+                                };
+                                if (!clipboardSyncEnabled_.load()) ClipboardFileTransferManager::refuseRequest(reqHdr.transferId, reply);
+                                else clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
+                                    reply, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1489,6 +1522,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 {
                                     std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                                     viewerStats_.privacyModeEngaged = (ack.enable != 0);
+                                    ++viewerStats_.privacyAnswers;
                                 }
                             }
                             break;
@@ -1734,6 +1768,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
         if (socketDropped && viewerActive_.load() && running_.load()) {
             isReconnecting = true;
+            viewerPrivacyModeActive_.store(false);   // the host ends it with the link
             continue;
         } else {
             break;

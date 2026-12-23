@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # ScreenCaptureKit (macOS host capture) needs 12.3; must be set before project().
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.3" CACHE STRING "")
-project(CppDesk VERSION 1.0.4 LANGUAGES C CXX)
+project(CppDesk VERSION 1.1.0 LANGUAGES C CXX)
 if(NOT MSVC)
     enable_language(ASM)
 endif()
@@ -71,7 +71,8 @@ if(WIN32)
         src/ui/canvas_d2d.cpp
     )
 
-    find_library(LIB_ZSTD zstd REQUIRED)
+    # Static: CppDesk.exe takes DLLs from System32 only, so it cannot start with the toolchain's DLLs
+    find_library(LIB_ZSTD NAMES libzstd.a zstd REQUIRED)
 
     add_compile_definitions(
         NOMINMAX
@@ -310,6 +311,7 @@ if(WIN32)
         src/cppdesk.rc
     )
     target_link_libraries(CppDesk PRIVATE ${PLATFORM_LIBS})
+    target_link_options(CppDesk PRIVATE -static)
 elseif(APPLE)
     add_executable(CppDesk MACOSX_BUNDLE
         ${CORE_SOURCES}

@@ -33,6 +33,7 @@ void spliceSockets(socket_t a, socket_t b) {
 
 namespace {
 std::atomic<bool> g_osAssignedPorts{false};
+std::atomic<uint16_t> g_relayPort{0};
 
 } // namespace
 
@@ -41,6 +42,7 @@ bool isOsAssignedPortsForTest() { return g_osAssignedPorts.load(); }
 } // namespace net_detail
 
 void setOsAssignedPortsForTest(bool on) { g_osAssignedPorts.store(on); }
+void setRelayPortForTest(uint16_t port) { g_relayPort.store(port); }
 
 RelayServer::RelayServer() = default;
 
@@ -55,13 +57,18 @@ bool RelayServer::start(uint16_t port) {
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (ls == INVALID_SOCKET) return false;
 
-    int reuse = 1;
-    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+    int on = 1;
+#if defined(_WIN32)
+    // SO_REUSEADDR here would let any other program take the port over
+    setsockopt(ls, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof(on));
+#else
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+#endif
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons(g_osAssignedPorts.load() ? uint16_t(0) : port);
+    addr.sin_port = htons(g_osAssignedPorts.load() ? g_relayPort.load() : port);
 
     if (bind(ls, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR ||
         listen(ls, SOMAXCONN) == SOCKET_ERROR) {
@@ -803,6 +810,10 @@ void NetworkEngine::setRelayAddressAndReconnect(const std::string& newAddr) {
     AppSettings s = identity_.settings();
     s.relayServer = newAddr;
     identity_.updateSettings(s);
+    {
+        std::lock_guard<std::mutex> lock(localRelayMutex_);
+        localRelay_.setAuthKey(s.relayAuthKey);   // the relay on this desk takes a saved key at once, not at its next start
+    }
 
     relayReconnectRequested_.store(true);
     uintptr_t rs = relayControlSock_.load();

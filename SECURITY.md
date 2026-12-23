@@ -6,7 +6,8 @@ We provide security updates and patches for the following versions:
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | Yes                |
+| 1.1.x   | Yes                |
+| 1.0.x   | No, update to 1.1.x |
 
 We strongly recommend always running the latest stable release to receive security enhancements, crypto hardening, and critical protocol updates.
 
@@ -87,10 +88,20 @@ CppDesk sends network traffic only to these **4** destinations:
 
 1. **Your local network, for discovery** (`src/net/network_engine.cpp`). While the app runs, it sends a UDP broadcast every 1.5 seconds so other desks can find it. The broadcast holds the 9-digit desk ID, your display name, the computer name and the listening port. It is not encrypted, and there is no setting to turn it off.
 2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
-3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test & Ping** in **Settings > Network & Relay**, where you can also change or clear it (choosing the **LAN** preset clears it).
+3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test & Ping** in **Settings > Network**, where you can also change or clear it (choosing the **LAN** preset clears it).
 4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp` and `src/net/linux_updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Windows and Linux download an update only when you press the update button; macOS never does.
 
 The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
+
+## Open Ports
+
+While the app runs, other computers that can reach yours can connect to these ports:
+
+1. **TCP 50990** (or the next free one): incoming sessions. A caller needs your password, a pairing or your approval. If you turn on **Accept without asking**, a caller without a password gets in too. After a viewer restarts your Windows PC, that viewer can also come back once, within 10 minutes. A caller has 8 seconds to send each login message and 45 seconds for each two-factor code. You have 45 seconds to approve. Only one caller fits at a time, so someone on your network can keep the port busy by calling again and again, but cannot get in that way.
+2. **UDP 50998**: discovery on the local network. If TCP 50990 or this port is taken, it uses another UDP port.
+3. **TCP 50999**: a small relay, so other desks can meet through this one. It is on by default and has no key unless you set one in **Settings > Network**, where **Run a relay on this desk** also turns it off for good. Sessions that pass through it stay encrypted between the two desks.
+
+If CppDesk loses a session, it reconnects only to a PC that proves the same key as before. Hosts from before pairing have no key to prove, so this check does not cover them.
 
 What CppDesk does **not** do:
 - No telemetry or analytics.

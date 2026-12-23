@@ -10,7 +10,10 @@ struct FixHWire {
     std::mutex mu;
     uint8_t perms = 0;   // what the host granted
     int result = -1;     // the AuthResultCode it sent
+    const PairingKey* hostKey = nullptr;   // loginAsHost: the key it proves, none for a host from before pairing
+    uint32_t iterations = CryptoUtils::kDefaultPbkdf2Iterations;   // loginAsHost: what its challenge asks for
     int sendLateMs = 0;  // loginAsViewer: send one more packet after this long, and only then read the answer
+    uint64_t firstSeq = 0;   // loginAsHost: the number on its first encrypted frame (loginAsViewer: set txSeq)
 
     ~FixHWire() { close(); }
     void close() { closeSocketHandle(sock); }
@@ -99,7 +102,8 @@ struct FixHWire {
     bool loginAsHost(uintptr_t accepted, uint64_t hostId, AuthResultCode answer, uint8_t& mode, std::string& digestHex) {
         close();
         sock = accepted;
-        txSeq = rxSeq = 0;
+        txSeq = firstSeq;
+        rxSeq = 0;
         FrameHeader h{};
         std::vector<uint8_t> p;
         if (!readable(5000) || !NetworkEngine::recvFrame(sock, h, p) || h.type != static_cast<uint8_t>(PacketType::HELLO)) return false;
@@ -120,10 +124,19 @@ struct FixHWire {
         w.writeU16(static_cast<uint16_t>(pub.size()));
         w.writeBytes(pub.data(), pub.size());
         w.writeString("");
-        w.writeU8(AUTH_CAP_BOUND_RESPONSE);
+        w.writeU8(hostKey ? AUTH_CAP_BOUND_RESPONSE | AUTH_CAP_PAIRING : AUTH_CAP_BOUND_RESPONSE);
+        if (hostKey) {
+            PairingKey::Signature sig{};
+            if (!hostKey->sign(CryptoUtils::pairingTranscript('H', hostId, viewerId, nonce, pub, viewerPub), sig)) return false;
+            w.writeU8(PAIR_FLAG_ALLOW_NEW);
+            w.writeU16(static_cast<uint16_t>(hostKey->publicKey().size()));
+            w.writeBytes(hostKey->publicKey().data(), hostKey->publicKey().size());
+            w.writeU16(static_cast<uint16_t>(sig.size()));
+            w.writeBytes(sig.data(), sig.size());
+        }
         const std::array<uint8_t, 16> salt{};
         w.writeBytes(salt.data(), salt.size());
-        w.writeU32(CryptoUtils::kMinPbkdf2Iterations);
+        w.writeU32(iterations);
         if (!NetworkEngine::sendFrame(sock, PacketType::AUTH_CHALLENGE, 0, w.buffer().data(), w.buffer().size(), mu)) return false;
         if (!ecdh.computeSharedSessionKey(viewerPub.data(), viewerPub.size(), hostId, viewerId, nonce, key)) return false;
         if (!tx.initialize(key, true) || !rx.initialize(key, true)) return false;
@@ -627,6 +640,35 @@ void fixH_HostLoopError() {
     TEST_ASSERT(next.loginAsViewer(host->net->hostListenPort()));
 }
 
+// The release of the Enter that starts a connection, and a mouse that moves meanwhile, wait for the login: a host
+// that reads anything else before it hangs up
+void fixH_InputDuringLogin() {
+    std::cout << "[FIX-H] keys and mouse during the login...\n" << std::flush;
+    FixHHost me(4970);
+    TEST_ASSERT(me.net->startViewerOnly());
+    NetworkEngine& viewer = *me.net;
+    FixHListener l;
+    FixHWire host;
+    std::atomic<bool> stop{false};
+    std::thread hands([&] {
+        while (!stop.load()) {
+            viewer.sendKeyEvent(0x0D, 0x1C, false, false);
+            viewer.sendMouseMove(0.5f, 0.5f);
+            std::this_thread::yield();
+        }
+    });
+    viewer.connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw");
+    uint8_t mode = 0xFF;
+    std::string digest;
+    const uintptr_t s = l.accept(8000);
+    TEST_ASSERT(s != ~uintptr_t(0) && host.loginAsHost(s, 500000011ULL, AuthResultCode::Accepted, mode, digest));
+    TEST_ASSERT(mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(host.waitFor(PacketType::INPUT_KEY_EVENT, 5000));   // from here on they arrive
+    stop = true;
+    hands.join();
+    viewer.disconnectViewer();
+}
+
 // net 4 and 5, viewer side
 void fixH_RebootTokenViewer() {
     std::cout << "[FIX-H] net 4/5: which credential follows a remote reboot...\n" << std::flush;
@@ -945,6 +987,7 @@ void fixH_VanishedViewer() {
     std::cout << "[FIX-H] net 14: a viewer that vanished...\n" << std::flush;
     FixHHost host(4958);
     host.net->setHostIdleTimeoutForTest(1500);
+    host.net->setHostSendTimeoutForTest(2000);   // it may vanish in the middle of a picture
     TEST_ASSERT(host.net->start());
     {
         FixHWire v;
@@ -1176,6 +1219,7 @@ void testFixesH() {
     fixH_RebootTokenAfterRefusal();
 #endif
     fixH_RebootTokenViewer();
+    fixH_InputDuringLogin();
     fixH_RefusalIsRead();
     fixH_RefusalThroughRelay();
     fixH_DeclinedReconnect();

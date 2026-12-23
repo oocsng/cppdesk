@@ -144,9 +144,9 @@ struct CGCanvas::Laid {
 };
 
 CGCanvas::CGCanvas() {
-    const theme::type::Style styles[8] = { theme::type::hero, theme::type::heading, theme::type::subheading,
+    const theme::type::Style styles[9] = { theme::type::hero, theme::type::heading, theme::type::subheading,
                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
-                                           theme::type::mono, theme::type::tooltip };
+                                           theme::type::mono, theme::type::tooltip, theme::type::title };
     for (size_t i = 0; i < fonts_.size(); ++i) {
         fonts_[i] = makeFont(styles[i].size, styles[i].weight, i == static_cast<size_t>(FontRole::Mono));
     }

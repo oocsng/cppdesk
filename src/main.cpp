@@ -51,10 +51,14 @@ static void prepareSnapshotIdentity(cppdesk::IdentityManager& id) {
         cfg << "desk_id=482910375\n" << "totp_secret=JBSWY3DPEHPK3PXP\n";
     }
     id.loadOrCreate();
-    id.setSessionCode("k7m2qp");
+    id.setSessionCode("k7m2qpx4");
 }
 
 #if defined(_WIN32)
+
+// Windows takes the DLLs the app needs from System32 only, not from a fake one next to CppDesk.exe (often in Downloads)
+extern "C" const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used = {
+    .Size = sizeof(IMAGE_LOAD_CONFIG_DIRECTORY64), .DependentLoadFlags = LOAD_LIBRARY_SEARCH_SYSTEM32 };
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpCmdLine*/, int nCmdShow) {
     // Request 1ms scheduler timer resolution for precise 60 FPS frame pacing and jitter-free sleep

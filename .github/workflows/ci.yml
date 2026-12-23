@@ -37,6 +37,17 @@ jobs:
         run: |
           $env:PATH = "$env:RUNNER_TEMP\msys64\ucrt64\bin;$env:PATH"
           ./build.ps1 -Test -BuildRelay
+      # Without these a fake DLL next to CppDesk.exe would be loaded (_load_config_used in src/main.cpp, src/cppdesk.manifest)
+      - name: DLLs come from System32 only
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP\msys64\ucrt64\bin;$env:PATH"
+          if (-not (objdump -p CppDesk.exe | Select-String 'Entry a 0*[1-9a-f][0-9a-f]* \S+ Load Configuration')) {
+            throw 'CppDesk.exe has no load configuration'
+          }
+          if (-not (Select-String -Path CppDesk.exe -SimpleMatch 'loadFrom="%SystemRoot%\System32\textshaping.dll"')) {
+            throw 'CppDesk.exe does not hold the DLL list of src/cppdesk.manifest'
+          }
 
   linux:
     runs-on: ubuntu-latest
@@ -165,7 +176,7 @@ jobs:
         run: |
           cmake --build build --target CppDesk -j 4
           build/CppDesk.app/Contents/MacOS/CppDesk --ui-snapshot "$RUNNER_TEMP/snap"
-          test "$(ls "$RUNNER_TEMP"/snap/*.png | wc -l)" -eq 61
+          test "$(ls "$RUNNER_TEMP"/snap/*.png | wc -l)" -eq 70
           cp -R "$RUNNER_TEMP/snap" macos-ui-snapshots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

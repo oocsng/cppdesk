@@ -1,4 +1,5 @@
 #include "network_internal.hpp"
+#include "../core/system_program.hpp"
 
 #if defined(_WIN32)
 #include <tlhelp32.h>
@@ -236,12 +237,7 @@ void NetworkEngine::startHostTerminal(bool usePowerShell) {
     si.hStdError = hStdoutWrite;
 
     PROCESS_INFORMATION pi{};
-    wchar_t cmdLine[256];
-    if (usePowerShell) {
-        wcscpy_s(cmdLine, L"powershell.exe -NoLogo -NoExit");
-    } else {
-        wcscpy_s(cmdLine, L"cmd.exe /Q /K");
-    }
+    std::wstring cmdLine = withSystemProgram(usePowerShell ? L"powershell.exe -NoLogo -NoExit" : L"cmd.exe /Q /K");
 
     // Only the pipe ends reach the shell. Sockets are inheritable, and a shell holding a copy keeps a closed listener
     // or connection open, so another engine in this process could never hang up on its host.
@@ -263,8 +259,9 @@ void NetworkEngine::startHostTerminal(bool usePowerShell) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     BOOL created = job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) && CreateProcessW(
-        nullptr, cmdLine, nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &six.StartupInfo, &pi
+        nullptr, cmdLine.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+        _wgetenv(L"USERPROFILE"), &six.StartupInfo, &pi   // not the app's folder: cmd runs programs lying in its own
     );
     if (attrsInited) DeleteProcThreadAttributeList(attrs);
     if (created) {
@@ -1552,7 +1549,7 @@ bool NetworkEngine::executeProcessLaunch(const std::string& commandLine, const s
     }
 
 #if defined(_WIN32)
-    std::wstring wCmd = utf8ToWide(commandLine);
+    std::wstring wCmd = withSystemProgram(utf8ToWide(commandLine));
     std::wstring wDir = utf8ToWide(workingDir);
 
     STARTUPINFOW si{};
@@ -1562,7 +1559,13 @@ bool NetworkEngine::executeProcessLaunch(const std::string& commandLine, const s
     std::vector<wchar_t> cmdBuf(wCmd.begin(), wCmd.end());
     cmdBuf.push_back(L'\0');
 
-    const wchar_t* pDir = wDir.empty() ? nullptr : wDir.c_str();
+    // not the app's folder: cmd runs programs lying in its own
+    const wchar_t* pDir = wDir.empty() ? _wgetenv(L"USERPROFILE") : wDir.c_str();
+
+    if (wCmd.empty()) {
+        outError = "Program not found";
+        return false;
+    }
 
     BOOL ok = CreateProcessW(
         nullptr,
