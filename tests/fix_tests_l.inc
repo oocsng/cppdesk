@@ -872,6 +872,111 @@ void fixL_FrameOrder() {
     }
 }
 
+#if defined(_WIN32)
+// Stands in for the curtain window, so nothing ever covers this PC's screen: a message-only window cannot be shown
+HWND fixL_hiddenWindow() { return CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr); }
+
+// The privacy screen counts as up only when its window is
+void fixL_PrivacyCurtainUp() {
+    std::cout << "[FIX-L] a privacy screen that does not come up...\n" << std::flush;
+    auto& sbm = ScreenBlankManager::instance();
+    HWND made = nullptr;
+    const auto engage = [&] { return sbm.engageBlanking(ScreenBlankMode::CurtainOnly, "Test", "Brand", false, 0); };
+    const auto down = [&] { return !sbm.isBlankActive() && sbm.curtainHwnd() == nullptr && (!made || !IsWindow(made)); };
+
+    sbm.setCurtainForTest([&] { return made = fixL_hiddenWindow(); });
+    TEST_ASSERT(engage() && sbm.isBlankActive() && made && sbm.curtainHwnd() == made);
+    sbm.disengageBlanking();
+    TEST_ASSERT(down());
+    made = nullptr;
+    sbm.setCurtainForTest([]() -> HWND { return nullptr; });   // no window
+    TEST_ASSERT(!engage() && down());
+    sbm.setCurtainForTest([&] {   // slower than engaging waits
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        return made = fixL_hiddenWindow();
+    });
+    TEST_ASSERT(!engage() && down());
+    sbm.setCurtainForTest([&] {   // the mouse moved while it came up
+        sbm.requestAsyncEmergencyWake();
+        return made = fixL_hiddenWindow();
+    });
+    TEST_ASSERT(!engage() && down());
+    sbm.disengageBlanking();
+    sbm.setCurtainForTest(nullptr);
+}
+
+// What the viewer is told: "on" only while the screen is up, and "off" when it ends, also when control is taken away
+void fixL_PrivacyOverTheWire() {
+    std::cout << "[FIX-L] what the viewer is told about the privacy screen...\n" << std::flush;
+    auto& sbm = ScreenBlankManager::instance();
+    FixHHost host(4986);
+    host.net->setHostKeySinkForTest([](uint16_t, bool) {});   // taking control away releases keys: not on this PC
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    auto ask = [&] {
+        PrivacyModeConfigPayload p{};
+        p.enable = 1;
+        p.blankMode = static_cast<uint8_t>(ScreenBlankMode::CurtainOnly);
+        TEST_ASSERT(v.send(PacketType::PRIVACY_MODE_TOGGLE, &p, sizeof(p)));
+    };
+    auto told = [&](int ms) {   // the next word about the privacy screen: 1 on, 0 off, -1 none
+        int on = -1;
+        v.waitFor(PacketType::PRIVACY_MODE_TOGGLE, ms, [&](const std::vector<uint8_t>& p) { on = p.empty() ? -1 : p[0]; return true; });
+        return on;
+    };
+    auto off = [&] { return !sbm.isBlankActive() && !host.net->isHostPrivacyModeActive(); };
+    const std::function<HWND()> works = [] { return fixL_hiddenWindow(); };
+    const uint8_t noInput = PERM_ALL & ~PERM_INPUT;
+
+    sbm.setCurtainForTest([]() -> HWND { return nullptr; });
+    ask();
+    TEST_ASSERT(told(5000) == 0 && off());
+
+    sbm.setCurtainForTest(works);
+    ask();
+    TEST_ASSERT(told(5000) == 1 && sbm.isBlankActive());
+    host.net->updateHostSessionPermissions(noInput);
+    TEST_ASSERT(told(2000) == 0 && off());
+    ask();
+    TEST_ASSERT(told(500) == -1 && off());
+    host.net->updateHostSessionPermissions(PERM_ALL);
+
+    std::thread revoke;   // control is taken away while the screen comes up
+    sbm.setCurtainForTest([&] {
+        revoke = std::thread([&] { host.net->updateHostSessionPermissions(noInput); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        return fixL_hiddenWindow();
+    });
+    ask();
+    TEST_ASSERT(told(5000) == 1 && told(2000) == 0);
+    if (revoke.joinable()) revoke.join();
+    TEST_ASSERT(off());
+    host.net->updateHostSessionPermissions(PERM_ALL);
+
+    sbm.setCurtainForTest(works);
+    ask();
+    TEST_ASSERT(told(5000) == 1);
+    sbm.requestAsyncEmergencyWake();   // the mouse moves
+    TEST_ASSERT(told(2000) == 0 && off());
+
+    sbm.setCurtainForTest([&] {   // and moves while it comes up
+        sbm.requestAsyncEmergencyWake();
+        return fixL_hiddenWindow();
+    });
+    ask();
+    TEST_ASSERT(told(5000) == 0);
+    int later;
+    while ((later = told(500)) == 0) {}
+    TEST_ASSERT(later == -1 && off());
+
+    v.close();
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 5000));
+    sbm.disengageBlanking();
+    sbm.setCurtainForTest(nullptr);
+}
+#endif
+
 } // namespace
 
 void testFixesL() {
@@ -910,5 +1015,7 @@ void testFixesL() {
     fixL_SystemPrograms();
     fixL_LaunchFolder();
     fixL_ProgramsOnPath();
+    fixL_PrivacyCurtainUp();
+    fixL_PrivacyOverTheWire();
 #endif
 }

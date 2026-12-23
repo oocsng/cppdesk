@@ -618,6 +618,7 @@ private:
 
     // Encrypted send helpers for active sessions
     bool sendHostEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
+    void tellViewerPrivacyOff();   // hold hostPrivacyMutex_
     bool sendViewerEncryptedPacket(PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
     void sendSyncAbort(SessionTarget target);
     bool sendToSessionTarget(SessionTarget target, PacketType type, uint8_t flags, const void* payload, size_t payloadLen);
@@ -775,7 +776,7 @@ private:
 #endif
 
     // Privacy Mode state
-    std::atomic<bool>       hostPrivacyModeActive_{false};
+    std::mutex              hostPrivacyMutex_;   // one word at a time about the privacy screen, so "off" never passes "on"
     std::atomic<bool>       viewerPrivacyModeActive_{false};
     mutable std::mutex      privacyCurtainMutex_;
     std::string             privacyCurtainNotice_;

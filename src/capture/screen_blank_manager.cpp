@@ -284,13 +284,19 @@ bool ScreenBlankManager::engageBlanking(
 
     blankThread_ = std::thread(&ScreenBlankManager::blankingThreadFunc, this);
 
+    bool ready = false;
     {
         std::unique_lock<std::mutex> lk(initMutex_);
-        initCv_.wait_for(lk, std::chrono::milliseconds(2000), [this] {
+        ready = initCv_.wait_for(lk, std::chrono::milliseconds(2000), [this] {
             return initReady_;
         });
     }
 
+    // Up only with its window: not if that failed or is late, nor if someone at the PC has already ended it
+    if (!ready || !curtainHwnd_.load() || !blankActive_.load()) {
+        disengageBlankingLocked();
+        return false;
+    }
     return true;
 }
 
@@ -407,8 +413,10 @@ void ScreenBlankManager::blankingThreadFunc() {
     ScreenBlankMode mode = currentMode_.load();
 
     // 1. Install low-level input hooks for emergency physical wake
-    hMouseHook_ = SetWindowsHookExW(WH_MOUSE_LL, BlankLowLevelMouseProc, GetModuleHandleW(nullptr), 0);
-    hKbdHook_ = SetWindowsHookExW(WH_KEYBOARD_LL, BlankLowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
+    if (!curtainForTest_) {
+        hMouseHook_ = SetWindowsHookExW(WH_MOUSE_LL, BlankLowLevelMouseProc, GetModuleHandleW(nullptr), 0);
+        hKbdHook_ = SetWindowsHookExW(WH_KEYBOARD_LL, BlankLowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
+    }
 
     // 2. Always create the curtain window; hardware DPMS is a no-op so DpmsOnly falls back to CurtainOnly
     createCurtainWindow();
@@ -491,6 +499,12 @@ void ScreenBlankManager::createCurtainWindow() {
     int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int vw = std::max<int>(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
     int vh = std::max<int>(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+
+    if (curtainForTest_) {
+        hwndCurtain_ = curtainForTest_();
+        curtainHwnd_.store(hwndCurtain_);
+        return;
+    }
 
     hwndCurtain_ = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,

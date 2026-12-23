@@ -149,7 +149,7 @@ bool NetworkEngine::isPrivacyModeEngaged() const {
 }
 
 bool NetworkEngine::isHostPrivacyModeActive() const {
-    return ScreenBlankManager::instance().isBlankActive() || hostPrivacyModeActive_.load();
+    return ScreenBlankManager::instance().isBlankActive();
 }
 
 void NetworkEngine::setHostPrivacyMode(bool enable, const std::string& notice, const std::string& brand, bool showId, ScreenBlankMode blankMode) {
@@ -177,11 +177,9 @@ void NetworkEngine::setHostPrivacyMode(bool enable, const std::string& notice, c
             VirtualDisplayManager::instance().ensureHeadlessDisplay(1920, 1080, 60);
         }
 
-        // Report privacy mode as active only if the curtain really came up (it is Windows-only).
-        hostPrivacyModeActive_.store(ScreenBlankManager::instance().engageBlanking(blankMode, activeNotice, activeBrand, activeShowId, identity_.deskId()));
+        ScreenBlankManager::instance().engageBlanking(blankMode, activeNotice, activeBrand, activeShowId, identity_.deskId());
     } else {
         ScreenBlankManager::instance().disengageBlanking();
-        hostPrivacyModeActive_.store(false);
     }
 }
 
