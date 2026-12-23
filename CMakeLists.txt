@@ -71,7 +71,8 @@ if(WIN32)
         src/ui/canvas_d2d.cpp
     )
 
-    find_library(LIB_ZSTD zstd REQUIRED)
+    # Static: CppDesk.exe takes DLLs from System32 only, so it cannot start with the toolchain's DLLs
+    find_library(LIB_ZSTD NAMES libzstd.a zstd REQUIRED)
 
     add_compile_definitions(
         NOMINMAX
@@ -310,6 +311,7 @@ if(WIN32)
         src/cppdesk.rc
     )
     target_link_libraries(CppDesk PRIVATE ${PLATFORM_LIBS})
+    target_link_options(CppDesk PRIVATE -static)
 elseif(APPLE)
     add_executable(CppDesk MACOSX_BUNDLE
         ${CORE_SOURCES}
