@@ -110,6 +110,137 @@ void fixL_SlowDrain() {
 }
 #endif
 
+// Reads the other end at about this many bytes a second, until stop
+std::thread fixL_SlowReader(const FixHWire& w, uint64_t rate, const std::atomic<bool>& stop) {
+    return std::thread([&w, &stop, rate] {
+        char buf[8192];
+        const auto t0 = std::chrono::steady_clock::now();
+        for (uint64_t got = 0; !stop.load();) {
+            const int n = static_cast<int>(::recv(toSocket(w.sock), buf, sizeof(buf), 0));
+            if (n <= 0) break;
+            got += static_cast<uint64_t>(n);
+            std::this_thread::sleep_until(t0 + std::chrono::milliseconds(got * 1000 / rate));
+        }
+    });
+}
+
+#if defined(_WIN32)
+// Winsock times a send out although the link is still taking what is queued
+void fixL_SlowDrainWindows() {
+    std::cout << "[FIX-L] a slow link that is still draining...\n" << std::flush;
+    FixHHost host(4986);
+    host.net->setHostSendTimeoutForTest(3000);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 32768));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+    std::atomic<bool> stop{false};
+    std::thread reader = fixL_SlowReader(v, 400 * 1024, stop);   // the system counts progress in steps of up to 512 KB here
+    const std::vector<uint8_t> picture(2 * 1024 * 1024, 'x');
+    bool allSent = true;
+    for (int i = 0; i < 4 && allSent; ++i) allSent = host.net->sendChatImage(picture, 1, 1);
+    TEST_ASSERT(allSent && host.net->hostSessionStatus().active);
+    stop = true;
+    socket_shutdown(toSocket(v.sock));
+    reader.join();
+}
+#endif
+
+// Disconnect must come back while another thread is in the middle of a send that will take minutes
+void fixL_DisconnectStuck(NetworkEngine& net, const FixHWire& peer, const std::function<void()>& disconnect) {
+    std::atomic<bool> stop{false};
+    std::atomic<int> sent{0};
+    std::thread reader = fixL_SlowReader(peer, 64 * 1024, stop);
+    std::thread sender([&] {
+        const std::vector<uint8_t> picture(2 * 1024 * 1024, 'x');
+        while (net.sendChatImage(picture, 1, 1)) ++sent;
+    });
+    int last = -1;
+    std::chrono::steady_clock::time_point since;
+    TEST_ASSERT(fixHWait([&] {   // none has gone out for a second: the queue is full
+        if (sent.load() != last) { last = sent.load(); since = std::chrono::steady_clock::now(); }
+        return std::chrono::steady_clock::now() - since > std::chrono::seconds(1);
+    }, 20000));
+    auto done = std::async(std::launch::async, disconnect);
+    TEST_ASSERT(done.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
+    stop = true;
+    socket_shutdown(toSocket(peer.sock));   // so a failed run ends too
+    done.wait();
+    sender.join();
+    reader.join();
+}
+
+void fixL_DisconnectStuckViewer() {
+    std::cout << "[FIX-L] Disconnect on a host whose viewer is very slow...\n" << std::flush;
+    FixHHost host(4987);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 32768));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+    fixL_DisconnectStuck(*host.net, v, [&] { host.net->disconnectHostClient(); });
+}
+
+// Logs the engine in as a viewer on a host played by hand
+bool fixL_ConnectToFake(NetworkEngine& net, const FixHListener& l, FixHWire& host) {
+    uint8_t mode = 0xFF;
+    std::string digest;
+    net.connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw");
+    const uintptr_t s = l.accept(15000);
+    return s != ~uintptr_t(0) && host.loginAsHost(s, 500000022ULL, AuthResultCode::Accepted, mode, digest) &&
+           fixHWait([&] { return net.viewerStats().state == ViewerConnectionState::Connected; }, 5000);
+}
+
+// Disconnect while other threads keep the link full: the goodbye still arrives
+void fixL_Goodbye(NetworkEngine& net, FixHWire& peer, const std::function<void()>& disconnect) {
+    auto goodbye = std::async(std::launch::async, [&] {   // about 8 MB/s: a backlog is queued when the end comes
+        const auto t0 = std::chrono::steady_clock::now();
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        for (uint64_t got = 0; peer.readable(5000) && peer.recv(h, p); got += p.size()) {
+            if (h.type == static_cast<uint8_t>(PacketType::DISCONNECT)) return true;
+            std::this_thread::sleep_until(t0 + std::chrono::milliseconds(got / 8000));
+        }
+        return false;
+    });
+    std::atomic<int> sent{0};
+    std::vector<std::thread> senders;
+    for (int i = 0; i < 3; ++i) senders.emplace_back([&] {
+        const std::vector<uint8_t> picture(256 * 1024, 'x');
+        while (net.sendChatImage(picture, 1, 1)) ++sent;
+    });
+    TEST_ASSERT(fixHWait([&] { return sent.load() >= 40; }, 20000));
+    disconnect();
+    TEST_ASSERT(goodbye.get());
+    for (auto& s : senders) s.join();
+}
+
+// Without the goodbye the other side takes the end for a broken link, and a viewer dials again
+void fixL_DisconnectSaysGoodbye() {
+    std::cout << "[FIX-L] Disconnect while busy sending...\n" << std::flush;
+    FixHHost me(4988);
+    TEST_ASSERT(me.net->start());
+    {
+        FixHWire v;
+        TEST_ASSERT(v.loginAsViewer(me.net->hostListenPort()));
+        TEST_ASSERT(fixHWait([&] { return me.net->hostSessionStatus().active; }));
+        fixL_Goodbye(*me.net, v, [&] { me.net->disconnectHostClient(); });
+    }
+    FixHListener l;
+    FixHWire host;
+    TEST_ASSERT(fixL_ConnectToFake(*me.net, l, host));
+    fixL_Goodbye(*me.net, host, [&] { me.net->disconnectViewer(); });
+}
+
+void fixL_DisconnectStuckHost() {
+    std::cout << "[FIX-L] Disconnect on a viewer whose host is very slow...\n" << std::flush;
+    FixHHost me(4989);
+    TEST_ASSERT(me.net->startViewerOnly());
+    FixHListener l(32768);
+    FixHWire host;
+    TEST_ASSERT(fixL_ConnectToFake(*me.net, l, host));
+    fixL_DisconnectStuck(*me.net, host, [&] { me.net->disconnectViewer(); });
+}
+
 // A PC that lost power or network answers nothing: the system notices, without waiting for the idle limit
 void fixL_DeadPeerOptions() {
     std::cout << "[FIX-L] keepalive on a session...\n" << std::flush;
@@ -225,6 +356,12 @@ void testFixesL() {
 #if defined(__linux__)
     fixL_SlowDrain();
 #endif
+#if defined(_WIN32)
+    fixL_SlowDrainWindows();
+#endif
+    fixL_DisconnectStuckViewer();
+    fixL_DisconnectSaysGoodbye();
+    fixL_DisconnectStuckHost();
     fixL_DeadPeerOptions();
     fixL_RelayStaysOff();
 #if defined(_WIN32)

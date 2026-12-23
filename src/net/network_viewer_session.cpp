@@ -45,26 +45,30 @@ bool NetworkEngine::connectToRemote(const std::string& targetIdOrAddr, const std
 }
 
 void NetworkEngine::disconnectViewer() {
+    {
+        const GoodbyeLimit limit(viewerSock_.load());
+        stopVoiceIntercom(SessionTarget::Viewer);
+    }
+    // The goodbye goes first: the session thread closes the socket as soon as it sees viewerActive_ false
+    if (const uintptr_t live = viewerSock_.load(); live != ~uintptr_t(0) && viewerEncrypted_.load()) {
+        const GoodbyeLimit limit(live);
+        std::lock_guard<std::mutex> lock(viewerCipherMutex_);
+        if (viewerEncrypted_.load() && viewerCipher_.isInitialized()) {
+            sendFrame(live, PacketType::DISCONNECT, 0, nullptr, 0, viewerSendMutex_,
+                      &viewerCipher_, &viewerSendSeq_);
+        }
+        viewerEncrypted_.store(false);
+    }
     viewerActive_.store(false);
     viewerTunnelActive_.store(false);
-    stopVoiceIntercom(SessionTarget::Viewer);
     viewerPrivacyModeActive_.store(false);
     whiteboardMgr_.clearAllStrokes();
     clipFileMgr_.reset(SessionTarget::Viewer);
     uintptr_t s = viewerSock_.exchange(~uintptr_t(0));
     if (s != ~uintptr_t(0)) {
-        bool enc = viewerEncrypted_.exchange(false);
-        if (enc) {
-            std::unique_lock<std::mutex> lock(viewerCipherMutex_, std::try_to_lock);
-            if (lock.owns_lock() && viewerCipher_.isInitialized()) {
-                sendFrame(s, PacketType::DISCONNECT, 0, nullptr, 0, viewerSendMutex_,
-                          &viewerCipher_, &viewerSendSeq_);
-            }
-        }
+        viewerEncrypted_.store(false);
         socket_t sock = toSocket(s);
         if (sock != INVALID_SOCKET_VAL) {
-            linger l{1, 0};
-            setsockopt(sock, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&l), sizeof(l));
             // The viewer session thread exclusively owns closing its socket once woken.
             socket_shutdown(sock);
         }
