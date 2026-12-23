@@ -199,6 +199,36 @@ void fixL_ResetKeepsRelaySwitch() {
     }
 }
 
+// Another program can hold the relay's port while the app starts: the relay comes up once the port is free
+void fixL_RelayComesUp() {
+    std::cout << "[FIX-L] the relay's port is taken at start...\n" << std::flush;
+    socket_init_network();
+    const socket_t taken = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;   // every address, as the relay binds
+    socklen_t len = sizeof(a);
+    TEST_ASSERT(bind(taken, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 && listen(taken, 5) == 0 &&
+                getsockname(taken, reinterpret_cast<sockaddr*>(&a), &len) == 0);
+    const uint16_t port = ntohs(a.sin_port);
+    setRelayPortForTest(port);
+    {
+        FixHHost host(1);
+        host.id.setRelayServerAddress("127.0.0.1:" + std::to_string(port));
+        TEST_ASSERT(host.net->start() && !host.net->isLocalRelayRunning());
+        socket_close(taken);
+        TEST_ASSERT(fixHWait([&] { return host.net->isLocalRelayRunning(); }, 30000));
+        TEST_ASSERT(fixHWait([&] { return host.net->localRelayPeerCount() == 1; }, 30000));
+        // Switched off it stays off: the switch saves the setting, then stops the relay
+        AppSettings s = host.id.settings();
+        s.localRelay = false;
+        host.id.updateSettings(s);
+        host.net->stopLocalRelayServer();
+        std::this_thread::sleep_for(std::chrono::seconds(8));
+        TEST_ASSERT(!host.net->isLocalRelayRunning());
+    }
+    setRelayPortForTest(0);
+}
+
 #if defined(_WIN32)
 // Another program cannot take over the relay's port
 void fixL_RelayPort() {
@@ -281,6 +311,7 @@ void testFixesL() {
     fixL_RelayStaysOff();
     fixL_RelayKeySaved();
     fixL_ResetKeepsRelaySwitch();
+    fixL_RelayComesUp();
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();

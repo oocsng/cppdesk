@@ -3595,8 +3595,8 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
     drawGroup("", {
         switchRow("sett_toggle_relay", "Run a relay on this desk", running, [this, running]() {
             if (running) {
+                changeSettings([](AppSettings& ns) { ns.localRelay = false; });   // first: the engine retries a wanted relay
                 network_.stopLocalRelayServer();
-                changeSettings([](AppSettings& ns) { ns.localRelay = false; });
                 showToast("Local relay stopped");
             } else if (network_.startLocalRelayServer(DEFAULT_RELAY_PORT)) {
                 changeSettings([](AppSettings& ns) { ns.localRelay = true; });
