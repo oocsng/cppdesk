@@ -84,6 +84,31 @@ void fixL_StuckSends() {
     for (auto& t : senders) t.join();
 }
 
+#if !defined(_WIN32)
+// A slow link may take nothing new for longer than the send timeout while it drains what the system already holds
+void fixL_SlowDrain() {
+    std::cout << "[FIX-L] a slow link that is still draining...\n" << std::flush;
+    FixHHost host(4985);
+    host.net->setHostSendTimeoutForTest(500);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort(), 400000001ULL, 16384));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+    std::atomic<bool> done{false};
+    std::thread reader([&] {   // about 40 KB/s
+        char buf[4096];
+        while (!done.load() && ::recv(toSocket(v.sock), buf, sizeof(buf), 0) > 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    });
+    bool allSent = true;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+    while (allSent && std::chrono::steady_clock::now() < end) allSent = host.net->sendChatMessage(std::string(2000, 'x'));
+    TEST_ASSERT(allSent && host.net->hostSessionStatus().active);
+    done.store(true);
+    socket_shutdown(toSocket(v.sock));
+    reader.join();
+}
+#endif
+
 // A PC that lost power or network answers nothing: the system notices, without waiting for the idle limit
 void fixL_DeadPeerOptions() {
     std::cout << "[FIX-L] keepalive on a session...\n" << std::flush;
@@ -196,6 +221,9 @@ void testFixesL() {
     fixL_ReconnectIdentity();
     fixL_LoginLimits();
     fixL_StuckSends();
+#if !defined(_WIN32)
+    fixL_SlowDrain();
+#endif
     fixL_DeadPeerOptions();
     fixL_RelayStaysOff();
 #if defined(_WIN32)

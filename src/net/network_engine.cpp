@@ -4,8 +4,12 @@
 
 #if !defined(_WIN32)
 #include <cerrno>
+#include <sys/ioctl.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/sockios.h>
+#endif
 #endif
 
 #include <algorithm>
@@ -39,6 +43,20 @@ void NetworkEngine::setTcpNoDelay(socket_t s) {
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufSize), sizeof(bufSize));
     socket_set_nosigpipe(s);
 }
+
+#if !defined(_WIN32)
+// Sent bytes the system still holds because the other side has not taken them yet
+static int queuedBytes(socket_t s) {
+    int n = 0;
+#if defined(__APPLE__)
+    socklen_t len = sizeof(n);
+    if (getsockopt(s, SOL_SOCKET, SO_NWRITE, &n, &len) != 0) return 0;
+#elif defined(__linux__)
+    if (ioctl(s, SIOCOUTQ, &n) != 0) return 0;
+#endif
+    return n;
+}
+#endif
 
 bool NetworkEngine::sendScatterGather(
     socket_t s,
@@ -108,9 +126,12 @@ bool NetworkEngine::sendScatterGather(
     int curBufIdx = 0;
 
     while (totalSent < totalBytes) {
+        const int queued = queuedBytes(s);
         ssize_t bytesSent = writev(s, &bufs[curBufIdx], numBufs - curBufIdx);
         if (bytesSent <= 0) {
             if (bytesSent < 0 && (errno == EINTR)) continue;
+            // Timed out, but the link is only slow: the system takes nothing new until much of its queue is out
+            if (bytesSent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && queuedBytes(s) < queued) continue;
             return false;
         }
 
