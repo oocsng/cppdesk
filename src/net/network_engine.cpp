@@ -2,7 +2,9 @@
 #include "../capture/screen_blank_manager.hpp"
 #include "../capture/avatar_image.hpp"
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <mstcpip.h>
+#else
 #include <cerrno>
 #include <sys/ioctl.h>
 #include <sys/uio.h>
@@ -44,7 +46,38 @@ void NetworkEngine::setTcpNoDelay(socket_t s) {
     socket_set_nosigpipe(s);
 }
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+// Bytes of this connection sent for the first time; 0 before Windows 10 1703, which cannot tell
+static uint64_t queuedBytes(SOCKET s) {
+    TCP_INFO_v0 info{};
+    DWORD version = 0, got = 0;
+    if (WSAIoctl(s, SIO_TCP_INFO, &version, sizeof(version), &info, sizeof(info), &got, nullptr, nullptr) != 0) return 0;
+    return info.BytesOut - info.BytesRetrans;
+}
+
+// Waits until WSASend takes data without blocking, since one that times out leaves the socket unusable. A shutdown from
+// another thread wakes neither WSAPoll nor WSASend, but an empty send fails after it.
+static bool waitForSendRoom(SOCKET s) {
+    pollfd_t pfd{};
+    pfd.fd = s;
+    pfd.events = POLLOUT;
+    if (socketPoll(&pfd, 1, 0) != 0) return true;
+    DWORD limit = 0;   // 0: none
+    int len = sizeof(limit);
+    getsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char*>(&limit), &len);
+    uint64_t sent = queuedBytes(s);
+    uint64_t deadline = nowTickMs() + limit;
+    while (socketPoll(&pfd, 1, 100) == 0) {
+        if (send(s, "", 0, 0) != 0) return false;
+        if (!limit || nowTickMs() < deadline) continue;
+        const uint64_t now = queuedBytes(s);
+        if (now < sent + 1024) return false;   // probing a peer that takes nothing counts too, a byte at a time
+        sent = now;
+        deadline = nowTickMs() + limit;
+    }
+    return true;
+}
+#else
 // Sent bytes the system still holds because the other side has not taken them yet
 static int queuedBytes(socket_t s) {
     int n = 0;
@@ -86,6 +119,7 @@ bool NetworkEngine::sendScatterGather(
 
     while (totalSent < totalBytes) {
         DWORD bytesSent = 0;
+        if (!waitForSendRoom(s)) return false;
         int res = WSASend(s, &bufs[curBufIdx], numBufs - curBufIdx, &bytesSent, 0, nullptr, nullptr);
         if (res == SOCKET_ERROR || bytesSent == 0) {
             return false;

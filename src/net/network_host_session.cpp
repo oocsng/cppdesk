@@ -161,23 +161,27 @@ void NetworkEngine::endHostSession() {
 }
 
 void NetworkEngine::disconnectHostClient() {
-    stopVoiceIntercom(SessionTarget::Host);
+    {
+        const GoodbyeLimit limit(activeHostClientSock_.load());
+        stopVoiceIntercom(SessionTarget::Host);
+    }
     displayManager_.restoreResolution();
     clipFileMgr_.reset(SessionTarget::Host);
+    // The goodbye goes first: the session's threads cut the link as soon as they see the session ending
+    if (const uintptr_t live = activeHostClientSock_.load(); live != ~uintptr_t(0) && hostEncrypted_.load()) {
+        const GoodbyeLimit limit(live);
+        std::lock_guard<std::mutex> lock(hostCipherMutex_);
+        if (hostEncrypted_.load() && hostCipher_.isInitialized()) {
+            sendFrame(live, PacketType::DISCONNECT, 0, nullptr, 0, hostSendMutex_,
+                      &hostCipher_, &hostSendSeq_);
+        }
+        hostEncrypted_.store(false);
+    }
     uintptr_t cs = activeHostClientSock_.exchange(~uintptr_t(0));
     if (cs != ~uintptr_t(0)) {
-        bool enc = hostEncrypted_.exchange(false);
-        if (enc) {
-            std::unique_lock<std::mutex> lock(hostCipherMutex_, std::try_to_lock);
-            if (lock.owns_lock() && hostCipher_.isInitialized()) {
-                sendFrame(cs, PacketType::DISCONNECT, 0, nullptr, 0, hostSendMutex_,
-                          &hostCipher_, &hostSendSeq_);
-            }
-        }
+        hostEncrypted_.store(false);
         socket_t sock = toSocket(cs);
         if (sock != INVALID_SOCKET_VAL) {
-            linger l{1, 0};
-            setsockopt(sock, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&l), sizeof(l));
             // The host session thread exclusively owns closing clientSock after its worker threads join.
             socket_shutdown(sock);
         }

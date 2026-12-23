@@ -31,7 +31,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <string>
+#include <thread>
 
 namespace cppdesk::net_detail {
 
@@ -116,6 +118,29 @@ inline void noticeDeadPeer(socket_t s) {
     set(IPPROTO_TCP, TCP_USER_TIMEOUT, 30000);
 #endif
 }
+
+// The goodbye waits behind what another thread is sending, minutes on a very slow link: after a second the link is cut.
+// Must be gone before the session thread is joined, or it could hit a reused socket number.
+class GoodbyeLimit {
+public:
+    explicit GoodbyeLimit(uintptr_t sock) {
+        if (sock == ~uintptr_t(0)) return;
+        timer_ = std::thread([s = toSocket(sock), over = over_.get_future()] {
+            if (over.wait_for(std::chrono::seconds(1)) == std::future_status::timeout) socket_shutdown(s);
+        });
+    }
+    ~GoodbyeLimit() {
+        if (!timer_.joinable()) return;
+        over_.set_value();
+        timer_.join();
+    }
+    GoodbyeLimit(const GoodbyeLimit&) = delete;
+    GoodbyeLimit& operator=(const GoodbyeLimit&) = delete;
+
+private:
+    std::promise<void> over_;
+    std::thread timer_;
+};
 
 inline bool sendAllBytes(socket_t s, const void* buf, size_t len) {
     const char* p = static_cast<const char*>(buf);
