@@ -9182,12 +9182,12 @@ void testShellCapabilityGating() {
     FakeShell none;
     none.service = none.elevation = none.shortcut = none.actionCenter = none.tray = false;
     std::string sysNone = renderAppState(id, net, none, "settings_system");
-    std::string dashNone = renderAppState(id, net, none, "dashboard_light");
+    std::string deskNone = renderAppState(id, net, none, "desk_popover");
     TEST_ASSERT(sysNone.find("|Uninstall") == std::string::npos);
     TEST_ASSERT(sysNone.find("Windows service") == std::string::npos);
     TEST_ASSERT(sysNone.find("Windows notifications") == std::string::npos);
     TEST_ASSERT(sysNone.find("Minimize to the tray") == std::string::npos);
-    TEST_ASSERT(dashNone.find("|Elevate Admin") == std::string::npos);
+    TEST_ASSERT(deskNone.find("|Set unattended password") != std::string::npos && deskNone.find("|Run as administrator") == std::string::npos);
     // No Windows wording where the platform is not Windows.
     TEST_ASSERT(sysNone.find("Windows") == std::string::npos);
     TEST_ASSERT(renderAppState(id, net, none, "settings_about").find("for Windows") == std::string::npos);
@@ -9280,10 +9280,10 @@ void testAppUiPublicInputApi() {
     app.onText("\x01");                          // Ctrl+A clears the field
     app.onText("Z\xC3\xA9\xF0\x9F\x98\x80");     // "Zé😀": 2-byte and 4-byte UTF-8 (a surrogate pair)
     settle();
-    TEST_ASSERT(rc.serialize().find("|Z\xC3\xA9\xF0\x9F\x98\x80|") != std::string::npos);
+    TEST_ASSERT(rc.serialize().find("|Z\xC3\xA9\xF0\x9F\x98\x80\n") != std::string::npos);
     app.onText("\b");                            // Backspace drops the whole emoji
     settle();
-    TEST_ASSERT(rc.serialize().find("|Z\xC3\xA9|") != std::string::npos);
+    TEST_ASSERT(rc.serialize().find("|Z\xC3\xA9\n") != std::string::npos);
 
     app.onMouseMove(640, 400);
     app.onWheel(0, -120, 640, 400);
@@ -9510,7 +9510,7 @@ void testHostPermissionUi() {
         FakeShell shell;
         shell.hostPerms = { false, false };
         const std::string dash = renderAppState(id, net, shell, "dashboard_light");
-        TEST_ASSERT(dash.find("|Allow screen sharing") == npos && dash.find("|Ready for connections") != npos);
+        TEST_ASSERT(dash.find("|Allow screen sharing") == npos && dash.find("|This desk is ready") != npos);
         TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("|Needs permission") == npos);
         TEST_ASSERT(renderAppState(id, net, shell, "modal_approval").find("are off in macOS") == npos);
     }
@@ -9521,12 +9521,12 @@ void testHostPermissionUi() {
         TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("|Allowed") != npos);
         TEST_ASSERT(renderAppState(id, net, shell, "modal_approval").find("are off in macOS") == npos);
     }
-    {   // Missing: the card replaces "Ready for connections", settings say what is off, the request dialog warns.
+    {   // Missing: the card replaces "This desk is ready", settings say what is off, the request dialog warns.
         FakeShell shell;
         shell.hostPermsCap = true;
         shell.hostPerms = { false, false };
         const std::string dash = renderAppState(id, net, shell, "dashboard_light");
-        TEST_ASSERT(dash.find("|Allow screen sharing") != npos && dash.find("|Ready for connections") == npos);
+        TEST_ASSERT(dash.find("|Allow screen sharing") != npos && dash.find("|This desk is ready") == npos);
         TEST_ASSERT(renderAppState(id, net, shell, "settings_system").find("|Needs permission") != npos);
         TEST_ASSERT(renderAppState(id, net, shell, "modal_approval").find("Screen Recording and Accessibility are off in macOS") != npos);
     }
@@ -9588,7 +9588,7 @@ void testHostPermissionUi() {
     app.onTick();
     settle();
     TEST_ASSERT(!centerOf("Allow screen sharing", 0).has_value() && !centerOf("Restart CppDesk", 0).has_value());
-    TEST_ASSERT(centerOf("Ready for connections", 0).has_value());
+    TEST_ASSERT(centerOf("This desk is ready", 0).has_value());
 
     {   // Two more snapshot states show the card on every platform.
         const auto names = AppUi::snapshotStateNames();
@@ -9618,7 +9618,7 @@ void testWaylandShareNoticeUi() {
     }
     {   // Refused, in a session: the dashboard's session box says so, in plain words, on every platform
         const std::string denied = renderAppState(id, net, shell, "dashboard_wayland_denied");
-        TEST_ASSERT(denied.find("|ACTIVE SESSION") != npos && denied.find("|Screen sharing is off") != npos);
+        TEST_ASSERT(denied.find("|Connected to this desk") != npos && denied.find("|Screen sharing is off") != npos);
         TEST_ASSERT(denied.find("|Disconnect") != npos);                    // the way out stays on screen
         TEST_ASSERT(denied.find("Mac") == npos && denied.find("macOS") == npos);
         const std::string viewOnly = renderAppState(id, net, shell, "dashboard_wayland_view_only");
@@ -10371,8 +10371,8 @@ void testFleetUi() {
     TEST_ASSERT(grid.find("|Connecting\xE2\x80\xA6") != std::string::npos);
     TEST_ASSERT(grid.find("|Send file\xE2\x80\xA6") != std::string::npos);
     TEST_ASSERT(grid.find("|Open") != std::string::npos);
-    // The dashboard offers the picker; the picker's seeded PC never leaks into another state.
-    TEST_ASSERT(renderAppState(id, net, shell, "dashboard_light").find("|Do it on all") != std::string::npos);
+    // The menu by the title offers the picker; the picker's seeded PC never leaks into another state.
+    TEST_ASSERT(renderAppState(id, net, shell, "home_more_menu").find("|Do it on all") != std::string::npos);
     TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("|Forget") == std::string::npos);
     std::error_code ec;
     std::filesystem::remove(id.configFilePath(), ec);
@@ -10479,10 +10479,10 @@ void testFleetUi() {
             app.onTick();   // dials Alpha in a session tab; leaving the grid keeps Bravo
             TEST_ASSERT(count(frame(), "Type into all") == 0);   // off the grid
             TEST_ASSERT(hostB.hostSessionStatus().active);
-            TEST_ASSERT(clickText(app, frame(), "Home"));
-            ops = frame();
-            TEST_ASSERT(count(ops, "Back to grid (1)") == 1 && count(ops, "Do it on all") == 0);
-            TEST_ASSERT(clickText(app, ops, "Back to grid (1)"));
+            TEST_ASSERT(clickText(app, frame(), "All"));
+            for (int i = 0; i < 40; ++i) ops = frame();   // the sidebar rows glide to their places
+            TEST_ASSERT(count(ops, "Grid (1)") == 1 && count(ops, "Do it on all") == 0);
+            TEST_ASSERT(clickText(app, ops, "Grid (1)"));
             ops = frame();   // straight back to the same live connection: no re-dial, so no "Connecting..."
             TEST_ASSERT(count(ops, "Type into all") == 1 && count(ops, "Bravo") == 1 && count(ops, "Live") == 1);
             TEST_ASSERT(count(ops, "Connecting\xE2\x80\xA6") == 0 && hostB.hostSessionStatus().active);
@@ -10492,9 +10492,9 @@ void testFleetUi() {
             plainShell.clock += 301;
             app.onTick();
             frame();
-            TEST_ASSERT(clickText(app, frame(), "Home"));
+            TEST_ASSERT(clickText(app, frame(), "All"));
             ops = frame();
-            TEST_ASSERT(count(ops, "Do it on all") == 1 && ops.find("|Back to grid") == std::string::npos);
+            TEST_ASSERT(count(ops, "Desks") == 2 && ops.find("|Grid (") == std::string::npos);   // the title and the sidebar heading
         }
         viewerNet.disconnectViewer();
     }
@@ -10638,8 +10638,12 @@ void testGlideSettingsUi() {
         ui::RecordingCanvas rc;
         app.applySnapshotState("settings_glide");
         auto settle = [&] { for (int i = 0; i < 150; ++i) app.render(rc, 1280, 800, 1.0 / 60.0); };
-        auto click = [&](float x, float y) {
+        auto click = [&](const char* control) {
             settle();
+            const auto r = app.regionRect(control);
+            TEST_ASSERT(r.has_value());
+            if (!r) return;
+            const float x = r->centerX(), y = r->centerY();
             app.onMouseMove(x, y);
             settle();
             app.onMouseButton(MouseButtonId::Left, true, x, y);
@@ -10647,15 +10651,14 @@ void testGlideSettingsUi() {
             app.onMouseButton(MouseButtonId::Left, false, x, y);
             settle();
         };
-        const float rowX = 990.0f, officeY = 140.0f, receptionY = 179.0f, leftX = 422.0f, slotY = 209.0f;   // below no top bar, right of the 72-DIP rail
-        click(rowX, officeY);
-        click(leftX, slotY);
+        click("glide_pc_555000401");
+        click("glide_slot_left");
         TEST_ASSERT(glidePcAt(id.settings(), GlideEdge::Left) == 555000401);
         TEST_ASSERT(glidePcAt(id.settings(), GlideEdge::Right) == 555000402);
-        click(rowX, receptionY);
-        click(leftX, slotY);
+        click("glide_pc_555000402");
+        click("glide_slot_left");
         TEST_ASSERT(glidePcAt(id.settings(), GlideEdge::Left) == 555000402 && glidePcAt(id.settings(), GlideEdge::Right) == 0);
-        click(leftX, slotY);
+        click("glide_slot_left");
         TEST_ASSERT(glidePcAt(id.settings(), GlideEdge::Left) == 0);
     }
 
@@ -11096,7 +11099,7 @@ void testPairingOfferEveryConnection() {
 
         // Back on the dashboard with A still connected, dial B. The UI does not tick until B is up, as when a quick
         // LAN handshake (or a busy message queue) beats the next timer tick: B still gets its own offer.
-        TEST_ASSERT(clickText("Home") && connected());
+        TEST_ASSERT(clickText("All") && connected());
         app.onText(std::string(40, '\b') + "127.0.0.1:" + std::to_string(hostB.hostListenPort()));
         TEST_ASSERT(clickText("Connect"));
         TEST_ASSERT(waitFor([&] { return connected() && viewerNet.viewerStats().remoteDeskId == hostBId.deskId(); }, 4000));
@@ -11122,7 +11125,7 @@ void testIdleFocusedFieldDoesNotSpin() {
         ui::RecordingCanvas rc;
         for (int i = 0; i < 240; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);   // past the 2 s startup timer
         TEST_ASSERT(!app.wantsAnimationFrame());   // the idle tick repaints for the caret; no 60 fps loop
-        TEST_ASSERT(rc.serialize().find("|Connect to a desk") != std::string::npos);
+        TEST_ASSERT(rc.serialize().find("|Desk ID or name") != std::string::npos);
     }
     std::filesystem::remove(probe.configFilePath(), ec);
 }
@@ -13479,7 +13482,11 @@ void testSettingsProfile() {
     AppUi app(id, net, shell, "");
     ui::RecordingCanvas rc;
     auto settle = [&] { for (int i = 0; i < 150; ++i) app.render(rc, 1280, 800, 1.0 / 60.0); };
-    auto click = [&](float x, float y) {
+    auto click = [&](const char* control) {
+        const auto r = app.regionRect(control);
+        TEST_ASSERT(r.has_value());
+        if (!r) return;
+        const float x = r->centerX(), y = r->centerY();
         app.onMouseMove(x, y);
         app.onMouseButton(MouseButtonId::Left, true, x, y);
         app.onMouseButton(MouseButtonId::Left, false, x, y);
@@ -13500,13 +13507,14 @@ void testSettingsProfile() {
     app.onText("\x01");
     app.onText("  Kim  ");
     TEST_ASSERT(id.settings().displayName == "Jane");   // still typing
-    click(190, 126);                                     // leaving the page (Appearance) saves, trimmed
+    click("side_desks_All");                             // leaving the page saves, trimmed
     TEST_ASSERT(id.settings().displayName == "Kim");
 
     app.applySnapshotState("settings_appearance");
     settle();
     TEST_ASSERT(!shows(kHelper));
-    click(36, 642);   // the rail avatar, above Theme
+    app.applySnapshotState("settings_profile");
+    settle();
     TEST_ASSERT(shows(kHelper));
 
     // Change picture (the fake picker returns shell.pickPath), then Remove
@@ -13520,15 +13528,15 @@ void testSettingsProfile() {
     settle();
     TEST_ASSERT(!shows("Remove"));
     shell.pickPath = jpg.string();
-    click(497, 125);
+    click("sett_profile_pick");
     TEST_ASSERT(fs::exists(id.ownPicturePath(), ec));
     TEST_ASSERT(shows("Picture updated") && shows("Remove"));
     TEST_ASSERT(shows("drawImage"));   // the picked picture is drawn
-    click(620, 125);   // Remove
+    click("sett_profile_remove");   // Remove
     TEST_ASSERT(!fs::exists(id.ownPicturePath(), ec));
 
     { std::ofstream(jpg, std::ios::binary | std::ios::trunc) << "not a picture"; }
-    click(497, 125);
+    click("sett_profile_pick");
     TEST_ASSERT(!fs::exists(id.ownPicturePath(), ec));
     TEST_ASSERT(shows("couldn't be used"));
 
@@ -13573,7 +13581,7 @@ void testHomeUpdatePill() {
             frames(30);
         };
         frames(2);
-        TEST_ASSERT(textRect("Connect to a desk").has_value());   // the Home screen is up
+        TEST_ASSERT(textRect("Desks").has_value());   // the Home screen is up
         body(app, frames, textRect, click);
     };
     const auto noPill = [&](const std::function<std::optional<ui::Rect>(const std::string&)>& textRect) {
@@ -13656,9 +13664,10 @@ void testOwnAvatarCrossfade() {
     ui::RecordingCanvas rc;
     namespace fs = std::filesystem;
     std::error_code ec;
+    app.applySnapshotState("settings_profile");
     {
         AppSettings s = id.settings();
-        s.displayName = "Zq";   // its initial "Z" is the only avatar on the dashboard
+        s.displayName = "Zq";   // its initial "Z" is the only avatar on the profile page
         s.reduceMotion = 2;     // motion forced on
         id.updateSettings(s);
     }
@@ -13788,9 +13797,9 @@ void testAvatarFallbackAndSplitNames() {
         TEST_ASSERT(cjk.find("|\xE6\x97\n") == std::string::npos);
     }
 
-    // The host-side ACTIVE SESSION card names the viewer by username, not the whole wire name
+    // The host side names the viewer by username, not the whole wire name
     const std::string card = renderAppState(id, net, shell, "dashboard_mic_on");
-    TEST_ASSERT(card.find("|Dana (123 456 789)") != std::string::npos);
+    TEST_ASSERT(card.find("|Dana\n") != std::string::npos && card.find("|123 456 789\n") != std::string::npos);
     TEST_ASSERT(card.find("Dana \xC2\xB7") == std::string::npos);
 
     std::error_code ec;

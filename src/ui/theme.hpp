@@ -71,7 +71,7 @@ double contrastRatio(const ui::Color& a, const ui::Color& b);
 namespace theme {
 
 namespace space { inline constexpr float xs = 4.0f, sm = 8.0f, md = 12.0f, lg = 16.0f, xl = 24.0f, xxl = 32.0f; }
-inline constexpr float railWidth = 72.0f;   // the left navigation rail
+inline constexpr float sidebarWidth = 220.0f;   // desks, open sessions, Files, Settings and This desk
 inline constexpr float barHeight = 44.0f;    // the bar over a session
 
 namespace radius { inline constexpr float sm = 6.0f, md = 12.0f, lg = 16.0f; }

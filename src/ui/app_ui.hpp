@@ -191,9 +191,14 @@ public:
     void onResized();
     void onTick();                    // every ~32 ms: connection state, notifications, idle repaint
     void onFrameReady();              // a decoded remote frame is waiting
-    // Where a control was last drawn (tests click controls that carry no words)
+    // Where a control was last drawn, if a click on its middle reaches it (tests click controls that carry no words)
     std::optional<UiRect> regionRect(const std::string& id) const {
-        for (auto it = clickRegions_.rbegin(); it != clickRegions_.rend(); ++it) if (it->id == id) return it->rect;
+        for (auto it = clickRegions_.rbegin(); it != clickRegions_.rend(); ++it) {
+            if (it->id != id) continue;
+            for (auto over = clickRegions_.rbegin(); over != it; ++over)
+                if (over->rect.contains(it->rect.centerX(), it->rect.centerY())) return std::nullopt;
+            return it->rect;
+        }
         return std::nullopt;
     }
     bool claimFrameRedraw() { return !frameRedrawPending_.exchange(true); }   // any thread; true = post onFrameReady
@@ -258,7 +263,8 @@ private:
     }
     void refreshHostPermissions();
     void openHostPermission(ui::HostPermission which);
-    void drawHostPermissionCard(const UiRect& box, const ui::HostPermissionCard& card, float alpha);
+    // Draws the card between x and rx from y down; returns its height (draw = false only measures)
+    float drawHostPermissionCard(float x, float rx, float y, const ui::HostPermissionCard& card, bool draw);
 
     // Screen sharing on a Wayland desktop: the notice the host session publishes, redrawn when it changes.
     wayland::ShareNotice    shareNoticeSeen_;
@@ -295,13 +301,19 @@ private:
         std::string target, name, sub, hostname, endpoint, alias, tag, notes;
         bool        live = false, favorite = false, saved = false, paired = false;
     };
-    void drawNavRail(float height);
+    // Slides the value kept under key to target, from wherever it is now; the first call starts at target
+    float glideTo(const std::string& key, float target);
+    void drawSidebar(float height);
+    float drawDeskBlock(float height);
+    void drawDeskPopover(float winW, float winH);
+    void closeDeskPopover();
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
     void drawSessionsEmptyView(const UiRect& bounds, float alpha);
     void drawDashboardView(const UiRect& bounds, float alpha = 1.0f);
     void startUpdate();   // download and install where the shell can, else open the release page
-    void drawThisDeskPanel(const UiRect& panel, float alpha);
+    std::vector<HomeRow> collectDesks(size_t& savedCount) const;
     std::vector<HomeRow> buildHomeRows(size_t& nearbyStart) const;
+    static std::string sessionTabTitle(const SessionTab& tab);
     void connectHomeRow(const HomeRow& row, bool keepPassword);
     void connectFromHomeBar();
     void removeHomeDesk(const HomeRow& row);
@@ -547,10 +559,12 @@ private:
     float                   tabEnterStaggerVel_ = 0.0f;
 
     // Rail page indicator (its top edge springs between items)
-    float                   railIndY_ = 0.0f;
-    float                   railIndVel_ = 0.0f;
-    float                   railIndTarget_ = 0.0f;
-    bool                    railIndInit_ = false;
+    UiRect                  sideListRect_{};
+    float                   sideScroll_ = 0.0f;
+    float                   sideMaxScroll_ = 0.0f;
+    bool                    deskPopover_ = false;      // the This desk panel: copy, new code, password
+    float                   deskPopoverT_ = 0.0f;
+    float                   deskPopoverVel_ = 0.0f;
 
     float                   themeAnimT_ = 0.0f;
     float                   themeAnimVel_ = 0.0f;
@@ -691,6 +705,10 @@ private:
     float                   homeMenuY_ = 0.0f;
     float                   homeMenuAnimT_ = 0.0f;
     float                   homeMenuAnimVel_ = 0.0f;
+    bool                    homeMore_ = false;         // the "..." by the title
+    UiRect                  homeMoreRect_{};
+    float                   homeMoreAnimT_ = 0.0f;
+    float                   homeMoreAnimVel_ = 0.0f;
     bool                    editingLocalPass_ = false;
     std::optional<RecentSessionEntry> undoRemoved_;    // the desk the toast's Undo puts back
     bool                    showAddressBookEditModal_ = false;

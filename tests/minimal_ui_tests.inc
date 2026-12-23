@@ -142,6 +142,158 @@ void testUiHoverNames() {
     TEST_ASSERT(!tips(b.settle()));
 }
 
+// The way out and the live microphone stay in view while someone is connected, however short or full the window is
+void testUiSidebarKeepsTheGuest() {
+    UiBench b(5004);
+    b.w = 900.0f;
+    b.h = 600.0f;
+    b.app->applySnapshotState("dashboard_mic_on");
+    for (uint64_t i = 0; i < 12; ++i) b.id.addOrUpdateRecentSession(555100000 + i, "pc", "", "Desk " + std::to_string(i), "Tag " + std::to_string(i));
+    for (ActiveTab tab : { ActiveTab::Dashboard, ActiveTab::Settings }) {
+        b.app->switchTabForTest(tab);
+        const std::string ops = b.settle();
+        TEST_ASSERT(drawsText(ops, "Dana") && drawsText(ops, "123 456 789"));
+        TEST_ASSERT(ops.find("|Microphone is on") != std::string::npos);
+        for (const char* c : { "perm_host_input", "perm_host_clip", "perm_host_file", "btn_disc_host" }) {
+            const auto r = b.app->regionRect(c);
+            TEST_ASSERT(r && r->top >= 0.0f && r->bottom <= b.h && r->right <= theme::sidebarWidth);
+        }
+    }
+    // The list above gives way: it scrolls to its last row
+    TEST_ASSERT(!b.has("side_settings"));
+    b.moveTo(100.0f, 60.0f);
+    for (int i = 0; i < 12; ++i) b.app->onWheel(0.0f, -120.0f, 100.0f, 60.0f);
+    b.settle();
+    TEST_ASSERT(b.has("side_settings") && b.has("btn_disc_host"));
+}
+
+void testUiSidebarNavigates() {
+    UiBench b(5005, "home_desks");
+    const auto fav = b.app->regionRect("side_desks_Favorites"), all = b.app->regionRect("side_desks_All");
+    TEST_ASSERT(fav && all);
+    if (!fav || !all) return;
+    // The highlight slides from All to Favorites
+    auto highlight = [&](const std::string& ops) {
+        std::istringstream in(ops);
+        for (std::string line; std::getline(in, line);) {
+            ui::Rect r{};
+            if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f", &r.left, &r.top, &r.right, &r.bottom) == 4 &&
+                line.find(" c0.92,0.92,0.93,1.00") != std::string::npos && r.left == all->left && r.right == all->right) return r.top;
+        }
+        return -1.0f;
+    };
+    TEST_ASSERT(std::fabs(highlight(b.frame()) - all->top) < 0.5f);
+    TEST_ASSERT(b.click("side_desks_Favorites"));
+    b.moveTo(700.0f, 700.0f);
+    std::string ops;
+    for (int i = 0; i < 5; ++i) ops = b.frame();
+    TEST_ASSERT(highlight(ops) > all->top + 3.0f && highlight(ops) < fav->top - 3.0f);
+    ops = b.settle();
+    TEST_ASSERT(std::fabs(highlight(ops) - fav->top) < 0.5f);
+    TEST_ASSERT(b.has("home_row_0") && !b.has("home_row_1"));   // one favorite
+    TEST_ASSERT(b.click("side_settings"));
+    TEST_ASSERT(!drawsText(b.settle(), "Desk ID or name") && !b.has("btn_connect"));
+    TEST_ASSERT(b.click("side_desks_All"));
+    b.settle();
+    TEST_ASSERT(b.has("btn_connect") && b.has("home_row_2"));
+    TEST_ASSERT(b.click("side_files"));
+    b.settle();
+    TEST_ASSERT(b.has("drawer_scrim_dismiss"));
+}
+
+// ID, code and password moved into a small panel that opens from the block at the bottom of the sidebar
+void testUiDeskPopover() {
+    UiBench b(5006, "dashboard_light");
+    TEST_ASSERT(!b.has("btn_copy_id"));
+    TEST_ASSERT(b.click("desk_block"));
+    b.settle();
+    for (const char* c : { "btn_copy_id", "btn_copy_code", "btn_regen_code", "toggle_unattended", "btn_set_local_pass" }) TEST_ASSERT(b.has(c));
+    TEST_ASSERT(b.has("btn_elevate_admin") == !InputInjector::isElevated());
+    const std::string code = b.id.sessionCode();
+    TEST_ASSERT(b.click("btn_regen_code") && b.id.sessionCode() != code);
+    b.settle();
+    const bool was = b.id.unattendedEnabled();
+    TEST_ASSERT(b.click("toggle_unattended") && b.id.unattendedEnabled() != was);
+    b.settle();
+    TEST_ASSERT(b.click("btn_set_local_pass"));
+    b.settle();
+    TEST_ASSERT(b.has("field_local_pass"));
+    b.app->onText("hunter2");
+    b.settle();
+    TEST_ASSERT(b.click("btn_save_local_pass"));
+    TEST_ASSERT(drawsText(b.settle(), "Password saved") && b.has("btn_set_local_pass"));
+    b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+    b.settle();
+    TEST_ASSERT(!b.has("btn_copy_id") && b.has("desk_block"));
+    b.app->onText("401");   // typing goes to the desk box again
+    TEST_ASSERT(b.settle().find("|401") != std::string::npos);
+}
+
+// The password box waits until there is something to connect to, and what is typed there is used
+void testUiHomePassword() {
+    UiBench b(5007, "home_desks");
+    AppSettings s = b.id.settings();
+    s.relayServer = "127.0.0.1:9";
+    b.id.updateSettings(s);
+    TEST_ASSERT(b.has("field_remote_id") && !b.has("field_remote_pw"));
+    b.app->onText("555");
+    b.settle();
+    TEST_ASSERT(b.has("field_remote_pw"));
+    b.app->onText("\b\b\b");
+    b.settle();
+    TEST_ASSERT(!b.has("field_remote_pw"));
+    TEST_ASSERT(b.click("home_row_1"));
+    b.settle();
+    TEST_ASSERT(b.click("field_remote_pw"));
+    b.app->onText("hunter2");
+    b.settle();
+    TEST_ASSERT(b.click("home_conn_1"));
+    TEST_ASSERT(b.app->sessionTabsForTest().tabCount() == 1);
+    for (const auto& tab : b.app->sessionTabsForTest().tabs()) TEST_ASSERT(tab.password == "hunter2");
+    b.net->disconnectViewer();
+}
+
+void testUiHomeMoreMenu() {
+    UiBench b(5008, "dashboard_light");
+    TEST_ASSERT(!b.has("dash_fleet") && !b.has("btn_refresh_lan"));
+    TEST_ASSERT(b.click("home_more"));
+    b.settle();
+    TEST_ASSERT(b.has("btn_refresh_lan") && b.click("dash_fleet"));
+    const std::string ops = b.settle();
+    TEST_ASSERT(drawsText(ops, "Open grid (0)") && !b.has("dash_fleet") && !b.has("btn_connect"));
+    TEST_ASSERT(b.click("fleet_pick_cancel"));
+    b.settle();
+    TEST_ASSERT(b.has("btn_connect"));
+    b.click("home_more");
+    b.settle();
+    b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+    b.settle();
+    TEST_ASSERT(!b.has("btn_refresh_lan"));
+}
+
+// Removing a desk lets the ones below glide up into the gap
+void testUiRowsGlide() {
+    UiBench b(5009, "home_desks");
+    const auto one = b.app->regionRect("home_row_1"), two = b.app->regionRect("home_row_2");
+    TEST_ASSERT(one && two);
+    if (!one || !two) return;
+    auto nameTop = [](const std::string& ops) {
+        std::istringstream in(ops);
+        for (std::string line; std::getline(in, line);) {
+            float l = 0, t = 0;
+            if (line.ends_with("|Mum's laptop") && std::sscanf(line.c_str(), "drawText %f %f", &l, &t) == 2 && l > theme::sidebarWidth) return t;
+        }
+        return -1.0f;
+    };
+    const float from = nameTop(b.frame());
+    b.id.removeRecentSession(555000402);
+    std::string ops;
+    for (int i = 0; i < 5; ++i) ops = b.frame();
+    const float mid = nameTop(ops), to = from - (two->top - one->top);
+    TEST_ASSERT(mid < from - 3.0f && mid > to + 3.0f);
+    TEST_ASSERT(std::fabs(nameTop(b.settle()) - to) < 0.5f);
+}
+
 } // namespace
 
 void testMinimalUi() {
@@ -149,4 +301,10 @@ void testMinimalUi() {
     testUiSwitchGlides();
     testUiSegmentSlides();
     testUiHoverNames();
+    testUiSidebarKeepsTheGuest();
+    testUiSidebarNavigates();
+    testUiDeskPopover();
+    testUiHomePassword();
+    testUiHomeMoreMenu();
+    testUiRowsGlide();
 }
