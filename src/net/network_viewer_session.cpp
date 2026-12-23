@@ -1061,6 +1061,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 }
                                 mons.push_back(m);
                             }
+                            std::optional<bool> controlsPc;
+                            if (r.hasRemaining(1)) controlsPc = r.readU8() != 0;
                             {
                                 std::lock_guard<std::mutex> lock(viewerFrameMutex_);
 
@@ -1080,6 +1082,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 viewerStats_.activeMonitorIndex = monIdx;
                                 viewerStats_.monitorCount = std::max<int>(1, static_cast<int>(mons.size()));
                                 viewerStats_.monitors = std::move(mons);
+                                viewerStats_.hostControlsPc = controlsPc;
                                 viewerStats_.frameWidth = fw;
                                 viewerStats_.frameHeight = fh;
                             }
@@ -1514,6 +1517,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 {
                                     std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                                     viewerStats_.privacyModeEngaged = (ack.enable != 0);
+                                    ++viewerStats_.privacyAnswers;
                                 }
                             }
                             break;
@@ -1759,6 +1763,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
         if (socketDropped && viewerActive_.load() && running_.load()) {
             isReconnecting = true;
+            viewerPrivacyModeActive_.store(false);   // the host ends it with the link
             continue;
         } else {
             break;

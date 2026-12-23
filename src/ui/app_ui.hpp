@@ -320,6 +320,8 @@ private:
                          bool& open, float animT, float winW, float winH, const std::string& idPrefix);
     void drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats);
     void buildSessionMenu(const ViewerSessionStats& stats);
+    void sendSystemAction(SystemActionType action, const char* sent);   // refused where the host cannot do it
+    void togglePrivacyScreen();
     void drawSessionState(const UiRect& stage, const ViewerSessionStats& stats, float t, float overPicture, bool active);
     void endSession();
     void drawRemoteSessionView(const UiRect& bounds, float alpha = 1.0f);
@@ -752,6 +754,11 @@ private:
     bool                    pairOfferShown_ = false;
     std::string             pairOfferName_;
     PairingRequestState     prevPairingState_ = PairingRequestState::Idle;
+
+    // The privacy screen: what was last said about it, and a request the host has not answered yet
+    bool                    privacyShown_ = false;
+    uint64_t                privacyAskedMs_ = 0;   // 0: nothing asked
+    uint32_t                privacyAnswersAtAsk_ = 0;
 
     // "Do it on all": Home's grid select, then the grid (ActiveTab::Fleet). Keys go to every PC while
     // fleetTypeAll_, else to fleetFocused_; the mouse only ever goes to the tile it is over.

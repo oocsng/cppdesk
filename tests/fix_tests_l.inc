@@ -414,6 +414,32 @@ void fixL_RelayComesUp() {
     setRelayPortForTest(0);
 }
 
+// The screen a host describes ends with whether that PC can lock, restart and blank itself
+void fixL_HostSaysWhatItCanDo() {
+    std::cout << "[FIX-L] what a host says it can do...\n" << std::flush;
+    FixHHost host(4985);
+    TEST_ASSERT(host.net->start());
+    FixHWire v;
+    TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    std::vector<uint8_t> cfg;
+    TEST_ASSERT(v.waitFor(PacketType::VIDEO_CONFIG, 8000, [&](const std::vector<uint8_t>& p) { cfg = p; return true; }));
+    ByteReader r(cfg);
+    r.readI32(); r.readI32(); r.readI32();
+    for (uint16_t i = 0, n = r.readU16(); i < n; ++i) {
+        for (int k = 0; k < 5; ++k) r.readI32();
+        r.readU8();
+        (void)r.readString();
+        r.readU8();
+        r.readU32();
+    }
+#if defined(_WIN32)
+    constexpr uint8_t can = 1;
+#else
+    constexpr uint8_t can = 0;
+#endif
+    TEST_ASSERT(r.hasRemaining(1) && r.readU8() == can);
+}
+
 #if defined(_WIN32)
 // Another program cannot take over the relay's port
 void fixL_RelayPort() {
@@ -506,6 +532,7 @@ void testFixesL() {
     fixL_RelayKeySaved();
     fixL_ResetKeepsRelaySwitch();
     fixL_RelayComesUp();
+    fixL_HostSaysWhatItCanDo();
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();

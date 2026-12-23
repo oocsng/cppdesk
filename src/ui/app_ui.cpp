@@ -2351,6 +2351,9 @@ void AppUi::buildSessionMenu(const ViewerSessionStats& stats) {
     });
     item("Tools", "sess_whiteboard_btn", "Drawing board", whiteboardActive_, [this]() { whiteboardActive_ = !whiteboardActive_; });
     item("Tools", "sess_tunnels_btn", "Tunnels", showPortForwardModal_, [this]() { showPortForwardModal_ = !showPortForwardModal_; });
+    if (stats.hostControlsPc.value_or(true)) {
+        item("Tools", "sess_privacy", "Privacy screen", stats.privacyModeEngaged, [this]() { togglePrivacyScreen(); });
+    }
     const bool voiceActive = network_.isVoiceIntercomActive();
     item("Tools", "sess_voice_intercom", "Intercom", voiceActive, [this, voiceActive]() {
         if (!voiceActive) {
@@ -2388,6 +2391,26 @@ void AppUi::buildSessionMenu(const ViewerSessionStats& stats) {
         showToast(showRewindScrubber_ ? "Rewind Scrubber Active" : "Snapped to Live");
         shell_->invalidate();
     });
+}
+
+void AppUi::togglePrivacyScreen() {
+    const ViewerSessionStats stats = network_.viewerStats();
+    if ((stats.grantedPermissions & PERM_INPUT) == 0) {   // the host would drop the request without a word
+        showToast("The host has mouse and keyboard control off", true);
+        return;
+    }
+    privacyAskedMs_ = shell_->nowMs();
+    privacyAnswersAtAsk_ = stats.privacyAnswers;
+    network_.requestTogglePrivacyMode();
+}
+
+void AppUi::sendSystemAction(SystemActionType action, const char* sent) {
+    if (network_.viewerStats().hostControlsPc == false) {
+        showToast("Only a Windows desk can do that", true);
+        return;
+    }
+    network_.sendSystemAction(action);
+    showToast(sent);   // the host does not report back, so no more than this is known
 }
 
 // What the session is doing while there is no live picture: in the middle, in words, with a way out.
@@ -3372,6 +3395,7 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
     if (!s.syncFolder.empty()) {
         syncButtons.push_back({ "sett_sync_folder_clear", "Clear", false, [this]() { changeSettings([](AppSettings& ns) { ns.syncFolder.clear(); }); } });
     }
+    const bool canLock = shell_->has(ui::Capability::SessionEndLock);
     drawGroup("When someone connects", {
         switchRow("sett_auto_accept", "Accept without asking", s.autoAcceptIncoming, [this]() {
             changeSettings([](AppSettings& ns) { ns.autoAcceptIncoming = !ns.autoAcceptIncoming; });
@@ -3383,9 +3407,10 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
         switchRow("sett_def_perm_file", "Allow file transfers", (s.defaultPermissions & PERM_FILE_TRANSFER) != 0, allow(PERM_FILE_TRANSFER), "Send files both ways during a session."),
         // The one folder that folder sync may read, change or delete in; needs file transfers as well
         actionRow("Shared sync folder", s.syncFolder.empty() ? "Not chosen, so folder sync is off" : s.syncFolder, syncButtons, std::nullopt, true),
-        switchRow("sett_lock_disc", "Lock computer when session ends", s.lockWorkstationOnDisconnect,
-                  [this]() { changeSettings([](AppSettings& ns) { ns.lockWorkstationOnDisconnect = !ns.lockWorkstationOnDisconnect; }); },
-                  "Lock this desk as soon as they disconnect."),
+        canLock ? switchRow("sett_lock_disc", "Lock computer when session ends", s.lockWorkstationOnDisconnect,
+                            [this]() { changeSettings([](AppSettings& ns) { ns.lockWorkstationOnDisconnect = !ns.lockWorkstationOnDisconnect; }); },
+                            "Lock this desk as soon as they disconnect.")
+                : SettingRow{ 0.0f, {} },
     }, x, rx, y);
 
     drawGroup("Pairing", {
@@ -4798,7 +4823,9 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     const std::string title = tab ? sessionTabTitle(*tab) : CryptoUtils::formatDeskId(stats.remoteDeskId);
     const float titleW = std::min(150.0f, std::ceil(canvas_->measureTextWidth(title, ui::FontRole::BodyBold)));
     const float h = 44.0f, btn = 32.0f, gap = 2.0f;
-    const float w = 14.0f + 20.0f + 8.0f + titleW + 12.0f + 8.0f * btn + 6.0f * gap + 13.0f + 8.0f;
+    const bool controlsPc = stats.hostControlsPc.value_or(true);
+    if (!controlsPc) showAdminMenu_ = false;
+    const float w = 14.0f + 20.0f + 8.0f + titleW + 12.0f + (controlsPc ? 8.0f : 7.0f) * btn + (controlsPc ? 6.0f : 5.0f) * gap + 13.0f + 8.0f;
     islandHalfW_ = w * 0.5f;
     const float top = floatingToolbarY_;
     const UiRect pill = { std::floor((width - w) * 0.5f), top, std::floor((width - w) * 0.5f) + w, top + h };
@@ -4821,8 +4848,11 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
                    showDisplayMenu_, [this]() { showDisplayMenu_ = true; });
     const UiRect qualBtn = place();
     drawIconButton("island_qual_btn", qualBtn, UiIcon::Gear, "Quality", showQualityMenu_, [this]() { showQualityMenu_ = true; });
-    const UiRect adminBtn = place();
-    drawIconButton("island_admin_btn", adminBtn, UiIcon::Power, "Lock, desktop, restart", showAdminMenu_, [this]() { showAdminMenu_ = true; });
+    UiRect adminBtn{};
+    if (controlsPc) {
+        adminBtn = place();
+        drawIconButton("island_admin_btn", adminBtn, UiIcon::Power, "Lock, desktop, restart", showAdminMenu_, [this]() { showAdminMenu_ = true; });
+    }
     const UiRect audioBtn = place();
     const bool muted = network_.isAudioMuted();
     drawIconButton("island_audio_btn", audioBtn, muted ? UiIcon::SoundOff : UiIcon::Sound, muted ? "Sound: muted" : "Sound: " + std::to_string(network_.audioVolume()) + "%",
@@ -4885,12 +4915,12 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
         add("chip_res_fit", "Same size as this screen", static_cast<uint32_t>(std::max(800.0f, width)), static_cast<uint32_t>(std::max(600.0f, height)));
         drawPopoverMenu(items, monBtn.left, menuY, false, showDisplayMenu_, displayMenuAnimT_, width, height, "sess_display_menu");
     }
-    if (showAdminMenu_ || adminMenuAnimT_ > 0.005f) {
-        auto send = [this](SystemActionType what, const char* toast) { return [this, what, toast]() { network_.sendSystemAction(what); showToast(toast); }; };
+    if (controlsPc && (showAdminMenu_ || adminMenuAnimT_ > 0.005f)) {
+        auto send = [this](SystemActionType what, const char* sent) { return [this, what, sent]() { sendSystemAction(what, sent); }; };
         // No "Reboot & Reconnect" here: nothing restarts CppDesk after the reboot (no service, no autostart),
         // so the host would stay unreachable.
-        drawPopoverMenu({ { "drop_adm_lock", "Lock", false, send(SystemActionType::LockWorkstation, "Remote desk locked") },
-                          { "drop_adm_desktop", "Show desktop", false, send(SystemActionType::ShowDesktop, "Showing the remote desktop") },
+        drawPopoverMenu({ { "drop_adm_lock", "Lock", false, send(SystemActionType::LockWorkstation, "Lock sent") },
+                          { "drop_adm_desktop", "Show desktop", false, send(SystemActionType::ShowDesktop, "Show desktop sent") },
                           { "drop_adm_sas", "Task manager (Ctrl+Alt+Del)", false, send(SystemActionType::SendCtrlAltDel, "Sent Ctrl+Alt+Del") },
                           { "drop_adm_reboot", "Emergency reboot...", true, [this]() {
                               rebootIsEmergency_ = true;
@@ -8059,18 +8089,15 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
             if (vk == 'L') {
-                network_.sendSystemAction(SystemActionType::LockWorkstation);
-                showToast("Remote Workstation Locked");
+                sendSystemAction(SystemActionType::LockWorkstation, "Lock sent");
                 return;
             }
             if (vk == 'D') {
-                network_.sendSystemAction(SystemActionType::ShowDesktop);
-                showToast("Remote Show Desktop");
+                sendSystemAction(SystemActionType::ShowDesktop, "Show desktop sent");
                 return;
             }
             if (vk == VK_DELETE) {
-                network_.sendSystemAction(SystemActionType::SendCtrlAltDel);
-                showToast("Sent Ctrl+Alt+Del to remote PC");
+                sendSystemAction(SystemActionType::SendCtrlAltDel, "Sent Ctrl+Alt+Del");
                 return;
             }
         }
@@ -9244,6 +9271,22 @@ void AppUi::onTick() {
         }
     }
     prevViewerState_ = vStats.state;
+
+    // The privacy screen is on or off once the host says so, not when it is asked
+    if (vStats.state != ViewerConnectionState::Connected) {
+        privacyShown_ = false;
+        privacyAskedMs_ = 0;
+    } else if (vStats.privacyModeEngaged != privacyShown_) {
+        privacyShown_ = vStats.privacyModeEngaged;
+        privacyAskedMs_ = 0;
+        showToast(privacyShown_ ? "Privacy screen is on" : "Privacy screen is off");
+    } else if (privacyAskedMs_ != 0 && vStats.privacyAnswers != privacyAnswersAtAsk_) {
+        privacyAskedMs_ = 0;
+        showToast(privacyShown_ ? "The privacy screen did not go off" : "The privacy screen did not come on", true);
+    } else if (privacyAskedMs_ != 0 && shell_->nowMs() - privacyAskedMs_ >= 8000) {
+        privacyAskedMs_ = 0;
+        showToast("No answer about the privacy screen", true);
+    }
 
     // Pairing: offer it once per connection, then report the host's answer
     if (vStats.state != ViewerConnectionState::Connected) {
