@@ -434,7 +434,7 @@ bool CommandPaletteManager::executeSync(const std::string& cmdLine,
         six.lpAttributeList = attrs;
     }
 
-    BOOL created = CreateProcessW(
+    BOOL created = !cmdW.empty() && CreateProcessW(
         nullptr,
         cmdBuf.data(),
         nullptr,
@@ -456,7 +456,8 @@ bool CommandPaletteManager::executeSync(const std::string& cmdLine,
     if (!created) {
         if (hJob) CloseHandle(hJob);
         CloseHandle(hReadPipe);
-        outOutput = "Error: Failed to launch process (Error " + std::to_string(GetLastError()) + ")";
+        outOutput = cmdW.empty() ? "Error: Program not found"
+                                 : "Error: Failed to launch process (Error " + std::to_string(GetLastError()) + ")";
         return false;
     }
 

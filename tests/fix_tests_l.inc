@@ -219,9 +219,55 @@ void fixL_SystemPrograms() {
         TEST_ASSERT(systemProgram(L"notepad") == dir + L"\\notepad.exe");
     TEST_ASSERT(withSystemProgram(L"\"cmd.exe\" /k dir") == L"\"" + dir + L"\\cmd.exe\" /k dir");
     TEST_ASSERT(withSystemProgram(L"\"explorer\"") == L"\"" + windir + L"\\explorer.exe\"");
-    for (const wchar_t* asIs : {L"no-such-program-here /x", L"\"C:\\a b\\cmd.exe\" /c dir", L"C:\\x\\cmd.exe", L".\\cmd.exe", L"",
-                                L"\"no-such-program-here\" /x", L"\"cmd.exe /c dir", L"\"", L"\"\" x", L"code .", L"python -V"})
+    for (const wchar_t* asIs : {L"\"C:\\a b\\cmd.exe\" /c dir", L"C:\\x\\cmd.exe", L".\\cmd.exe"})
         TEST_ASSERT(withSystemProgram(asIs) == asIs);
+    for (const wchar_t* none : {L"no-such-program-here /x", L"\"no-such-program-here\" /x", L"\"cmd.exe /c dir", L"\"", L"\"\" x", L"  ", L""})
+        TEST_ASSERT(withSystemProgram(none).empty());
+}
+
+// A bare name is found over PATH only: Windows would also take one lying in the app's folder or the current one
+void fixL_ProgramsOnPath() {
+    std::cout << "[FIX-L] programs by bare name...\n" << std::flush;
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const auto appDir = std::filesystem::path(self).parent_path();
+    const auto planted = appDir / "fixl-program.exe";
+    TEST_ASSERT(!std::filesystem::exists(planted));
+    if (std::filesystem::exists(planted)) return;
+    const auto dir = std::filesystem::temp_directory_path() / ("cppdesk_fix_l_path_" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(dir);
+    const auto harmless = std::filesystem::path(systemDirectory()) / "hostname.exe";
+    std::error_code ec;
+    std::filesystem::copy_file(harmless, planted, ec);
+    TEST_ASSERT(!ec);
+    const std::wstring path = _wgetenv(L"PATH");
+    _wputenv_s(L"PATH", (L".;;relative;" + appDir.wstring()).c_str());
+
+    int32_t code = -1;
+    std::string out, err;
+    uint32_t pid = 0;
+    TEST_ASSERT(!CommandPaletteManager::executeSync("fixl-program", code, out));
+    TEST_ASSERT(out.find("not found") != std::string::npos);
+    IdentityManager id;
+    id.setConfigPathForTest(dir / "id.ini");
+    NetworkEngine net(id);
+    TEST_ASSERT(!net.executeProcessLaunch("\"fixl-program.exe\" /x", "", PERM_INPUT, pid, err) && pid == 0);
+    TEST_ASSERT(err.find("not found") != std::string::npos);
+
+    std::filesystem::copy_file(harmless, dir / "fixl-program.exe", ec);
+    TEST_ASSERT(!ec);
+    std::ofstream(dir / "fixl-batch.cmd") << "@exit /b 0\n";
+    _wputenv_s(L"PATH", (L".;" + appDir.wstring() + L";\"" + dir.wstring() + L"\"").c_str());
+    const std::wstring found = L"\"" + (dir / "fixl-program.exe").wstring() + L"\"";
+    TEST_ASSERT(withSystemProgram(L"fixl-program /x") == found + L" /x");
+    TEST_ASSERT(withSystemProgram(L"  fixl-program.exe") == found);
+    TEST_ASSERT(withSystemProgram(L"fixl-batch").empty());   // a .cmd is started only when typed with its ending, as before
+    TEST_ASSERT(withSystemProgram(L"fixl-batch.cmd a") == L"\"" + (dir / "fixl-batch.cmd").wstring() + L"\" a");
+    TEST_ASSERT(CommandPaletteManager::executeSync("fixl-program", code, out) && code == 0);
+
+    _wputenv_s(L"PATH", path.c_str());
+    TEST_ASSERT(fixHWait([&] { std::filesystem::remove(planted, ec); return !std::filesystem::exists(planted); }, 5000));
+    TEST_ASSERT(fixHWait([&] { std::filesystem::remove_all(dir, ec); return !std::filesystem::exists(dir); }, 5000));
 }
 
 // A started program with no working folder gets the user's profile, not the app's: a console runs programs lying in its own
@@ -277,5 +323,6 @@ void testFixesL() {
     fixL_RelayPort();
     fixL_SystemPrograms();
     fixL_LaunchFolder();
+    fixL_ProgramsOnPath();
 #endif
 }
