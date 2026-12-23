@@ -2,7 +2,9 @@
 
 #include "../core/protocol.hpp"
 #include "../capture/screen_capture.hpp"
+#include "../core/crypto_identity.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -17,6 +19,7 @@ struct SessionTab {
     std::string             remoteHostname;
     std::string             password;
     uint64_t                requirePairedDeskId = 0;   // non-zero: dial targetInput (ip:port) with pairing keys only
+    std::optional<PairingKey::PublicKey> hostKey;      // what its PC proved: dialling again takes no other; memory only
     ViewerConnectionState   state = ViewerConnectionState::Disconnected;
     std::string             statusMessage;
 

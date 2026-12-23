@@ -8177,9 +8177,14 @@ void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
         }
         prevViewerState_ = ViewerConnectionState::Disconnected;
         network_.disconnectViewer();
+    }
+    // What the PC of the session being left proved stays with its tab, for going back to it
+    if (SessionTab* left = sessionTabs_.getTab(dialedTabId_)) left->hostKey = network_.viewerHostKey();
+    dialedTabId_ = newTab->id;
+    if (!isSameDesk) {
         hardResetViewerUiState();
         if (!newTab->targetInput.empty()) {
-            network_.connectToRemote(newTab->targetInput, newTab->password, newTab->requirePairedDeskId);
+            network_.connectToRemote(newTab->targetInput, newTab->password, newTab->requirePairedDeskId, newTab->hostKey);
         }
     }
 
@@ -8298,6 +8303,9 @@ void AppUi::initiateConnection() {
         targetTabId = existing->id;
         existing->password = remotePasswordInput_;
         existing->state = ViewerConnectionState::ConnectingTcp;
+        // A connection the user starts takes whoever answers (a reinstalled PC has a new key)
+        existing->hostKey.reset();
+        if (dialedTabId_ == existing->id) dialedTabId_ = 0;
     }
     remotePasswordInput_.clear();
 

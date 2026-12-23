@@ -862,6 +862,7 @@ private:
 
     // Multi-Session Tabbed Management (Feature 6)
     SessionTabManager       sessionTabs_;
+    uint32_t                dialedTabId_ = 0;   // the tab whose session network_ holds, or held last
 
     // Event-driven 60 FPS viewer frame presentation
     std::atomic<bool>       frameRedrawPending_{false};

@@ -4,7 +4,7 @@
 
 namespace {
 
-// After a drop the viewer dials again by itself: only the PC the session was with may get the credentials
+// After a drop, or from a tab, the viewer dials the same PC again: only the PC the session was with may get the credentials
 void fixL_ReconnectIdentity() {
     std::cout << "[FIX-L] a reconnect answered by another PC...\n" << std::flush;
     FixHHost me(4980);
@@ -15,6 +15,9 @@ void fixL_ReconnectIdentity() {
     FixHWire host;
     uint8_t mode = 0xFF;
     std::string digest;
+    auto dial = [&](const std::optional<PairingKey::PublicKey>& expected = {}) {
+        me.net->connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw", 0, expected);
+    };
     auto serve = [&](const PairingKey* key) {
         mode = 0xFF;
         host.hostKey = key;
@@ -22,12 +25,37 @@ void fixL_ReconnectIdentity() {
         return s != ~uintptr_t(0) && host.loginAsHost(s, 500000021ULL, AuthResultCode::Accepted, mode, digest);
     };
     auto connected = [&] { return fixHWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Connected; }, 5000); };
-    me.net->connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw");
-    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    // Over at once (no more retries), and it says why
+    auto refused = [&] {
+        return fixHWait([&] { return !me.net->isViewerActive(); }, 2000) && me.net->viewerStats().statusMessage ==
+            "Another PC answered at this address, so the connection was refused. If you reinstalled that PC, close this tab and connect again.";
+    };
+    const std::initializer_list<const PairingKey*> wrongOnes = {&other, nullptr};
+    for (const PairingKey* wrong : wrongOnes) {
+        dial();
+        TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+        host.close();
+        TEST_ASSERT(!serve(wrong) && mode == 0xFF);
+        TEST_ASSERT(refused());
+    }
+    dial();
+    TEST_ASSERT(serve(&real) && connected());
     host.close();
-    TEST_ASSERT(!serve(&other) && mode == 0xFF);
-    TEST_ASSERT(!serve(nullptr) && mode == 0xFF);
     TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    const auto proved = me.net->viewerHostKey();
+    TEST_ASSERT(proved == real.publicKey());
+    for (const PairingKey* wrong : wrongOnes) {
+        dial(proved);
+        TEST_ASSERT(!serve(wrong) && mode == 0xFF);
+        TEST_ASSERT(refused() && me.net->viewerHostKey() == proved);
+    }
+    dial(proved);
+    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    // Nothing expected: whoever answers, as before
+    dial();
+    TEST_ASSERT(serve(&other) && connected() && me.net->viewerHostKey() == other.publicKey());
+    dial();
+    TEST_ASSERT(serve(nullptr) && connected() && !me.net->viewerHostKey());
     me.net->disconnectViewer();
 }
 
