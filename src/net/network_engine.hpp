@@ -683,6 +683,7 @@ private:
     std::atomic<PairingRequestState> pairingState_{PairingRequestState::Idle};
     uint64_t                    viewerSendSeq_ = 0;
     std::atomic<bool>           viewerEncrypted_{false};
+    std::atomic<bool>           viewerLetIn_{false};   // the host accepted this session's login
 
     mutable std::mutex          viewerStatsMutex_;
     ViewerSessionStats          viewerStats_;

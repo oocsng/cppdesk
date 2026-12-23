@@ -11047,7 +11047,7 @@ void testGlideHome() {
             TEST_ASSERT(tabs(*r) == 1);
             tick(*r, 119000);
             TEST_ASSERT(tabs(*r) == 0 && r->app->activeTabForTest() == ActiveTab::Settings);
-            TEST_ASSERT(!toastShown(*r, "All session tabs closed"));
+            TEST_ASSERT(!toastShown(*r, "Session closed"));
             net.disconnectViewer();
         }
         net.disconnectViewer();

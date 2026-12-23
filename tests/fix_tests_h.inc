@@ -627,6 +627,35 @@ void fixH_HostLoopError() {
     TEST_ASSERT(next.loginAsViewer(host->net->hostListenPort()));
 }
 
+// The release of the Enter that starts a connection, and a mouse that moves meanwhile, wait for the login: a host
+// that reads anything else before it hangs up
+void fixH_InputDuringLogin() {
+    std::cout << "[FIX-H] keys and mouse during the login...\n" << std::flush;
+    FixHHost me(4970);
+    TEST_ASSERT(me.net->startViewerOnly());
+    NetworkEngine& viewer = *me.net;
+    FixHListener l;
+    FixHWire host;
+    std::atomic<bool> stop{false};
+    std::thread hands([&] {
+        while (!stop.load()) {
+            viewer.sendKeyEvent(0x0D, 0x1C, false, false);
+            viewer.sendMouseMove(0.5f, 0.5f);
+            std::this_thread::yield();
+        }
+    });
+    viewer.connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw");
+    uint8_t mode = 0xFF;
+    std::string digest;
+    const uintptr_t s = l.accept(8000);
+    TEST_ASSERT(s != ~uintptr_t(0) && host.loginAsHost(s, 500000011ULL, AuthResultCode::Accepted, mode, digest));
+    TEST_ASSERT(mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(host.waitFor(PacketType::INPUT_KEY_EVENT, 5000));   // from here on they arrive
+    stop = true;
+    hands.join();
+    viewer.disconnectViewer();
+}
+
 // net 4 and 5, viewer side
 void fixH_RebootTokenViewer() {
     std::cout << "[FIX-H] net 4/5: which credential follows a remote reboot...\n" << std::flush;
@@ -1176,6 +1205,7 @@ void testFixesH() {
     fixH_RebootTokenAfterRefusal();
 #endif
     fixH_RebootTokenViewer();
+    fixH_InputDuringLogin();
     fixH_RefusalIsRead();
     fixH_RefusalThroughRelay();
     fixH_DeclinedReconnect();

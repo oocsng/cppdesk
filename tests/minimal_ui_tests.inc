@@ -757,6 +757,18 @@ void testUiSmallThings() {
         b.settle();
         TEST_ASSERT(!b.has("hud_close_btn") && !b.has("btn_rewind_prev") && b.has("island_fs_btn"));
     }
+    {   // Typing never goes into the chat box once the panel shows another page
+        UiBench b(5064, "session_view");
+        TEST_ASSERT(b.click("sess_chat"));
+        b.app->onText("ab");
+        b.settle();
+        TEST_ASSERT(b.click("drawer_group_files"));
+        b.app->onText("cd");
+        b.settle();
+        TEST_ASSERT(b.click("drawer_group_chat"));
+        b.app->onText("ef");
+        TEST_ASSERT(drawsText(b.settle(), "abef"));
+    }
     // Text is cut between letters, never inside one
     TEST_ASSERT(AppUi::shorten("Setup.iso", 18) == "Setup.iso");
     TEST_ASSERT(AppUi::shorten("a\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", 7) == "a\xC3\xA9...");

@@ -237,6 +237,8 @@ bool NetworkEngine::sendViewerEncryptedPacket(PacketType type, uint8_t flags, co
     if (!viewerEncrypted_.load() || viewerSock_.load() == ~uintptr_t(0)) return false;
     std::lock_guard<std::mutex> lock(viewerCipherMutex_);
     if (!viewerEncrypted_.load() || !viewerCipher_.isInitialized()) return false;
+    // Until then the host reads only the login, and hangs up on a key, a mouse move or anything else
+    if (!viewerLetIn_.load() && type != PacketType::AUTH_RESPONSE && type != PacketType::TOTP_VERIFY) return false;
     uintptr_t vs = viewerSock_.load();
     if (vs == ~uintptr_t(0)) return false;
     return sendFrame(vs, type, flags, payload, payloadLen, viewerSendMutex_,

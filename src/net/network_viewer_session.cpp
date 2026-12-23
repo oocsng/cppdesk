@@ -630,6 +630,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     return false;
                 }
                 viewerSendSeq_ = 0;
+                viewerLetIn_.store(false);
                 viewerEncrypted_.store(true);
                 sasFingerprint = CryptoUtils::sessionFingerprintHex(viewerSessionKey_);
             }
@@ -798,6 +799,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         return false;
                     }
 
+                    viewerLetIn_.store(true);
                     // Clear handshake timeout once connected; AES-256-GCM cipher is already active.
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);

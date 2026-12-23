@@ -436,8 +436,7 @@ void AppUi::drawPulseDot(float cx, float cy, float baseRadius, ui::Color color, 
 
 void AppUi::drawSparkline(const UiRect& r, const float* values, size_t count, float maxVal, ui::Color color, float alpha) {
     if (!canvas_ || count < 2 || maxVal <= 0.001f) return;
-    fillRoundRect(r, 4.0f, withAlpha(COL_BG_SUBTLE, alpha * 0.85f));
-    strokeRoundRect(r, 4.0f, withAlpha(COL_BORDER, alpha * 0.85f), 1.0f);
+    fillRoundRect(r, 4.0f, withAlpha(COL_HUD_TEXT, alpha * 0.10f));   // it sits on the dark stats card in both themes
 
     brushColor_ = withAlpha(color, alpha);
     float stepX = (r.width() - 6.0f) / static_cast<float>(count - 1);
@@ -3749,6 +3748,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         } },
         { DrawerTab::LiveChat, 1, "drawer_tab_chat", "Messages", [this]() {
             drawerTab_ = DrawerTab::LiveChat;
+            focusedField_ = FocusedField::ChatInput;
             network_.markChatRead();
         } },
         { DrawerTab::Notes, 1, "drawer_tab_notes", "Notes", [this]() {
@@ -3767,6 +3767,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
     auto pick = [this](const DrawerTabDef& t) {
         return [this, tab = t.tab, act = t.onClick]() {
             if (drawerTab_ == DrawerTab::Diagnostics && tab != DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
+            focusedField_ = FocusedField::None;   // a box on the page before this one is out of sight
             act();
         };
     };
@@ -5860,7 +5861,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
             if (sel->mtimeSec != 0) footer += "  " + RFB::formatFileTimestamp(sel->mtimeSec);
         } else if (total > 0) {
             const int count = (!st.entries.empty() && st.entries[0].name == "..") ? (total - 1) : total;
-            footer = std::to_string(count) + " items";
+            footer = std::to_string(count) + (count == 1 ? " item" : " items");
         }
         drawText(footer, { px, listBox.bottom + 2.0f, prx, area.bottom - 2.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
     };
@@ -8252,7 +8253,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         bitmapH_ = 0;
         if (!quiet) {
             switchTab(ActiveTab::Dashboard);
-            showToast("All session tabs closed");
+            showToast("Session closed");
         }
     }
 
@@ -9200,8 +9201,9 @@ void AppUi::onTick() {
         showRewindScrubber_ = false;
         rewindFrozen_ = false;
         rewindOffsetMs_ = 0;
+        const std::string hName = prevViewerHostname_.empty() ? "Remote Desktop" : peerName(prevViewerHostname_);
+        showToast("The session with " + hName + " ended");   // this side did not end it
         if (notificationMgr_) {
-            std::string hName = prevViewerHostname_.empty() ? "Remote Desktop" : peerName(prevViewerHostname_);
             notificationMgr_->notify(NotificationType::SessionDropped, "Session Disconnected",
                                      "Remote session with " + hName + " ended.", identity_.settings());
         }

@@ -589,7 +589,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 resultCode = isIpRateLimited(rateKey) ? AuthResultCode::RateLimited : AuthResultCode::InvalidPassword;
                 resultMsg = (resultCode == AuthResultCode::RateLimited)
                     ? "Too many failed password attempts. Locked for 60s."
-                    : "Invalid Unattended or Session Password";
+                    : "Wrong password or code.";
             }
         } else if (hasPassword != AUTH_MODE_NONE) {
             recordAuthResultForIp(rateKey, false);
