@@ -987,6 +987,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
                 PacketType rpt = static_cast<PacketType>(rhdr.type);
                 uint8_t perms = hostLivePermissions_.load();
+                // The file browser does what someone at the desk could, so it needs mouse and keyboard as well
+                const bool mayBrowse = (perms & PERM_FILE_TRANSFER) && (perms & PERM_INPUT);
 
                 try {
                     ByteReader r(rpay);
@@ -1222,7 +1224,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             if (perms & PERM_CLIPBOARD) {
                                 uint32_t tid = 0;
                                 std::vector<VirtualFileEntry> files;
-                                if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
+                                if (!clipboardSyncEnabled_.load()) {
+                                    // The peer has replaced the files it listed before: a paste of them ends instead of waiting
+                                    clipFileMgr_.handleFileCancel(clipFileMgr_.activeTransferId(), 1, SessionTarget::Host);
+                                } else if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
                                     clipFileMgr_.handleRemoteFileList(tid, files, [this](PacketType t, const std::vector<uint8_t>& p) {
                                         // Kept for pastes that may come after this session: nothing local to it may be captured
                                         return sendHostEncryptedPacket(t, 0, p.data(), p.size());
@@ -1236,11 +1241,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 if (r.hasRemaining(sizeof(ClipboardFileRequestHeader))) {
                                     ClipboardFileRequestHeader reqHdr{};
                                     r.readBytes(&reqHdr, sizeof(reqHdr));
-                                    clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
-                                        [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
-                                            enqueueHostPacket(t, 0, p, false);
-                                            return true;
-                                        }, SessionTarget::Host);
+                                    const auto reply = [this, &enqueueHostPacket](PacketType t, const std::vector<uint8_t>& p) {
+                                        enqueueHostPacket(t, 0, p, false);
+                                        return true;
+                                    };
+                                    if (!clipboardSyncEnabled_.load()) ClipboardFileTransferManager::refuseRequest(reqHdr.transferId, reply);
+                                    else clipFileMgr_.handleFileRequest(reqHdr.transferId, reqHdr.fileIndex, reqHdr.offset, reqHdr.length,
+                                        reply, SessionTarget::Host);
                                 }
                             }
                             break;
@@ -1578,7 +1585,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             break;
                         }
                         case PacketType::FILE_BROWSER_LIST_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
+                            if (mayBrowse) {
                                 FileBrowserListReqPayload req;
                                 if (deserializeFileBrowserListReq(rpay.data(), rpay.size(), req)) {
                                     FileBrowserListRespPayload resp;
@@ -1609,7 +1616,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             break;
                         }
                         case PacketType::FILE_BROWSER_ACTION_REQ: {
-                            if (perms & PERM_FILE_TRANSFER) {
+                            if (mayBrowse) {
                                 FileBrowserActionReqPayload req;
                                 if (deserializeFileBrowserActionReq(rpay.data(), rpay.size(), req)) {
                                     FileBrowserActionRespPayload resp;
@@ -1652,7 +1659,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 resp.actionId = req.requestId;
                                 resp.actionType = 0;
                                 resp.statusCode = 1;
-                                if (!(perms & PERM_FILE_TRANSFER)) {
+                                if (!mayBrowse) {
                                     resp.message = "File access is not permitted for this session";
                                 } else {
 #if defined(_WIN32)
