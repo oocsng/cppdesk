@@ -13,6 +13,7 @@ struct FixHWire {
     const PairingKey* hostKey = nullptr;   // loginAsHost: the key it proves, none for a host from before pairing
     uint32_t iterations = CryptoUtils::kDefaultPbkdf2Iterations;   // loginAsHost: what its challenge asks for
     int sendLateMs = 0;  // loginAsViewer: send one more packet after this long, and only then read the answer
+    uint64_t firstSeq = 0;   // loginAsHost: the number on its first encrypted frame (loginAsViewer: set txSeq)
 
     ~FixHWire() { close(); }
     void close() { closeSocketHandle(sock); }
@@ -101,7 +102,8 @@ struct FixHWire {
     bool loginAsHost(uintptr_t accepted, uint64_t hostId, AuthResultCode answer, uint8_t& mode, std::string& digestHex) {
         close();
         sock = accepted;
-        txSeq = rxSeq = 0;
+        txSeq = firstSeq;
+        rxSeq = 0;
         FrameHeader h{};
         std::vector<uint8_t> p;
         if (!readable(5000) || !NetworkEngine::recvFrame(sock, h, p) || h.type != static_cast<uint8_t>(PacketType::HELLO)) return false;

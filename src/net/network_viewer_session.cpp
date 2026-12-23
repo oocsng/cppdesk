@@ -275,6 +275,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     uintptr_t activeVSock = ~uintptr_t(0);
 
     bool refused = false;   // a person said no, or another PC answered: asking again is no use
+    uint64_t viewerRecvSeq = 0;   // one count from the login packets through the session
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
         SOCKET connectedSock = INVALID_SOCKET;
 
@@ -653,7 +654,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 viewerEncrypted_.store(true);
                 sasFingerprint = CryptoUtils::sessionFingerprintHex(viewerSessionKey_);
             }
-            uint64_t viewerRecvSeq = 0;
+            viewerRecvSeq = 0;
             bool sentRebootToken = false;
 
             // 3. Compute & send AUTH_RESPONSE (encrypted)
@@ -950,7 +951,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         if (vSock == ~uintptr_t(0)) break;
 
         // 5. Connected! Receive encrypted video tiles, cursor updates, clipboard, files, and chat
-        uint64_t viewerRecvSeq = 0;
         uint64_t lastMetricTick = nowTickMs();
         uint64_t lastPingTick = 0;
         ClipboardTextSender outgoingText;

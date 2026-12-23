@@ -818,6 +818,60 @@ void fixL_CallerNotLetIn() {
     TEST_ASSERT(v.waitFor(PacketType::CHAT_MESSAGE, 5000));
 }
 
+// Each encrypted frame must carry a higher number than the one before: a gap is fine, going back ends the session
+void fixL_FrameOrder() {
+    std::cout << "[FIX-L] frames that go back...\n" << std::flush;
+    int sent = 0;
+    auto has = [](NetworkEngine& net, const std::string& text) {
+        for (const auto& m : net.chatMessages()) if (m.text == text) return true;
+        return false;
+    };
+    auto chat = [](FixHWire& w, uint64_t number, const std::string& text) {
+        ByteWriter b;
+        b.writeString("Peer");
+        b.writeString(text);
+        w.txSeq = number;
+        return w.send(PacketType::CHAT_MESSAGE, b.buffer());
+    };
+    // first: the number on the peer's login frame; then these are taken, and the last one is not
+    auto run = [&](NetworkEngine& net, FixHWire& peer, const std::vector<uint64_t>& taken, uint64_t back,
+                   const std::function<bool()>& over) {
+        for (const uint64_t n : taken) {
+            const std::string text = "frame " + std::to_string(++sent);
+            TEST_ASSERT(chat(peer, n, text) && fixHWait([&] { return has(net, text); }));
+        }
+        const std::string text = "frame " + std::to_string(++sent);
+        TEST_ASSERT(chat(peer, back, text) && fixHWait(over));
+        TEST_ASSERT(!has(net, text));
+    };
+    struct Case { uint64_t first; std::vector<uint64_t> taken; uint64_t back; };
+    const Case cases[] = {
+        {0, {1, 10, 100}, 50},   // skipped numbers are taken, an older one arriving late is not
+        {0, {1, 2}, 2},          // a repeated frame
+        {20, {}, 3},             // older than the login frame
+    };
+    FixHHost host(4998);
+    TEST_ASSERT(host.net->start());
+    for (const Case& c : cases) {   // the host reading
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 5000));
+        FixHWire v;
+        v.txSeq = c.first;
+        TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+        TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+        run(*host.net, v, c.taken, c.back, [&] { return !host.net->hostSessionStatus().active; });
+    }
+    FixHHost me(4999);
+    TEST_ASSERT(me.net->startViewerOnly());
+    for (const Case& c : cases) {   // the viewer reading
+        FixHListener l;
+        FixHWire h;
+        h.firstSeq = c.first;
+        TEST_ASSERT(fixL_ConnectToFake(*me.net, l, h));
+        run(*me.net, h, c.taken, c.back, [&] { return me.net->viewerStats().state == ViewerConnectionState::Reconnecting; });
+        me.net->disconnectViewer();
+    }
+}
+
 } // namespace
 
 void testFixesL() {
@@ -825,6 +879,7 @@ void testFixesL() {
     fixL_ReconnectIdentity();
     fixL_ChallengeFloor();
     fixL_CallerNotLetIn();
+    fixL_FrameOrder();
     fixL_LoginLimits();
     fixL_StuckSends();
 #if defined(__linux__)
