@@ -159,6 +159,8 @@ public:
 
     // Fixed UI states for snapshot and headless tests; applySnapshotState sets one up.
     static std::vector<std::string> snapshotStateNames();
+    // At most maxBytes of UTF-8 text with "..." at the end when cut, never inside a letter.
+    static std::string shorten(const std::string& s, size_t maxBytes);
     void applySnapshotState(const std::string& name);
     // Opens the "Do it on all" grid on these PCs: the picker's Open grid, and tests.
     void openFleetGrid(const std::vector<FleetMember>& members);
@@ -638,6 +640,7 @@ private:
 
     // Settings Tab vertical scroll & section state
     SettingsPage                 settingsPage_ = SettingsPage::General;
+    std::string                  settingsAsk_;   // the button whose question is showing
     ActiveTab                    settingsBack_ = ActiveTab::Dashboard;   // where Settings was opened from
     std::string                  settingsJump_;                          // a block to scroll to once it is drawn
     std::optional<float>         settingsJumpY_;

@@ -106,6 +106,7 @@ void AppUi::hardResetViewerUiState() {
 
 void AppUi::switchTab(ActiveTab newTab) {
     if (activeTab_ == newTab) return;
+    settingsAsk_.clear();
     if (newTab == ActiveTab::Settings) settingsBack_ = activeTab_;
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab
@@ -1133,6 +1134,19 @@ float AppUi::glideTo(const std::string& key, float target) {
     return a.toggleT;
 }
 
+// What a session that is not simply connected says next to its name
+static const char* stateWord(ViewerConnectionState st) {
+    switch (st) {
+        case ViewerConnectionState::Connected:       return "";
+        case ViewerConnectionState::Error:           return "Error";
+        case ViewerConnectionState::Disconnected:    return "Ended";
+        case ViewerConnectionState::WaitingApproval: return "Waiting";
+        case ViewerConnectionState::WaitingTotp:     return "Code needed";
+        case ViewerConnectionState::Reconnecting:    return "Reconnecting";
+        default:                                     return "Connecting";
+    }
+}
+
 void AppUi::drawSidebar(float height) {
     const float w = theme::sidebarWidth;
     fillRoundRect({ 0.0f, 0.0f, w, height }, 0.0f, COL_BG_NAV);
@@ -1144,6 +1158,8 @@ void AppUi::drawSidebar(float height) {
         size_t count = 0;
         bool on = false;
         std::function<void()> act;
+        std::string note;   // a word after the name, red when the session failed
+        bool failed = false;
     };
     std::vector<Row> rows;
 
@@ -1186,6 +1202,10 @@ void AppUi::drawSidebar(float height) {
                 switchTab(ActiveTab::RemoteSession);
                 sideOpen_ = false;
             } });
+            const ViewerConnectionState st = tab.id != sessionTabs_.activeTabId() ? tab.state
+                                           : snapshotViewerState_ ? *snapshotViewerState_ : network_.viewerStats().state;
+            rows.back().note = stateWord(st);
+            rows.back().failed = st == ViewerConnectionState::Error;
         }
         if (fleet_.size() > 0) {
             rows.push_back({ "side_grid", "Grid (" + std::to_string(fleet_.size()) + ")", UiIcon::Grid, 0, activeTab_ == ActiveTab::Fleet, [this]() {
@@ -1264,10 +1284,10 @@ void AppUi::drawSidebar(float height) {
         const UiRect ar = getWidgetAnimRect(r.id, box);
         if (lit || (!r.on && hT > 0.01f)) fillRoundRect(ar, 7.0f, withAlpha(COL_BG_SELECTED, lit ? 1.0f : 0.6f * hT));
         drawIcon(r.icon, ar.left + 19.0f, ar.centerY(), COL_TEXT_ACCENT, 0.86f);
-        const std::string count = r.count > 99 ? "99+" : r.count > 0 ? std::to_string(r.count) : "";
+        const std::string count = !r.note.empty() ? r.note : r.count > 99 ? "99+" : r.count > 0 ? std::to_string(r.count) : "";
         const float countW = count.empty() ? 0.0f : canvas_->measureTextWidth(count, ui::FontRole::Small) + 8.0f;
         drawText(r.label, { ar.left + 38.0f, ar.top, ar.right - 10.0f - countW, ar.bottom }, r.on ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_PRIMARY);
-        if (!count.empty()) drawText(count, { ar.right - 10.0f - countW, ar.top, ar.right - 10.0f, ar.bottom }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
+        if (!count.empty()) drawText(count, { ar.right - 10.0f - countW, ar.top, ar.right - 10.0f, ar.bottom }, ui::FontRole::Small, r.failed ? COL_DANGER_TEXT : COL_TEXT_MUTED, ui::HAlign::Trailing);
     }
     if (inT < 0.999f) {
         canvas_->popOpacity();
@@ -1316,7 +1336,7 @@ float AppUi::drawDeskBlock(float height) {
         }
         const uint8_t perms = host.permissions;
         const std::tuple<const char*, const char*, uint8_t> switches[] = {
-            { "perm_host_input", "Mouse and keyboard", PERM_INPUT }, { "perm_host_clip", "Clipboard", PERM_CLIPBOARD },
+            { "perm_host_input", "Mouse & keyboard", PERM_INPUT }, { "perm_host_clip", "Clipboard", PERM_CLIPBOARD },
             { "perm_host_file", "File transfer", PERM_FILE_TRANSFER } };
         for (const auto& [id, label, bit] : switches) {
             drawToggleSwitch(id, { lx, y, rx, y + 28.0f }, (perms & bit) != 0, label, [this, perms, bit]() {
@@ -1761,6 +1781,7 @@ void AppUi::startUpdate() {
 
 void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
     if (alpha <= 0.01f) return;
+    if (alpha < 0.995f) canvas_->pushOpacity(alpha);
 
     const float colW = std::min(656.0f, bounds.width() - 64.0f);
     const float mx = std::floor(bounds.left + (bounds.width() - colW) * 0.5f), mrx = mx + colW;
@@ -1785,7 +1806,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
         const float pillW = canvas_->measureTextWidth(isDownloadingUpdate_ ? "Updating 100%" : label, ui::FontRole::Small) + 28.0f;
         const float inT = 1.0f - std::pow(1.0f - std::clamp(updatePillT_, 0.0f, 1.0f), 3.0f);   // ease-out; fade, plus a 4 px slide unless motion is reduced
         const float slide = reduceMotionActive() ? 0.0f : 4.0f * (1.0f - inT);
-        const float a = alpha * inT;
+        const float a = inT;
         const UiRect pill = { right - pillW, y + 5.0f + slide, right, y + 33.0f + slide };
         if (isDownloadingUpdate_) {   // the fill is the download progress
             fillRoundRect(pill, 14.0f, withAlpha(COL_PRIMARY_ACCENT, 0.16f * a));
@@ -2046,6 +2067,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
         } });
         drawPopoverMenu(items, homeMoreRect_.right, homeMoreRect_.bottom + 4.0f, true, homeMore_, homeMoreAnimT_, bounds.right, bounds.bottom, "home_more_menu");
     }
+    if (alpha < 0.995f) canvas_->popOpacity();
 }
 
 
@@ -2168,17 +2190,6 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     if (hostBusy) mark(sideBtn);
 
     // Tabs: as wide as their names, then narrower, then the strip scrolls to the one in use
-    auto stateWord = [](ViewerConnectionState st) -> const char* {
-        switch (st) {
-            case ViewerConnectionState::Connected:       return "";
-            case ViewerConnectionState::Error:           return "Error";
-            case ViewerConnectionState::Disconnected:    return "Ended";
-            case ViewerConnectionState::WaitingApproval: return "Waiting";
-            case ViewerConnectionState::WaitingTotp:     return "Code needed";
-            case ViewerConnectionState::Reconnecting:    return "Reconnecting";
-            default:                                     return "Connecting";
-        }
-    };
     struct Tab { uint32_t id; std::string title, note; bool on; float noteW, w; };
     std::vector<Tab> tabs;
     const bool showFps = identity_.settings().showSessionHud;
@@ -3088,6 +3099,15 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         }, x, rx, y);
     }
 
+    // Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
+    auto askFirst = [this](std::string label, std::string detail, MenuEntry button, const char* question, const char* loss, const char* yes) {
+        if (settingsAsk_ != button.id) {
+            button.act = [this, id = button.id]() { settingsAsk_ = id; };
+            return actionRow(std::move(label), std::move(detail), { button });
+        }
+        return actionRow(question, loss, { { "sett_ask_yes", yes, true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
+                                           { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
+    };
     drawGroup("Your data", {
         actionRow("Received files", network_.fileTransferManager().receiveDirectory(), {
             { "sett_recv_dir_change", "Change", false, [this]() {
@@ -3099,11 +3119,11 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
                 });
             } },
             { "sett_open_recv", "Open", false, [this]() { network_.fileTransferManager().openReceiveDirectoryInExplorer(); } } }, std::nullopt, true),
-        actionRow("History", "The desks you connected to.", { { "sett_clear_recents", "Clear", false, [this]() {
+        askFirst("History", "The desks you connected to.", { "sett_clear_recents", "Clear", false, [this]() {
             identity_.clearRecentSessions();
             showToast("History cleared");
-        } } }),
-        actionRow("All settings", "Put everything back to how it was at first.", { { "sett_reset_defaults", "Reset", true, [this]() {
+        } }, "Remove every desk from Home?", "Names, tags and stars go too. You can't undo this.", "Remove all"),
+        askFirst("All settings", "Put everything back to how it was at first.", { "sett_reset_defaults", "Reset", true, [this]() {
                 identity_.resetSettingsToDefault();
                 network_.applyReceiveDirectory();
                 const auto& ds = identity_.settings();
@@ -3131,7 +3151,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
                 network_.setRelayAddressAndReconnect(relayServerEdit_);
                 updateTotpQrMatrix();
                 showToast("Settings restored to defaults");
-            } } }),
+            } }, "Reset all settings?", "You can't undo this.", "Reset"),
     }, x, rx, y);
 
     drawGroup("About", {
@@ -3589,6 +3609,7 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
 
 void AppUi::openSettingsPage(SettingsPage page) {
     if (settingsPage_ == page) return;
+    settingsAsk_.clear();
     network_.stopVoiceMonitor();
     systemServiceCacheValid_ = false;
     showAudioInputMenu_ = false;
@@ -4907,6 +4928,13 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     if (audioPopAnimT_ > 0.005f) drawAudioVolumePopup(audioBtn.centerX(), menuY);
 }
 
+std::string AppUi::shorten(const std::string& s, size_t maxBytes) {
+    if (s.size() <= maxBytes) return s;
+    size_t cut = maxBytes - 3;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+    return s.substr(0, cut) + "...";
+}
+
 void AppUi::drawClipboardTransferPill(float width, float /*height*/) {
     auto& clipMgr = network_.clipboardFileTransferManager();
     bool active = clipMgr.isTransferActive();
@@ -4950,9 +4978,7 @@ void AppUi::drawClipboardTransferPill(float width, float /*height*/) {
 
     // e.g. "Setup.iso, 78%, 24.6 MB/s"
     char buf[128];
-    if (fname.size() > 18) {
-        fname = fname.substr(0, 15) + "...";
-    }
+    fname = shorten(fname, 18);
     if (speedMBs > 0.05f) {
         std::snprintf(buf, sizeof(buf), "%s, %d%%, %.1f MB/s", fname.c_str(), pct, speedMBs);
     } else {
@@ -7866,6 +7892,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
+            if (!settingsAsk_.empty()) {
+                settingsAsk_.clear();
+                shell_->invalidate();
+                return;
+            }
             if (showAudioInputMenu_ || showAudioOutputMenu_) {
                 showAudioInputMenu_ = false;
                 showAudioOutputMenu_ = false;
@@ -7878,24 +7909,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
-            if (showRewindScrubber_) {
-                showRewindScrubber_ = false;
-                rewindFrozen_ = false;
-                rewindOffsetMs_ = 0;
-                displayedFrameSeq_ = 0;
-                { releaseImage(remoteBitmap_); bitmapW_ = 0; bitmapH_ = 0; }
-                shell_->invalidate();
-                return;
-            }
             if (showTotpModal_) {
                 showTotpModal_ = false;
                 network_.cancelViewerTotp();
                 showToast("2FA challenge cancelled", true);
-                shell_->invalidate();
-                return;
-            }
-            if (showPerformanceHud_) {
-                showPerformanceHud_ = false;
                 shell_->invalidate();
                 return;
             }
@@ -7972,6 +7989,21 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 showDisplayMenu_ = false;
                 showAdminMenu_ = false;
                 showQualityMenu_ = false;
+                shell_->invalidate();
+                return;
+            }
+            // Under every dialog and menu: what stays on the picture
+            if (showRewindScrubber_) {
+                showRewindScrubber_ = false;
+                rewindFrozen_ = false;
+                rewindOffsetMs_ = 0;
+                displayedFrameSeq_ = 0;
+                { releaseImage(remoteBitmap_); bitmapW_ = 0; bitmapH_ = 0; }
+                shell_->invalidate();
+                return;
+            }
+            if (showPerformanceHud_) {
+                showPerformanceHud_ = false;
                 shell_->invalidate();
                 return;
             }
@@ -8661,10 +8693,7 @@ void AppUi::drawOmnibarModal(float width, float height, float modalProgress) {
         drawText(outHdr, { outBox.left + 10.0f, outBox.top + 8.0f, outBox.right - 10.0f, outBox.top + 22.0f },
                  ui::FontRole::Small, rgba(174, 174, 180));
 
-        std::string displayOut = omnibarLastOutput_.empty() ? "No output." : omnibarLastOutput_;
-        if (displayOut.size() > 500) {
-            displayOut = displayOut.substr(0, 500) + "...";
-        }
+        const std::string displayOut = omnibarLastOutput_.empty() ? "No output." : shorten(omnibarLastOutput_, 503);
         drawText(displayOut, { outBox.left + 10.0f, outBox.top + 26.0f, outBox.right - 10.0f, outBox.bottom - 8.0f },
                  ui::FontRole::Mono, rgba(229, 229, 234), ui::HAlign::Leading, ui::VAlign::Top);
     }

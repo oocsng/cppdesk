@@ -569,6 +569,20 @@ void testUiFullScreenBar() {
     TEST_ASSERT(b.has("sess_fullscreen") && !b.has("island_fs_btn"));
 }
 
+// How opaque what is drawn at this place in the list is
+float opacityAt(const std::string& ops, size_t at) {
+    std::vector<float> stack;
+    std::istringstream in(ops.substr(0, at));
+    for (std::string line; std::getline(in, line);) {
+        float o = 1.0f;
+        if (std::sscanf(line.c_str(), "pushOpacity %f", &o) == 1) stack.push_back(o);
+        else if (line.rfind("popOpacity", 0) == 0 && !stack.empty()) stack.pop_back();
+    }
+    float all = 1.0f;
+    for (float o : stack) all *= o;
+    return all;
+}
+
 // A dialog and everything in it fade in together
 void testUiDialogFades() {
     UiBench b(5041, "dashboard_light");
@@ -576,15 +590,7 @@ void testUiDialogFades() {
     const std::string ops = b.frame();
     const size_t text = ops.find("|Keyboard shortcuts");
     TEST_ASSERT(text != std::string::npos);
-    float inside = 1.0f;
-    std::vector<float> stack;
-    std::istringstream in(ops.substr(0, text));
-    for (std::string line; std::getline(in, line);) {
-        float o = 1.0f;
-        if (std::sscanf(line.c_str(), "pushOpacity %f", &o) == 1) stack.push_back(o);
-        else if (line.rfind("popOpacity", 0) == 0 && !stack.empty()) stack.pop_back();
-    }
-    for (float o : stack) inside *= o;
+    const float inside = opacityAt(ops, text);
     TEST_ASSERT(inside > 0.0f && inside < 0.9f);
     TEST_ASSERT(drawsText(b.settle(), "Keyboard shortcuts"));
 }
@@ -717,6 +723,91 @@ void testUiReviewFindings() {
     }
 }
 
+void testUiSmallThings() {
+    const KeyEvent esc{ 0x1B, 0x01, true, false };
+    {   // Home fades in like Settings
+        UiBench b(5060, "home_desks");
+        TEST_ASSERT(b.click("side_settings"));
+        b.settle();
+        TEST_ASSERT(b.click("side_back"));
+        const std::string ops = b.frame();
+        const size_t title = ops.find(" Title "), row = ops.find("|build-01");
+        TEST_ASSERT(title != std::string::npos && row != std::string::npos);
+        TEST_ASSERT(opacityAt(ops, title) < 0.9f && opacityAt(ops, row) < 0.9f);
+        const std::string rest = b.settle();
+        TEST_ASSERT(opacityAt(rest, rest.find(" Title ")) > 0.99f);
+    }
+    {   // Esc closes what is on top first: the volume, a menu, then rewind and stats
+        UiBench b(5061, "session_tools");
+        b.app->onKey(esc);
+        b.settle();
+        TEST_ASSERT(!b.has("audio_pop_slider") && b.has("hud_close_btn") && b.has("btn_rewind_prev"));
+        TEST_ASSERT(b.click("island_qual_btn"));
+        b.settle();
+        b.app->onKey(esc);
+        b.settle();
+        TEST_ASSERT(!b.has("drop_q_low") && b.has("hud_close_btn") && b.has("btn_rewind_prev"));
+        TEST_ASSERT(b.click("island_more_btn"));
+        b.settle();
+        b.app->onKey(esc);
+        b.settle();
+        TEST_ASSERT(!b.has("island_help_btn") && b.has("hud_close_btn") && b.has("btn_rewind_prev"));
+        b.app->onKey(esc);
+        b.app->onKey(esc);
+        b.settle();
+        TEST_ASSERT(!b.has("hud_close_btn") && !b.has("btn_rewind_prev") && b.has("island_fs_btn"));
+    }
+    // Text is cut between letters, never inside one
+    TEST_ASSERT(AppUi::shorten("Setup.iso", 18) == "Setup.iso");
+    TEST_ASSERT(AppUi::shorten("a\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9", 7) == "a\xC3\xA9...");
+    TEST_ASSERT(AppUi::shorten("\xF0\x9F\x98\x80\xF0\x9F\x98\x80", 7) == "\xF0\x9F\x98\x80...");
+    {   // A session that failed says so in the sidebar; one that works says nothing
+        UiBench b(5062, "session_error");
+        TEST_ASSERT(b.click("sess_sidebar"));
+        const std::string ops = b.settle();
+        size_t n = 0;
+        for (size_t at = 0; (at = ops.find("|Error\n", at)) != std::string::npos; ++at) ++n;
+        TEST_ASSERT(n == 2);   // its tab and its row
+        UiBench ok(5062, "session_view");
+        TEST_ASSERT(ok.click("sess_sidebar"));
+        TEST_ASSERT(!drawsText(ok.settle(), "Error") && !drawsText(ok.settle(), "Ended"));
+    }
+    {   // Clearing the desks and resetting the settings ask first
+        UiBench b(5063, "settings_system");
+        b.id.addOrUpdateRecentSession(555000401, "OFFICE-PC", "10.0.0.5:9");
+        const size_t desks = b.id.recentSessions().size();
+        b.h = 1400.0f;
+        b.settle();
+        TEST_ASSERT(b.click("sett_clear_recents"));
+        TEST_ASSERT(b.id.recentSessions().size() == desks);
+        b.settle();
+        TEST_ASSERT(b.click("sett_ask_no"));
+        b.settle();
+        TEST_ASSERT(b.has("sett_clear_recents") && b.id.recentSessions().size() == desks);
+        TEST_ASSERT(b.click("sett_clear_recents"));
+        b.settle();
+        b.app->onKey(esc);
+        b.settle();
+        TEST_ASSERT(!b.has("sett_ask_yes") && b.id.recentSessions().size() == desks);
+        TEST_ASSERT(b.click("sett_clear_recents"));
+        b.settle();
+        TEST_ASSERT(b.click("sett_ask_yes") && b.id.recentSessions().empty());
+        b.settle();
+        AppSettings s = b.id.settings();
+        s.targetFps = 15;
+        b.id.updateSettings(s);
+        TEST_ASSERT(b.click("sett_reset_defaults") && b.id.settings().targetFps == 15);
+        b.settle();
+        TEST_ASSERT(b.click("sett_page_access"));   // leaving the page takes the question away
+        b.settle();
+        TEST_ASSERT(b.click("sett_page_general"));
+        b.settle();
+        TEST_ASSERT(!b.has("sett_ask_yes") && b.click("sett_reset_defaults"));
+        b.settle();
+        TEST_ASSERT(b.click("sett_ask_yes") && b.id.settings().targetFps != 15);
+    }
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -740,4 +831,5 @@ void testMinimalUi() {
     testUiFullScreenBar();
     testUiDialogFades();
     testUiReviewFindings();
+    testUiSmallThings();
 }
