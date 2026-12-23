@@ -1077,6 +1077,12 @@ void testUiShortcutsGoRemote() {
     press(VK_RETURN, { VK_CONTROL, VK_MENU });
     TEST_ASSERT(!b.shell.fullscreen);
 
+    // AltGr is Ctrl+Alt to Windows: it types a letter (Polish l with a stroke, German braces), it is not a shortcut
+    for (uint16_t vk : { uint16_t('L'), uint16_t('7') }) {
+        press(vk, { VK_CONTROL, VK_MENU, VK_RMENU });
+        TEST_ASSERT(arrived(vk));
+    }
+
     // A menu, the drawing board, a dialog, view only: the shortcuts are CppDesk's again
     TEST_ASSERT(b.click("sess_more"));
     b.settle();

@@ -7848,8 +7848,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         return;
     }
+    // Not the right Alt: AltGr is Ctrl+Alt to Windows, and it types letters
+    const bool ctrlAlt = shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_RMENU);
     // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
-    if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || (shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU)) || !controllingRemote())) {
+    if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || ctrlAlt || !controllingRemote())) {
         if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
             float scrollDelta = (vk == VK_NEXT) ? 320.0f : (vk == VK_PRIOR) ? -320.0f : 0.0f;
             if (focusedField_ == FocusedField::None && scrollDelta == 0.0f) {
@@ -8085,7 +8087,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
         // Remote Hotkeys: Ctrl+Alt+[1-9], Ctrl+Alt+0, Ctrl+Alt+G, Ctrl+Alt+L, Ctrl+Alt+D, Ctrl+Alt+Del
-        if (activeTab_ == ActiveTab::RemoteSession && shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU)) {
+        if (activeTab_ == ActiveTab::RemoteSession && ctrlAlt) {
             if (vk == '0' || vk == 'G' || vk == 'g') {
                 network_.selectRemoteMonitor(-1);
                 showToast("Switched to All Displays (Grid View)");
