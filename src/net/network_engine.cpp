@@ -450,8 +450,7 @@ bool NetworkEngine::start() {
     }
 
     if (identity_.instanceId() == 1 && identity_.settings().localRelay) {
-        localRelay_.setAuthKey(identity_.settings().relayAuthKey);
-        localRelay_.start(DEFAULT_RELAY_PORT);
+        startLocalRelayServer(DEFAULT_RELAY_PORT);
     }
 
     running_.store(true);
@@ -480,7 +479,7 @@ void NetworkEngine::stop() {
         relayReconnectRequested_.store(true);
         socket_shutdown(toWinSock(relayControlSock_.load()));
         socket_shutdown(toWinSock(hostListenSock_.load()));
-        localRelay_.stop();
+        stopLocalRelayServer();
 
         try { if (discoveryThread_.joinable()) discoveryThread_.join(); } catch (...) {}
         try { if (relayRegThread_.joinable()) relayRegThread_.join(); } catch (...) {}
@@ -676,7 +675,15 @@ void NetworkEngine::discoveryLoop() {
 
 void NetworkEngine::relayRegistrationLoop() {
     std::vector<std::future<void>> refusals;   // beside this loop, which must keep pinging the relay and serving requests
+    // Another program's connection can hold the relay's port while the app starts, so it is tried again
+    auto retryLocalRelay = [this] {
+        std::lock_guard<std::mutex> lock(localRelayMutex_);
+        if (localRelay_.isRunning() || !running_.load() || identity_.instanceId() != 1 || !identity_.settings().localRelay) return;
+        localRelay_.setAuthKey(identity_.settings().relayAuthKey);
+        localRelay_.start(DEFAULT_RELAY_PORT);
+    };
     while (running_.load()) {
+        retryLocalRelay();
         std::string relayAddr = identity_.relayServerAddress();
         std::string rHost;
         uint16_t rPort = DEFAULT_RELAY_PORT;
@@ -727,6 +734,7 @@ void NetworkEngine::relayRegistrationLoop() {
         bool awaitingRegisterAck = true;
         bool challengeAnswered = false;
         while (running_.load() && !relayReconnectRequested_.load()) {
+            retryLocalRelay();   // a session with another relay stays in this loop
             SOCKET s = toWinSock(localRelaySock);
             if (s == INVALID_SOCKET) break;
 
@@ -810,11 +818,13 @@ void NetworkEngine::relayRegistrationLoop() {
 }
 
 bool NetworkEngine::startLocalRelayServer(uint16_t port) {
+    std::lock_guard<std::mutex> lock(localRelayMutex_);
     localRelay_.setAuthKey(identity_.settings().relayAuthKey);
     return localRelay_.start(port);
 }
 
 void NetworkEngine::stopLocalRelayServer() {
+    std::lock_guard<std::mutex> lock(localRelayMutex_);
     localRelay_.stop();
 }
 

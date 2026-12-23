@@ -175,6 +175,88 @@ void fixL_RelayStaysOff() {
     TEST_ASSERT(net.start() && !net.isLocalRelayRunning());
 }
 
+// A relay key saved in Settings applies to the relay already running on this desk
+void fixL_RelayKeySaved() {
+    std::cout << "[FIX-L] a relay key saved while the relay runs...\n" << std::flush;
+    FixHHost host(4994);
+    TEST_ASSERT(host.net->startLocalRelayServer());
+    const uint16_t port = host.net->localRelayPort();
+    auto accepted = [&](FixHWire& w, uint64_t deskId, const std::string& key) {
+        ByteWriter reg;
+        reg.writeU64(deskId);
+        reg.writeString("Desk");
+        reg.writeString("127.0.0.1");
+        reg.writeU16(1);
+        std::vector<uint8_t> body = reg.buffer();
+        uint8_t flags = 0;
+        if (!key.empty()) {
+            const auto tag = relayowner::computeAuthTag(key, static_cast<uint8_t>(PacketType::RELAY_REGISTER), body.data(), body.size());
+            body.insert(body.end(), tag.begin(), tag.end());
+            flags = relayowner::FLAG_RELAY_AUTH;
+        }
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        return fixHDial(w, port) && NetworkEngine::sendFrame(w.sock, PacketType::RELAY_REGISTER, flags, body.data(), body.size(), w.mu) &&
+               w.readable(5000) && NetworkEngine::recvFrame(w.sock, h, p) &&
+               h.type == static_cast<uint8_t>(PacketType::RELAY_REGISTER_ACK) && p.size() == 1 && p[0] == 1;
+    };
+    FixHWire before, without, with;
+    TEST_ASSERT(accepted(before, 500000001ULL, ""));
+    AppSettings s = host.id.settings();
+    s.relayAuthKey = "fixl-relay-key";
+    host.id.updateSettings(s);
+    host.net->setRelayAddressAndReconnect("127.0.0.1:" + std::to_string(port));   // what Save & Apply does
+    TEST_ASSERT(!accepted(without, 500000002ULL, ""));
+    TEST_ASSERT(accepted(with, 500000003ULL, s.relayAuthKey));
+    TEST_ASSERT(host.net->localRelayPeerCount() == 2);   // the desk that was already there stays
+}
+
+// "Reset all settings" leaves the relay on this desk switched as the user had it
+void fixL_ResetKeepsRelaySwitch() {
+    std::cout << "[FIX-L] reset and the relay switch...\n" << std::flush;
+    FixHHost host(4995);
+    for (const bool on : {false, true}) {
+        AppSettings s = host.id.settings();
+        s.localRelay = on;
+        host.id.updateSettings(s);
+        host.id.resetSettingsToDefault();
+        IdentityManager again(4995);
+        again.setConfigPathForTest(host.dir / "id.ini");
+        again.loadOrCreate();
+        TEST_ASSERT(again.settings().localRelay == on);
+    }
+}
+
+// Another program can hold the relay's port while the app starts: the relay comes up once the port is free
+void fixL_RelayComesUp() {
+    std::cout << "[FIX-L] the relay's port is taken at start...\n" << std::flush;
+    socket_init_network();
+    const socket_t taken = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;   // every address, as the relay binds
+    socklen_t len = sizeof(a);
+    TEST_ASSERT(bind(taken, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 && listen(taken, 5) == 0 &&
+                getsockname(taken, reinterpret_cast<sockaddr*>(&a), &len) == 0);
+    const uint16_t port = ntohs(a.sin_port);
+    setRelayPortForTest(port);
+    {
+        FixHHost host(1);
+        host.id.setRelayServerAddress("127.0.0.1:" + std::to_string(port));
+        TEST_ASSERT(host.net->start() && !host.net->isLocalRelayRunning());
+        socket_close(taken);
+        TEST_ASSERT(fixHWait([&] { return host.net->isLocalRelayRunning(); }, 30000));
+        TEST_ASSERT(fixHWait([&] { return host.net->localRelayPeerCount() == 1; }, 30000));
+        // Switched off it stays off: the switch saves the setting, then stops the relay
+        AppSettings s = host.id.settings();
+        s.localRelay = false;
+        host.id.updateSettings(s);
+        host.net->stopLocalRelayServer();
+        std::this_thread::sleep_for(std::chrono::seconds(8));
+        TEST_ASSERT(!host.net->isLocalRelayRunning());
+    }
+    setRelayPortForTest(0);
+}
+
 #if defined(_WIN32)
 // Another program cannot take over the relay's port
 void fixL_RelayPort() {
@@ -255,6 +337,9 @@ void testFixesL() {
 #endif
     fixL_DeadPeerOptions();
     fixL_RelayStaysOff();
+    fixL_RelayKeySaved();
+    fixL_ResetKeepsRelaySwitch();
+    fixL_RelayComesUp();
 #if defined(_WIN32)
     fixL_RelayPort();
     fixL_SystemPrograms();

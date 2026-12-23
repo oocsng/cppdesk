@@ -185,6 +185,8 @@ struct NetworkDiagnosticResult {
 
 // Test switch: while on, NetworkEngine::start() and RelayServer::start() bind port 0 and report the port the OS gave.
 void setOsAssignedPortsForTest(bool on);
+// With the switch above on, a relay binds this port instead of a free one, so a test can take it first; 0 ends that.
+void setRelayPortForTest(uint16_t port);
 
 class RelayServer {
 public:
@@ -635,6 +637,7 @@ private:
 
     // Relay registration & built-in server
     RelayServer                 localRelay_;
+    std::mutex                  localRelayMutex_;   // the switch, the retry and stop() start and stop it from their own threads
     std::thread                 relayRegThread_;
     std::atomic<uintptr_t>      relayControlSock_{~uintptr_t(0)};
     std::atomic<bool>           relayReconnectRequested_{false};
