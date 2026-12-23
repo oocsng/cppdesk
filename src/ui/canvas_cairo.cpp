@@ -256,8 +256,17 @@ PangoLayout* CairoCanvas::layout(cairo_t* cr, std::string_view utf8, FontRole fo
     cairo_font_options_set_hint_metrics(opts, CAIRO_HINT_METRICS_OFF);
     pango_cairo_context_set_font_options(pango_layout_get_context(l), opts);
     cairo_font_options_destroy(opts);
+    // Pango also rounds each glyph to whole pixels, which spaces Inter unevenly and can make bold as narrow as regular.
+    pango_context_set_round_glyph_positions(pango_layout_get_context(l), FALSE);
     pango_layout_context_changed(l);
     pango_layout_set_font_description(l, fonts_[static_cast<size_t>(font)]);
+    PangoAttrList* attrs = pango_attr_list_new();
+    pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum=1"));   // equal digits, so changing numbers stay put
+    if (font == FontRole::Tooltip) {   // the wrapped text needs more room between its lines than Inter gives
+        pango_attr_list_insert(attrs, pango_attr_line_height_new_absolute(static_cast<int>(1.33f * theme::type::tooltip.size * PANGO_SCALE)));
+    }
+    pango_layout_set_attributes(l, attrs);
+    pango_attr_list_unref(attrs);
     pango_layout_set_text(l, utf8.data(), static_cast<int>(utf8.size()));
     return l;
 }

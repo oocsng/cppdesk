@@ -7739,6 +7739,7 @@ void checkBuiltInFont(Canvas& canvas) {
     if (std::fabs(got - want) > 1.5f) std::cout << "  text is " << got << " wide, Inter is " << want << "\n";
     TEST_ASSERT(std::fabs(got - want) <= 1.5f);
     TEST_ASSERT(canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::BodyBold) > got + 1.0f);
+    TEST_ASSERT(std::fabs(canvas.measureTextWidth("1111111111", ui::FontRole::Body) - canvas.measureTextWidth("0000000000", ui::FontRole::Body)) < 0.5f);
 }
 #endif
 
@@ -8101,6 +8102,8 @@ void testCairoCanvas() {
     checkCanvasBackend<ui::CairoCanvas, CairoTarget>();
     ui::CairoCanvas canvas;
     checkBuiltInFont(canvas);
+    const float twoLines = 2.0f * 1.33f * theme::type::tooltip.size;   // wrapped text has room between its lines
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("nnnn nnnn", ui::FontRole::Tooltip, 40.0f).y - twoLines) < 0.5f);
 }
 #endif
 
