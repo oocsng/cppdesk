@@ -6953,13 +6953,13 @@ void testThemeScales() {
 
     TEST_ASSERT(theme::type::title.size == 26.0f && theme::type::title.weight == 600);
     TEST_ASSERT(theme::type::hero.size == 33.0f && theme::type::hero.weight == 700);
-    TEST_ASSERT(theme::type::heading.size == 18.5f && theme::type::heading.weight == 600);
-    TEST_ASSERT(theme::type::subheading.size == 14.5f && theme::type::subheading.weight == 600);
-    TEST_ASSERT(theme::type::body.size == 13.0f && theme::type::body.weight == 400);
-    TEST_ASSERT(theme::type::bodyBold.size == 13.0f && theme::type::bodyBold.weight == 600);
-    TEST_ASSERT(theme::type::caption.size == 12.0f && theme::type::caption.weight == 400);
+    TEST_ASSERT(theme::type::heading.size == 19.0f && theme::type::heading.weight == 600);
+    TEST_ASSERT(theme::type::subheading.size == 15.0f && theme::type::subheading.weight == 600);
+    TEST_ASSERT(theme::type::body.size == 13.5f && theme::type::body.weight == 400);
+    TEST_ASSERT(theme::type::bodyBold.size == 13.5f && theme::type::bodyBold.weight == 600);
+    TEST_ASSERT(theme::type::caption.size == 12.5f && theme::type::caption.weight == 400);
     TEST_ASSERT(theme::type::mono.size == 14.0f && theme::type::mono.weight == 700);
-    TEST_ASSERT(theme::type::tooltip.size == 11.5f && theme::type::tooltip.weight == 400);
+    TEST_ASSERT(theme::type::tooltip.size == 12.0f && theme::type::tooltip.weight == 400);
 
     // Everyday UI never bounces: every motion spring is critically damped.
     for (const auto& s : { theme::motion::themeBlend, theme::motion::hover, theme::motion::press,
