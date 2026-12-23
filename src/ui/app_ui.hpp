@@ -446,6 +446,7 @@ private:
     void refreshSystemServiceCache();
     void toggleScreenRecording();
     void sendChatFromInput();
+    void showChatNotSent();
     void sendTerminalFromInput();
     void toggleFullscreen();
     void toggleShortcutsModal();

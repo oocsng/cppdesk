@@ -11,6 +11,7 @@ struct FixHWire {
     uint8_t perms = 0;   // what the host granted
     int result = -1;     // the AuthResultCode it sent
     const PairingKey* hostKey = nullptr;   // loginAsHost: the key it proves, none for a host from before pairing
+    uint32_t iterations = CryptoUtils::kDefaultPbkdf2Iterations;   // loginAsHost: what its challenge asks for
     int sendLateMs = 0;  // loginAsViewer: send one more packet after this long, and only then read the answer
 
     ~FixHWire() { close(); }
@@ -133,7 +134,7 @@ struct FixHWire {
         }
         const std::array<uint8_t, 16> salt{};
         w.writeBytes(salt.data(), salt.size());
-        w.writeU32(CryptoUtils::kMinPbkdf2Iterations);
+        w.writeU32(iterations);
         if (!NetworkEngine::sendFrame(sock, PacketType::AUTH_CHALLENGE, 0, w.buffer().data(), w.buffer().size(), mu)) return false;
         if (!ecdh.computeSharedSessionKey(viewerPub.data(), viewerPub.size(), hostId, viewerId, nonce, key)) return false;
         if (!tx.initialize(key, true) || !rx.initialize(key, true)) return false;

@@ -119,6 +119,8 @@ public:
     static constexpr uint32_t kDefaultPbkdf2Iterations = 200000;
     static constexpr uint32_t kMinPbkdf2Iterations     = 10000;
     static constexpr uint32_t kMaxPbkdf2Iterations     = 2000000;
+    // A viewer answers no challenge below this: what every released host asks for, so it does not rise with the default
+    static constexpr uint32_t kViewerMinPbkdf2Iterations = 200000;
     static constexpr size_t   kPbkdf2SaltLen           = 16;
 
     // PBKDF2-HMAC-SHA256 key derivation

@@ -295,6 +295,7 @@ public:
     void setAutoAcceptIncoming(bool autoAccept, uint8_t defaultPerms = PERM_ALL);
 
     HostSessionStatus hostSessionStatus() const;
+    bool isCallerWaiting() const { return activeHostClientSock_.load() != ~uintptr_t(0) && !hostLetIn_.load(); }
     void updateHostSessionPermissions(uint8_t newPermissions);
     void disconnectHostClient();
     void endHostSession();   // the host user ends it: unlike a restart, this also ends the viewer's right to come back
@@ -655,6 +656,7 @@ private:
     std::array<uint8_t, 32>     hostSessionKey_{};
     uint64_t                    hostSendSeq_ = 0;
     std::atomic<bool>           hostEncrypted_{false};
+    std::atomic<bool>           hostLetIn_{false};   // this caller's login was accepted
 
     struct BruteForceRecord {
         int      failedCount = 0;

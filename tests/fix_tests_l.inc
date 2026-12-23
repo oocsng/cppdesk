@@ -482,11 +482,91 @@ void fixL_SystemPrograms() {
 }
 #endif
 
+// The viewer answers a challenge only if it asks for the work every released host asks for
+void fixL_ChallengeFloor() {
+    std::cout << "[FIX-L] a challenge with less work than any host sends...\n" << std::flush;
+    FixHHost me(4996);
+    TEST_ASSERT(me.net->startViewerOnly());
+    FixHListener l;
+    FixHWire host;
+    uint8_t mode = 0xFF;
+    std::string digest;
+    auto serve = [&](uint32_t iterations) {
+        mode = 0xFF;
+        host.iterations = iterations;
+        me.net->connectToRemote("127.0.0.1:" + std::to_string(l.port), "pw");
+        const uintptr_t s = l.accept(15000);
+        return s != ~uintptr_t(0) && host.loginAsHost(s, 500000023ULL, AuthResultCode::Accepted, mode, digest);
+    };
+    for (const uint32_t low : {CryptoUtils::kMinPbkdf2Iterations, 199999u}) {
+        TEST_ASSERT(!serve(low) && mode == 0xFF);
+        TEST_ASSERT(fixHWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Error; }));
+    }
+    TEST_ASSERT(serve(200000) && mode == AUTH_MODE_PASSWORD_BOUND);
+    me.net->disconnectViewer();
+}
+
+// A caller who is not let in yet gets the login and nothing else
+void fixL_CallerNotLetIn() {
+    std::cout << "[FIX-L] sends while a caller is not let in...\n" << std::flush;
+    FixHHost host(4997);
+    host.net->setAutoAcceptIncoming(false);
+    TEST_ASSERT(host.net->start());
+    const uint16_t port = host.net->hostListenPort();
+    auto nothingGoesOut = [&] {
+        TEST_ASSERT(!host.net->sendChatMessage("private"));
+        TEST_ASSERT(!host.net->sendChatImage({1, 2, 3}, 1, 1));
+        TEST_ASSERT(!host.net->sendScratchpadText("private", 0, SessionTarget::Host));
+    };
+    {
+        FixHWire stranger;   // says hello and never logs in
+        EcdhKeyExchange ecdh;
+        TEST_ASSERT(ecdh.initialize() && fixHDial(stranger, port));
+        const auto& pub = ecdh.localPublicKey();
+        ByteWriter hello;
+        hello.writeU16(PROTOCOL_VERSION);
+        hello.writeU64(400000003ULL);
+        hello.writeString("Stranger");
+        hello.writeU16(static_cast<uint16_t>(pub.size()));
+        hello.writeBytes(pub.data(), pub.size());
+        hello.writeString(CPP_DESK_VERSION);
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        TEST_ASSERT(NetworkEngine::sendFrame(stranger.sock, PacketType::HELLO, 0, hello.buffer().data(), hello.buffer().size(), stranger.mu));
+        TEST_ASSERT(stranger.readable(8000) && NetworkEngine::recvFrame(stranger.sock, h, p) &&
+                    h.type == static_cast<uint8_t>(PacketType::AUTH_CHALLENGE));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // the host has the session key by now
+        nothingGoesOut();
+        host.net->updateHostSessionPermissions(PERM_ALL);
+        TEST_ASSERT(!stranger.readable(300));
+        // The chat box says so
+        FakeShell shell;
+        AppUi app(host.id, *host.net, shell, "");
+        app.restoreFromTray(NotificationType::ChatMessage);
+        app.onText("private");
+        app.onText("\r");
+        TEST_ASSERT(drawK(app).find("|Not sent: the caller has not been let in yet") != std::string::npos);
+    }
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 15000));
+    FixHWire v;
+    auto login = std::async(std::launch::async, [&] { return v.loginAsViewer(port, 400000004ULL); });
+    TEST_ASSERT(fixHWait([&] { return host.net->pendingIncomingRequest().active; }));
+    nothingGoesOut();
+    host.net->respondToIncomingRequest(true, PERM_ALL);
+    TEST_ASSERT(login.get());
+    TEST_ASSERT(v.waitFor(PacketType::PROFILE_PICTURE, 5000));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }));
+    TEST_ASSERT(host.net->sendChatMessage("hello"));
+    TEST_ASSERT(v.waitFor(PacketType::CHAT_MESSAGE, 5000));
+}
+
 } // namespace
 
 void testFixesL() {
     std::cout << "[TEST FIXES L] Security review...\n" << std::flush;
     fixL_ReconnectIdentity();
+    fixL_ChallengeFloor();
+    fixL_CallerNotLetIn();
     fixL_LoginLimits();
     fixL_StuckSends();
 #if defined(__linux__)
