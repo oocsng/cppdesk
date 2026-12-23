@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot-home.png" alt="CppDesk home screen: saved desks on the left, this desk's ID and session code on the right" width="860">
+  <img src="assets/screenshot-home.png" alt="CppDesk home screen: a list of saved desks, with this desk's ID and session code at the bottom left" width="860">
 </p>
 
 CppDesk is a remote desktop client and host built with modern C++ and native rendering (Direct2D on Windows, CoreGraphics on macOS, Cairo/Pango on X11 on Linux). It runs standalone, with no installer, registry clutter or external runtime. Sessions authenticate with ephemeral or permanent keys and are end-to-end encrypted.
@@ -42,8 +42,8 @@ Each machine has a 9-digit desk ID (`XXX XXX XXX`). Access is granted with a pas
 
 | | |
 | --- | --- |
-| ![Home screen in the dark theme with a saved desk's menu open](assets/screenshot-home-dark.png)<br>Saved desks, dark theme | ![Active session card with mouse, clipboard and file transfer switches and a Disconnect button](assets/screenshot-active-session.png)<br>Someone connected: choose what they can do |
-| ![Files panel with a drop area and a transfer list](assets/screenshot-files.png)<br>File transfer, explorer and folder sync | ![Display and quality settings: presets, frame rate and scaling](assets/screenshot-settings.png)<br>Display and quality settings |
+| ![Home screen in the dark theme with a saved desk's menu open](assets/screenshot-home-dark.png)<br>Saved desks, dark theme | ![Controlling another computer: its screen fills the window under one thin bar](assets/screenshot-active-session.png)<br>Controlling another computer |
+| ![Files panel with a drop area and a transfer list](assets/screenshot-files.png)<br>File transfer, explorer and folder sync | ![Picture and sound settings: presets, frame rate and scaling](assets/screenshot-settings.png)<br>Picture and sound settings |
 
 These are drawn by the app itself with sample data (`CppDesk.exe --ui-snapshot <folder>`).
 
@@ -75,7 +75,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 
 - Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication with GDI fallback on Windows, ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low Bandwidth 15 FPS, Balanced 30 FPS, High Bandwidth 45 FPS, Very High 60 FPS).
 - Multi-session management: Tabbed interface for controlling multiple remote machines at once, with live ping indicators and unread chat counters.
-- File transfer and folder sync: Drag-and-drop file delivery with chunked progress tracking and SHA-256 integrity checks. Folder sync pushes, pulls or merges both ways, and shows every copy and delete in a preview before you start. It is off until the other desk chooses a shared sync folder under Settings > Permissions, and it needs CppDesk v1.0.3 or newer on both desks.
+- File transfer and folder sync: Drag-and-drop file delivery with chunked progress tracking and SHA-256 integrity checks. Folder sync pushes, pulls or merges both ways, and shows every copy and delete in a preview before you start. It is off until the other desk chooses a shared sync folder under Settings > Access, and it needs CppDesk v1.0.3 or newer on both desks.
 - Audio and voice intercom: Full-duplex microphone chat with live VU meters, device selection dropdowns, and remote system loopback sound streaming.
 - Session recording and instant rewind: Record a session to a Motion JPEG AVI file with an integrated in-app player (a long recording continues in a new file every 4 GiB), or scrub backwards through a rolling frame cache without interrupting the connection.
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (`Ctrl+Shift+P`).
@@ -122,7 +122,7 @@ Two machines on one LAN need nothing more. To connect across networks you can ru
 dotnet run --project relay-dotnet -c Release -- --port 50999 --auth-key <secret>
 ```
 
-The key can also come from the `CPPDESK_RELAY_AUTH_KEY` environment variable. On each machine, open Settings > Network & Relay and enter the relay's address and the same key. There is no public relay.
+The key can also come from the `CPPDESK_RELAY_AUTH_KEY` environment variable. On each machine, open Settings > Network and enter the relay's address and the same key. There is no public relay.
 
 ## Building from source
 
@@ -265,7 +265,7 @@ If you hit a bug, a connection failure, or want to suggest an improvement, [open
 
 Include in your report:
 - Operating system and version (for example, Windows 11 23H2 x64, macOS 14.5, Ubuntu 24.04 X11)
-- CppDesk version (for example, v1.0.4; it is shown in Settings > About & Data)
+- CppDesk version (for example, v1.1.0; it is shown in Settings > General > About)
 - Connection type (Direct LAN or Relay)
 - Steps to reproduce, along with relevant log lines or status messages
 
