@@ -70,6 +70,8 @@ public:
     virtual bool setFullscreen(bool on) = 0;
     // Match the window frame (title bar) to the dark or light theme.
     virtual void setDarkTitleBar(bool dark) = 0;
+    // Draw everything at the text size chosen in the settings.
+    virtual void applyTextSize() = 0;
     // Close the app.
     virtual void quitApp() = 0;
     // Relaunch with administrator rights; true if the new instance started (this one should then quit).

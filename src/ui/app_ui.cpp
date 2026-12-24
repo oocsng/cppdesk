@@ -3084,12 +3084,22 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         changeSettings([&](AppSettings& ns) { ns.darkTheme = dark; });
         applyWindowThemeAttribute();
     };
+    auto setText = [this](uint8_t size) {
+        changeSettings([&](AppSettings& ns) { ns.textSize = size; });
+        shell_->applyTextSize();
+    };
     auto setMotion = [this](uint8_t m) { changeSettings([&](AppSettings& ns) { ns.reduceMotion = m; }); };
     drawGroup("Appearance", {
         controlRow("Theme", 180.0f, [=, this](const UiRect& c) {
             drawSegmented(c, { { "sett_theme_light", "Light", false, [setTheme]() { setTheme(false); } },
                                { "sett_theme_dark", "Dark", false, [setTheme]() { setTheme(true); } } }, s.darkTheme ? 1 : 0);
         }),
+        controlRow("Text size", 320.0f, [=, this](const UiRect& c) {
+            drawSegmented(c, { { "sett_text_Small", "Small", false, [setText]() { setText(0); } },
+                               { "sett_text_Medium", "Medium", false, [setText]() { setText(1); } },
+                               { "sett_text_Large", "Large", false, [setText]() { setText(2); } },
+                               { "sett_text_Largest", "Largest", false, [setText]() { setText(3); } } }, s.textSize);
+        }, "Makes words, buttons and rows bigger together."),
         controlRow("Reduce motion", 240.0f, [=, this](const UiRect& c) {
             drawSegmented(c, { { "sett_motion_System", "System", false, [setMotion]() { setMotion(0); } },
                                { "sett_motion_On", "On", false, [setMotion]() { setMotion(1); } },
@@ -3202,6 +3212,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
                 totpEnrollFeedback_.clear();
                 totpEnrollSuccess_ = false;
                 applyWindowThemeAttribute();
+                shell_->applyTextSize();
                 scaleMode_ = static_cast<ScaleMode>(std::clamp<int>(ds.defaultScaleMode, 0, 3));
                 network_.setAudioVolume(ds.defaultAudioVolume);
                 network_.setAudioMuted(ds.audioMutedDefault);

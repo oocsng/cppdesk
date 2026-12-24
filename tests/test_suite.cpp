@@ -632,6 +632,7 @@ void testAppSettingsAndAdaptiveFps() {
         AppSettings s = idSave.settings();
         s.darkTheme = true;
         s.reduceMotion = 1;
+        s.textSize = 3;
         s.targetFps = 60;
         s.adaptiveFps = false;
         s.defaultQuality = QualityPreset::LowBandwidth;
@@ -654,6 +655,7 @@ void testAppSettingsAndAdaptiveFps() {
         AppSettings loaded = idLoad.settings();
         TEST_ASSERT(loaded.darkTheme == true);
         TEST_ASSERT(loaded.reduceMotion == 1);
+        TEST_ASSERT(loaded.textSize == 3);
         TEST_ASSERT(loaded.targetFps == 60);
         TEST_ASSERT(loaded.adaptiveFps == false);
         TEST_ASSERT(loaded.defaultQuality == QualityPreset::LowBandwidth);
@@ -674,6 +676,7 @@ void testAppSettingsAndAdaptiveFps() {
         AppSettings def = idLoad.settings();
         TEST_ASSERT(def.darkTheme == false);
         TEST_ASSERT(def.reduceMotion == 0);
+        TEST_ASSERT(def.textSize == 1);
         TEST_ASSERT(def.targetFps == 30);
         TEST_ASSERT(def.adaptiveFps == true);
         TEST_ASSERT(def.defaultQuality == QualityPreset::Balanced);
@@ -7033,6 +7036,13 @@ void testDpiConversion() {
     SpanFit secondMonitor = fitSpanToWork(50, 800, 1920, 3840);
     TEST_ASSERT(secondMonitor.size == 800 && secondMonitor.pos == 1920);
 
+    // The text size makes the whole window bigger, but never so much that the smallest window leaves the screen.
+    TEST_ASSERT(textScale(0, 9.0f) == 1.0f);
+    for (uint8_t size = 1; size < 4; ++size) TEST_ASSERT(textScale(size, 9.0f) >= textScale(size - 1, 9.0f) + 0.1f);
+    TEST_ASSERT(textScale(200, 9.0f) == textScale(3, 9.0f));
+    TEST_ASSERT(textScale(3, 1.2f) == 1.2f);
+    TEST_ASSERT(textScale(3, 0.5f) == 1.0f);   // a tiny screen keeps the normal size
+
     // 1:1 mode: the canvas origin must land on a whole physical pixel, or the image is resampled and soft.
     float snapped = snapToPx(10.4f, 144);
     TEST_ASSERT(dipToPx(snapped, 144) == 16);
@@ -9178,6 +9188,8 @@ public:
     bool fullscreen = false;
     bool setFullscreen(bool on) override { fullscreen = on; return true; }
     void setDarkTitleBar(bool) override {}
+    int textSizes = 0;
+    void applyTextSize() override { ++textSizes; }
     void quitApp() override {}
     bool relaunchElevated() override { return false; }
     void playAlertSound() override {}

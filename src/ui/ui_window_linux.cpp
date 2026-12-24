@@ -2,6 +2,7 @@
 
 #include "ui_window.hpp"
 #include "canvas_cairo.hpp"
+#include "dpi.hpp"
 #include "../capture/wayland_helpers.hpp"
 #include "../capture/xlib_threads.hpp"
 #include "../control/input_injector.hpp"
@@ -148,7 +149,8 @@ struct CppDeskWindowLinuxImpl {
     Cursor cursors[5] = {};
     ui::CursorShape currentCursor = ui::CursorShape::Arrow;
 
-    float scale = 1.0f;
+    float screenScale = 1.0f;   // the desktop's own scale
+    float scale = 1.0f;         // pixels per DIP: screenScale times the user's text size
     int widthPx = 0, heightPx = 0;
     bool useShm = false;
     XShmSegmentInfo shm{};
@@ -240,6 +242,35 @@ struct CppDeskWindowLinuxImpl {
         }
         if (data) XFree(data);
         return found;
+    }
+
+    int minWidthPx() const { return static_cast<int>(kMinWidthDips * scale); }
+    int minHeightPx() const { return static_cast<int>(kMinHeightDips * scale); }
+
+    void updateScale() {
+        const float room = std::min(static_cast<float>(DisplayWidth(dpy, screen)) / (kMinWidthDips * screenScale),
+                                    static_cast<float>(DisplayHeight(dpy, screen)) / (kMinHeightDips * screenScale));
+        scale = screenScale * textScale(identity.settings().textSize, room);
+    }
+
+    void setMinSize() {
+        XSizeHints* hints = XAllocSizeHints();
+        hints->flags = PMinSize;
+        hints->min_width = minWidthPx();
+        hints->min_height = minHeightPx();
+        XSetWMNormalHints(dpy, win, hints);
+        XFree(hints);
+    }
+
+    void applyTextSize() {
+        updateScale();
+        setMinSize();
+        // Bigger text needs a bigger smallest window: grow this one if it is now too small.
+        if (widthPx < minWidthPx() || heightPx < minHeightPx()) {
+            XResizeWindow(dpy, win, static_cast<unsigned>(std::max(widthPx, minWidthPx())), static_cast<unsigned>(std::max(heightPx, minHeightPx())));
+        }
+        allocateBackBuffer(widthPx, heightPx);
+        app->onResized();
     }
 
     void setThemeVariant(bool dark) {
@@ -537,6 +568,9 @@ public:
     }
     void setDarkTitleBar(bool dark) override {
         if (live()) w_->setThemeVariant(dark);
+    }
+    void applyTextSize() override {
+        if (live()) w_->applyTextSize();
     }
     void quitApp() override {
         if (w_) w_->requestClose();
@@ -958,7 +992,8 @@ bool CppDeskWindow::create(void* displayContext, int /*showCommand*/) {
         std::cerr << "CppDesk: unsupported X visual (needs 24-bit TrueColor).\n";
         return false;
     }
-    w.scale = UiPlatform::dpiScaleFromXftDpi(XGetDefault(w.dpy, "Xft", "dpi"));
+    w.screenScale = UiPlatform::dpiScaleFromXftDpi(XGetDefault(w.dpy, "Xft", "dpi"));
+    w.updateScale();
 
     w.wmProtocols = XInternAtom(w.dpy, "WM_PROTOCOLS", False);
     w.wmDelete = XInternAtom(w.dpy, "WM_DELETE_WINDOW", False);
@@ -973,9 +1008,9 @@ bool CppDeskWindow::create(void* displayContext, int /*showCommand*/) {
     const int offset = (identity_.instanceId() - 1) * 44;
     const int screenW = DisplayWidth(w.dpy, w.screen), screenH = DisplayHeight(w.dpy, w.screen);
     // Fit the screen, but never below the minimum size (WSLg's X screen can report 640x480).
-    const int widthPx = std::max(static_cast<int>(kMinWidthDips * w.scale),
+    const int widthPx = std::max(w.minWidthPx(),
                                  std::min(screenW, static_cast<int>(kInitialWidthDips * w.scale)));
-    const int heightPx = std::max(static_cast<int>(kMinHeightDips * w.scale),
+    const int heightPx = std::max(w.minHeightPx(),
                                   std::min(screenH, static_cast<int>(kInitialHeightDips * w.scale)));
 
     XSetWindowAttributes attrs{};
@@ -998,12 +1033,7 @@ bool CppDeskWindow::create(void* displayContext, int /*showCommand*/) {
     XClassHint cls{ const_cast<char*>("cppdesk"), const_cast<char*>("CppDesk") };
     XSetClassHint(w.dpy, w.win, &cls);
     XSetWMProtocols(w.dpy, w.win, &w.wmDelete, 1);
-    XSizeHints* hints = XAllocSizeHints();
-    hints->flags = PMinSize;
-    hints->min_width = static_cast<int>(kMinWidthDips * w.scale);
-    hints->min_height = static_cast<int>(kMinHeightDips * w.scale);
-    XSetWMNormalHints(w.dpy, w.win, hints);
-    XFree(hints);
+    w.setMinSize();
     {
         std::vector<uint8_t> bgra;
         int iw = 0, ih = 0;
@@ -1056,7 +1086,7 @@ bool CppDeskWindow::create(void* displayContext, int /*showCommand*/) {
         std::vector<uint8_t> bgra;
         int iw = 0, ih = 0;
         decodeAppIcon(bgra, iw, ih);
-        w.tray = std::make_unique<X11Tray>(w.dpy, w.screen, w.scale, std::move(bgra), iw, ih);
+        w.tray = std::make_unique<X11Tray>(w.dpy, w.screen, w.screenScale, std::move(bgra), iw, ih);
     }
     w.gc = XCreateGC(w.dpy, w.win, 0, nullptr);
     w.allocateBackBuffer(widthPx, heightPx);

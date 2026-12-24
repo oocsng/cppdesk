@@ -91,6 +91,8 @@ private:
     void discardDeviceResources();
     void releaseGraphics();
     void applyWindowThemeAttribute();
+    void updateDpi(HMONITOR monitor);
+    void applyTextSize();
     void onPaint();
     bool loadAppIconPixels(std::vector<uint8_t>& bgra, int& width, int& height);
     void onDropFiles(HDROP hDrop);
@@ -105,7 +107,8 @@ private:
     IdentityManager&        identity_;
     NetworkEngine&          network_;
     HWND                    hwnd_ = nullptr;
-    unsigned                dpi_ = 96;
+    unsigned                monitorDpi_ = 96;
+    unsigned                dpi_ = 96;                 // what everything is drawn at: monitorDpi_ times the user's text size
     WINDOWPLACEMENT         savedWindowPlacement_{};
     int64_t                 qpcFreq_ = 0;
     int64_t                 lastQpcCounter_ = 0;

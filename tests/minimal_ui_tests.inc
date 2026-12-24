@@ -124,6 +124,16 @@ void testUiSegmentSlides() {
     }
 }
 
+// The text size is saved and used at once, and resetting the settings puts it back
+void testUiTextSize() {
+    UiBench b(5032, "settings_appearance");
+    TEST_ASSERT(b.click("sett_text_Largest"));
+    TEST_ASSERT(b.id.settings().textSize == 3 && b.shell.textSizes == 1);
+    b.settle();
+    TEST_ASSERT(b.click("sett_text_Small"));
+    TEST_ASSERT(b.id.settings().textSize == 0 && b.shell.textSizes == 2);
+}
+
 // A control without words shows its name after a short rest of the pointer, on every screen
 void testUiHoverNames() {
     UiBench b(5003, "settings_permissions");
@@ -856,7 +866,9 @@ void testUiSmallThings() {
         b.settle();
         TEST_ASSERT(!b.has("sett_ask_yes") && b.click("sett_reset_defaults"));
         b.settle();
+        const int sized = b.shell.textSizes;
         TEST_ASSERT(b.click("sett_ask_yes") && b.id.settings().targetFps != 15);
+        TEST_ASSERT(b.shell.textSizes == sized + 1);
     }
 }
 
@@ -1294,6 +1306,7 @@ void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
     testUiSegmentSlides();
+    testUiTextSize();
     testUiHoverNames();
     testUiSidebarKeepsTheGuest();
     testUiSidebarNavigates();

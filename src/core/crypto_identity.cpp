@@ -672,6 +672,8 @@ bool IdentityManager::loadOrCreate() {
                 settings_.darkTheme = (val == "1" || val == "true");
             } else if (key == "reduce_motion") {
                 try { settings_.reduceMotion = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 2)); } catch (...) {}
+            } else if (key == "text_size") {
+                try { settings_.textSize = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 3)); } catch (...) {}
             } else if (key == "target_fps") {
                 try { settings_.targetFps = clampTargetFps(static_cast<uint8_t>(std::stoi(val))); } catch (...) {}
             } else if (key == "adaptive_fps") {
@@ -915,6 +917,7 @@ bool IdentityManager::save() const {
         out << "relay_mode=" << static_cast<int>(settings_.relayMode) << "\n";
         out << "dark_theme=" << (settings_.darkTheme ? "1" : "0") << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";
+        out << "text_size=" << static_cast<int>(settings_.textSize) << "\n";
         out << "target_fps=" << static_cast<int>(clampTargetFps(settings_.targetFps)) << "\n";
         out << "adaptive_fps=" << (settings_.adaptiveFps ? "1" : "0") << "\n";
         out << "default_quality=" << static_cast<int>(settings_.defaultQuality) << "\n";

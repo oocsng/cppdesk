@@ -57,6 +57,9 @@ std::string wideToUtf8(const wchar_t* w) {
 
 } // namespace
 
+constexpr float kMinWidthDips = 900.0f;    // the smallest window every screen fits in
+constexpr float kMinHeightDips = 600.0f;
+
 // ---------------- Windows Platform Shell ----------------
 
 class WinShell : public ui::PlatformShell {
@@ -156,6 +159,7 @@ public:
 
     bool setFullscreen(bool on) override { return w_.hwnd_ ? w_.setFullscreenWindow(on) : false; }
     void setDarkTitleBar(bool) override { w_.applyWindowThemeAttribute(); }
+    void applyTextSize() override { w_.applyTextSize(); }
     void setFrameIntervalMs(unsigned ms) override {
         if (w_.hwnd_) SetTimer(w_.hwnd_, 1, ms, nullptr);
     }
@@ -390,6 +394,36 @@ CppDeskWindow::~CppDeskWindow() {
     releaseGraphics();
 }
 
+// The scale of `monitor` times the user's text size
+void CppDeskWindow::updateDpi(HMONITOR monitor) {
+    float room = 1.0f;
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, &info)) {
+        room = std::min(static_cast<float>(info.rcWork.right - info.rcWork.left) / static_cast<float>(dipToPx(kMinWidthDips, monitorDpi_)),
+                        static_cast<float>(info.rcWork.bottom - info.rcWork.top) / static_cast<float>(dipToPx(kMinHeightDips, monitorDpi_)));
+    }
+    dpi_ = static_cast<unsigned>(static_cast<float>(monitorDpi_) * textScale(identity_.settings().textSize, room));
+}
+
+void CppDeskWindow::applyTextSize() {
+    if (!hwnd_) return;
+    const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    updateDpi(monitor);
+    if (renderTarget_) renderTarget_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+    // Bigger text needs a bigger smallest window: grow this one if it is now too small.
+    RECT r{};
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const int minW = dipToPx(kMinWidthDips, dpi_), minH = dipToPx(kMinHeightDips, dpi_);
+    if (GetWindowRect(hwnd_, &r) && (r.right - r.left < minW || r.bottom - r.top < minH) && GetMonitorInfoW(monitor, &info)) {
+        const SpanFit x = fitSpanToWork(r.left, std::max<int>(r.right - r.left, minW), info.rcWork.left, info.rcWork.right);
+        const SpanFit y = fitSpanToWork(r.top, std::max<int>(r.bottom - r.top, minH), info.rcWork.top, info.rcWork.bottom);
+        SetWindowPos(hwnd_, nullptr, x.pos, y.pos, x.size, y.size, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    app_->onResized();
+}
+
 void CppDeskWindow::applyWindowThemeAttribute() {
     if (!hwnd_) return;
     BOOL dark = identity_.settings().darkTheme ? TRUE : FALSE;
@@ -449,8 +483,9 @@ bool CppDeskWindow::create(HINSTANCE hInstance, int nCmdShow) {
 
     // The window may have opened on a monitor whose DPI differs from the system DPI. Size it for that monitor
     // and keep it inside the work area: 1220x760 DIPs at 150% is taller than a 1080p screen.
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0) dpi_ = 96;
+    monitorDpi_ = GetDpiForWindow(hwnd_);
+    if (monitorDpi_ == 0) monitorDpi_ = 96;
+    updateDpi(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST));
     {
         const int widthPx = dipToPx(kInitialWidthDips, dpi_);
         const int heightPx = dipToPx(kInitialHeightDips, dpi_);
@@ -749,9 +784,10 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DPICHANGED: {
-            dpi_ = HIWORD(wParam);
-            if (dpi_ == 0) dpi_ = 96;
+            monitorDpi_ = HIWORD(wParam);
+            if (monitorDpi_ == 0) monitorDpi_ = 96;
             const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+            updateDpi(MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST));
             SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
@@ -870,8 +906,8 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-            mmi->ptMinTrackSize.x = dipToPx(900.0f, dpi_);
-            mmi->ptMinTrackSize.y = dipToPx(600.0f, dpi_);
+            mmi->ptMinTrackSize.x = dipToPx(kMinWidthDips, dpi_);
+            mmi->ptMinTrackSize.y = dipToPx(kMinHeightDips, dpi_);
             return 0;
         }
 
