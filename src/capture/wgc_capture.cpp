@@ -38,8 +38,7 @@ using ABI::Windows::Graphics::DirectX::Direct3D11::IDirect3DSurface;
 using ::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
 using FrameHandler = ABI::Windows::Foundation::ITypedEventHandler<wgc::Direct3D11CaptureFramePool*, IInspectable*>;
 
-// Holds the newest picture only. Left in the pool, pictures get old while the loop is busy, and the privacy cloak would
-// cover where a window is now, not where that picture shows it.
+// Holds the newest picture only. Left in the pool, pictures get old while the loop is busy.
 class NewestFrame final : public FrameHandler {
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
