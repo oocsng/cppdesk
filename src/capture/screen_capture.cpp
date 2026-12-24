@@ -211,8 +211,6 @@ thread_local ThreadZstdContext tl_zstd;
 
 // ---------------- TileCodec ----------------
 
-static std::mutex g_gdiplusCodecMutex;
-
 void TileCodec::initGdiPlus() {
 #if defined(_WIN32)
     std::call_once(g_gdiplusInitFlag, []() {
@@ -252,7 +250,7 @@ bool TileCodec::decompressZstd(const void* src, size_t srcLen, void* dst, size_t
 
 #if defined(_WIN32)
 
-// No codec lock: every object here is this call's own, and a recorder's whole frame would hold up tile decoding.
+// No codec lock, here or in decoding: every object is the call's own, so tiles are decoded side by side.
 std::vector<uint8_t> TileCodec::encodeJpeg(const uint8_t* bgra, int width, int height, int quality) {
     initGdiPlus();
     if (!g_hasJpegClsid || !bgra || width <= 0 || height <= 0) return {};
@@ -296,7 +294,6 @@ std::vector<uint8_t> TileCodec::encodeJpeg(const uint8_t* bgra, int width, int h
 }
 
 bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH) {
-    std::lock_guard<std::mutex> gdiLock(g_gdiplusCodecMutex);
     initGdiPlus();
     if (!jpegData || jpegLen == 0 || jpegLen > static_cast<size_t>((std::numeric_limits<UINT>::max)())) return false;
 
@@ -340,7 +337,6 @@ bool TileCodec::decodeJpegIntoCanvas(
     uint8_t* canvasBgra, int canvasW, int canvasH,
     uint16_t x, uint16_t y, uint16_t width, uint16_t height)
 {
-    std::lock_guard<std::mutex> gdiLock(g_gdiplusCodecMutex);
     initGdiPlus();
     if (!jpegData || jpegLen == 0 || jpegLen > static_cast<size_t>((std::numeric_limits<UINT>::max)()) ||
         !canvasBgra || width == 0 || height == 0) return false;

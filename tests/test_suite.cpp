@@ -4100,6 +4100,39 @@ void testParallelViewerDecodeAndTabFrameCache() {
     }
 }
 
+// Tiles are decoded on several threads at once: each comes out as when it is decoded alone, and damaged ones among them do no harm
+void testJpegTilesSideBySide() {
+    std::cout << "[TEST] JPEG tiles decoded side by side, some of them damaged..." << std::endl;
+    constexpr int kW = 256, kH = 128, kCanvas = 320;
+    std::vector<uint8_t> pixels(kW * kH * 4);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<uint8_t>(i * i / 977);
+    const std::vector<uint8_t> jpeg = TileCodec::encodeJpeg(pixels.data(), kW, kH, 75);
+    std::vector<uint8_t> alone;
+    int w = 0, h = 0;
+    TEST_ASSERT(TileCodec::decodeJpeg(jpeg.data(), jpeg.size(), alone, w, h) && w == kW && h == kH);
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([&, t] {
+            std::vector<uint8_t> canvas(kCanvas * kCanvas * 4), damaged;
+            for (int i = 0; i < 60; ++i) {
+                const uint16_t x = static_cast<uint16_t>(t * 8), y = static_cast<uint16_t>(i);
+                damaged.assign(jpeg.begin(), jpeg.begin() + static_cast<std::ptrdiff_t>(jpeg.size() * (i + 1) / 61));
+                damaged[damaged.size() / 2] ^= 0xFF;
+                TileCodec::decodeJpegIntoCanvas(damaged.data(), damaged.size(), canvas.data(), kCanvas, kCanvas, x, y, kW, kH);
+                if (!TileCodec::decodeJpegIntoCanvas(jpeg.data(), jpeg.size(), canvas.data(), kCanvas, kCanvas, x, y, kW, kH)) ++wrong;
+                for (int r = 0; r < kH; ++r) {
+                    for (int c = 0; c < kW; ++c) {
+                        if (std::memcmp(&canvas[((y + r) * kCanvas + x + c) * 4], &alone[(r * kW + c) * 4], 3) != 0) ++wrong;
+                    }
+                }
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    TEST_ASSERT(wrong == 0);
+}
+
 void testAvx2BlitRowBgraOpaque() {
     std::cout << "[TEST 41] AVX2 Single-Pass Tile Row Blitting & Opaque Alpha Enforcement...\n";
 
