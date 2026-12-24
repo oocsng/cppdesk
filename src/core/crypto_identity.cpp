@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <shlobj.h>
+#include <dpapi.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -53,14 +54,6 @@ std::string generateSessionCode() {
     for (const uint8_t r : rnd) code.push_back(chars[r % 31]);
     CryptoUtils::secureZero(rnd, sizeof(rnd));
     return code;
-}
-
-bool constantTimeEquals32(const std::array<uint8_t, 32>& a, const std::array<uint8_t, 32>& b) {
-    uint8_t diff = 0;
-    for (size_t i = 0; i < 32; ++i) {
-        diff |= (a[i] ^ b[i]);
-    }
-    return diff == 0;
 }
 
 } // namespace
@@ -282,49 +275,6 @@ bool CryptoUtils::parsePasswordVerifier(
     return true;
 }
 
-std::array<uint8_t, 32> CryptoUtils::computeChallengeResponseFromToken(
-    const std::string& passwordVerifierToken,
-    uint64_t hostId,
-    uint64_t clientId,
-    const std::array<uint8_t, 32>& nonce)
-{
-    ByteWriter w;
-    w.writeString(passwordVerifierToken);
-    w.writeU64(hostId);
-    w.writeU64(clientId);
-    w.writeBytes(nonce.data(), nonce.size());
-    return sha256(w.buffer().data(), w.buffer().size());
-}
-
-std::array<uint8_t, 32> CryptoUtils::computeChallengeResponse(
-    const std::string& passwordPlain,
-    const std::array<uint8_t, 16>& salt,
-    uint32_t iterations,
-    uint64_t hostId,
-    uint64_t clientId,
-    const std::array<uint8_t, 32>& nonce)
-{
-    std::array<uint8_t, 32> dk{};
-    if (!pbkdf2Sha256(passwordPlain, salt.data(), salt.size(), iterations, dk)) {
-        return std::array<uint8_t, 32>{};
-    }
-    std::string passToken = toHex(dk.data(), dk.size());
-    auto digest = computeChallengeResponseFromToken(passToken, hostId, clientId, nonce);
-    secureZero(passToken.data(), passToken.size());
-    secureZero(dk.data(), dk.size());
-    return digest;
-}
-
-std::array<uint8_t, 32> CryptoUtils::bindChallengeResponse(
-    const std::array<uint8_t, 32>& sessionKey,
-    const std::array<uint8_t, 32>& digest)
-{
-    static const char kLabel[] = "CppDesk-auth-bound-v1";
-    std::vector<uint8_t> msg(kLabel, kLabel + sizeof(kLabel) - 1);
-    msg.insert(msg.end(), digest.begin(), digest.end());
-    return hmacSha256(sessionKey.data(), sessionKey.size(), msg.data(), msg.size());
-}
-
 void CryptoUtils::secureZero(void* ptr, size_t len) {
     crypto_secure_zero(ptr, len);
 }
@@ -510,6 +460,43 @@ bool erasePeer(std::vector<PairedPeer>& list, uint64_t deskId) {
     return true;
 }
 
+// A secret in the config file is "dpapi:" and hex on Windows: only this account on this PC can open it, so a copied file
+// gives nothing away. Elsewhere it is written as it is and the file is 0600.
+const std::string kSealed = "dpapi:";
+
+bool sealSecret(const std::string& plain, std::string& out) {
+#if defined(_WIN32)
+    out.clear();
+    if (plain.empty()) return true;
+    DATA_BLOB in{ static_cast<DWORD>(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.data())) }, blob{};
+    if (!CryptProtectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &blob)) return false;
+    out = kSealed + CryptoUtils::toHex(blob.pbData, blob.cbData);
+    LocalFree(blob.pbData);
+#else
+    out = plain;
+#endif
+    return true;
+}
+
+// False: sealed by another account or PC, or damaged. A plain value is from an older version; the next save seals it.
+bool openSecret(std::string& value) {
+    if (value.rfind(kSealed, 0) != 0) return true;
+    bool ok = false;
+    std::string plain;
+#if defined(_WIN32)
+    std::vector<uint8_t> bytes = CryptoUtils::fromHex(value.substr(kSealed.size()));
+    DATA_BLOB in{ static_cast<DWORD>(bytes.size()), bytes.data() }, blob{};
+    if (!bytes.empty() && CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &blob)) {
+        plain.assign(reinterpret_cast<const char*>(blob.pbData), blob.cbData);
+        CryptoUtils::secureZero(blob.pbData, blob.cbData);
+        LocalFree(blob.pbData);
+        ok = true;
+    }
+#endif
+    value = std::move(plain);
+    return ok;
+}
+
 } // namespace
 
 IdentityManager::IdentityManager(int instanceId)
@@ -616,6 +603,7 @@ void IdentityManager::setConfigPathForTest(const std::filesystem::path& path) {
 bool IdentityManager::loadOrCreate() {
     std::string legacyPlainPassword;
     bool droppedLegacyVerifier = false;
+    bool lostRelayKey = false;
     bool modified = false;
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
@@ -626,6 +614,7 @@ bool IdentityManager::loadOrCreate() {
             std::lock_guard<std::mutex> pairLock(pairMutex_);
             pairedViewers_.clear();
             pairedHosts_.clear();
+            settings_.localRelay = true;   // a config from before the switch: its relay was on, and others may use it
             while (std::getline(in, line)) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 if (line.empty() || line[0] == '#') continue;
@@ -633,6 +622,11 @@ bool IdentityManager::loadOrCreate() {
                 if (eq == std::string::npos) continue;
                 std::string key = line.substr(0, eq);
                 std::string val = line.substr(eq + 1);
+                if ((key == "unattended_verifier" || key == "relay_auth_key" || key == "totp_secret" || key == "pair_key" ||
+                     key == "wayland_restore_token") && !openSecret(val)) {
+                    std::fprintf(stderr, "[CppDesk] Could not read %s: it was saved by another account or PC. Please set it again.\n", key.c_str());
+                    if (key == "relay_auth_key") lostRelayKey = true;
+                }
 
                 if (key == "desk_id") {
                     try { deskId_ = std::stoull(val); } catch (...) {}
@@ -670,6 +664,8 @@ bool IdentityManager::loadOrCreate() {
                 try { settings_.relayMode = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 2)); } catch (...) {}
             } else if (key == "dark_theme") {
                 settings_.darkTheme = (val == "1" || val == "true");
+            } else if (key == "sidebar_collapsed") {
+                settings_.sidebarCollapsed = (val == "1" || val == "true");
             } else if (key == "reduce_motion") {
                 try { settings_.reduceMotion = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 2)); } catch (...) {}
             } else if (key == "text_size") {
@@ -815,6 +811,7 @@ bool IdentityManager::loadOrCreate() {
     }
 
         settings_.targetFps = clampTargetFps(settings_.targetFps);
+        if (lostRelayKey) settings_.localRelay = false;   // without its key the relay would be open to everyone
 
         if (!settings_.totpSecret.empty()) {
             TotpAlgorithm alg = (settings_.totpAlgorithm == "SHA256") ? TotpAlgorithm::Sha256 : TotpAlgorithm::Sha1;
@@ -904,18 +901,26 @@ bool IdentityManager::save() const {
             return res;
         };
 
+        bool sealed = true;
+        auto secret = [&](const char* key, const std::string& value) {
+            std::string line;
+            if (!sealSecret(value, line)) sealed = false;
+            out << key << "=" << line << "\n";
+        };
+
         out << "# CppDesk Configuration (PBKDF2-HMAC-SHA256 Verifier Protected)\n";
         out << "desk_id=" << deskId_ << "\n";
         out << "listen_port=" << listenPort_ << "\n";
         out << "unattended_enabled=" << (unattendedEnabled_ ? "1" : "0") << "\n";
-        out << "unattended_verifier=" << sanitizeIniLine(unattendedVerifier_) << "\n";
+        secret("unattended_verifier", sanitizeIniLine(unattendedVerifier_));
         out << "relay_server=" << sanitizeIniLine(settings_.relayServer.empty() ? relayServerAddr_ : settings_.relayServer) << "\n";
-        out << "relay_auth_key=" << sanitizeIniLine(settings_.relayAuthKey) << "\n";
+        secret("relay_auth_key", sanitizeIniLine(settings_.relayAuthKey));
         out << "local_relay=" << (settings_.localRelay ? "1" : "0") << "\n";
         out << "stun_server=" << sanitizeIniLine(settings_.stunServer) << "\n";
         out << "display_name=" << sanitizeIniLine(settings_.displayName) << "\n";
         out << "relay_mode=" << static_cast<int>(settings_.relayMode) << "\n";
         out << "dark_theme=" << (settings_.darkTheme ? "1" : "0") << "\n";
+        out << "sidebar_collapsed=" << (settings_.sidebarCollapsed ? 1 : 0) << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";
         out << "text_size=" << static_cast<int>(settings_.textSize) << "\n";
         out << "target_fps=" << static_cast<int>(clampTargetFps(settings_.targetFps)) << "\n";
@@ -941,14 +946,14 @@ bool IdentityManager::save() const {
         out << "audio_output_device_name=" << sanitizeIniLine(settings_.audioOutputDeviceName) << "\n";
         out << "receive_dir=" << sanitizeIniLine(settings_.receiveDir) << "\n";
         out << "sync_folder=" << sanitizeIniLine(settings_.syncFolder) << "\n";
-        out << "wayland_restore_token=" << sanitizeIniLine(settings_.waylandRestoreToken) << "\n";
+        secret("wayland_restore_token", sanitizeIniLine(settings_.waylandRestoreToken));
         out << "auto_virtual_display=" << (settings_.autoVirtualDisplay ? "1" : "0") << "\n";
         out << "privacy_notice=" << sanitizeIniValue(settings_.privacyCustomNotice) << "\n";
         out << "privacy_brand=" << sanitizeIniValue(settings_.privacyBrandName) << "\n";
         out << "privacy_show_id=" << (settings_.privacyShowDeskId ? "1" : "0") << "\n";
         out << "hardware_dpms_blanking=" << (settings_.hardwareDpmsBlanking ? "1" : "0") << "\n";
         out << "totp_enabled=" << (settings_.totpEnabled ? "1" : "0") << "\n";
-        out << "totp_secret=" << sanitizeIniLine(settings_.totpSecret) << "\n";
+        secret("totp_secret", sanitizeIniLine(settings_.totpSecret));
         out << "totp_algorithm=" << sanitizeIniLine(settings_.totpAlgorithm) << "\n";
         out << "privacy_cloak_enabled=" << (settings_.privacyCloakEnabled ? "1" : "0") << "\n";
         out << "privacy_cloak_keywords=" << sanitizeIniValue(settings_.privacyCloakKeywords) << "\n";
@@ -961,7 +966,7 @@ bool IdentityManager::save() const {
         if (pairingKey_.isValid()) {
             auto kp = pairingKey_.exportKeyPair();
             std::string kpHex = CryptoUtils::toHex(kp.data(), kp.size());
-            out << "pair_key=" << kpHex << "\n";
+            secret("pair_key", kpHex);
             CryptoUtils::secureZero(kpHex.data(), kpHex.size());
             CryptoUtils::secureZero(kp.data(), kp.size());
         }
@@ -981,6 +986,7 @@ bool IdentityManager::save() const {
             writePeers("paired_viewer", pairedViewers_);
             writePeers("paired_host", pairedHosts_);
         }
+        if (!sealed) return false;   // the old file stays: better than a secret in the clear, or lost
     }
 
     std::string content = out.str();
@@ -1154,65 +1160,25 @@ void IdentityManager::getAuthKdfParams(std::array<uint8_t, 16>& outSalt, uint32_
     outIterations = sessionIterations_;
 }
 
-bool IdentityManager::verifyChallengeResponse(
-    uint64_t clientId,
-    const std::array<uint8_t, 32>& nonce,
-    const std::array<uint8_t, 32>& clientDigest,
-    const std::array<uint8_t, 32>& boundSessionKey,
-    const std::array<uint8_t, 16>& challengeSalt,
-    uint32_t challengeIterations) const
-{
-    if (challengeIterations < CryptoUtils::kMinPbkdf2Iterations ||
-        challengeIterations > CryptoUtils::kMaxPbkdf2Iterations) {
-        return false;
-    }
+std::vector<std::array<uint8_t, 32>> IdentityManager::loginTokens(const std::array<uint8_t, 16>& salt, uint32_t iterations) const {
+    std::vector<std::array<uint8_t, 32>> tokens;
+    tokens.reserve(2);   // growing would leave a copy behind
+    if (iterations < CryptoUtils::kMinPbkdf2Iterations || iterations > CryptoUtils::kMaxPbkdf2Iterations) return tokens;
 
-    uint64_t deskId = 0;
-    std::string sessionCode;
-    bool unattendedEnabled = false;
-    std::string unattendedVerifier;
+    std::string sessionCode, verifier;
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
-        deskId = deskId_;
         sessionCode = sessionCode_;
-        unattendedEnabled = unattendedEnabled_;
-        unattendedVerifier = unattendedVerifier_;
+        if (unattendedEnabled_) verifier = unattendedVerifier_;
     }
 
-    // 1. Check against active One-Time Session Code
-    if (!sessionCode.empty()) {
-        auto expectedCode = CryptoUtils::computeChallengeResponse(
-            sessionCode, challengeSalt, challengeIterations, deskId, clientId, nonce
-        );
-        expectedCode = CryptoUtils::bindChallengeResponse(boundSessionKey, expectedCode);
-        if (constantTimeEquals32(expectedCode, clientDigest)) {
-            return true;
-        }
-    }
-
-    // 2. Check against stored unattended password verifier (only when unattended access is enabled)
-    if (unattendedEnabled && !unattendedVerifier.empty()) {
-        uint32_t vIter = 0;
-        std::array<uint8_t, 16> vSalt{};
-        std::array<uint8_t, 32> vDk{};
-        if (CryptoUtils::parsePasswordVerifier(unattendedVerifier, vIter, vSalt, vDk) &&
-            vIter == challengeIterations && vSalt == challengeSalt) {
-            std::string dkHex = CryptoUtils::toHex(vDk.data(), vDk.size());
-            auto expected = CryptoUtils::computeChallengeResponseFromToken(
-                dkHex, deskId, clientId, nonce
-            );
-            CryptoUtils::secureZero(dkHex.data(), dkHex.size());
-            CryptoUtils::secureZero(vDk.data(), vDk.size());
-            expected = CryptoUtils::bindChallengeResponse(boundSessionKey, expected);
-            if (constantTimeEquals32(expected, clientDigest)) {
-                return true;
-            }
-        } else {
-            CryptoUtils::secureZero(vDk.data(), vDk.size());
-        }
-    }
-
-    return false;
+    std::array<uint8_t, 32> dk{};
+    if (!sessionCode.empty() && CryptoUtils::pbkdf2Sha256(sessionCode, salt.data(), salt.size(), iterations, dk)) tokens.push_back(dk);
+    uint32_t vIter = 0;
+    std::array<uint8_t, 16> vSalt{};
+    if (CryptoUtils::parsePasswordVerifier(verifier, vIter, vSalt, dk) && vIter == iterations && vSalt == salt) tokens.push_back(dk);
+    CryptoUtils::secureZero(dk.data(), dk.size());
+    return tokens;
 }
 
 void IdentityManager::setRelayServerAddress(const std::string& addr) {
@@ -1455,6 +1421,23 @@ std::array<uint8_t, 32> CryptoUtils::pairingTranscript(
     return sha256(buf.data(), buf.size());
 }
 
+bool EcdhKeyExchange::computeSharedSessionKey(
+    const uint8_t* peerPubBlob,
+    size_t peerPubLen,
+    uint64_t hostId,
+    uint64_t viewerId,
+    const std::array<uint8_t, 32>& nonce,
+    std::array<uint8_t, 32>& outSessionKey)
+{
+    outSessionKey.fill(0);
+    std::array<uint8_t, 32> secret{};
+    if (!rawSecret(peerPubBlob, peerPubLen, secret)) return false;
+    std::reverse(secret.begin(), secret.end());   // the session key has always been made from CNG's little-endian order
+    outSessionKey = CryptoUtils::deriveSessionKey(hostId, viewerId, nonce, secret.data(), secret.size());
+    CryptoUtils::secureZero(secret.data(), secret.size());
+    return true;
+}
+
 #if defined(_WIN32)
 bool EcdhKeyExchange::initialize() {
     reset();
@@ -1529,15 +1512,8 @@ bool EcdhKeyExchange::initializeForTest(const std::vector<uint8_t>& privateBlob)
     return true;
 }
 
-bool EcdhKeyExchange::computeSharedSessionKey(
-    const uint8_t* peerPubBlob,
-    size_t peerPubLen,
-    uint64_t hostId,
-    uint64_t viewerId,
-    const std::array<uint8_t, 32>& nonce,
-    std::array<uint8_t, 32>& outSessionKey)
-{
-    outSessionKey.fill(0);
+bool EcdhKeyExchange::rawSecret(const uint8_t* peerPubBlob, size_t peerPubLen, std::array<uint8_t, 32>& outX) const {
+    outX.fill(0);
     if (!initialized_ || !peerPubBlob || peerPubLen == 0 || !hAlg_ || !hKey_) return false;
 
     BCRYPT_ALG_HANDLE hAlg = reinterpret_cast<BCRYPT_ALG_HANDLE>(hAlg_);
@@ -1561,23 +1537,13 @@ bool EcdhKeyExchange::computeSharedSessionKey(
     if (status < 0) return false;
 
     ULONG derivedLen = 0;
-    BCryptDeriveKey(hSecret, BCRYPT_KDF_RAW_SECRET, nullptr, nullptr, 0, &derivedLen, 0);
-    if (derivedLen == 0) {
-        BCryptDestroySecret(hSecret);
-        return false;
-    }
-
-    std::vector<uint8_t> secretBytes(derivedLen);
-    status = BCryptDeriveKey(hSecret, BCRYPT_KDF_RAW_SECRET, nullptr, secretBytes.data(), derivedLen, &derivedLen, 0);
+    status = BCryptDeriveKey(hSecret, BCRYPT_KDF_RAW_SECRET, nullptr, outX.data(), static_cast<ULONG>(outX.size()), &derivedLen, 0);
     BCryptDestroySecret(hSecret);
-    if (status < 0) {
-        CryptoUtils::secureZero(secretBytes.data(), secretBytes.size());
+    if (status < 0 || derivedLen != outX.size()) {
+        CryptoUtils::secureZero(outX.data(), outX.size());
         return false;
     }
-    secretBytes.resize(derivedLen);
-
-    outSessionKey = CryptoUtils::deriveSessionKey(hostId, viewerId, nonce, secretBytes.data(), secretBytes.size());
-    CryptoUtils::secureZero(secretBytes.data(), secretBytes.size());
+    std::reverse(outX.begin(), outX.end());   // CNG hands back the raw secret least-significant byte first
     return true;
 }
 
@@ -1994,15 +1960,8 @@ bool EcdhKeyExchange::initializeForTest(const std::vector<uint8_t>& privateBlob)
     return true;
 }
 
-bool EcdhKeyExchange::computeSharedSessionKey(
-    const uint8_t* peerPubBlob,
-    size_t peerPubLen,
-    uint64_t hostId,
-    uint64_t viewerId,
-    const std::array<uint8_t, 32>& nonce,
-    std::array<uint8_t, 32>& outSessionKey)
-{
-    outSessionKey.fill(0);
+bool EcdhKeyExchange::rawSecret(const uint8_t* peerPubBlob, size_t peerPubLen, std::array<uint8_t, 32>& outX) const {
+    outX.fill(0);
     if (!initialized_ || !hKey_ || !peerPubBlob || peerPubLen != kEccBlobLen) return false;
 
     uint32_t magic = 0, cbKey = 0;
@@ -2023,8 +1982,7 @@ bool EcdhKeyExchange::computeSharedSessionKey(
     EVP_PKEY_CTX* importCtx = nullptr;
     EVP_PKEY_CTX* checkCtx = nullptr;
     EVP_PKEY_CTX* deriveCtx = nullptr;
-    std::array<uint8_t, 32> secret{};
-    size_t secretLen = secret.size();
+    size_t secretLen = outX.size();
 
     do {
         if (!bld ||
@@ -2042,7 +2000,7 @@ bool EcdhKeyExchange::computeSharedSessionKey(
         deriveCtx = EVP_PKEY_CTX_new(local, nullptr);
         if (!deriveCtx || EVP_PKEY_derive_init(deriveCtx) != 1 ||
             EVP_PKEY_derive_set_peer(deriveCtx, peer) != 1 ||
-            EVP_PKEY_derive(deriveCtx, secret.data(), &secretLen) != 1 || secretLen != secret.size()) break;
+            EVP_PKEY_derive(deriveCtx, outX.data(), &secretLen) != 1 || secretLen != outX.size()) break;
         ok = true;
     } while (false);
 
@@ -2052,16 +2010,8 @@ bool EcdhKeyExchange::computeSharedSessionKey(
     OSSL_PARAM_free(params);
     OSSL_PARAM_BLD_free(bld);
     EVP_PKEY_free(peer);
-    if (!ok) {
-        CryptoUtils::secureZero(secret.data(), secret.size());
-        return false;
-    }
-
-    // CNG hands back the raw secret least-significant byte first; OpenSSL most-significant first.
-    std::reverse(secret.begin(), secret.end());
-    outSessionKey = CryptoUtils::deriveSessionKey(hostId, viewerId, nonce, secret.data(), secret.size());
-    CryptoUtils::secureZero(secret.data(), secret.size());
-    return true;
+    if (!ok) CryptoUtils::secureZero(outX.data(), outX.size());
+    return ok;
 }
 
 void EcdhKeyExchange::reset() {

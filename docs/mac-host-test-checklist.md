@@ -28,7 +28,7 @@ Linux or another Mac) as the viewer. Note the macOS version and whether the Mac 
 
 ## Sound
 - [ ] Voice intercom: the first use asks for the microphone; after allowing it, the viewer hears the Mac's room and the Mac hears the viewer, clearly and without echo piling up.
-- [ ] While the viewer talks, the dashboard's session box says "Microphone is on: the viewer can hear this room"; it disappears when the viewer stops or the session ends (also when the connection is cut).
+- [ ] While the viewer talks, the dashboard's session box says "Microphone is on. The other person can hear this room."; it disappears when the viewer stops or the session ends (also when the connection is cut).
 - [ ] On macOS 13 or later: sound played on the Mac (music, a video) is heard on the viewer; CppDesk's own sounds and the viewer's voice are not sent back to the viewer.
 - [ ] On macOS 12: the picture works as before and there is simply no host sound.
 - [ ] The viewer's volume slider and mute button act at once; a viewer that starts muted hears nothing until it unmutes.

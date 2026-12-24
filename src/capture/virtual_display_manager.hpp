@@ -70,6 +70,7 @@ public:
     // Software surface capture and synthetic wallpaper rendering
     bool captureSoftwareSurface(uint32_t displayId, std::vector<uint8_t>& outBgra, int& outW, int& outH);
     void renderSyntheticDesktop(uint32_t displayId, const std::string& hostStatusText = "");
+    bool drawForTest(uint32_t displayId, const std::vector<uint8_t>& bgra);   // the whole surface
 
 private:
     VirtualDisplayManager();

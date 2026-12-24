@@ -886,7 +886,7 @@ uint32_t FileTransferManager::startOutgoingFile(const std::filesystem::path& p, 
         item.transferredBytes = 0;
         item.isOutgoing = true;
         item.status = (opened && !queueFull) ? TransferStatus::InProgress : TransferStatus::Failed;
-        item.statusText = !opened ? "Failed (Unreadable or Over 2 GB)" : queueFull ? "Failed (Queue Full)" : "Sending (0%)";
+        item.statusText = !opened ? "Failed (unreadable or over 2 GB)" : queueFull ? "Failed (too many files waiting)" : "Sending (0%)";
         item.startTimeMs = out->startTimeMs;
         item.speedBps = 0.0;
         item.etaSeconds = -1.0;
@@ -913,7 +913,7 @@ uint32_t FileTransferManager::startOutgoingFile(const std::filesystem::path& p, 
         if (item.transferId == tid && item.isOutgoing) {
             if (!sent) {
                 item.status = TransferStatus::Failed;
-                item.statusText = "Failed (Send Error)";
+                item.statusText = "Failed (couldn't send)";
             } else if (item.status == TransferStatus::InProgress) {   // not refused, cancelled or aborted meanwhile
                 outgoingQueue_.push_back(std::move(out));
             }
@@ -1006,14 +1006,14 @@ bool FileTransferManager::pumpOutgoingChunks(const SendPacketFn& sendPacket, int
                     }
                 } else {
                     failed = true;
-                    failReason = "Failed (Unreadable or Over 2 GB)";
+                    failReason = "Failed (unreadable or over 2 GB)";
                 }
             }
 
             if (!failed && active->offset < active->totalBytes) {
                 if (!active->stream.good()) {
                     failed = true;
-                    failReason = "Failed (Read Error)";
+                    failReason = "Failed (couldn't read the file)";
                 } else {
                     size_t toRead = static_cast<size_t>(
                         std::min<uint64_t>(FILE_CHUNK_SIZE, active->totalBytes - active->offset)
@@ -1025,7 +1025,7 @@ bool FileTransferManager::pumpOutgoingChunks(const SendPacketFn& sendPacket, int
                         chunkBuf.resize(static_cast<size_t>(got));
                         if (active->hasher && !active->hasher->update(chunkBuf.data(), chunkBuf.size())) {
                             failed = true;
-                            failReason = "Failed (Hash Error)";
+                            failReason = "Failed (couldn't check the file)";
                             chunkBuf.clear();
                         } else {
                             active->offset += static_cast<uint64_t>(got);
@@ -1033,7 +1033,7 @@ bool FileTransferManager::pumpOutgoingChunks(const SendPacketFn& sendPacket, int
                     } else {
                         // Premature EOF or I/O failure before totalBytes
                         failed = true;
-                        failReason = "Failed (Read Error)";
+                        failReason = "Failed (couldn't read the file)";
                         chunkBuf.clear();
                     }
                 }
@@ -1050,7 +1050,7 @@ bool FileTransferManager::pumpOutgoingChunks(const SendPacketFn& sendPacket, int
                 if (finalShaHex.empty()) {
                     finished = false;
                     failed = true;
-                    failReason = "Failed (Hash Error)";
+                    failReason = "Failed (couldn't check the file)";
                 }
             }
 
@@ -1120,7 +1120,7 @@ bool FileTransferManager::pumpOutgoingChunks(const SendPacketFn& sendPacket, int
             for (auto& item : items_) {
                 if (item.transferId == failedTid && item.isOutgoing) {
                     item.status = TransferStatus::Failed;
-                    item.statusText = "Failed (Send Error)";
+                    item.statusText = "Failed (couldn't send)";
                     item.speedBps = 0.0;
                     item.etaSeconds = -1.0;
                     break;
@@ -1337,7 +1337,7 @@ bool FileTransferManager::acceptOffer(uint32_t transferId, uint64_t totalBytes, 
         item.totalBytes = totalBytes;
         item.isOutgoing = false;
         item.status = TransferStatus::Failed;
-        item.statusText = "Rejected (Size/Disk Limit)";
+        item.statusText = "Rejected (too large or not enough disk space)";
         pushItemLocked(std::move(item));
         return false;
     }
@@ -1350,7 +1350,7 @@ bool FileTransferManager::acceptOffer(uint32_t transferId, uint64_t totalBytes, 
         item.totalBytes = totalBytes;
         item.isOutgoing = false;
         item.status = TransferStatus::Failed;
-        item.statusText = "Rejected (Queue Full)";
+        item.statusText = "Rejected (too many files waiting)";
         pushItemLocked(std::move(item));
         return false;
     }
@@ -1365,7 +1365,7 @@ bool FileTransferManager::acceptOffer(uint32_t transferId, uint64_t totalBytes, 
         item.totalBytes = totalBytes;
         item.isOutgoing = false;
         item.status = TransferStatus::Failed;
-        item.statusText = "Rejected (Filename Collision)";
+        item.statusText = "Rejected (file name already in use)";
         pushItemLocked(std::move(item));
         return false;
     }
@@ -1407,7 +1407,7 @@ bool FileTransferManager::acceptOffer(uint32_t transferId, uint64_t totalBytes, 
         incomingStreams_.push_back(std::move(inc));
     } else {
         item.status = TransferStatus::Failed;
-        item.statusText = hasherOk ? "Write Failed" : "Hash Init Failed";
+        item.statusText = hasherOk ? "Failed (couldn't write the file)" : "Failed (couldn't check the file)";
     }
     const bool accepted = item.status == TransferStatus::InProgress;
     pushItemLocked(std::move(item));
@@ -1427,7 +1427,7 @@ bool FileTransferManager::acceptChunk(uint32_t transferId, uint64_t offset, cons
                 for (auto& item : items_) {
                     if (item.transferId == transferId && item.session == session && !item.isOutgoing) {
                         item.status = TransferStatus::Failed;
-                        item.statusText = "Transfer aborted: size limit exceeded or offset mismatch";
+                        item.statusText = "Stopped (unexpected data received)";
                         break;
                     }
                 }
@@ -1444,7 +1444,7 @@ bool FileTransferManager::acceptChunk(uint32_t transferId, uint64_t offset, cons
                     for (auto& item : items_) {
                         if (item.transferId == transferId && item.session == session && !item.isOutgoing) {
                             item.status = TransferStatus::Failed;
-                            item.statusText = "Transfer aborted: disk write error";
+                            item.statusText = "Stopped (couldn't write the file)";
                             break;
                         }
                     }
@@ -1458,7 +1458,7 @@ bool FileTransferManager::acceptChunk(uint32_t transferId, uint64_t offset, cons
                     for (auto& item : items_) {
                         if (item.transferId == transferId && item.session == session && !item.isOutgoing) {
                             item.status = TransferStatus::Failed;
-                            item.statusText = "Transfer aborted: hash error";
+                            item.statusText = "Stopped (couldn't check the file)";
                             break;
                         }
                     }
@@ -1572,13 +1572,13 @@ bool FileTransferManager::acceptComplete(uint32_t transferId, const std::string&
                 item.statusText = "Verified (" + formatBytesSize(item.totalBytes) + ") • " + FileTransferItem::formatSpeed(item.avgSpeedBps);
             } else if (!bytesComplete) {
                 item.status = TransferStatus::Failed;
-                item.statusText = "Failed (Incomplete Transfer)";
+                item.statusText = "Failed (incomplete transfer)";
             } else if (!hashValid) {
                 item.status = TransferStatus::Failed;
-                item.statusText = "Failed (SHA-256 Mismatch)";
+                item.statusText = "Failed (file arrived damaged)";
             } else {
                 item.status = TransferStatus::Failed;
-                item.statusText = "Failed (Save Error)";
+                item.statusText = "Failed (couldn't save the file)";
             }
             break;
         }
@@ -1609,7 +1609,7 @@ void FileTransferManager::handleFileCancel(uint32_t transferId, bool refused, Se
             // A small file can be fully sent, and shown so, before its refusal arrives.
             const bool notTaken = refused && item.isOutgoing;
             item.status = notTaken ? TransferStatus::Failed : TransferStatus::Cancelled;
-            item.statusText = notTaken ? "Failed (Not Accepted by the Other PC)" : "Cancelled";
+            item.statusText = notTaken ? "Failed (not accepted by the other desk)" : "Cancelled";
             item.speedBps = 0.0;
             item.etaSeconds = -1.0;
             break;
@@ -1632,7 +1632,7 @@ void FileTransferManager::refuseIncoming(SessionTarget session, const SendPacket
         for (auto& item : items_) {
             if (item.isOutgoing || item.session != session || item.status != TransferStatus::InProgress) continue;
             item.status = TransferStatus::Failed;
-            item.statusText = "Failed (File Transfer Turned Off)";
+            item.statusText = "Failed (file transfer is off)";
             item.speedBps = 0.0;
             item.etaSeconds = -1.0;
         }

@@ -201,6 +201,7 @@ private:
     bool captureViaCoreGraphics();
     bool captureViaX11();
     bool captureViaWayland();
+    void addMovedTiles(uint8_t* dirtyMask, int cols, int rows, size_t dirtyCount, std::vector<EncodedTile>& outTiles);
     CursorState captureCursorState() const;
 
     struct DxgiImpl;
@@ -242,6 +243,11 @@ private:
     int                       frameH_ = 0;
     std::vector<uint8_t>      currentFrame_;
     std::vector<uint64_t>     prevTileHashes_;
+    std::vector<uint8_t>      prevFrame_;   // when frameWritten_: the frame before, which the viewer has (as a JPEG in places)
+    int                       prevW_ = 0;
+    int                       prevH_ = 0;
+    bool                      frameWritten_ = false;   // the last capture brought a new frame
+    bool                      wasRedacted_ = false;    // the privacy cloak covered something in it
     float                     lastCaptureLatencyMs_ = 0.0f;
     float                     lastEncodeLatencyMs_ = 0.0f;
 

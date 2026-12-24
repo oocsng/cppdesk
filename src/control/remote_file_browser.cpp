@@ -105,17 +105,17 @@ bool isRootOrEmptyPath(const std::filesystem::path& p) {
 bool resolveNonRootPath(const std::string& utf8, std::filesystem::path& out, std::string& outError) {
     std::string trimmed = trimTrailingSeps(utf8);
     if (trimmed.empty()) {
-        outError = "Refusing to operate on an empty or root path";
+        outError = "A drive or root folder can't be changed";
         return false;
     }
     std::filesystem::path p = toPath(trimmed);
     if (!p.is_absolute()) {
-        outError = "Refusing to operate on a relative path or a drive root: " + utf8;
+        outError = "A relative path or drive root can't be changed: " + utf8;
         return false;
     }
     for (const auto& part : p) {
         if (part == "..") {
-            outError = "Refusing to operate on a path containing '..': " + utf8;
+            outError = "A path with '..' can't be changed: " + utf8;
             return false;
         }
     }
@@ -124,20 +124,20 @@ bool resolveNonRootPath(const std::string& utf8, std::filesystem::path& out, std
         norm = norm.parent_path();
     }
     if (isRootOrEmptyPath(norm)) {
-        outError = "Refusing to operate on a relative path or a drive root: " + utf8;
+        outError = "A relative path or drive root can't be changed: " + utf8;
         return false;
     }
     std::error_code ec;
     std::filesystem::path canon = std::filesystem::weakly_canonical(norm, ec);
     if (ec) {
-        outError = "Failed to canonicalize path: " + ec.message();
+        outError = "Couldn't open the path: " + ec.message();
         return false;
     }
     while (!canon.has_filename() && canon != canon.root_path() && canon.has_parent_path()) {
         canon = canon.parent_path();
     }
     if (isRootOrEmptyPath(canon)) {
-        outError = "Refusing to operate on a root path: " + utf8;
+        outError = "A root folder can't be changed: " + utf8;
         return false;
     }
     out = std::move(norm);
@@ -256,11 +256,11 @@ bool RemoteFileBrowserManager::listLocalDirectory(const std::string& path,
 #endif
     std::filesystem::path dirPath = toPath(lookupPath);
     if (!std::filesystem::exists(dirPath, ec)) {
-        outError = "Directory not found: " + path;
+        outError = "Folder not found: " + path;
         return false;
     }
     if (!std::filesystem::is_directory(dirPath, ec)) {
-        outError = "Path is not a directory: " + path;
+        outError = "Not a folder: " + path;
         return false;
     }
 
@@ -282,7 +282,7 @@ bool RemoteFileBrowserManager::listLocalDirectory(const std::string& path,
     std::filesystem::directory_iterator it(dirPath, ec);
     std::filesystem::directory_iterator end;
     if (ec) {
-        outError = "Cannot read directory: " + ec.message();
+        outError = "Couldn't read the folder: " + ec.message();
         outEntries.clear();
         return false;
     }
@@ -329,7 +329,7 @@ bool RemoteFileBrowserManager::listLocalDirectory(const std::string& path,
     }
 
     if (ec) {
-        outError = "Cannot read directory: " + ec.message();
+        outError = "Couldn't read the folder: " + ec.message();
         outEntries.clear();
         return false;
     }
@@ -348,12 +348,12 @@ bool RemoteFileBrowserManager::createLocalDirectory(const std::string& path, std
     std::error_code ec;
     std::filesystem::path p = toPath(trimTrailingSeps(path));
     if (path.empty() || !p.is_absolute()) {
-        outError = "Refusing to create a directory from a relative path: " + path;
+        outError = "A folder can't be created from a relative path: " + path;
         return false;
     }
     std::filesystem::create_directories(p, ec);
     if (ec) {
-        outError = "Failed to create directory: " + ec.message();
+        outError = "Couldn't create the folder: " + ec.message();
         return false;
     }
     return true;
@@ -366,7 +366,7 @@ bool RemoteFileBrowserManager::deleteLocalItem(const std::string& path, std::str
 
     std::error_code ec;
     if (!std::filesystem::exists(target, ec)) {
-        outError = "Item does not exist: " + path;
+        outError = "Not found: " + path;
         return false;
     }
 
@@ -376,7 +376,7 @@ bool RemoteFileBrowserManager::deleteLocalItem(const std::string& path, std::str
     std::filesystem::remove_all(target, ec);
 #endif
     if (ec) {
-        outError = "Failed to delete item: " + ec.message();
+        outError = "Couldn't delete: " + ec.message();
         return false;
     }
     return true;
@@ -394,7 +394,7 @@ bool RemoteFileBrowserManager::renameLocalItem(const std::string& oldPath, const
 
     std::error_code ec;
     if (!std::filesystem::exists(oldP, ec)) {
-        outError = "Original item does not exist: " + oldPath;
+        outError = "Not found: " + oldPath;
         return false;
     }
 
@@ -405,7 +405,7 @@ bool RemoteFileBrowserManager::renameLocalItem(const std::string& oldPath, const
     }
     std::filesystem::rename(oldP, newP, ec);
     if (ec) {
-        outError = "Failed to rename: " + ec.message();
+        outError = "Couldn't rename: " + ec.message();
         return false;
     }
     return true;

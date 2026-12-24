@@ -9,7 +9,7 @@ headphones were used. Headphones avoid echo; skip them for the echo item below.
 - [ ] Start the voice intercom on the viewer: the host hears the viewer, and the viewer hears the host's room, clearly.
 - [ ] The level meter on the viewer moves when you speak; muting the microphone silences it for the other side.
 - [ ] Linux host: no sign of the microphone before the viewer talks; once the viewer talks, the dashboard's session box says
-      "Microphone is on: the viewer can hear this room", and the line disappears when the viewer stops or the session ends,
+      "Microphone is on. The other person can hear this room.", and the line disappears when the viewer stops or the session ends,
       including when the network cable is pulled.
 - [ ] Stopping the intercom returns at once (no frozen window), on every platform.
 - [ ] Linux host: the viewer hears their own voice back about a quarter second late (expected: the host sends what its speakers play).

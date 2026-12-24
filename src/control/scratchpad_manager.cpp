@@ -88,18 +88,18 @@ std::string ScratchpadManager::generateSnippet(const std::string& snippetType, u
 
     if (snippetType == "host" || snippetType == "host_info") {
         std::ostringstream ss;
-        ss << "\n--- Host Diagnostics ---\n";
+        ss << "\n--- Host details ---\n";
         ss << "Host: " << (hostname.empty() ? "Remote Desktop" : hostname) << "\n";
         ss << "Desk ID: " << hostDeskId << "\n";
         ss << "Logged: " << timeStr << "\n";
-        ss << "Status: Active Remote Session\n";
+        ss << "Status: In a remote session\n";
         ss << "-------------------------\n";
         return ss.str();
     } else if (snippetType == "security" || snippetType == "connection_stats") {
         std::ostringstream ss;
-        ss << "\n--- Connection Security ---\n";
-        ss << "Security: AES-256-GCM + ECDH P-256 AEAD\n";
-        ss << "Auth: 9-Digit Identity Handshake\n";
+        ss << "\n--- Connection security ---\n";
+        ss << "Encryption: AES-256-GCM with ECDH P-256\n";
+        ss << "Connected by: 9-digit desk ID\n";
         ss << "Verified at: " << timeStr << "\n";
         ss << "---------------------------\n";
         return ss.str();

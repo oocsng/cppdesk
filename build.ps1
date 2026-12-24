@@ -16,6 +16,7 @@ $CoreSources = @(
     "src/simd/simd_kernels.S",
     "src/ui/ui_font.S",
     "src/core/crypto_identity.cpp",
+    "src/core/cpace.cpp",
     "src/core/profile.cpp",
     "src/capture/screen_capture.cpp",
     "src/capture/avatar_image.cpp",
@@ -78,6 +79,9 @@ $CommonFlags = @(
     "-Wall",
     "-Wextra",
     "-fstack-protector-strong",
+    "-U_FORTIFY_SOURCE",
+    "-D_FORTIFY_SOURCE=3",
+    "-D_GLIBCXX_ASSERTIONS",
     "-DNOMINMAX",
     "-DUNICODE",
     "-D_UNICODE",
@@ -86,6 +90,7 @@ $CommonFlags = @(
 
 $Libs = @(
     "-lzstd",
+    "-ljpeg",
     "-ld3d11",
     "-ldxgi",
     "-ld2d1",
@@ -94,6 +99,7 @@ $Libs = @(
     "-lws2_32",
     "-ldwmapi",
     "-lbcrypt",
+    "-lcrypt32",
     "-lole32",
     "-loleaut32",
     "-luuid",

@@ -1,3 +1,4 @@
+#include "../src/core/cpace.hpp"
 #include "../src/core/protocol.hpp"
 #include "../src/core/crypto_identity.hpp"
 #include "../src/core/profile.hpp"
@@ -183,37 +184,40 @@ void testDeskIdAndCrypto() {
     std::array<uint8_t, 32> nonce{};
     TEST_ASSERT(CryptoUtils::randomBytes(nonce.data(), nonce.size()));
 
-    uint64_t clientId = 123456789ULL;
     const uint8_t mockSecret[32] = {0x42};
-    auto sessionKey = CryptoUtils::deriveSessionKey(hostReloaded.deskId(), clientId, nonce, mockSecret, sizeof(mockSecret));
+    auto sessionKey = CryptoUtils::deriveSessionKey(hostReloaded.deskId(), 123456789ULL, nonce, mockSecret, sizeof(mockSecret));
     TEST_ASSERT(CryptoUtils::isUsableKey(sessionKey));
     std::string fp = CryptoUtils::sessionFingerprintHex(sessionKey);
     TEST_ASSERT(fp.size() == 9);
 
+    // The code and the stored password both open the desk, each through its own token
     std::array<uint8_t, 16> kdfSalt{};
     uint32_t kdfIter = 0;
-    hostReloaded.getAuthKdfParams(kdfSalt, kdfIter);
-    auto validResp = CryptoUtils::bindChallengeResponse(
-        sessionKey, CryptoUtils::computeChallengeResponse("SecretPass#2026", kdfSalt, kdfIter, hostReloaded.deskId(), clientId, nonce));
-    auto wrongResp = CryptoUtils::bindChallengeResponse(
-        sessionKey, CryptoUtils::computeChallengeResponse("WrongPassword", kdfSalt, kdfIter, hostReloaded.deskId(), clientId, nonce));
-
-    TEST_ASSERT(hostReloaded.verifyChallengeResponse(clientId, nonce, validResp, sessionKey, kdfSalt, kdfIter));
-    TEST_ASSERT(!hostReloaded.verifyChallengeResponse(clientId, nonce, wrongResp, sessionKey, kdfSalt, kdfIter));
+    auto opens = [&](const std::string& password) {
+        hostReloaded.getAuthKdfParams(kdfSalt, kdfIter);
+        std::array<uint8_t, 32> token{};
+        TEST_ASSERT(CryptoUtils::pbkdf2Sha256(password, kdfSalt.data(), kdfSalt.size(), kdfIter, token));
+        const auto tokens = hostReloaded.loginTokens(kdfSalt, kdfIter);
+        return std::find(tokens.begin(), tokens.end(), token) != tokens.end();
+    };
+    TEST_ASSERT(opens("SecretPass#2026"));
+    TEST_ASSERT(!opens("WrongPassword"));
 
     // Verify dynamic 8-char One-Time Session Code authentication & regeneration
     std::string code1 = hostReloaded.sessionCode();
     TEST_ASSERT(code1.size() == 8);
-    auto codeResp1 = CryptoUtils::bindChallengeResponse(
-        sessionKey, CryptoUtils::computeChallengeResponse(code1, kdfSalt, kdfIter, hostReloaded.deskId(), clientId, nonce));
-    TEST_ASSERT(hostReloaded.verifyChallengeResponse(clientId, nonce, codeResp1, sessionKey, kdfSalt, kdfIter));
+    TEST_ASSERT(opens(code1));
 
     std::string code2 = hostReloaded.regenerateSessionCode();
     TEST_ASSERT(code2.size() == 8);
-    hostReloaded.getAuthKdfParams(kdfSalt, kdfIter);
-    auto codeResp2 = CryptoUtils::bindChallengeResponse(
-        sessionKey, CryptoUtils::computeChallengeResponse(code2, kdfSalt, kdfIter, hostReloaded.deskId(), clientId, nonce));
-    TEST_ASSERT(hostReloaded.verifyChallengeResponse(clientId, nonce, codeResp2, sessionKey, kdfSalt, kdfIter));
+    TEST_ASSERT(opens(code2) && !opens(code1));
+
+    // Another salt, or unattended access turned off, leaves the code only; an absurd amount of work leaves nothing
+    std::array<uint8_t, 16> otherSalt{};
+    TEST_ASSERT(hostReloaded.loginTokens(kdfSalt, kdfIter).size() == 2 && hostReloaded.loginTokens(otherSalt, kdfIter).size() == 1);
+    TEST_ASSERT(hostReloaded.loginTokens(kdfSalt, 1).empty());
+    hostReloaded.setUnattendedEnabled(false);
+    TEST_ASSERT(!opens("SecretPass#2026") && opens(code2));
 }
 
 void testTileCodecRoundTrip() {
@@ -496,7 +500,7 @@ void testEndToEndSessionAndFileTransfer() {
             if (st.state == ViewerConnectionState::Error) {
                 ended = st.statusMessage;
                 if (st.statusMessage.find("Too many failed") != std::string::npos ||
-                    st.statusMessage.find("Locked for 60s") != std::string::npos) {
+                    st.statusMessage.find("Try again in 60 seconds") != std::string::npos) {
                     sawRateLimited = true;
                 }
                 break;
@@ -558,7 +562,7 @@ void testFileTransferEdgeCasesAndFavorites() {
     ftm.handleFileOffer(811, 512, "stream_overflow.bin");
     bool foundQueueFull = false;
     for (const auto& item : ftm.snapshotTransfers()) {
-        if (item.transferId == 811 && item.statusText == "Rejected (Queue Full)") {
+        if (item.transferId == 811 && item.statusText == "Rejected (too many files waiting)") {
             foundQueueFull = true;
             break;
         }
@@ -1333,8 +1337,8 @@ void testAutoUpdaterAndProtocolV3() {
     // 1. Magic constants & Protocol definitions
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
-    TEST_ASSERT(PROTOCOL_VERSION == 4);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.1.1");
+    TEST_ASSERT(PROTOCOL_VERSION == 5);
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.1.2");
     TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010101);
 
     // 2. Semantic Version Triad Parsing
@@ -3117,42 +3121,42 @@ void testConnectionQualityProfiles() {
     TEST_ASSERT(qp == QualityPreset::LowBandwidth);
     TEST_ASSERT(fps == 15);
     TEST_ASSERT(adaptive == true);
-    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::LowBandwidth)) == "Low Bandwidth");
+    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::LowBandwidth)) == "Low bandwidth");
 
     // BalancedBandwidth
     getProfileSettings(ConnectionProfile::BalancedBandwidth, qp, fps, adaptive);
     TEST_ASSERT(qp == QualityPreset::Balanced);
     TEST_ASSERT(fps == 30);
     TEST_ASSERT(adaptive == true);
-    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::BalancedBandwidth)) == "Balanced Bandwidth");
+    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::BalancedBandwidth)) == "Balanced");
 
     // Balanced alias
     getProfileSettings(ConnectionProfile::Balanced, qp, fps, adaptive);
     TEST_ASSERT(qp == QualityPreset::Balanced);
     TEST_ASSERT(fps == 30);
     TEST_ASSERT(adaptive == true);
-    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::Balanced)) == "Balanced Bandwidth");
+    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::Balanced)) == "Balanced");
 
     // HighBandwidth
     getProfileSettings(ConnectionProfile::HighBandwidth, qp, fps, adaptive);
     TEST_ASSERT(qp == QualityPreset::Balanced);
     TEST_ASSERT(fps == 45);
     TEST_ASSERT(adaptive == true);
-    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::HighBandwidth)) == "High Bandwidth");
+    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::HighBandwidth)) == "High");
 
     // VeryHighBandwidth
     getProfileSettings(ConnectionProfile::VeryHighBandwidth, qp, fps, adaptive);
     TEST_ASSERT(qp == QualityPreset::Ultra);
     TEST_ASSERT(fps == 60);
     TEST_ASSERT(adaptive == false);
-    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::VeryHighBandwidth)) == "Very High Bandwidth");
+    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::VeryHighBandwidth)) == "Very high");
 
     // UltraLAN alias
     getProfileSettings(ConnectionProfile::UltraLAN, qp, fps, adaptive);
     TEST_ASSERT(qp == QualityPreset::Ultra);
     TEST_ASSERT(fps == 60);
     TEST_ASSERT(adaptive == false);
-    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::UltraLAN)) == "Very High Bandwidth");
+    TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::UltraLAN)) == "Very high");
 
     // Custom
     TEST_ASSERT(std::string(connectionProfileName(ConnectionProfile::Custom)) == "Custom");
@@ -7236,7 +7240,7 @@ void testFileBrowserLoadTimeout() {
     // Gives up at the deadline with a readable message, once
     TEST_ASSERT(pane.expireLoading(1000 + 10000, 10000));
     TEST_ASSERT(!pane.isLoading);
-    TEST_ASSERT(pane.statusMessage.find("No response") != std::string::npos);
+    TEST_ASSERT(pane.statusMessage.find("didn't respond") != std::string::npos);
     TEST_ASSERT(!pane.expireLoading(1000 + 20000, 10000));
 
     // A pane that is not loading never expires
@@ -7325,49 +7329,6 @@ void testUnicodeTextInput() {
         appendUtf8Text(s, "line1\nline2", 64, false);            // single-line fields drop newlines
         TEST_ASSERT(s == "line1line2");
     }
-}
-
-void testBoundAuthResponse() {
-    std::cout << "[TEST 63] Password Response Bound To The ECDH Session Key..." << std::endl;
-
-    IdentityManager host(105);
-    host.loadOrCreate();
-    host.setUnattendedEnabled(true);
-    host.setUnattendedPassword("Bound#Pass1");
-    const uint64_t hostId = host.deskId();
-    const uint64_t viewerId = 123456789ULL;
-
-    std::array<uint8_t, 32> nonce{};
-    CryptoUtils::randomBytes(nonce.data(), nonce.size());
-    std::array<uint8_t, 32> keyA{}, keyB{};
-    keyA.fill(0x11);
-    keyB.fill(0x22);
-
-    std::array<uint8_t, 16> kdfSalt{};
-    uint32_t kdfIter = 0;
-    host.getAuthKdfParams(kdfSalt, kdfIter);
-    auto inner = CryptoUtils::computeChallengeResponse("Bound#Pass1", kdfSalt, kdfIter, hostId, viewerId, nonce);
-    auto bound = CryptoUtils::bindChallengeResponse(keyA, inner);
-
-    TEST_ASSERT(bound != inner);
-    TEST_ASSERT(bound == CryptoUtils::bindChallengeResponse(keyA, inner));   // deterministic
-    TEST_ASSERT(bound != CryptoUtils::bindChallengeResponse(keyB, inner));   // depends on the key
-
-    // Only the bound digest verifies; an observer who saw the inner digest gets nothing
-    TEST_ASSERT(host.verifyChallengeResponse(viewerId, nonce, bound, keyA, kdfSalt, kdfIter));
-    TEST_ASSERT(!host.verifyChallengeResponse(viewerId, nonce, inner, keyA, kdfSalt, kdfIter));
-    TEST_ASSERT(!host.verifyChallengeResponse(viewerId, nonce, bound, keyB, kdfSalt, kdfIter));
-
-    // A wrong password never verifies
-    auto wrongInner = CryptoUtils::computeChallengeResponse("Wrong#Pass1", kdfSalt, kdfIter, hostId, viewerId, nonce);
-    TEST_ASSERT(!host.verifyChallengeResponse(viewerId, nonce, CryptoUtils::bindChallengeResponse(keyA, wrongInner), keyA, kdfSalt, kdfIter));
-
-    // The one-time session code takes the same bound path
-    const std::string code = host.sessionCode();
-    TEST_ASSERT(!code.empty());
-    auto codeInner = CryptoUtils::computeChallengeResponse(code, kdfSalt, kdfIter, hostId, viewerId, nonce);
-    TEST_ASSERT(host.verifyChallengeResponse(viewerId, nonce, CryptoUtils::bindChallengeResponse(keyA, codeInner), keyA, kdfSalt, kdfIter));
-    TEST_ASSERT(!host.verifyChallengeResponse(viewerId, nonce, codeInner, keyA, kdfSalt, kdfIter));
 }
 
 void testConnectionLimiter() {
@@ -8984,7 +8945,7 @@ void testLinuxTray() {
         w.app().applySnapshotState("settings_system");
         ui::RecordingCanvas rc;
         for (int i = 0; i < 30; ++i) w.app().render(rc, 1220, 760, 1.0 / 60.0);
-        return rc.serialize().find("Minimize to the tray") != std::string::npos;
+        return rc.serialize().find("Minimize to tray") != std::string::npos;
     };
 
     // No tray: the toggle is hidden and closing quits instead of hiding the window for good.
@@ -9163,14 +9124,16 @@ void testLinuxNotifications() {
 class FakeShell : public ui::PlatformShell {
 public:
     bool service = true, elevation = true, shortcut = true, actionCenter = true, tray = true, sessionLock = true;
-    bool hostPermsCap = false;
+    bool hostPermsCap = false, ownFrame = false, maximized = false;
+    bool windowMaximized() const override { return maximized; }
     ui::HostPermissionStatus hostPerms;
     std::vector<ui::HostPermission> requestedPerms, openedPerms;
     ui::HostPermissionStatus hostPermissions() const override { return hostPerms; }
     void requestHostPermission(ui::HostPermission p) override { requestedPerms.push_back(p); }
     void openHostPermissionSettings(ui::HostPermission p) override { openedPerms.push_back(p); }
 
-    void invalidate() override {}
+    int redraws = 0;
+    void invalidate() override { ++redraws; }
     void setCursor(ui::CursorShape) override {}
     float dpiScale() const override { return 1.0f; }
     uint64_t clock = 10000;
@@ -9193,7 +9156,8 @@ public:
     void quitApp() override {}
     bool relaunchElevated() override { return false; }
     void playAlertSound() override {}
-    bool isWindowForeground() const override { return true; }
+    bool foreground = true;
+    bool isWindowForeground() const override { return foreground; }
     int fronts = 0;
     void bringToFront() override { ++fronts; }
     std::optional<ui::Point> cursor;
@@ -9234,6 +9198,7 @@ public:
             case ui::Capability::HostPermissions: return hostPermsCap;
             case ui::Capability::AutoUpdate: return autoUpdate;
             case ui::Capability::SessionEndLock: return sessionLock;
+            case ui::Capability::OwnFrame: return ownFrame;
         }
         return false;
     }
@@ -9268,7 +9233,7 @@ void testShellCapabilityGating() {
     TEST_ASSERT(sysNone.find("|Install\n") == std::string::npos);
     TEST_ASSERT(sysNone.find("Windows service") == std::string::npos);
     TEST_ASSERT(sysNone.find("Windows notifications") == std::string::npos);
-    TEST_ASSERT(sysNone.find("Minimize to the tray") == std::string::npos);
+    TEST_ASSERT(sysNone.find("Minimize to tray") == std::string::npos);
     TEST_ASSERT(deskNone.find("|Set unattended password") != std::string::npos && deskNone.find("|Run as administrator") == std::string::npos);
     // No Windows wording where the platform is not Windows.
     TEST_ASSERT(sysNone.find("Windows") == std::string::npos);
@@ -9308,7 +9273,7 @@ void testAppUiRendersEveryScreenHeadless() {
         TEST_ASSERT(checksAfterStart(true) == 0);
     }
     std::string approval = renderAppState(id, net, shell, "modal_approval");
-    TEST_ASSERT(approval.find("|Someone wants to connect") != std::string::npos);
+    TEST_ASSERT(approval.find("|Connection request") != std::string::npos);
     std::string dash = renderAppState(id, net, shell, "dashboard_light");
     TEST_ASSERT(dash.find("|" + CryptoUtils::formatDeskId(id.deskId())) != std::string::npos);
 
@@ -9322,14 +9287,14 @@ void testAppUiRendersEveryScreenHeadless() {
     std::string paired = renderAppState(id, net, shell, "settings_permissions_paired");
     TEST_ASSERT(paired.find("|Allow pairing") != std::string::npos);
     TEST_ASSERT(paired.find("|Paired desks") != std::string::npos);
-    TEST_ASSERT(paired.find("|Desks this one can enter") != std::string::npos);
+    TEST_ASSERT(paired.find("|Desks this one can access") != std::string::npos);
     TEST_ASSERT(paired.find("|Forget") != std::string::npos);
     TEST_ASSERT(paired.find("|Office\n") != std::string::npos && paired.find("|555 000 111 \xC2\xB7 paired 2023-11-14") != std::string::npos);
-    TEST_ASSERT(paired.find("None yet") == std::string::npos);
+    TEST_ASSERT(paired.find("No paired desks") == std::string::npos);
     // The seeded peers never leak into another state, and the lists are empty by default.
     std::string plain = renderAppState(id, net, shell, "settings_permissions");
     TEST_ASSERT(plain.find("|Forget") == std::string::npos);
-    TEST_ASSERT(plain.find("|None yet") != std::string::npos);
+    TEST_ASSERT(plain.find("|No paired desks") != std::string::npos);
 
     // A desk this PC is paired with gets the Paired chip in the recent list.
     TEST_ASSERT(renderAppState(id, net, shell, "dashboard_light").find("|Paired") == std::string::npos);
@@ -9736,7 +9701,7 @@ void testWaylandShareNoticeUi() {
         net.setShareNoticeForTest({ShareState::Denied, ""});
         app.onTick();
         for (int i = 0; i < 30; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
-        TEST_ASSERT(rc.serialize().find("viewer was disconnected") != npos);
+        TEST_ASSERT(rc.serialize().find("other person was disconnected") != npos);
         net.setShareNoticeForTest({});
     }
     {   // The two new states close the list of snapshots
@@ -9847,9 +9812,7 @@ void testPairingStorage() {
         };
         bool opened = false;
         const std::string first = readCfg(opened);
-        const auto k = first.find("pair_key=");
-        TEST_ASSERT(k != std::string::npos);
-        const std::string keyLine = first.substr(k, first.find('\n', k) + 1 - k);
+        TEST_ASSERT(first.find("\npair_key=") != std::string::npos);   // sealed anew at each save on Windows, so only its name stays
         std::atomic<bool> torn{false};
         std::thread a([&] { for (uint64_t i = 0; i < 60; ++i) id.addPairedViewer({500000000ULL + i, "V", vk.publicKey(), 1}); });
         std::thread b([&] { for (uint64_t i = 0; i < 60; ++i) id.addPairedHost({600000000ULL + i, "H", hk.publicKey(), 1}); });
@@ -9857,7 +9820,7 @@ void testPairingStorage() {
             for (int i = 0; i < 200; ++i) {
                 bool ok = false;
                 const std::string s = readCfg(ok);   // Windows may refuse the open while the rename lands: not a torn file
-                if (ok && (s.rfind("# CppDesk", 0) != 0 || s.find(keyLine) == std::string::npos || s.back() != '\n')) torn = true;
+                if (ok && (s.rfind("# CppDesk", 0) != 0 || s.find("\npair_key=") == std::string::npos || s.back() != '\n')) torn = true;
             }
         });
         a.join(); b.join(); r.join();
@@ -10407,7 +10370,7 @@ void testFleetManager() {
 }
 
 void testFleetUi() {
-    std::cout << "[TEST 112] Do it on all: grid layout, tile hit test, picker and grid screens..." << std::endl;
+    std::cout << "[TEST 112] Group control: grid layout, tile hit test, picker and grid screens..." << std::endl;
     const UiRect area{ 0.0f, 0.0f, 1000.0f, 600.0f };
     auto inside = [&](const UiRect& r) {
         return r.left >= area.left && r.top >= area.top && r.right <= area.right && r.bottom <= area.bottom;
@@ -10446,7 +10409,7 @@ void testFleetUi() {
     TEST_ASSERT(picker.find("|Offline") != std::string::npos);      // a paired PC discovery does not see
     TEST_ASSERT(picker.find("|Open grid (0)") != std::string::npos);
     const std::string grid = renderAppState(id, net, shell, "fleet_grid");
-    TEST_ASSERT(grid.find("|Type into all") != std::string::npos);
+    TEST_ASSERT(grid.find("|Type on all") != std::string::npos);
     TEST_ASSERT(grid.find("|Live") != std::string::npos);
     TEST_ASSERT(grid.find("|\xE2\x9C\x93 Sent") != std::string::npos);
     TEST_ASSERT(grid.find("|Failed") != std::string::npos);
@@ -10454,7 +10417,7 @@ void testFleetUi() {
     TEST_ASSERT(grid.find("|Send file\xE2\x80\xA6") != std::string::npos);
     TEST_ASSERT(grid.find("|Open") != std::string::npos);
     // The menu by the title offers the picker; the picker's seeded PC never leaks into another state.
-    TEST_ASSERT(renderAppState(id, net, shell, "home_more_menu").find("|Do it on all") != std::string::npos);
+    TEST_ASSERT(renderAppState(id, net, shell, "home_more_menu").find("|Group control") != std::string::npos);
     TEST_ASSERT(renderAppState(id, net, shell, "settings_permissions").find("|Forget") == std::string::npos);
     std::error_code ec;
     std::filesystem::remove(id.configFilePath(), ec);
@@ -10554,19 +10517,19 @@ void testFleetUi() {
             app.onTick();                               // the deadline has not passed yet
             ops = frame();
             TEST_ASSERT(count(ops, "Bravo") == 1 && count(ops, "Live") == 1);
-            TEST_ASSERT(count(ops, "Do it on all") == 1);   // still on the grid (its heading), not handed over yet
+            TEST_ASSERT(count(ops, "Group control") == 1);   // still on the grid (its heading), not handed over yet
             TEST_ASSERT(waitFor([&] { return !host.hostSessionStatus().active; }, 4000));   // Alpha's host is free
 
             plainShell.clock += 301;
             app.onTick();   // dials Alpha in a session tab; leaving the grid keeps Bravo
-            TEST_ASSERT(count(frame(), "Type into all") == 0);   // off the grid
+            TEST_ASSERT(count(frame(), "Type on all") == 0);   // off the grid
             TEST_ASSERT(hostB.hostSessionStatus().active);
             TEST_ASSERT(clickText(app, frame(), "All"));
             for (int i = 0; i < 40; ++i) ops = frame();   // the sidebar rows glide to their places
-            TEST_ASSERT(count(ops, "Grid (1)") == 1 && count(ops, "Do it on all") == 0);
+            TEST_ASSERT(count(ops, "Grid (1)") == 1 && count(ops, "Group control") == 0);
             TEST_ASSERT(clickText(app, ops, "Grid (1)"));
             ops = frame();   // straight back to the same live connection: no re-dial, so no "Connecting..."
-            TEST_ASSERT(count(ops, "Type into all") == 1 && count(ops, "Bravo") == 1 && count(ops, "Live") == 1);
+            TEST_ASSERT(count(ops, "Type on all") == 1 && count(ops, "Bravo") == 1 && count(ops, "Live") == 1);
             TEST_ASSERT(count(ops, "Connecting\xE2\x80\xA6") == 0 && hostB.hostSessionStatus().active);
 
             TEST_ASSERT(clickText(app, ops, "Open"));   // Open on the last PC
@@ -10707,13 +10670,13 @@ void testGlideSettingsUi() {
     TEST_ASSERT(std::find(names.begin(), names.end(), "settings_glide") != names.end());
     const std::string glide = renderAppState(id, net, shell, "settings_glide");
     TEST_ASSERT(glide.find("|Glide\n") != std::string::npos);
-    TEST_ASSERT(glide.find("|Push your mouse off a screen edge to control the paired PC you put there.") != std::string::npos);
+    TEST_ASSERT(glide.find("|Move the pointer past a screen edge to control the desk placed there.") != std::string::npos);
     TEST_ASSERT(glide.find("|Office-PC-3") != std::string::npos);
     TEST_ASSERT(glide.find("|Reception") != std::string::npos);
     TEST_ASSERT(glide.find("|Empty") != std::string::npos);
-    TEST_ASSERT(glide.find("|Pick a PC, then click an edge.") != std::string::npos);
-    TEST_ASSERT(glide.find("Glide needs X11.") == std::string::npos);
-    TEST_ASSERT(glide.find("Pair with a PC first") == std::string::npos);
+    TEST_ASSERT(glide.find("|Select a desk, then click an edge.") != std::string::npos);
+    TEST_ASSERT(glide.find("Glide requires X11.") == std::string::npos);
+    TEST_ASSERT(glide.find("No paired desks yet") == std::string::npos);
 
     {   // Click a PC, then an edge: it moves there; clicking an occupied edge with nothing picked clears it.
         AppUi app(id, net, shell, "");
@@ -10746,12 +10709,12 @@ void testGlideSettingsUi() {
 
     shell.cursor = std::nullopt;
     TEST_ASSERT(renderAppState(id, net, shell, "settings_glide")
-                    .find("|Glide needs X11. On Wayland, other PCs can still glide to this one.") != std::string::npos);
+                    .find("|Glide requires X11. On Wayland, other desks can still glide to this one.") != std::string::npos);
 
     id.removePairedHost(555000401);
     id.removePairedHost(555000402);
     TEST_ASSERT(renderAppState(id, net, shell, "settings_glide")
-                    .find("|Pair with a PC first: connect to it normally and choose Pair.") != std::string::npos);
+                    .find("|No paired desks yet. Connect to a desk and choose Pair.") != std::string::npos);
     std::error_code ec;
     std::filesystem::remove(id.configFilePath(), ec);
 }
@@ -11057,7 +11020,7 @@ void testGlideHome() {
             push(*r, bottom, 0);
             TEST_ASSERT(waitFor([&] { return wentHome(*r); }, 5000));
             TEST_ASSERT(tabs(*r) == 0 && !r->shell.fullscreen);
-            TEST_ASSERT(toastShown(*r, "Office no longer trusts this PC; pair again by connecting normally"));
+            TEST_ASSERT(toastShown(*r, "Office no longer accepts this pairing. Connect to pair again."));
         }
         {   // Busy: the same paired viewer holds P's one session from elsewhere.
             NetworkEngine other(id);
@@ -11098,7 +11061,7 @@ void testGlideHome() {
             r->app->onTick();
             r->app->onTick();
             TEST_ASSERT(r->app->activeTabForTest() == ActiveTab::Dashboard);
-            TEST_ASSERT(!toastShown(*r, "Connected on same PC") && !toastShown(*r, "Connected to"));
+            TEST_ASSERT(!toastShown(*r, "Connected to this PC") && !toastShown(*r, "Connected to"));
             net.disconnectViewer();
         }
         TEST_ASSERT(waitFor([&] { return hostIdle(hostP); }, 4000));
@@ -13184,7 +13147,9 @@ void testOsAssignedPorts() {
 #include "fix_tests_j.inc"
 #include "fix_tests_k.inc"
 #include "fix_tests_l.inc"
+#include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
+#include "tile_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -13371,7 +13336,7 @@ void testAuthResponseTrailingPicture() {
     const auto pic = TileCodec::encodeJpeg(px.data(), 96, 96, 85);
     TEST_ASSERT(cppdesk::avatar::validateWireJpeg(pic));
 
-    for (uint8_t mode : {AUTH_MODE_NONE, AUTH_MODE_PASSWORD_BOUND, AUTH_MODE_REBOOT_TOKEN, AUTH_MODE_PAIRED}) {
+    for (uint8_t mode : {AUTH_MODE_NONE, AUTH_MODE_CPACE, AUTH_MODE_REBOOT_TOKEN, AUTH_MODE_PAIRED}) {
         for (int withPic = 0; withPic < 2; ++withPic) {
             std::array<uint8_t, 32> digest{}; digest.fill(0x5A);
             PairingKey::Signature sig{}; sig.fill(0xC3);
@@ -13601,7 +13566,7 @@ void testSettingsProfile() {
     { std::ofstream(jpg, std::ios::binary | std::ios::trunc) << "not a picture"; }
     click("sett_profile_pick");
     TEST_ASSERT(!fs::exists(id.ownPicturePath(), ec));
-    TEST_ASSERT(shows("couldn't be used"));
+    TEST_ASSERT(shows("Couldn't use that picture"));
 
     fs::remove(jpg, ec);
     fs::remove(id.configFilePath(), ec);
@@ -13730,7 +13695,7 @@ void testOwnAvatarCrossfade() {
     app.applySnapshotState("settings_profile");
     {
         AppSettings s = id.settings();
-        s.displayName = "Zq";   // its initial "Z" is the only avatar on the profile page
+        s.displayName = "Zq";   // its initial "Z" shows on the profile page and in the user panel, and both fade together
         s.reduceMotion = 2;     // motion forced on
         id.updateSettings(s);
     }
@@ -13763,40 +13728,40 @@ void testOwnAvatarCrossfade() {
     setPicture({});
     std::string ops = frames(3);
     const size_t base = opacities(ops).size();   // pictures on screen that are not ours
-    TEST_ASSERT(initials(ops) == 1);
+    TEST_ASSERT(initials(ops) == 2);
 
     setPicture(pictA);   // initial -> picture: fades in over the initial
     ops = frames(1);
-    TEST_ASSERT(opacities(ops).size() == base + 1 && opacities(ops).back() < 1.0f && initials(ops) == 1);
+    TEST_ASSERT(opacities(ops).size() == base + 2 && opacities(ops).back() < 1.0f && initials(ops) == 2);
     ops = frames(30);
-    TEST_ASSERT(opacities(ops).size() == base + 1 && opacities(ops).back() == 1.0f && initials(ops) == 0);
+    TEST_ASSERT(opacities(ops).size() == base + 2 && opacities(ops).back() == 1.0f && initials(ops) == 0);
 
     setPicture(pictB);   // picture -> picture: the old one stays under the new one
     ops = frames(1);
     {
         const auto o = opacities(ops);
-        TEST_ASSERT(o.size() == base + 2 && o[o.size() - 2] == 1.0f && o.back() < 1.0f);
+        TEST_ASSERT(o.size() == base + 4 && o[o.size() - 2] == 1.0f && o.back() < 1.0f);
     }
     ops = frames(30);
-    TEST_ASSERT(opacities(ops).size() == base + 1 && opacities(ops).back() == 1.0f);
+    TEST_ASSERT(opacities(ops).size() == base + 2 && opacities(ops).back() == 1.0f);
 
     net.sendProfilePicture();   // same file again (a generation bump, e.g. a peer's picture): no fade
     ops = frames(1);
-    TEST_ASSERT(opacities(ops).size() == base + 1 && opacities(ops).back() == 1.0f && initials(ops) == 0);
+    TEST_ASSERT(opacities(ops).size() == base + 2 && opacities(ops).back() == 1.0f && initials(ops) == 0);
 
     setPicture({});   // removed: the initial fades in over the old picture
     ops = frames(1);
-    TEST_ASSERT(opacities(ops).size() == base + 1 && opacities(ops).back() == 1.0f && initials(ops) == 1);
+    TEST_ASSERT(opacities(ops).size() == base + 2 && opacities(ops).back() == 1.0f && initials(ops) == 2);
     ops = frames(30);
-    TEST_ASSERT(opacities(ops).size() == base && initials(ops) == 1);
+    TEST_ASSERT(opacities(ops).size() == base && initials(ops) == 2);
 
     motion(1);   // reduced motion: instant both ways
     setPicture(pictA);
     ops = frames(1);
-    TEST_ASSERT(opacities(ops).size() == base + 1 && opacities(ops).back() == 1.0f && initials(ops) == 0);
+    TEST_ASSERT(opacities(ops).size() == base + 2 && opacities(ops).back() == 1.0f && initials(ops) == 0);
     setPicture({});
     ops = frames(1);
-    TEST_ASSERT(opacities(ops).size() == base && initials(ops) == 1);
+    TEST_ASSERT(opacities(ops).size() == base && initials(ops) == 2);
 
     fs::remove(id.ownPicturePath(), ec);
     fs::remove(id.configFilePath(), ec);
@@ -13813,6 +13778,9 @@ void testAvatarFallbackAndSplitNames() {
         AppUi app(id, net, shell, "");
         ui::RecordingCanvas rc;
         app.applySnapshotState("home_desks");
+        AppSettings s = id.settings();
+        s.sidebarCollapsed = true;   // the user panel shows our own initial
+        id.updateSettings(s);
         id.addOrUpdateRecentSession(kDesk, "Jane \xC2\xB7 PC1", "");
         net.injectPeerPictureForTest(kDesk, pic);   // after the state, which clears the seeded desks' pictures
         for (int i = 0; i < 60; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
@@ -13940,6 +13908,7 @@ int main(int argc, char** argv) {
         testHostOutboxAndCachedGeometries(); std::cout << "Test 39 done\n" << std::flush;
         testParallelViewerDecodeAndTabFrameCache(); std::cout << "Test 40 done\n" << std::flush;
         testJpegTilesSideBySide();
+        testTiles();
         testAvx2BlitRowBgraOpaque(); std::cout << "Test 41 done\n" << std::flush;
 #if defined(_WIN32)
         testZeroAllocAudioAndStackWideText(); std::cout << "Test 42 done\n" << std::flush;
@@ -13964,7 +13933,6 @@ int main(int argc, char** argv) {
         testDeserializersSurviveHostileInput(); std::cout << "Test 60 done\n" << std::flush;
         testFileBrowserLoadTimeout(); std::cout << "Test 61 done\n" << std::flush;
         testUnicodeTextInput(); std::cout << "Test 62 done\n" << std::flush;
-        testBoundAuthResponse(); std::cout << "Test 63 done\n" << std::flush;
         testConnectionLimiter(); std::cout << "Test 64 done\n" << std::flush;
         testRelayDeskOwnership(); std::cout << "Test 65 done\n" << std::flush;
         testCanvasTypes(); std::cout << "Test 66 done\n" << std::flush;
@@ -14059,6 +14027,7 @@ int main(int argc, char** argv) {
         testFixesH(); std::cout << "Fix tests H done\n" << std::flush;
         testFixesK(); std::cout << "Fix tests K done\n" << std::flush;
         testFixesL(); std::cout << "Fix tests L done\n" << std::flush;
+        testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";

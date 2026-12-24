@@ -6,7 +6,7 @@
 
 static void testFixesA_ProtocolAndQr() {
     // #180: version constants agree
-    TEST_ASSERT(PROTOCOL_VERSION == 4);
+    TEST_ASSERT(PROTOCOL_VERSION == 5);
     TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010101);
 
     // #217: ByteWriter is non-copyable

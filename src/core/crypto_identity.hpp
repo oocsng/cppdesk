@@ -26,6 +26,7 @@ struct RecentSessionEntry {
 
 struct AppSettings {
     bool          darkTheme = false;                     // false = Light (White & Blue), true = Dark (Black & Blue)
+    bool          sidebarCollapsed = false;              // the panel on the left is folded away
     uint8_t       reduceMotion = 0;                      // 0 = follow the OS, 1 = on, 2 = off
     uint8_t       textSize = 1;                          // 0 = small, 1 = medium, 2 = large, 3 = largest
     uint8_t       targetFps = 30;                        // 15, 30, 45, or 60 FPS
@@ -48,7 +49,7 @@ struct AppSettings {
     // Self-Hosted Relay & STUN Configuration
     std::string   relayServer = "127.0.0.1:50999";
     std::string   relayAuthKey = "";
-    bool          localRelay = true;                     // this desk runs a relay for others
+    bool          localRelay = false;                    // this desk runs a relay for others
     std::string   stunServer = "stun.l.google.com:19302";
     uint8_t       relayMode = 0;                         // 0 = Auto, 1 = Self-Hosted, 2 = Direct LAN
 
@@ -70,7 +71,7 @@ struct AppSettings {
 
     // Privacy Mode Curtain Screen Custom Branding & Notice
     std::string   privacyCustomNotice = "Privacy screen is on. Move the mouse or press a key on this PC to end it.";
-    std::string   privacyBrandName = "CppDesk Enterprise Security";
+    std::string   privacyBrandName = "CppDesk";
     bool          privacyShowDeskId = true;
     bool          hardwareDpmsBlanking = true;           // Hardware DPMS monitor standby coupled with curtain mode (default true)
 
@@ -143,29 +144,6 @@ public:
         std::array<uint8_t, 16>& outSalt,
         std::array<uint8_t, 32>& outDerivedKey);
 
-    // Challenge-response digest from precomputed verifier token: SHA256(passToken + hostId + clientId + nonce)
-    static std::array<uint8_t, 32> computeChallengeResponseFromToken(
-        const std::string& passwordVerifierToken,
-        uint64_t hostId,
-        uint64_t clientId,
-        const std::array<uint8_t, 32>& nonce);
-
-    // Challenge-response digest from plaintext password and PBKDF2 parameters
-    static std::array<uint8_t, 32> computeChallengeResponse(
-        const std::string& passwordPlain,
-        const std::array<uint8_t, 16>& salt,
-        uint32_t iterations,
-        uint64_t hostId,
-        uint64_t clientId,
-        const std::array<uint8_t, 32>& nonce);
-
-    // Binds a challenge-response digest to the ECDH session key (HMAC-SHA256 keyed by it). The plain digest is
-    // computable from public values, so anyone who sees it can test password guesses offline; the bound one
-    // can only be tested by a party that holds an ephemeral ECDH private key.
-    static std::array<uint8_t, 32> bindChallengeResponse(
-        const std::array<uint8_t, 32>& sessionKey,
-        const std::array<uint8_t, 32>& digest);
-
     // Digest a pairing signature covers: SHA-256 of "CPPDESK-PAIR-V1" | role ('H' host, 'V' viewer) | hostId u64 LE |
     // viewerId u64 LE | nonce | u16 LE len + hostEcdhPub | u16 LE len + viewerEcdhPub.
     static std::array<uint8_t, 32> pairingTranscript(
@@ -235,6 +213,9 @@ public:
     bool initializeForTest(const std::vector<uint8_t>& privateBlob);
     bool isInitialized() const { return initialized_; }
     const std::vector<uint8_t>& localPublicKey() const { return localPubBlob_; }
+
+    // The bare ECDH result: the x coordinate of the shared point, big-endian. False for a point off the curve.
+    bool rawSecret(const uint8_t* peerPubBlob, size_t peerPubLen, std::array<uint8_t, 32>& outX) const;
 
     // Computes shared secret with peer's public key, mixes with nonce & IDs via HKDF-SHA256
     bool computeSharedSessionKey(
@@ -371,14 +352,8 @@ public:
     // Returns the active PBKDF2 salt and iteration count for AUTH_CHALLENGE.
     void getAuthKdfParams(std::array<uint8_t, 16>& outSalt, uint32_t& outIterations) const;
 
-    // Verifies a bound challenge-response digest (unbound password mode is removed).
-    bool verifyChallengeResponse(
-        uint64_t clientId,
-        const std::array<uint8_t, 32>& nonce,
-        const std::array<uint8_t, 32>& clientDigest,
-        const std::array<uint8_t, 32>& boundSessionKey,
-        const std::array<uint8_t, 16>& challengeSalt,
-        uint32_t challengeIterations) const;
+    // The PBKDF2 tokens that let a caller in right now: the session code's, then the unattended password's if there is one.
+    std::vector<std::array<uint8_t, 32>> loginTokens(const std::array<uint8_t, 16>& salt, uint32_t iterations) const;
 
     std::string relayServerAddress() const { std::lock_guard<std::mutex> lk(stateMutex_); return relayServerAddr_; }
     void setRelayServerAddress(const std::string& addr);

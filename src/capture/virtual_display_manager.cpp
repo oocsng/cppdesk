@@ -41,10 +41,10 @@ void renderSyntheticDesktopInternal(VirtualDisplayInfo& info, void* /*hdc*/, voi
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, RGB(220, 225, 235));
 
-        std::string title = "CppDesk Virtual Display #" + std::to_string(info.id);
+        std::string title = "CppDesk virtual display #" + std::to_string(info.id);
         std::string geom = std::to_string(w) + "x" + std::to_string(h) + " @ " + std::to_string(info.refreshRate) + "Hz";
         std::string status = hostStatusText.empty()
-            ? (info.isHeadlessFallback ? "Headless Desktop Emulation Active" : "Secondary Virtual Monitor Active")
+            ? (info.isHeadlessFallback ? "No monitor connected" : "Virtual display")
             : hostStatusText;
 
         RECT rcTitle{ static_cast<LONG>(w / 2 - 250), static_cast<LONG>(h / 2 - 40), static_cast<LONG>(w / 2 + 250), static_cast<LONG>(h / 2 - 10) };
@@ -228,13 +228,13 @@ bool VirtualDisplayManager::ensureHeadlessDisplay(uint32_t width, uint32_t heigh
     st.info.y = 0;
     st.info.isHeadlessFallback = true;
     st.info.backend = VirtualBackend::Software;
-    st.info.name = "Virtual Display 1 (Headless Fallback) [Virtual]";
+    st.info.name = "Virtual display 1 (no monitor) [Virtual]";
 
     if (!allocateSoftwareSurface(st, st.info.width, st.info.height)) {
         return false;
     }
 
-    renderSyntheticDesktopInternal(st.info, st.hdc, st.pBits, "Headless Display Active");
+    renderSyntheticDesktopInternal(st.info, st.hdc, st.pBits, "No monitor connected");
     displays_[id] = st;
     headlessId_ = id;
     return true;
@@ -283,7 +283,7 @@ bool VirtualDisplayManager::createVirtualDisplay(
     st.info.isHeadlessFallback = false;
     (void)preferIddCx;
     st.info.backend = VirtualBackend::Software;
-    st.info.name = "Virtual Display " + std::to_string(displays_.size() + 1) + " (" +
+    st.info.name = "Virtual display " + std::to_string(displays_.size() + 1) + " (" +
                    std::to_string(st.info.width) + "x" + std::to_string(st.info.height) + ") [Virtual]";
 
     if (!allocateSoftwareSurface(st, st.info.width, st.info.height)) {
@@ -333,7 +333,7 @@ bool VirtualDisplayManager::setVirtualDisplayMode(uint32_t displayId, uint32_t w
     s.info.width = newW;
     s.info.height = newH;
     s.info.refreshRate = newHz;
-    s.info.name = "Virtual Display " + std::to_string(displayId) + " (" +
+    s.info.name = "Virtual display " + std::to_string(displayId) + " (" +
                   std::to_string(s.info.width) + "x" + std::to_string(s.info.height) + ") [Virtual]";
 
     renderSyntheticDesktopInternal(s.info, s.hdc, s.pBits, "");
@@ -390,6 +390,15 @@ bool VirtualDisplayManager::captureSoftwareSurface(uint32_t displayId, std::vect
         outBgra.resize(totalBytes);
     }
     std::memcpy(outBgra.data(), s.pBits, totalBytes);
+    return true;
+}
+
+bool VirtualDisplayManager::drawForTest(uint32_t displayId, const std::vector<uint8_t>& bgra) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = displays_.find(displayId);
+    if (it == displays_.end() || !it->second.pBits ||
+        bgra.size() != static_cast<size_t>(it->second.info.width) * it->second.info.height * 4) return false;
+    std::memcpy(it->second.pBits, bgra.data(), bgra.size());
     return true;
 }
 

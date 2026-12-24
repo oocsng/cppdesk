@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -37,7 +38,7 @@ public:
 
     // The DirectWrite format for a role, for the few callers that still build their own text layouts.
     IDWriteTextFormat* format(FontRole font) const { return formats_[static_cast<size_t>(font)]; }
-    IDWriteTextLayout* layout(std::string_view utf8, FontRole font, float width, float height) const;   // the caller releases it
+    IDWriteTextLayout* layout(std::string_view utf8, FontRole font, float width, float height, HAlign h = HAlign::Leading, VAlign v = VAlign::Top);   // stays ours
     ID2D1RenderTarget* renderTarget() const { return rt_; }
 
     void beginFrame(float widthDip, float heightDip, Color clear) override;
@@ -88,6 +89,13 @@ private:
     ID2D1SolidColorBrush* brush_ = nullptr;
     std::array<IDWriteTextFormat*, 9> formats_{};
     IDWriteTypography* digits_ = nullptr;
+    // Shaping words is most of what a frame costs, and nearly all of them were there in the last one
+    struct TextEntry {
+        IDWriteTextLayout* text = nullptr;
+        uint32_t           usedAt = 0;
+    };
+    std::unordered_map<std::string, TextEntry> texts_;
+    uint32_t           frame_ = 0;
     std::unordered_map<uint32_t, ImageEntry> images_;
     uint32_t nextImage_ = 1;
     Transform2D transform_{};

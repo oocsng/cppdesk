@@ -70,7 +70,7 @@ NoticeText describeShareNotice(const ShareNotice& n) {
     switch (n.state) {
         case ShareState::WaitingForDialog:
             return {true, "Waiting for your permission",
-                    "Your desktop will ask you to allow screen sharing. Nothing is shared until you say yes."};
+                    "Your desktop will ask you to allow screen sharing. Nothing is shared until you allow it."};
         case ShareState::ViewOnly:
             return {true, "Screen shared, control is off",
                     "The other person can see your screen but cannot control it" +
@@ -85,7 +85,7 @@ NoticeText describeShareNotice(const ShareNotice& n) {
         case ShareState::Closed:
             return {true, "Screen sharing ended", why.empty() ? "Your desktop stopped the sharing." : why};
         case ShareState::Failed:
-            return {true, "Screen sharing failed", why.empty() ? "Something went wrong while starting it." : why};
+            return {true, "Screen sharing failed", why.empty() ? "Screen sharing couldn't start. Connect again to retry." : why};
         case ShareState::Idle:
         case ShareState::Running:
             break;
@@ -99,9 +99,9 @@ bool isShareEnd(ShareState s) {
 
 std::string endMessageForViewer(ShareState s) {
     switch (s) {
-        case ShareState::Denied: return "The host did not allow screen sharing.";
-        case ShareState::Failed: return "Screen sharing on the host stopped working.";
-        case ShareState::Closed: return "The host stopped sharing the screen.";
+        case ShareState::Denied: return "The remote desk did not allow screen sharing.";
+        case ShareState::Failed: return "Screen sharing on the remote desk stopped working.";
+        case ShareState::Closed: return "The remote desk stopped sharing the screen.";
         default: return "";
     }
 }

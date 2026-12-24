@@ -122,6 +122,7 @@ D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwr
 
 D2DCanvas::~D2DCanvas() {
     detach();
+    for (auto& kv : texts_) release(kv.second.text);
     for (auto*& f : formats_) release(f);
     release(digits_);
 }
@@ -184,6 +185,13 @@ void D2DCanvas::endFrame() {
     HRESULT hr = rt_->EndDraw();
     inFrame_ = false;
     if (hr == D2DERR_RECREATE_TARGET) recreateNeeded_ = true;
+    if (++frame_ % 64 == 0) {
+        std::erase_if(texts_, [this](auto& kv) {
+            const bool old = frame_ - kv.second.usedAt > 64;
+            if (old) release(kv.second.text);
+            return old;
+        });
+    }
 }
 
 void D2DCanvas::fillRect(Rect r, Color c) {
@@ -268,22 +276,21 @@ void D2DCanvas::strokePath(const Path& p, Color c, float width) {
 }
 
 void D2DCanvas::drawText(std::string_view utf8, Rect r, FontRole font, Color c, HAlign h, VAlign v) {
-    IDWriteTextFormat* fmt = format(font);
-    if (!rt_ || !brush_ || !fmt || utf8.empty()) return;
-    fmt->SetTextAlignment(h == HAlign::Center ? DWRITE_TEXT_ALIGNMENT_CENTER
-                          : h == HAlign::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
-                          : DWRITE_TEXT_ALIGNMENT_LEADING);
-    fmt->SetParagraphAlignment(v == VAlign::Top ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR
-                               : v == VAlign::Bottom ? DWRITE_PARAGRAPH_ALIGNMENT_FAR
-                               : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    if (IDWriteTextLayout* text = layout(utf8, font, r.width(), r.height())) {
+    if (!rt_ || !brush_) return;
+    if (IDWriteTextLayout* text = layout(utf8, font, r.width(), r.height(), h, v)) {
         rt_->DrawTextLayout(D2D1::Point2F(r.left, r.top), text, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        text->Release();
     }
 }
 
-IDWriteTextLayout* D2DCanvas::layout(std::string_view utf8, FontRole font, float width, float height) const {
+IDWriteTextLayout* D2DCanvas::layout(std::string_view utf8, FontRole font, float width, float height, HAlign h, VAlign v) {
     if (!dwrite_ || !format(font) || utf8.empty()) return nullptr;
+    const struct { float w, h; int32_t font, ha, va; } how{ width, height, static_cast<int32_t>(font), static_cast<int32_t>(h), static_cast<int32_t>(v) };
+    std::string key(reinterpret_cast<const char*>(&how), sizeof(how));
+    key += utf8;
+    if (const auto it = texts_.find(key); it != texts_.end()) {
+        it->second.usedAt = frame_;
+        return it->second.text;
+    }
     const std::wstring w = widen(utf8);
     IDWriteTextLayout* text = nullptr;
     if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), format(font), width, height, &text))) return nullptr;
@@ -292,6 +299,13 @@ IDWriteTextLayout* D2DCanvas::layout(std::string_view utf8, FontRole font, float
         while (i < w.size() && w[i] >= L'0' && w[i] <= L'9') ++i;
         if (i > start) text->SetTypography(digits_, { start, i - start });
     }
+    text->SetTextAlignment(h == HAlign::Center ? DWRITE_TEXT_ALIGNMENT_CENTER
+                           : h == HAlign::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                           : DWRITE_TEXT_ALIGNMENT_LEADING);
+    text->SetParagraphAlignment(v == VAlign::Top ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+                                : v == VAlign::Bottom ? DWRITE_PARAGRAPH_ALIGNMENT_FAR
+                                : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    texts_.emplace(std::move(key), TextEntry{ text, frame_ });
     return text;
 }
 
@@ -300,7 +314,6 @@ float D2DCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
     if (!text) return 0.0f;
     DWRITE_TEXT_METRICS m{};
     text->GetMetrics(&m);
-    text->Release();
     return m.widthIncludingTrailingWhitespace;
 }
 
@@ -309,7 +322,6 @@ Point D2DCanvas::measureTextBlock(std::string_view utf8, FontRole font, float ma
     if (!text) return Point{};
     DWRITE_TEXT_METRICS m{};
     text->GetMetrics(&m);
-    text->Release();
     return Point{ m.width, m.height };
 }
 

@@ -73,14 +73,14 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 
 ## Features
 
-- Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication with GDI fallback on Windows, ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low Bandwidth 15 FPS, Balanced 30 FPS, High Bandwidth 45 FPS, Very High 60 FPS).
+- Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication with GDI fallback on Windows, ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low bandwidth 15 FPS, Balanced 30 FPS, High 45 FPS, Very high 60 FPS).
 - Multi-session management: Tabbed interface for controlling multiple remote machines at once, with live ping indicators and unread chat counters.
 - Shortcuts: While you control a remote PC, `Ctrl+W`, `Ctrl+Tab`, `F11` and the like go to that PC; `Ctrl+Alt+Enter` switches full screen.
 - File transfer and folder sync: Drag-and-drop file delivery with chunked progress tracking and SHA-256 integrity checks. Folder sync pushes, pulls or merges both ways, and shows every copy and delete in a preview before you start. It is off until the other desk chooses a shared sync folder under Settings > Access, and it needs CppDesk v1.0.3 or newer on both desks.
 - Audio and voice intercom: Full-duplex microphone chat with live VU meters, device selection dropdowns, and remote system loopback sound streaming.
 - Session recording and instant rewind: Record a session to a Motion JPEG AVI file with an integrated in-app player (a long recording continues in a new file every 4 GiB), or scrub backwards through a rolling frame cache without interrupting the connection.
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (More > Commands, or `Ctrl+Shift+P` when you are not controlling).
-- Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
+- Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, password login with CPace (nothing sent can be used to guess the password offline), optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
 - Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
 - Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
 
@@ -184,7 +184,7 @@ The tray icon needs a panel with a system tray. GNOME has none without the AppIn
 Ubuntu and Fedora log in to Wayland by default, where an X11 program cannot see or control the real desktop. On a
 Wayland session the host therefore uses the desktop's own screen-sharing permission, with the video coming through
 PipeWire. When a viewer connects, the desktop asks once whether to share the screen and allow remote control; nothing is
-shared until you say yes, and saying no ends the session: the viewer is disconnected with the reason, and you get a
+shared until you allow it, and refusing ends the session: the viewer is disconnected with the reason, and you get a
 message and a note in Settings. The same happens when the desktop stops the sharing later. Untick remote control in that question and the viewer can see the screen but not control it. A desktop with a
 newer portal remembers the answer, so later sessions do not ask again (the desktop lists remembered permissions in its
 own privacy settings, where they can be revoked; a viewer still has to pass CppDesk's own password or approval).
@@ -209,7 +209,7 @@ to build the sound part you need the PulseAudio headers (`sudo apt install libpu
 out). A Mac host sends its sound on macOS 13 or later (macOS 12 shares the screen without sound). A Linux host sends
 everything its speakers play, CppDesk's own playback included, so a viewer who talks to a Linux host hears their own
 voice back about a quarter second late; a Mac host leaves its own sound out. When a viewer talks, the host's
-microphone opens by itself, and the dashboard shows "Microphone is on: the viewer can hear this room" while it is open.
+microphone opens by itself, and the dashboard shows "Microphone is on. The other person can hear this room." while it is open.
 A viewer's mute and volume apply at once and again after a reconnect. Not done: compression, choosing a sound device on
 Linux (the system default is used) and echo cancellation, which would also remove that echo. The Linux sound is tested
 against a test sound server and the Mac sound has **not been run on a real Mac**; what to check by hand is in
@@ -266,10 +266,12 @@ If you hit a bug, a connection failure, or want to suggest an improvement, [open
 
 Include in your report:
 - Operating system and version (for example, Windows 11 23H2 x64, macOS 14.5, Ubuntu 24.04 X11)
-- CppDesk version (for example, v1.1.1; it is shown in Settings > General > About)
+- CppDesk version (for example, v1.1.2; it is shown in Settings > General > About)
 - Connection type (Direct LAN or Relay)
 - Steps to reproduce, along with relevant log lines or status messages
 
 ## License
 
 CppDesk is licensed under the [Apache License 2.0](LICENSE). Copyright (c) 2026 CppDesk.
+
+The Windows build contains [libjpeg-turbo](https://libjpeg-turbo.org): this software is based in part on the work of the Independent JPEG Group.

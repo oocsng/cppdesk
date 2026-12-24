@@ -696,7 +696,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
 {
 #if !defined(_WIN32)
     if (onComplete) {
-        invokeWithGate(gate, [&]() { onComplete(false, "Auto-updater not supported on this platform"); });
+        invokeWithGate(gate, [&]() { onComplete(false, "Automatic updates are not available on this system"); });
     }
 #else
     std::thread([downloadUrl, targetPath, onProgress = std::move(onProgress), onComplete = std::move(onComplete), expectedSha256, gate = std::move(gate)]() {
@@ -714,12 +714,12 @@ void AutoUpdater::downloadUpdateAssetAsync(
         if (gate && !gate->isAlive()) return;
 
         if (downloadUrl.empty() || targetPath.empty()) {
-            reportDone(false, "Invalid URL or target path");
+            reportDone(false, "The download address is invalid");
             return;
         }
 
         if (!isValidSha256Hex(expectedSha256)) {
-            reportDone(false, "Refusing update without a valid SHA-256 digest");
+            reportDone(false, "The update has no valid SHA-256 checksum, so it was blocked");
             return;
         }
 
@@ -731,12 +731,12 @@ void AutoUpdater::downloadUpdateAssetAsync(
         urlComp.dwExtraInfoLength = static_cast<DWORD>(-1);
 
         if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &urlComp)) {
-            reportDone(false, "Failed to parse download URL");
+            reportDone(false, "The download address is invalid");
             return;
         }
 
         if (urlComp.nScheme != INTERNET_SCHEME_HTTPS) {
-            reportDone(false, "Refusing non-HTTPS update URL");
+            reportDone(false, "The update address doesn't use HTTPS, so it was blocked");
             return;
         }
 
@@ -768,7 +768,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
 
         if (!hConnect) {
             trackedSession->close();
-            reportDone(false, "Failed to connect to host: " + downloadUrl);
+            reportDone(false, "Couldn't connect to " + downloadUrl);
             return;
         }
 
@@ -785,7 +785,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
         if (!hRequest) {
             WinHttpCloseHandle(hConnect);
             trackedSession->close();
-            reportDone(false, "Failed to create WinHTTP request");
+            reportDone(false, "Couldn't start the download");
             return;
         }
 
@@ -808,7 +808,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
             WinHttpCloseHandle(hRequest);
             WinHttpCloseHandle(hConnect);
             trackedSession->close();
-            reportDone(false, "Failed to receive HTTP response header");
+            reportDone(false, "The download server didn't respond");
             return;
         }
 
@@ -821,7 +821,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
             WinHttpCloseHandle(hRequest);
             WinHttpCloseHandle(hConnect);
             trackedSession->close();
-            reportDone(false, "Server returned HTTP " + std::to_string(statusCode));
+            reportDone(false, "The download server returned error " + std::to_string(statusCode));
             return;
         }
 
@@ -839,7 +839,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
             WinHttpCloseHandle(hRequest);
             WinHttpCloseHandle(hConnect);
             trackedSession->close();
-            reportDone(false, "Update asset exceeds maximum allowed size");
+            reportDone(false, "The update file is larger than allowed");
             return;
         }
 
@@ -858,7 +858,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
             WinHttpCloseHandle(hRequest);
             WinHttpCloseHandle(hConnect);
             trackedSession->close();
-            reportDone(false, "Failed to create target file on disk");
+            reportDone(false, "Couldn't write the update file");
             return;
         }
 
@@ -930,7 +930,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
         if (!readSuccess || (totalBytes > 0 && downloadedBytes != totalBytes)) {
             CloseHandle(hFile);
             DeleteFileW(targetPath.c_str());
-            reportDone(false, exceededCap ? "Update asset exceeds maximum allowed size" : "Download stream truncated or failed");
+            reportDone(false, exceededCap ? "The update file is larger than allowed" : "The download was interrupted");
             return;
         }
 
@@ -941,13 +941,13 @@ void AutoUpdater::downloadUpdateAssetAsync(
 
         if (!shaOk) {
             DeleteFileW(targetPath.c_str());
-            reportDone(false, "Update checksum mismatch (SHA-256)");
+            reportDone(false, "The update doesn't match its SHA-256 checksum");
             return;
         }
 
         if (!peOk) {
             DeleteFileW(targetPath.c_str());
-            reportDone(false, "Validation error: Corrupt PE binary");
+            reportDone(false, "The update file is damaged");
             return;
         }
 

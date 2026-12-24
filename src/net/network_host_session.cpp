@@ -1,4 +1,5 @@
 #include "network_internal.hpp"
+#include "../core/cpace.hpp"
 #if defined(_WIN32)
 #include "../control/windows_service_manager.hpp"
 #endif
@@ -273,7 +274,7 @@ void NetworkEngine::hostAcceptLoop() {
             ByteWriter w;
             w.writeU8(static_cast<uint8_t>(AuthResultCode::RateLimited));
             w.writeU8(0);
-            w.writeString("Too many failed password attempts. Please wait 60 seconds.");
+            w.writeString("Too many failed attempts. Try again in 60 seconds.");
             std::mutex m;
             sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
             finishRefusal(clientSock);
@@ -397,6 +398,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         std::array<uint8_t, 16> challengeSalt{};
         uint32_t challengeIterations = CryptoUtils::kDefaultPbkdf2Iterations;
         identity_.getAuthKdfParams(challengeSalt, challengeIterations);
+        std::array<cpace::LoginSlot, cpace::kMaxLoginSlots> slots;
+        size_t slotCount = 0;
+        cpace::Bytes loginSid;
 
         {
             ByteWriter w;
@@ -409,7 +413,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 w.writeBytes(hostEcdh.localPublicKey().data(), hostEcdh.localPublicKey().size());
             }
             w.writeString(CPP_DESK_VERSION);
-            w.writeU8(AUTH_CAP_BOUND_RESPONSE | AUTH_CAP_PAIRING);
+            w.writeU8(AUTH_CAP_CPACE | AUTH_CAP_PAIRING);
             // Signed over this session (nonce + both ECDH keys) so a pinned viewer knows it reached the real PC.
             const PairingKey& pk = identity_.pairingKey();
             PairingKey::Signature hostSig{};
@@ -422,6 +426,22 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             w.writeBytes(hostSig.data(), hostSig.size());
             w.writeBytes(challengeSalt.data(), challengeSalt.size());
             w.writeU32(challengeIterations);
+            // The shares cover all of the above and the HELLO, so a change to either on the way fails the login
+            loginSid = cpace::loginSessionId(handshakePayload, w.buffer().data(), w.buffer().size());
+            if (!isIpRateLimited(clientIp)) {   // a relayed caller that is locked out costs no key derivation
+                auto tokens = identity_.loginTokens(challengeSalt, challengeIterations);
+                bool started = tokens.size() <= slots.size();
+                for (size_t i = 0; i < tokens.size() && started; ++i)
+                    started = slots[i].start(true, tokens[i], identity_.deskId(), viewerId, static_cast<uint8_t>(i), loginSid);
+                slotCount = tokens.size();
+                for (auto& t : tokens) CryptoUtils::secureZero(t.data(), t.size());
+                if (!started) {
+                    cleanup();
+                    return;
+                }
+            }
+            w.writeU8(static_cast<uint8_t>(slotCount));
+            for (size_t i = 0; i < slotCount; ++i) w.writeBytes(slots[i].share().data(), slots[i].share().size());
             if (!sendFrame(clientSock, PacketType::AUTH_CHALLENGE, 0, w.buffer().data(), w.buffer().size(), hostSendMutex_)) {
                 cleanup();
                 return;
@@ -464,6 +484,13 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         const bool sigPresent = hasPassword == AUTH_MODE_PAIRED &&
             authReader.hasRemaining(2 + viewerSig.size()) && authReader.readU16() == viewerSig.size();
         if (sigPresent) authReader.readBytes(viewerSig.data(), viewerSig.size());
+        std::array<cpace::Point, cpace::kMaxLoginSlots> viewerShares{};
+        std::array<cpace::Key, cpace::kMaxLoginSlots> viewerTags{};
+        const size_t answered = hasPassword == AUTH_MODE_CPACE ? authReader.readU8() : 0;
+        for (size_t i = 0; i < answered && i < slotCount; ++i) {
+            authReader.readBytes(viewerShares[i].data(), viewerShares[i].size());
+            authReader.readBytes(viewerTags[i].data(), viewerTags[i].size());
+        }
         const auto viewerPicture = readWirePicture(authReader);   // after the mode fields; 1.0 viewers send none
 
         // Relayed sessions share clientIp == "Relay-Bridge", so they share one lockout. viewerId is chosen by the
@@ -479,7 +506,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         if (isIpRateLimited(rateKey)) {
             accepted = false;
             resultCode = AuthResultCode::RateLimited;
-            resultMsg = "Too many failed password attempts. Locked for 60s.";
+            resultMsg = "Too many failed attempts. Try again in 60 seconds.";
         } else if (hasPassword == AUTH_MODE_REBOOT_TOKEN) {
             std::string tokenHex = CryptoUtils::toHex(clientDigest.data(), clientDigest.size());
 #if defined(_WIN32)
@@ -495,7 +522,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 recordAuthResultForIp(rateKey, false);
                 accepted = false;
                 resultCode = AuthResultCode::InvalidPassword;
-                resultMsg = "Invalid or expired reboot resume token";
+                resultMsg = "Couldn't reconnect automatically after the restart. Connect with a password.";
             }
             CryptoUtils::secureZero(tokenHex.data(), tokenHex.size());
         } else if (hasPassword == AUTH_MODE_PAIRED) {
@@ -518,13 +545,37 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 resultCode = AuthResultCode::InvalidPassword;
                 resultMsg = "This PC is not paired with the host.";
             }
-        } else if (hasPassword == AUTH_MODE_PASSWORD_BOUND) {
-            // Unbound password mode 1 is removed; only ECDH-bound PBKDF2 digests are accepted.
-            const bool digestOk = identity_.verifyChallengeResponse(
-                viewerId, nonce, clientDigest, hostSessionKey_, challengeSalt, challengeIterations);
-            if (digestOk) {
-                // Unattended password verified successfully!
-                if (identity_.settings().totpEnabled && identity_.totpManager().isConfigured()) {
+        } else if (hasPassword == AUTH_MODE_CPACE) {
+            size_t matched = slotCount;
+            for (size_t i = 0; i < slotCount && answered == slotCount; ++i)
+                if (slots[i].finish(viewerShares[i]) && slots[i].verifyPeerTag(viewerTags[i])) matched = i;
+            if (matched < slotCount) {
+                // The viewer proved the password. Prove it back, then go on with keys that need the password to make.
+                ByteWriter proof;
+                const cpace::Key tag = slots[matched].ownTag();
+                proof.writeU8(static_cast<uint8_t>(matched));
+                proof.writeBytes(tag.data(), tag.size());
+                if (!sendHostEncryptedPacket(PacketType::AUTH_CONFIRM, 0, proof.buffer().data(), proof.buffer().size())) {
+                    cleanup();
+                    return;
+                }
+                bool rekeyed = false;
+                {
+                    std::lock_guard<std::mutex> lock(hostCipherMutex_);
+                    hostSessionKey_ = cpace::loginSessionKey(hostSessionKey_, slots[matched].isk(), loginSid);
+                    rekeyed = hostCipher_.initialize(hostSessionKey_, /*isHost=*/true) &&
+                              hostRecvCipher_.initialize(hostSessionKey_, /*isHost=*/true);
+                }
+                if (!rekeyed) {   // outside the lock, which cleanup takes
+                    cleanup();
+                    return;
+                }
+                if (identity_.settings().totpEnabled && !identity_.totpManager().isConfigured()) {
+                    // The key is gone (a config from another PC): no code can be right, and letting the caller in would turn it off
+                    accepted = false;
+                    resultCode = AuthResultCode::RejectedByUser;
+                    resultMsg = "The remote desk can't read its two-factor key. Set up two-factor authentication on it again.";
+                } else if (identity_.settings().totpEnabled) {
                     // Host requires Two-Factor Authentication (encrypted over active AES-GCM session)
                     bool totpVerified = false;
                     int totpAttempts = 0;
@@ -535,7 +586,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         ByteWriter w;
                         w.writeU8(static_cast<uint8_t>(AuthResultCode::TotpRequired));
                         w.writeU8(0);
-                        w.writeString("Two-Factor Authentication Required");
+                        w.writeString("Two-factor code required");
                         if (!sendHostEncryptedPacket(PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size())) {
                             cleanup();
                             return;
@@ -574,7 +625,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 ByteWriter w;
                                 w.writeU8(static_cast<uint8_t>(AuthResultCode::TotpInvalid));
                                 w.writeU8(0);
-                                w.writeString("Invalid Two-Factor Authentication Code. Please try again.");
+                                w.writeString("Incorrect two-factor code. Try again.");
                                 if (!sendHostEncryptedPacket(PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size())) {
                                     cleanup();
                                     return;
@@ -593,8 +644,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                         accepted = false;
                         resultCode = isIpRateLimited(rateKey) ? AuthResultCode::RateLimited : AuthResultCode::InvalidPassword;
                         resultMsg = (resultCode == AuthResultCode::RateLimited)
-                            ? "Too many failed authentication attempts. Locked for 60s."
-                            : "Two-Factor Authentication failed (exceeded attempts or invalid code)";
+                            ? "Too many failed attempts. Try again in 60 seconds."
+                            : "Two-factor verification failed.";
                     }
                 } else {
                     // Standard unattended access without 2FA
@@ -602,15 +653,15 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     accepted = true;
                     grantedPerms = identity_.settings().defaultPermissions;
                     resultCode = AuthResultCode::Accepted;
-                    resultMsg = "Authenticated via Encrypted Challenge-Response";
+                    resultMsg = "Authenticated via password";
                 }
             } else {
                 recordAuthResultForIp(rateKey, false);
                 accepted = false;
                 resultCode = isIpRateLimited(rateKey) ? AuthResultCode::RateLimited : AuthResultCode::InvalidPassword;
                 resultMsg = (resultCode == AuthResultCode::RateLimited)
-                    ? "Too many failed password attempts. Locked for 60s."
-                    : "Wrong password or code.";
+                    ? "Too many failed attempts. Try again in 60 seconds."
+                    : "Incorrect password or code.";
             }
         } else if (hasPassword != AUTH_MODE_NONE) {
             recordAuthResultForIp(rateKey, false);
@@ -658,7 +709,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 #endif
                     accepted = false;
                     resultCode = AuthResultCode::RejectedByUser;
-                    resultMsg = "Connection declined or timed out";
+                    resultMsg = "The request was declined or timed out.";
                 }
             }
         }
@@ -1100,7 +1151,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 #else
                                 RemoteRebootConfirmPayload failConfirm{};
                                 failConfirm.accepted = false;
-                                failConfirm.message = "Remote reboot not supported on this platform";
+                                failConfirm.message = "The remote desk doesn't support remote restart";
                                 std::vector<uint8_t> cBuf;
                                 serializeRemoteRebootConfirm(failConfirm, cBuf);
                                 sendHostEncryptedPacket(PacketType::REMOTE_REBOOT_CONFIRM, 0, cBuf.data(), cBuf.size());
@@ -1129,7 +1180,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
                                 if ((perms & PERM_INPUT) == 0) {
                                     status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::PermissionDenied);
-                                    status.message = "Input permission required for virtual display control";
+                                    status.message = "Virtual displays need mouse and keyboard permission";
                                     std::vector<uint8_t> stBytes;
                                     serializeVirtualDisplayStatus(status, stBytes);
                                     sendHostEncryptedPacket(PacketType::VIRTUAL_DISPLAY_STATUS, 0, stBytes.data(), stBytes.size());
@@ -1153,16 +1204,16 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                             status.height = vinfo.height;
                                             status.refreshRate = vinfo.refreshRate;
                                         }
-                                        status.message = "Virtual display created successfully";
+                                        status.message = "Virtual display added";
                                     } else {
                                         status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::FailedGeneric);
-                                        status.message = "Failed to create virtual display surface";
+                                        status.message = "Couldn't create the virtual display";
                                     }
                                 } else if (cmd.cmd == static_cast<uint8_t>(VirtualDisplayCmdType::Destroy)) {
                                     bool ok = VirtualDisplayManager::instance().destroyVirtualDisplay(cmd.displayId);
                                     if (ok) {
                                         status.statusCode = static_cast<uint8_t>(VirtualDisplayStatusCode::Success);
-                                        status.message = "Virtual display destroyed";
+                                        status.message = "Virtual display removed";
                                         if (watchedVirtualId() == cmd.displayId) {
                                             requestedMonitor.store(0);
                                             forceKeyframeFlag.store(true);
@@ -1626,7 +1677,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                     resp.requestId = req.requestId;
                                     resp.statusCode = 1;
                                     resp.currentPath = req.path;
-                                    resp.errorMessage = "File access is not permitted for this session";
+                                    resp.errorMessage = "File access is not allowed in this session";
                                     std::vector<uint8_t> respBuf;
                                     serializeFileBrowserListResp(resp, respBuf);
                                     sendPacketHelper(PacketType::FILE_BROWSER_LIST_RESP, respBuf);
@@ -1663,7 +1714,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                     resp.actionId = req.actionId;
                                     resp.actionType = req.actionType;
                                     resp.statusCode = 1;
-                                    resp.message = "File access is not permitted for this session";
+                                    resp.message = "File access is not allowed in this session";
                                     std::vector<uint8_t> respBuf;
                                     serializeFileBrowserActionResp(resp, respBuf);
                                     sendPacketHelper(PacketType::FILE_BROWSER_ACTION_RESP, respBuf);
@@ -1679,7 +1730,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                                 resp.actionType = 0;
                                 resp.statusCode = 1;
                                 if (!mayBrowse) {
-                                    resp.message = "File access is not permitted for this session";
+                                    resp.message = "File access is not allowed in this session";
                                 } else {
 #if defined(_WIN32)
                                     std::filesystem::path dlPath(utf8ToWide(req.remoteFilePath));
@@ -1913,6 +1964,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 applyPrivacyCloakConfig(capturer.privacyCloak());
             }
             const bool gotFrame = !pictureWaiting && capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
+            if (wantKf && !gotFrame) forceKeyframeFlag.store(true);   // still owed: moves count on the viewer having it
             shareHub_.setNotice(capturer.shareNotice());
             if (std::string shareToken; capturer.takeRestoreTokenChange(shareToken)) shareHub_.pushToken(shareToken);
             if (const wayland::ShareNotice ended = capturer.shareNotice(); wayland::isShareEnd(ended.state)) {

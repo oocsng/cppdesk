@@ -44,84 +44,84 @@ void CommandPaletteManager::initDefaultCatalog() {
     catalog_ = {
         {
             "net.ipconfig",
-            "Display IP Network Configuration",
+            "Show IP configuration",
             "Network",
             "cmd.exe /c ipconfig /all",
             false
         },
         {
             "net.flushdns",
-            "Flush DNS Resolver Cache",
+            "Flush DNS cache",
             "Network",
             "cmd.exe /c ipconfig /flushdns",
             false
         },
         {
             "net.ping",
-            "Ping Public DNS (8.8.8.8)",
+            "Ping public DNS (8.8.8.8)",
             "Network",
             "cmd.exe /c ping -n 4 8.8.8.8",
             false
         },
         {
             "net.stat",
-            "Active Network Connections",
+            "Show active network connections",
             "Network",
             "cmd.exe /c netstat -ano",
             false
         },
         {
             "net.route",
-            "Display IP Routing Table",
+            "Show routing table",
             "Network",
             "cmd.exe /c route print",
             false
         },
         {
             "sys.tasklist",
-            "List Running Tasks and Processes",
+            "List running processes",
             "System",
             "cmd.exe /c tasklist",
             false
         },
         {
             "sys.info",
-            "Display Host System Information",
+            "Show system information",
             "System",
             "cmd.exe /c systeminfo",
             false
         },
         {
             "sys.whoami",
-            "Current User and Security Privileges",
+            "Show current user and privileges",
             "System",
             "cmd.exe /c whoami /all",
             false
         },
         {
             "diag.services",
-            "Query Windows Services State",
+            "List Windows services",
             "Diagnostics",
             "cmd.exe /c sc query state= all",
             false
         },
         {
             "diag.disk",
-            "Query Disk Free Space and Partitions",
+            "Show disk space and partitions",
             "Diagnostics",
             "cmd.exe /c wmic logicaldisk get caption,size,freespace",
             false
         },
         {
             "act.reboot60",
-            "Schedule Host Restart in 60s",
+            "Restart the remote desk in 60 seconds",
             "Actions",
             "cmd.exe /c shutdown /r /t 60",
             true
         },
         {
             "act.abort_reboot",
-            "Abort Pending Host Restart",
+            "Cancel the scheduled restart",
             "Actions",
             "cmd.exe /c shutdown /a",
             true
@@ -129,33 +129,33 @@ void CommandPaletteManager::initDefaultCatalog() {
     };
 #elif defined(__APPLE__)
     catalog_ = {
-        { "net.ipconfig",     "Display IP Network Configuration",    "Network",     "ifconfig",                false },
-        { "net.flushdns",     "Flush DNS Resolver Cache",            "Network",     "dscacheutil -flushcache", false },
-        { "net.ping",         "Ping Public DNS (8.8.8.8)",           "Network",     "ping -c 4 8.8.8.8",       false },
-        { "net.stat",         "Active Network Connections",          "Network",     "netstat -an",             false },
-        { "net.route",        "Display IP Routing Table",            "Network",     "netstat -rn",             false },
-        { "sys.tasklist",     "List Running Tasks and Processes",    "System",      "ps aux",                  false },
-        { "sys.info",         "Display Host System Information",     "System",      "uname -a",                false },
-        { "sys.whoami",       "Current User and Security Privileges","System",      "id",                      false },
-        { "diag.services",    "Query System Services State",         "Diagnostics", "launchctl list",          false },
-        { "diag.disk",        "Query Disk Free Space and Partitions","Diagnostics", "df -h",                   false },
-        { "act.reboot60",     "Schedule Host Restart in 60s",        "Actions",     "shutdown -r +1",          true  },
-        { "act.abort_reboot", "Abort Pending Host Restart",          "Actions",     "killall shutdown",        true  }
+        { "net.ipconfig",     "Show IP configuration",    "Network",     "ifconfig",                false },
+        { "net.flushdns",     "Flush DNS cache",            "Network",     "dscacheutil -flushcache", false },
+        { "net.ping",         "Ping public DNS (8.8.8.8)",           "Network",     "ping -c 4 8.8.8.8",       false },
+        { "net.stat",         "Show active network connections",          "Network",     "netstat -an",             false },
+        { "net.route",        "Show routing table",            "Network",     "netstat -rn",             false },
+        { "sys.tasklist",     "List running processes",    "System",      "ps aux",                  false },
+        { "sys.info",         "Show system information",     "System",      "uname -a",                false },
+        { "sys.whoami",       "Show current user and privileges","System",      "id",                      false },
+        { "diag.services",    "List system services",         "Diagnostics", "launchctl list",          false },
+        { "diag.disk",        "Show disk space and partitions","Diagnostics", "df -h",                   false },
+        { "act.reboot60",     "Restart the remote desk in 60 seconds",        "Actions",     "shutdown -r +1",          true  },
+        { "act.abort_reboot", "Cancel the scheduled restart",          "Actions",     "killall shutdown",        true  }
     };
 #else
     catalog_ = {
-        { "net.ipconfig",     "Display IP Network Configuration",    "Network",     "ip addr",                                        false },
-        { "net.flushdns",     "Flush DNS Resolver Cache",            "Network",     "resolvectl flush-caches",                        false },
-        { "net.ping",         "Ping Public DNS (8.8.8.8)",           "Network",     "ping -c 4 8.8.8.8",                              false },
-        { "net.stat",         "Active Network Connections",          "Network",     "ss -tunap",                                      false },
-        { "net.route",        "Display IP Routing Table",            "Network",     "ip route",                                       false },
-        { "sys.tasklist",     "List Running Tasks and Processes",    "System",      "ps aux",                                         false },
-        { "sys.info",         "Display Host System Information",     "System",      "uname -a",                                       false },
-        { "sys.whoami",       "Current User and Security Privileges","System",      "id",                                             false },
-        { "diag.services",    "Query System Services State",         "Diagnostics", "systemctl list-units --type=service --no-pager", false },
-        { "diag.disk",        "Query Disk Free Space and Partitions","Diagnostics", "df -h",                                          false },
-        { "act.reboot60",     "Schedule Host Restart in 60s",        "Actions",     "shutdown -r +1",                                 true  },
-        { "act.abort_reboot", "Abort Pending Host Restart",          "Actions",     "shutdown -c",                                    true  }
+        { "net.ipconfig",     "Show IP configuration",    "Network",     "ip addr",                                        false },
+        { "net.flushdns",     "Flush DNS cache",            "Network",     "resolvectl flush-caches",                        false },
+        { "net.ping",         "Ping public DNS (8.8.8.8)",           "Network",     "ping -c 4 8.8.8.8",                              false },
+        { "net.stat",         "Show active network connections",          "Network",     "ss -tunap",                                      false },
+        { "net.route",        "Show routing table",            "Network",     "ip route",                                       false },
+        { "sys.tasklist",     "List running processes",    "System",      "ps aux",                                         false },
+        { "sys.info",         "Show system information",     "System",      "uname -a",                                       false },
+        { "sys.whoami",       "Show current user and privileges","System",      "id",                                             false },
+        { "diag.services",    "List system services",         "Diagnostics", "systemctl list-units --type=service --no-pager", false },
+        { "diag.disk",        "Show disk space and partitions","Diagnostics", "df -h",                                          false },
+        { "act.reboot60",     "Restart the remote desk in 60 seconds",        "Actions",     "shutdown -r +1",                                 true  },
+        { "act.abort_reboot", "Cancel the scheduled restart",          "Actions",     "shutdown -c",                                    true  }
     };
 #endif
 }

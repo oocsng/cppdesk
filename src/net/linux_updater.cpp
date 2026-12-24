@@ -111,11 +111,11 @@ bool download(const std::string& url, uint64_t size, const std::string& sha256, 
     std::string expected = sha256;
     for (char& c : expected) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (url.rfind("https://", 0) != 0) {
-        error = "Refusing an update that is not served over HTTPS";
+        error = "The update address doesn't use HTTPS, so it was blocked";
     } else if (expected.size() != 64 || expected.find_first_not_of("0123456789abcdef") != std::string::npos) {
-        error = "Refusing update without a valid SHA-256 digest";
+        error = "The update has no valid SHA-256 checksum, so it was blocked";
     } else if (size > kMaxAssetBytes) {
-        error = "Update asset exceeds maximum allowed size";
+        error = "The update file is larger than allowed";
     }
     if (!error.empty()) return false;
 
@@ -146,11 +146,11 @@ bool download(const std::string& url, uint64_t size, const std::string& sha256, 
             return true;
         });
     if (tooLarge) {
-        error = "Update asset exceeds maximum allowed size";
+        error = "The update file is larger than allowed";
     } else if (!fetched || (size && bytes.size() != size)) {
-        error = "Download stream truncated or failed";
+        error = "The download was interrupted";
     } else if (CryptoUtils::toHex(CryptoUtils::sha256(bytes.data(), bytes.size()).data(), 32) != expected) {
-        error = "Update checksum mismatch (SHA-256)";
+        error = "The update doesn't match its SHA-256 checksum";
     }
     return error.empty();
 }

@@ -615,7 +615,7 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
     std::string stunHost;
     uint16_t stunPort = 19302;
     if (!parseHostPort(hostPort, stunHost, stunPort, 19302)) {
-        result.natTypeDescription = "Invalid STUN address";
+        result.natTypeDescription = "The STUN server address is invalid";
         return result;
     }
 
@@ -626,14 +626,14 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
     addrinfo* res = nullptr;
     std::string portStr = std::to_string(stunPort);
     if (getaddrinfo(stunHost.c_str(), portStr.c_str(), &hints, &res) != 0 || !res) {
-        result.natTypeDescription = "DNS resolution failed";
+        result.natTypeDescription = "Couldn't find the STUN server";
         return result;
     }
 
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) {
         freeaddrinfo(res);
-        result.natTypeDescription = "Socket creation failed";
+        result.natTypeDescription = "Couldn't open a network connection";
         return result;
     }
 
@@ -666,7 +666,7 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
 
     if (sent != sizeof(req)) {
         closesocket(s);
-        result.natTypeDescription = "Failed to send STUN request";
+        result.natTypeDescription = "Couldn't contact the STUN server";
         return result;
     }
 
@@ -677,7 +677,7 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
     int sel = socketPoll(&pfd, 1, static_cast<int>(timeoutMs));
     if (sel <= 0 || !(pfd.revents & POLLIN)) {
         closesocket(s);
-        result.natTypeDescription = "STUN query timed out";
+        result.natTypeDescription = "The STUN server didn't respond";
         return result;
     }
 
@@ -689,21 +689,21 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
     closesocket(s);
 
     if (nRecv < static_cast<int>(sizeof(StunHeader))) {
-        result.natTypeDescription = "STUN response too short";
+        result.natTypeDescription = "The STUN server sent an invalid reply";
         return result;
     }
 
     const auto* respHdr = reinterpret_cast<const StunHeader*>(recvBuf);
     if (ntohl(respHdr->magic) != 0x2112A442) {
-        result.natTypeDescription = "Invalid STUN magic cookie";
+        result.natTypeDescription = "The STUN server sent an invalid reply";
         return result;
     }
     if (std::memcmp(respHdr->transId, req.transId, 12) != 0) {
-        result.natTypeDescription = "Transaction ID mismatch";
+        result.natTypeDescription = "The STUN server sent an invalid reply";
         return result;
     }
     if (ntohs(respHdr->msgType) != 0x0101) {
-        result.natTypeDescription = "STUN server returned error/non-success";
+        result.natTypeDescription = "The STUN server returned an error";
         return result;
     }
 
@@ -742,7 +742,7 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
                 result.publicIp = ipStr;
                 result.publicPort = port;
                 result.success = true;
-                result.natTypeDescription = "Reflexive NAT (" + result.publicIp + ":" + std::to_string(result.publicPort) + ")";
+                result.natTypeDescription = "Public address (" + result.publicIp + ":" + std::to_string(result.publicPort) + ")";
                 break;
             }
         } else if (attrType == 0x0001 && attrLen >= 8 && !result.success) { // MAPPED-ADDRESS
@@ -763,7 +763,7 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
                 result.publicIp = ipStr;
                 result.publicPort = port;
                 result.success = true;
-                result.natTypeDescription = "Mapped NAT (" + result.publicIp + ":" + std::to_string(result.publicPort) + ")";
+                result.natTypeDescription = "Public address (" + result.publicIp + ":" + std::to_string(result.publicPort) + ")";
             }
         }
 
@@ -771,7 +771,7 @@ StunNatResult NetworkEngine::queryStunServer(const std::string& hostPort, uint32
     }
 
     if (!result.success) {
-        result.natTypeDescription = "No MAPPED-ADDRESS attribute found";
+        result.natTypeDescription = "The STUN server sent no public address";
     }
     return result;
 }

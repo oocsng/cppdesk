@@ -1540,11 +1540,11 @@ bool NetworkEngine::executeProcessLaunch(const std::string& commandLine, const s
     outPid = 0;
     outError.clear();
     if ((callerPermissions & PERM_INPUT) == 0) {
-        outError = "Input permission denied";
+        outError = "Mouse and keyboard control is not allowed";
         return false;
     }
     if (commandLine.empty()) {
-        outError = "Empty command line";
+        outError = "Enter a command to run";
         return false;
     }
 
@@ -1582,7 +1582,7 @@ bool NetworkEngine::executeProcessLaunch(const std::string& commandLine, const s
 
     if (!ok) {
         DWORD err = GetLastError();
-        outError = "CreateProcess error: " + std::to_string(err);
+        outError = "Couldn't start the program. Windows error " + std::to_string(err);
         return false;
     }
 
@@ -1592,7 +1592,7 @@ bool NetworkEngine::executeProcessLaunch(const std::string& commandLine, const s
     return true;
 #else
     (void)workingDir;
-    outError = "Not supported on non-Windows host";
+    outError = "Only available when the remote desk runs Windows";
     return false;
 #endif
 }

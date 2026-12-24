@@ -60,7 +60,22 @@ static void prepareSnapshotIdentity(cppdesk::IdentityManager& id) {
 extern "C" const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used = {
     .Size = sizeof(IMAGE_LOAD_CONFIG_DIRECTORY64), .DependentLoadFlags = LOAD_LIBRARY_SEARCH_SYSTEM32 };
 
+// Not the ban on generated code: graphics drivers compile shaders inside the process.
+static void hardenProcess() {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
+
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extensions{};   // no AppInit DLLs or other programs' hook DLLs in here
+    extensions.DisableExtensionPoints = 1;
+    SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &extensions, sizeof(extensions));
+
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY images{};   // no DLLs from a network share or from a sandboxed program's folder
+    images.NoRemoteImages = 1;
+    images.NoLowMandatoryLabelImages = 1;
+    SetProcessMitigationPolicy(ProcessImageLoadPolicy, &images, sizeof(images));
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpCmdLine*/, int nCmdShow) {
+    hardenProcess();
     // Request 1ms scheduler timer resolution for precise 60 FPS frame pacing and jitter-free sleep
     struct MultimediaTimerScope {
         MultimediaTimerScope() { timeBeginPeriod(1); }

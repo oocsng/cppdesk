@@ -288,7 +288,7 @@ bool NetworkEngine::sendHostEncryptedPacket(PacketType type, uint8_t flags, cons
     std::lock_guard<std::mutex> lock(hostCipherMutex_);
     if (!hostEncrypted_.load() || !hostCipher_.isInitialized()) return false;
     // Until then the caller is a stranger: it gets the login and nothing else
-    if (!hostLetIn_.load() && type != PacketType::AUTH_RESULT && type != PacketType::AUTH_WAITING) return false;
+    if (!hostLetIn_.load() && type != PacketType::AUTH_RESULT && type != PacketType::AUTH_WAITING && type != PacketType::AUTH_CONFIRM) return false;
     uintptr_t cs = activeHostClientSock_.load();
     if (cs == ~uintptr_t(0)) return false;
     return sendFrame(cs, type, flags, payload, payloadLen, hostSendMutex_,

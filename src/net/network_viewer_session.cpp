@@ -1,4 +1,5 @@
 #include "network_internal.hpp"
+#include "../core/cpace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -340,7 +341,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     };
 
                     if (!isReconnecting) {
-                        setStatus(ViewerConnectionState::ResolvingId, "Querying Relay Server (" + rHost + ":" + std::to_string(rPort) + ")...");
+                        setStatus(ViewerConnectionState::ResolvingId, "Contacting the relay server (" + rHost + ":" + std::to_string(rPort) + ")...");
                     }
                     bool relayLookupFound = false;
                     SOCKET ls = connectTcpWithTimeout(rHost, rPort, 1500);
@@ -381,7 +382,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
                     if (connectedSock == INVALID_SOCKET && viewerActive_.load()) {
                         if (!isReconnecting) {
-                            setStatus(ViewerConnectionState::ConnectingTcp, "Bridging via Relay Server...");
+                            setStatus(ViewerConnectionState::ConnectingTcp, "Connecting through the relay server...");
                         }
                         SOCKET bs = connectTcpWithTimeout(rHost, rPort, 1500);
                         if (bs != INVALID_SOCKET) {
@@ -414,7 +415,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         } else {
             if (!parseHostPort(targetInput, resolvedIp, resolvedPort, DEFAULT_HOST_PORT)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Invalid Desk ID or IP:Port format.");
+                    setStatus(ViewerConnectionState::Error, "Enter a valid desk ID or IP:port address.");
                 }
                 return false;
             }
@@ -426,7 +427,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
         if (connectedSock == INVALID_SOCKET) {
             if (!isReconnecting) {
-                setStatus(ViewerConnectionState::Error, "Could not reach remote desk (" + targetInput + "). Verify the peer is online.");
+                setStatus(ViewerConnectionState::Error, "Couldn't reach the remote desk (" + targetInput + "). Check that it's on and online.");
             }
             return false;
         }
@@ -450,20 +451,21 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
         try {
             if (!isReconnecting) {
-                setStatus(ViewerConnectionState::Authenticating, "Performing cryptographic handshake...");
+                setStatus(ViewerConnectionState::Authenticating, "Securing the connection...");
             }
 
             // Initialize Ephemeral ECDH (NIST P-256) for forward secrecy
             EcdhKeyExchange viewerEcdh;
             if (!viewerEcdh.initialize() || viewerEcdh.localPublicKey().empty()) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Failed to initialize key exchange.");
+                    setStatus(ViewerConnectionState::Error, "Couldn't start the encrypted connection. Try again.");
                 }
                 abortHandshake();
                 return false;
             }
 
             // 1. Send HELLO
+            cpace::Bytes helloBytes;
             {
                 ByteWriter w;
                 w.writeU16(PROTOCOL_VERSION);
@@ -474,6 +476,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     w.writeBytes(viewerEcdh.localPublicKey().data(), viewerEcdh.localPublicKey().size());
                 }
                 w.writeString(CPP_DESK_VERSION);
+                helloBytes = w.buffer();
                 if (!sendFrame(vSock, PacketType::HELLO, 0, w.buffer().data(), w.buffer().size(), viewerSendMutex_)) {
                     FrameHeader ehdr{};
                     std::vector<uint8_t> epay;
@@ -482,10 +485,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         r.readU8(); r.readU8();
                         std::string msg = r.readString();
                         if (!isReconnecting) {
-                            setStatus(ViewerConnectionState::Error, msg.empty() ? "Host busy or rate-limited." : msg);
+                            setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk is busy. Wait a minute and try again." : msg);
                         }
                     } else if (!isReconnecting) {
-                        setStatus(ViewerConnectionState::Error, "Connection closed during handshake.");
+                        setStatus(ViewerConnectionState::Error, "The connection closed before it was secured. Try again.");
                     }
                     abortHandshake();
                     return false;
@@ -497,7 +500,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             std::vector<uint8_t> payload;
             if (!recvFrame(vSock, hdr, payload)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Failed to receive authentication challenge.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk didn't respond to the sign-in request.");
                 }
                 abortHandshake();
                 return false;
@@ -508,7 +511,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 r.readU8(); r.readU8();
                 std::string msg = r.readString();
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, msg.empty() ? "Host busy or rate-limited." : msg);
+                    setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk is busy. Wait a minute and try again." : msg);
                 }
                 abortHandshake();
                 return false;
@@ -516,7 +519,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
             if (static_cast<PacketType>(hdr.type) != PacketType::AUTH_CHALLENGE) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Unexpected handshake packet.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk sent an unexpected reply.");
                 }
                 abortHandshake();
                 return false;
@@ -544,18 +547,18 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 remotePeerAppVersion_ = hostAppVersion;
                 hostTakesLongText_.store(peerTakesLongClipboardText(hostAppVersion));
             }
-            // Missing capability byte or missing AUTH_CAP_BOUND_RESPONSE must fail closed, never downgrade.
+            // Missing capability byte or missing AUTH_CAP_CPACE must fail closed, never downgrade.
             if (!chalReader.hasRemaining(1)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Host authentication challenge missing required capabilities.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk didn't offer the required security. Connection refused.");
                 }
                 abortHandshake();
                 return false;
             }
             const uint8_t hostAuthCaps = chalReader.readU8();
-            if ((hostAuthCaps & AUTH_CAP_BOUND_RESPONSE) == 0) {
+            if ((hostAuthCaps & AUTH_CAP_CPACE) == 0) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Host does not support bound authentication.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk doesn't support secure sign-in. Update CppDesk on it.");
                 }
                 abortHandshake();
                 return false;
@@ -583,7 +586,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             uint32_t challengeIterations = 0;
             if (!chalReader.hasRemaining(challengeSalt.size() + sizeof(challengeIterations))) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Host challenge missing KDF parameters.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk sent incomplete password security settings.");
                 }
                 abortHandshake();
                 return false;
@@ -593,11 +596,15 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             if (challengeIterations < CryptoUtils::kViewerMinPbkdf2Iterations ||
                 challengeIterations > CryptoUtils::kMaxPbkdf2Iterations) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Host sent invalid KDF parameters.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk sent invalid password security settings.");
                 }
                 abortHandshake();
                 return false;
             }
+            const cpace::Bytes loginSid = cpace::loginSessionId(helloBytes, payload.data(), payload.size() - chalReader.remaining());
+            std::array<cpace::Point, cpace::kMaxLoginSlots> hostShares{};
+            const size_t slotCount = std::min<size_t>(chalReader.readU8(), hostShares.size());   // each slot is one guess for a fake host
+            for (size_t i = 0; i < slotCount; ++i) chalReader.readBytes(hostShares[i].data(), hostShares[i].size());
 
             // A dialled desk ID is resolved over unauthenticated discovery: if it is pinned, the PC that answers must
             // claim that same ID, or a rogue could answer for it under another ID and dodge the pin.
@@ -636,7 +643,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     remoteId, identity_.deskId(), nonce, viewerSessionKey_) ||
                 !CryptoUtils::isUsableKey(viewerSessionKey_)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Failed to establish secure session.");
+                    setStatus(ViewerConnectionState::Error, "Couldn't secure the connection. Try again.");
                 }
                 abortHandshake();
                 return false;
@@ -656,6 +663,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             }
             viewerRecvSeq = 0;
             bool sentRebootToken = false;
+            std::array<cpace::LoginSlot, cpace::kMaxLoginSlots> slots;
+            bool hostMustProve = false;   // the password went out: the host has to show it knows it too
 
             // 3. Compute & send AUTH_RESPONSE (encrypted)
             {
@@ -674,7 +683,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             CryptoUtils::pairingTranscript('V', remoteId, identity_.deskId(), nonce,
                                                            hostPubBlob, viewerEcdh.localPublicKey()), sig)) {
                         if (!isReconnecting) {
-                            setStatus(ViewerConnectionState::Error, "Failed to establish secure session.");
+                            setStatus(ViewerConnectionState::Error, "Couldn't secure the connection. Try again.");
                         }
                         abortHandshake();
                         return false;
@@ -698,11 +707,29 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     CryptoUtils::secureZero(tokenCopy.data(), tokenCopy.size());
                     if (!tokenBytes.empty()) CryptoUtils::secureZero(tokenBytes.data(), tokenBytes.size());
                 } else if (!password.empty()) {
-                    auto digest = CryptoUtils::computeChallengeResponse(
-                        password, challengeSalt, challengeIterations, remoteId, identity_.deskId(), nonce);
-                    w.writeU8(AUTH_MODE_PASSWORD_BOUND);
-                    digest = CryptoUtils::bindChallengeResponse(viewerSessionKey_, digest);
-                    w.writeBytes(digest.data(), digest.size());
+                    cpace::Key token{};
+                    bool ready = CryptoUtils::pbkdf2Sha256(password, challengeSalt.data(), challengeSalt.size(), challengeIterations, token);
+                    w.writeU8(AUTH_MODE_CPACE);
+                    const std::array<uint8_t, 32> zero{};
+                    w.writeBytes(zero.data(), zero.size());
+                    w.writeU8(static_cast<uint8_t>(slotCount));
+                    for (size_t i = 0; i < slotCount && ready; ++i) {
+                        ready = slots[i].start(false, token, remoteId, identity_.deskId(), static_cast<uint8_t>(i), loginSid) &&
+                                slots[i].finish(hostShares[i]);
+                        if (!ready) break;
+                        const cpace::Key tag = slots[i].ownTag();
+                        w.writeBytes(slots[i].share().data(), slots[i].share().size());
+                        w.writeBytes(tag.data(), tag.size());
+                    }
+                    CryptoUtils::secureZero(token.data(), token.size());
+                    if (!ready) {
+                        if (!isReconnecting) {
+                            setStatus(ViewerConnectionState::Error, "Couldn't secure the connection. Try again.");
+                        }
+                        abortHandshake();
+                        return false;
+                    }
+                    hostMustProve = true;
                 } else {
                     w.writeU8(AUTH_MODE_NONE);
                     std::array<uint8_t, 32> zero{};
@@ -711,7 +738,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 writeWirePicture(w, ownPicture());   // trailing field: 1.0 hosts stop reading before it
                 if (!sendViewerEncryptedPacket(PacketType::AUTH_RESPONSE, 0, w.buffer().data(), w.buffer().size())) {
                     if (!isReconnecting) {
-                        setStatus(ViewerConnectionState::Error, "Failed to send authentication response.");
+                        setStatus(ViewerConnectionState::Error, "Couldn't send the sign-in response. Try again.");
                     }
                     abortHandshake();
                     return false;
@@ -722,7 +749,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             while (viewerActive_.load()) {
                 if (!recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq)) {
                     if (!isReconnecting) {
-                        setStatus(ViewerConnectionState::Error, "Connection closed during authorization.");
+                        setStatus(ViewerConnectionState::Error, "The connection closed before access was granted.");
                     }
                     abortHandshake();
                     return false;
@@ -734,19 +761,43 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                               "Waiting for " + remoteHost + " (" + CryptoUtils::formatDeskId(remoteId) + ") to click Accept...");
                     continue;
                 }
+                if (pt == PacketType::AUTH_CONFIRM && hostMustProve) {
+                    ByteReader r(payload);
+                    const size_t slot = r.readU8();
+                    cpace::Key tag{};
+                    r.readBytes(tag.data(), tag.size());
+                    if (slot < slotCount && slots[slot].verifyPeerTag(tag)) {
+                        std::lock_guard<std::mutex> lock(viewerCipherMutex_);
+                        viewerSessionKey_ = cpace::loginSessionKey(viewerSessionKey_, slots[slot].isk(), loginSid);
+                        if (viewerCipher_.initialize(viewerSessionKey_, /*isHost=*/false) &&
+                            viewerRecvCipher_.initialize(viewerSessionKey_, /*isHost=*/false)) {
+                            sasFingerprint = CryptoUtils::sessionFingerprintHex(viewerSessionKey_);
+                            hostMustProve = false;
+                        }
+                    }
+                    continue;   // without the proof, no result below lets the session start
+                }
                 if (pt == PacketType::AUTH_RESULT) {
                     ByteReader r(payload);
                     AuthResultCode code = static_cast<AuthResultCode>(r.readU8());
                     uint8_t perms = r.readU8();
                     std::string msg = r.readString();
 
+                    if (hostMustProve && (code == AuthResultCode::Accepted || code == AuthResultCode::TotpRequired || code == AuthResultCode::TotpInvalid)) {
+                        refused = true;   // dialling again would only give a fake host more tries
+                        cancelAutoReconnection();   // before "Error" shows
+                        setStatus(ViewerConnectionState::Error, "The remote desk couldn't prove that it knows the password. Connection refused.");
+                        abortHandshake();
+                        return false;
+                    }
+
                     if (code == AuthResultCode::TotpRequired || code == AuthResultCode::TotpInvalid) {
                         setSocketTimeoutMs(toWinSock(vSock), 50000);
                         while (viewerActive_.load()) {
                             setStatus(ViewerConnectionState::WaitingTotp,
                                       (code == AuthResultCode::TotpInvalid)
-                                          ? "Invalid 2FA code. Please try again."
-                                          : "Two-Factor Authentication required. Enter the 6-digit code.");
+                                          ? "Incorrect code. Try again."
+                                          : "Enter the 6-digit two-factor code.");
 
                             // Wait for user input via modal dialog
                             std::string codeToSend;
@@ -761,7 +812,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                 if (!signaled || viewerTotpCancelled_ || !viewerActive_.load()) {
                                     refused = viewerTotpCancelled_;
                                     if (refused) cancelAutoReconnection();   // before "Error" shows
-                                    setStatus(ViewerConnectionState::Error, "2FA verification cancelled or timed out.");
+                                    setStatus(ViewerConnectionState::Error, "Two-factor verification was cancelled or timed out.");
                                     abortHandshake();
                                     return false;
                                 }
@@ -772,14 +823,14 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             ByteWriter tw;
                             tw.writeString(codeToSend);
                             if (!sendViewerEncryptedPacket(PacketType::TOTP_VERIFY, 0, tw.buffer().data(), tw.buffer().size())) {
-                                setStatus(ViewerConnectionState::Error, "Failed to send 2FA verification code.");
+                                setStatus(ViewerConnectionState::Error, "Couldn't send the two-factor code. Try again.");
                                 abortHandshake();
                                 return false;
                             }
 
                             // Receive next result packet (encrypted)
                             if (!recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq)) {
-                                setStatus(ViewerConnectionState::Error, "Connection closed during 2FA verification.");
+                                setStatus(ViewerConnectionState::Error, "The connection closed during two-factor verification.");
                                 abortHandshake();
                                 return false;
                             }
@@ -798,7 +849,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                     continue;
                                 } else {
                                     // Locked out, rate-limited, or host error
-                                    setStatus(ViewerConnectionState::Error, msg.empty() ? "2FA verification failed." : msg);
+                                    setStatus(ViewerConnectionState::Error, msg.empty() ? "Two-factor verification failed." : msg);
                                     abortHandshake();
                                     return false;
                                 }
@@ -813,7 +864,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         refused = code == AuthResultCode::RejectedByUser;
                         if (refused) cancelAutoReconnection();   // before "Error" shows
                         if (!isReconnecting || refused) {
-                            setStatus(ViewerConnectionState::Error, msg.empty() ? "Authentication rejected." : msg);
+                            setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk refused the connection." : msg);
                         }
                         abortHandshake();
                         return false;
@@ -919,7 +970,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     viewerStats_.state = ViewerConnectionState::Reconnecting;
                     viewerStats_.reconnectAttempt = attempt;
                     if (rebootPending_.load()) {
-                        viewerStats_.statusMessage = "Host rebooting... Waiting for reconnect (" + std::to_string(attempt) + "/" + std::to_string(maxAttempts) + ")...";
+                        viewerStats_.statusMessage = "The remote desk is restarting. Reconnecting (" + std::to_string(attempt) + "/" + std::to_string(maxAttempts) + ")...";
                     } else {
                         viewerStats_.statusMessage = "Connection lost. Reconnecting (attempt " + std::to_string(attempt) + "/3)...";
                     }
@@ -940,7 +991,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             if (!recovered) {
                 if (viewerActive_.load()) {
                     cancelAutoReconnection();
-                    if (!refused) setStatus(ViewerConnectionState::Error, "Connection lost. Reconnect failed after 3 attempts.");
+                    if (!refused) setStatus(ViewerConnectionState::Error, "Connection lost. Couldn't reconnect after 3 attempts.");
                     viewerActive_.store(false);
                 }
                 break;
@@ -1185,7 +1236,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                                         dt.canvasBgra = viewerCanvasBgra_.data();
                                         dt.canvasW = viewerCanvasW_;
                                         dt.canvasH = viewerCanvasH_;
-                                        decodeTasks.push_back(dt);
+                                        if (dt.encoding == TileEncoding::Copy) {   // now and in turn: it reads the picture as it was
+                                            TileCodec::decodeTileIntoCanvas(dt.rx, dt.ry, dt.rw, dt.rh, dt.encoding, dt.data, dt.dataSize,
+                                                                            dt.canvasBgra, dt.canvasW, dt.canvasH);
+                                        } else {
+                                            decodeTasks.push_back(dt);
+                                        }
 
                                         minX = std::min(minX, static_cast<int>(th.x));
                                         minY = std::min(minY, static_cast<int>(th.y));

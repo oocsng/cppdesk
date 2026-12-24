@@ -1532,15 +1532,15 @@ void drawerShowsTheRealState() {
     click("Start sync");                                                 // no preview yet
     TEST_ASSERT(p.status().state == SyncState::Idle);
     TEST_ASSERT(click("Browse\xE2\x80\xA6"));
-    TEST_ASSERT(click("Remove files missing from the source"));
+    TEST_ASSERT(click("Delete files missing from the source"));
     TEST_ASSERT(click("Preview changes"));
     TEST_ASSERT(waitFor([&] { return p.status().state == SyncState::DiffReady; }, 10000));
     std::string ops = frame();
     TEST_ASSERT(has(ops, "1 to copy") && has(ops, "1 to delete"));
     TEST_ASSERT(has(ops, "|Start sync") && !has(ops, "|Cancel sync"));
 
-    TEST_ASSERT(click("Remove files missing from the source"));          // any change needs a new preview
-    TEST_ASSERT(click("Remove files missing from the source"));
+    TEST_ASSERT(click("Delete files missing from the source"));          // any change needs a new preview
+    TEST_ASSERT(click("Delete files missing from the source"));
     frame();
     click("Start sync");
     TEST_ASSERT(p.status().state == SyncState::Idle && fs::exists(p.shared / "extra.txt"));
@@ -1596,7 +1596,7 @@ void drawerShowsTheRealState() {
         }
         return false;
     };
-    TEST_ASSERT(has(hostFrame(), "|Shared sync folder") && has(hostFrame(), "Not chosen"));
+    TEST_ASSERT(has(hostFrame(), "|Shared sync folder") && has(hostFrame(), "No folder selected"));
     TEST_ASSERT(hostClick("Choose\xE2\x80\xA6"));
     TEST_ASSERT(id.settings().syncFolder == p.local.string());
     {

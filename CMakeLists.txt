@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # ScreenCaptureKit (macOS host capture) needs 12.3; must be set before project().
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.3" CACHE STRING "")
-project(CppDesk VERSION 1.1.1 LANGUAGES C CXX)
+project(CppDesk VERSION 1.1.2 LANGUAGES C CXX)
 if(NOT MSVC)
     enable_language(ASM)
 endif()
@@ -13,6 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Common core sources
 set(CORE_SOURCES
     src/core/crypto_identity.cpp
+    src/core/cpace.cpp
     src/core/profile.cpp
     src/core/totp_manager.cpp
     src/core/qr_matrix.cpp
@@ -60,6 +61,27 @@ set(CORE_SOURCES
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 
+# Release builds stop at a memory error instead of running on. The fuzzer has its sanitizers for that.
+if(NOT CPPDESK_FUZZ)
+    set(HARDENING -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS)
+    if(UNIX AND NOT APPLE)
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag(-fstack-clash-protection HAS_STACK_CLASH_PROTECTION)
+        check_cxx_compiler_flag(-fcf-protection HAS_CF_PROTECTION)   # x86 only
+        if(HAS_STACK_CLASH_PROTECTION)
+            list(APPEND HARDENING -fstack-clash-protection)
+        endif()
+        if(HAS_CF_PROTECTION)
+            list(APPEND HARDENING -fcf-protection)
+        endif()
+        include(CheckPIESupported)
+        check_pie_supported(LANGUAGES CXX)
+        set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+        add_link_options("$<$<CONFIG:Release>:LINKER:-z,relro,-z,now>")
+    endif()
+    add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX,OBJCXX>>:${HARDENING}>")
+endif()
+
 if(WIN32)
     if((CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang") AND (CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|x64"))
         list(APPEND CORE_SOURCES src/simd/simd_kernels.S src/ui/ui_font.S)
@@ -73,6 +95,7 @@ if(WIN32)
 
     # Static: CppDesk.exe takes DLLs from System32 only, so it cannot start with the toolchain's DLLs
     find_library(LIB_ZSTD NAMES libzstd.a zstd REQUIRED)
+    find_library(LIB_JPEG NAMES libjpeg.a jpeg REQUIRED)
 
     add_compile_definitions(
         NOMINMAX
@@ -83,6 +106,7 @@ if(WIN32)
     set(PLATFORM_LIBS
         ws2_32
         bcrypt
+        crypt32
         d3d11
         dxgi
         d2d1
@@ -102,6 +126,7 @@ if(WIN32)
         winhttp
         psapi
         ${LIB_ZSTD}
+        ${LIB_JPEG}
     )
 elseif(APPLE)
     enable_language(OBJCXX)
