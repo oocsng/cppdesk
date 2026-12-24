@@ -39,7 +39,10 @@ void addBuiltInFont() {
         size_t done = 0;
         while (fd >= 0 && done < uiFontSize()) {
             const ssize_t n = write(fd, kUiFont + done, uiFontSize() - done);
-            if (n <= 0) return false;
+            if (n <= 0) {
+                close(fd);
+                return false;
+            }
             done += static_cast<size_t>(n);
         }
         const std::string path = "/proc/self/fd/" + std::to_string(fd);

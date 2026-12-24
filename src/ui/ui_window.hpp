@@ -107,6 +107,8 @@ private:
     IdentityManager&        identity_;
     NetworkEngine&          network_;
     HWND                    hwnd_ = nullptr;
+    HMONITOR                monitor_ = nullptr;        // the one updateDpi used
+    bool                    draggingFrame_ = false;    // the user is moving or resizing the window
     unsigned                monitorDpi_ = 96;
     unsigned                dpi_ = 96;                 // what everything is drawn at: monitorDpi_ times the user's text size
     WINDOWPLACEMENT         savedWindowPlacement_{};

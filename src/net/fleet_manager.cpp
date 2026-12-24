@@ -130,8 +130,9 @@ void FleetManager::sendMouseButtonTo(uint64_t deskId, MouseButtonId b, bool isDo
 }
 
 void FleetManager::pushClipboardToAll() {
+    const std::string text = ClipboardManager::getClipboardUtf8();   // read once, so every desk gets the same
     for (const auto& m : snapshot())
-        if (auto* e = connected(*m)) e->pushLocalClipboardNow();
+        if (auto* e = connected(*m)) e->pushLocalClipboardNow(text);
 }
 
 TextNotSent FleetManager::takeTextNotSent() {

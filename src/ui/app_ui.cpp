@@ -1413,16 +1413,14 @@ void AppUi::drawDeskPopover(float winW, float winH) {
     y += 18.0f;
     drawText(identity_.formattedDeskId(), { lx, y, rx - 62.0f, y + 40.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     drawButton("btn_copy_id", { rx - 56.0f, y + 6.0f, rx, y + 34.0f }, "Copy", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
-        ClipboardManager::setClipboardUtf8(identity_.formattedDeskId());
-        showToast("Copied Desk ID");
+        copyText(identity_.formattedDeskId(), "Copied Desk ID");
     }, ui::FontRole::Small);
     y += 48.0f;
     drawText("Session code", { lx, y, rx, y + 18.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     y += 22.0f;
     drawText(identity_.sessionCode(), { lx, y, rx - 124.0f, y + 32.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
     drawButton("btn_copy_code", { rx - 118.0f, y + 2.0f, rx - 62.0f, y + 30.0f }, "Copy", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
-        ClipboardManager::setClipboardUtf8(identity_.sessionCode());
-        showToast("Copied session code");
+        copyText(identity_.sessionCode(), "Copied session code");
     }, ui::FontRole::Small);
     drawButton("btn_regen_code", { rx - 56.0f, y + 2.0f, rx, y + 30.0f }, "New", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
         identity_.regenerateSessionCode();
@@ -1731,6 +1729,7 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     strokeRoundRect(menu, 10.0f, COL_BORDER, 1.0f);
     float y = menu.top + pad;
     std::string group;
+    const size_t regions = clickRegions_.size();
     for (const auto& e : items) {
         if (e.group != group) {
             group = e.group;
@@ -1752,8 +1751,14 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
         if (e.checked) drawIcon(UiIcon::Check, r.right - 16.0f, r.centerY(), COL_TEXT_ACCENT, 0.9f);
         y += itemH;
     }
+    if (!open) clickRegions_.erase(clickRegions_.begin() + static_cast<std::ptrdiff_t>(regions), clickRegions_.end());   // fading away
     canvas_->popOpacity();
     canvas_->setTransform(prev);
+}
+
+void AppUi::copyText(const std::string& text, const std::string& done) {
+    if (ClipboardManager::setClipboardUtf8(text)) showToast(done);
+    else showToast("Not copied: another program is using the clipboard. Try again.", true);
 }
 
 void AppUi::startUpdate() {
@@ -3530,8 +3535,7 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
             drawText("Scan this with your authenticator app, or type the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
             drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
             drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
-                ClipboardManager::setClipboardUtf8(secret);
-                showToast("Secret key copied to clipboard");
+                copyText(secret, "Secret key copied to clipboard");
             }, ui::FontRole::Small);
             drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
                 identity_.totpManager().generateNewSecret();
@@ -7788,8 +7792,7 @@ void AppUi::onCharInput(char16_t ch) {
             focusedField_ != FocusedField::RemotePassword &&
             focusedField_ != FocusedField::LocalPassword &&
             focusedField_ != FocusedField::RelayAuthKey) {
-            ClipboardManager::setClipboardUtf8(*target);
-            showToast("Copied to clipboard");
+            copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {
         if (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword) {

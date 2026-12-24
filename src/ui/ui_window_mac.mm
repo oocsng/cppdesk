@@ -165,6 +165,7 @@ struct CppDeskWindowMacImpl {
     void freeBackBuffer();
     void allocateBackBuffer(int w, int h);
     void updateZoom();
+    void growToSmallest();
     void applyTextSize();
     void syncBackBuffer();
     void paint();
@@ -799,9 +800,8 @@ void CppDeskWindowMacImpl::updateZoom() {
     window.contentMinSize = NSMakeSize(kMinWidthDips * zoom, kMinHeightDips * zoom);
 }
 
-void CppDeskWindowMacImpl::applyTextSize() {
-    updateZoom();
-    // Bigger text needs a bigger smallest window: grow this one if it is now too small.
+// Bigger text needs a bigger smallest window: grow this one if it is now too small.
+void CppDeskWindowMacImpl::growToSmallest() {
     const NSSize now = view.bounds.size, least = window.contentMinSize;
     if (now.width < least.width || now.height < least.height) {
         [window setContentSize:NSMakeSize(std::max(now.width, least.width), std::max(now.height, least.height))];
@@ -809,13 +809,20 @@ void CppDeskWindowMacImpl::applyTextSize() {
         [window setFrameOrigin:NSMakePoint(std::max(NSMinX(room), std::min(NSMinX(f), NSMaxX(room) - NSWidth(f))),
                                            std::max(NSMinY(room), std::min(NSMinY(f), NSMaxY(room) - NSHeight(f))))];
     }
+}
+
+void CppDeskWindowMacImpl::applyTextSize() {
+    updateZoom();
+    growToSmallest();
     app->onResized();
 }
 
 // Follow the view: its size or the screen's scale (moving to another display) changed.
 void CppDeskWindowMacImpl::syncBackBuffer() {
     if (!view || !window) return;
-    updateZoom();
+    const float before = zoom;
+    updateZoom();   // the window may be on another screen now
+    if (zoom != before) growToSmallest();
     const float backing = std::max(1.0f, static_cast<float>(window.backingScaleFactor)), s = backing * zoom;
     const NSSize b = view.bounds.size;
     const int w = std::max(1, static_cast<int>(std::lround(b.width * backing)));

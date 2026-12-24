@@ -248,8 +248,16 @@ struct CppDeskWindowLinuxImpl {
     int minHeightPx() const { return static_cast<int>(kMinHeightDips * scale); }
 
     void updateScale() {
-        const float room = std::min(static_cast<float>(DisplayWidth(dpy, screen)) / (kMinWidthDips * screenScale),
-                                    static_cast<float>(DisplayHeight(dpy, screen)) / (kMinHeightDips * screenScale));
+        // The smallest monitor decides, so the window still fits after a move to it.
+        int w = DisplayWidth(dpy, screen), h = DisplayHeight(dpy, screen), count = 0;
+        if (XRRMonitorInfo* m = XRRGetMonitors(dpy, RootWindow(dpy, screen), True, &count)) {
+            for (int i = 0; i < count; ++i) {
+                w = std::min(w, m[i].width);
+                h = std::min(h, m[i].height);
+            }
+            XRRFreeMonitors(m);
+        }
+        const float room = std::min(static_cast<float>(w) / (kMinWidthDips * screenScale), static_cast<float>(h) / (kMinHeightDips * screenScale));
         scale = screenScale * textScale(identity.settings().textSize, room);
     }
 

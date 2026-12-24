@@ -396,6 +396,7 @@ CppDeskWindow::~CppDeskWindow() {
 
 // The scale of `monitor` times the user's text size
 void CppDeskWindow::updateDpi(HMONITOR monitor) {
+    monitor_ = monitor;
     float room = 1.0f;
     MONITORINFO info{};
     info.cbSize = sizeof(info);
@@ -810,6 +811,16 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             app_->onResized();
             return 0;
         }
+        // Another monitor may have room for a bigger or only a smaller window, also with the same DPI. Not while the
+        // user still drags it.
+        case WM_ENTERSIZEMOVE:
+            draggingFrame_ = true;
+            return 0;
+        case WM_EXITSIZEMOVE:
+        case WM_MOVE:
+            if (msg == WM_EXITSIZEMOVE) draggingFrame_ = false;
+            if (monitor_ && !draggingFrame_ && !IsIconic(hwnd_) && MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST) != monitor_) applyTextSize();
+            return 0;
         case WM_CAPTURECHANGED:
             app_->onCaptureLost();
             return 0;

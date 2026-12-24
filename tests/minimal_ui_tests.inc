@@ -124,6 +124,18 @@ void testUiSegmentSlides() {
     }
 }
 
+// A menu that is fading away takes no more clicks
+void testUiClosingMenuIsDead() {
+    UiBench b(5033, "settings_display");
+    TEST_ASSERT(b.click("sett_fps_menu"));
+    b.settle();
+    TEST_ASSERT(b.has("sett_fps_30"));
+    b.app->onMouseButton(MouseButtonId::Left, true, 3.0f, 3.0f);   // beside the menu closes it
+    b.app->onMouseButton(MouseButtonId::Left, false, 3.0f, 3.0f);
+    const std::string ops = b.frame();
+    TEST_ASSERT(drawsText(ops, "15 FPS") && !b.has("sett_fps_30") && b.has("sett_fps_menu"));
+}
+
 // The text size is saved and used at once, and resetting the settings puts it back
 void testUiTextSize() {
     UiBench b(5032, "settings_appearance");
@@ -1307,6 +1319,7 @@ void testMinimalUi() {
     testUiSwitchGlides();
     testUiSegmentSlides();
     testUiTextSize();
+    testUiClosingMenuIsDead();
     testUiHoverNames();
     testUiSidebarKeepsTheGuest();
     testUiSidebarNavigates();

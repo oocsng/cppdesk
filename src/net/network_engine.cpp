@@ -1144,8 +1144,7 @@ bool NetworkEngine::cancelFileTransfer(uint32_t transferId, SessionTarget target
     }, target);
 }
 
-bool NetworkEngine::pushLocalClipboardNow() {
-    std::string txt = ClipboardManager::getClipboardUtf8();
+bool NetworkEngine::pushLocalClipboardNow(std::string txt) {
     if (txt.empty()) return true;
     if (txt.size() > MAX_CLIPBOARD_TEXT) {
         clipboardManager_.noteTextNotSent(TextNotSent::TooLong);

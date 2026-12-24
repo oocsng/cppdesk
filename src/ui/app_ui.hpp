@@ -281,6 +281,7 @@ private:
     // Windows-specific wording only where the Windows-only service capability exists.
     bool onWindowsShell() const { return shell_->has(ui::Capability::UrlProtocol); }
     void applyWindowThemeAttribute();
+    void copyText(const std::string& text, const std::string& done);   // `done` is shown when it worked
     void switchTab(ActiveTab newTab);
 
     // Advances every spring by dt (returns true if any is still moving)

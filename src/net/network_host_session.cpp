@@ -2005,6 +2005,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             // A full outbox ends the session, so file data waits while a slow link drains it
             constexpr size_t kMaxQueuedBeforeFileData = 8;
             constexpr size_t kMaxQueuedForMoreFileData = 4 * 1024 * 1024;
+            constexpr size_t kMaxItemsBeforeMoreFiles = 96;   // small files take three packets each; the folder sync fits after them
             bool outboxHasRoom = false, roomForMore = false, textQueued = false;
             {
                 std::lock_guard<std::mutex> lk(outboxMutex);
@@ -2017,7 +2018,15 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             if (newRoundTrip.exchange(false)) filePace.onRoundTrip(hostMeasuredRttMs.load());
             if (!outboxHasRoom) filePace.slower();
             const int pieces = roomForMore ? filePace.pieces : FilePace::kMin;
-            bool filesSent = fileManager_.pumpOutgoingChunks(sendPacketHelper, maySendFiles ? pieces : 0, SessionTarget::Host);
+            auto queueIsShort = [&] {
+                std::lock_guard<std::mutex> lk(outboxMutex);
+                return outbox.size() < kMaxItemsBeforeMoreFiles;
+            };
+            bool filesSent = fileManager_.pumpOutgoingChunks(sendPacketHelper, 0, SessionTarget::Host);   // cancels go out at once
+            for (int sent = 0; maySendFiles && sent < pieces && queueIsShort(); ++sent) {
+                if (!fileManager_.pumpOutgoingChunks(sendPacketHelper, 1, SessionTarget::Host)) break;
+                filesSent = true;
+            }
             if (maySendFiles && hostSyncMgr.pumpOutgoingSync(sendPacketHelper, pieces)) filesSent = true;
             if (filesSent) lastFileTick = frameStart;
 
