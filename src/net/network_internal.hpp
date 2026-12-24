@@ -316,6 +316,26 @@ inline uint16_t boundPortOf(SOCKET s, uint16_t fallback) {
     return fallback;
 }
 
+// How many 64 KB pieces of a file a session sends per turn. It starts with a few and takes more while the round trip
+// stays short, so a fast link is used and on a slow one the picture and the input do not wait behind the file.
+struct FilePace {
+    static constexpr int kMin = 4, kMax = 64;
+    int pieces = kMin;
+    void onRoundTrip(uint32_t ms) {
+        shortest_ = std::min(shortest_, ms);
+        if (ms > shortest_ + 30) slower();
+        else pieces = std::min(kMax, slowed_ ? pieces + 1 : pieces * 2);
+    }
+    void slower() {
+        pieces = std::max(kMin, pieces / 2);
+        slowed_ = true;
+    }
+
+private:
+    uint32_t shortest_ = 0xFFFFFFFFu - 30;
+    bool slowed_ = false;
+};
+
 bool isOsAssignedPortsForTest();
 
 void refuseBusy(uintptr_t clientSock);   // tells a viewer that the host is busy, then closes; takes up to 500 ms
