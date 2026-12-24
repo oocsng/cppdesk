@@ -997,10 +997,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 }
 
                 // Only when it can go out at once: a send that waits for a slow link would hold up the picture
-                pollfd_t canSend{};
-                canSend.fd = toWinSock(vSock);
-                canSend.events = POLLOUT;
-                if (outgoingText.pending() && socketPoll(&canSend, 1, 0) > 0 && (canSend.revents & POLLOUT)) {
+                if (outgoingText.pending() && pieceCanGoOut(toWinSock(vSock))) {
                     uint8_t granted = 0;
                     {
                         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
@@ -1014,11 +1011,11 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 fileManager_.pumpOutgoingChunks(sendPacketHelper, 0, SessionTarget::Viewer);   // cancels go out at once
                 for (int sent = 0; sent < filePace.pieces; ++sent) {
                     // A piece that waits for a slow link would hold up the picture, and so would all of them in a row
-                    pollfd_t ready{};
-                    ready.fd = toWinSock(vSock);
-                    ready.events = POLLOUT;
-                    if (sent >= 16) ready.events |= POLLIN;
-                    if (socketPoll(&ready, 1, 0) <= 0 || (ready.revents & (POLLOUT | POLLIN)) != POLLOUT) break;
+                    if (!pieceCanGoOut(toWinSock(vSock))) break;
+                    pollfd_t arrived{};
+                    arrived.fd = toWinSock(vSock);
+                    arrived.events = POLLIN;
+                    if (sent >= 16 && socketPoll(&arrived, 1, 0) != 0) break;
                     const bool file = fileManager_.pumpOutgoingChunks(sendPacketHelper, 1, SessionTarget::Viewer);
                     const bool sync = fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 1);
                     if (!file && !sync) break;

@@ -43,11 +43,6 @@ void NetworkEngine::setTcpNoDelay(socket_t s) {
     int bufSize = 2 * 1024 * 1024;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&bufSize), sizeof(bufSize));
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufSize), sizeof(bufSize));
-#if defined(__APPLE__)
-    // macOS calls a socket writable at 2 KB of room. Ask for a whole file piece, or sending one waits for a slow link.
-    int room = 128 * 1024;
-    setsockopt(s, SOL_SOCKET, SO_SNDLOWAT, &room, sizeof(room));
-#endif
     socket_set_nosigpipe(s);
 }
 
