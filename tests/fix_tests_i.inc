@@ -512,16 +512,20 @@ bool fixICopyText(const std::string& text) {
 
 // Every session and the window read the clipboard on their own thread, often at the same moment
 void testFixesI_ClipboardFromManyThreads() {
-    const std::string text(MAX_CLIPBOARD_TEXT, 'm');
-    TEST_ASSERT(fixICopyText(text));
     std::atomic<int> wrong{0};
-    std::vector<std::thread> readers;
-    for (int t = 0; t < 4; ++t) {
-        readers.emplace_back([&] {
-            for (int i = 0; i < 100; ++i) wrong += ClipboardManager::getClipboardUtf8() != text;
-        });
-    }
-    for (auto& t : readers) t.join();
+    auto readFromFour = [&wrong](const std::string& text, int times) {
+        TEST_ASSERT(fixICopyText(text));
+        std::vector<std::thread> readers;
+        for (int t = 0; t < 4; ++t) {
+            readers.emplace_back([&] {
+                for (int i = 0; i < times; ++i) wrong += ClipboardManager::getClipboardUtf8() != text;
+            });
+        }
+        for (auto& t : readers) t.join();
+    };
+    readFromFour(std::string(MAX_CLIPBOARD_TEXT, 'm'), 100);
+    // The first reads after a copy are the delicate ones: the Mac rebuilds what it knows of the pasteboard in them
+    for (int copy = 0; copy < 50; ++copy) readFromFour("copy " + std::to_string(copy), 2);
     TEST_ASSERT(wrong == 0);
 }
 
