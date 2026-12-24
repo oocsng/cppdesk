@@ -13147,6 +13147,7 @@ void testOsAssignedPorts() {
 #include "fix_tests_j.inc"
 #include "fix_tests_k.inc"
 #include "fix_tests_l.inc"
+#include "linux_tests.inc"
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
 #include "tile_tests.inc"
@@ -14029,6 +14030,7 @@ int main(int argc, char** argv) {
         testFixesL(); std::cout << "Fix tests L done\n" << std::flush;
         testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
+        testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

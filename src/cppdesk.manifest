@@ -5,7 +5,7 @@
       processorArchitecture="*"
       name="CppDesk.RemoteDesktop"
       type="win32"/>
-  <description>CppDesk Ultra-Low-Latency Remote Desktop</description>
+  <description>CppDesk</description>
 
   <!-- UAC Execution Level: asInvoker launches unprivileged; explicit elevation is requested only when needed -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
