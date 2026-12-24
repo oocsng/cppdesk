@@ -918,10 +918,90 @@ struct ScreenCapturer::DxgiImpl {
 };
 
 static std::atomic<int> g_x11CaptureCalls{0};
+static std::atomic<int> g_x11Connections{0};
+
+#if defined(__linux__) || defined(__unix__)
+// The connection to the display and the memory shared with it, kept between pictures.
+struct ScreenCapturer::X11State {
+#if __has_include(<X11/Xlib.h>)
+    Display*        dpy = nullptr;
+    XImage*         img = nullptr;    // its pixels are the shared memory; null until the first picture
+    XShmSegmentInfo shm{};
+    bool            noShm = false;    // this display does not share memory with us: read pictures over the connection
+
+    Display* open() {
+        if (!dpy) {
+            ensureXlibThreads();
+            dpy = XOpenDisplay(nullptr);
+            if (dpy) ++g_x11Connections;
+        }
+        return dpy;
+    }
+
+    bool prepareShm(int w, int h) {
+        if (img && (img->width != w || img->height != h)) releaseShm();
+        if (img || noShm) return img != nullptr;
+        noShm = true;   // until everything below has worked
+        if (!XShmQueryExtension(dpy)) return false;
+        const int screen = DefaultScreen(dpy);
+        XImage* made = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen), ZPixmap, nullptr, &shm, w, h);
+        if (!made) return false;
+        const size_t bytes = (made->bytes_per_line > 0 && made->height > 0)
+            ? static_cast<size_t>(made->bytes_per_line) * static_cast<size_t>(made->height)
+            : 0;
+        shm.shmid = (bytes > 0) ? shmget(IPC_PRIVATE, bytes, IPC_CREAT | 0600) : -1;
+        if (shm.shmid >= 0) {
+            shm.shmaddr = made->data = static_cast<char*>(shmat(shm.shmid, nullptr, 0));
+            shm.readOnly = False;
+            const bool mapped = shm.shmaddr != reinterpret_cast<char*>(-1);
+            const bool attached = mapped && XShmAttach(dpy, &shm);
+            if (attached) XSync(dpy, False);
+            // Mark for destruction immediately after X server attaches so crashes cannot leak SHM.
+            shmctl(shm.shmid, IPC_RMID, nullptr);
+            if (attached) {
+                img = made;
+                noShm = false;
+                return true;
+            }
+            if (mapped) shmdt(shm.shmaddr);
+        }
+        made->data = nullptr;
+        XDestroyImage(made);
+        return false;
+    }
+
+    void releaseShm() {
+        if (!img) return;
+        XShmDetach(dpy, &shm);
+        shmdt(shm.shmaddr);
+        img->data = nullptr;
+        XDestroyImage(img);
+        img = nullptr;
+    }
+
+    void giveUpShm() {
+        releaseShm();
+        noShm = true;
+    }
+
+    void release() {
+        releaseShm();
+        if (dpy) XCloseDisplay(dpy);
+        dpy = nullptr;
+        noShm = false;
+    }
+
+    ~X11State() { release(); }
+#endif
+};
+#endif
 
 ScreenCapturer::ScreenCapturer()
     : dxgi_(std::make_unique<DxgiImpl>())
 {
+#if defined(__linux__) || defined(__unix__)
+    x11_ = std::make_unique<X11State>();
+#endif
     TileCodec::initGdiPlus();
 #if defined(__linux__)
     waylandMode_ = wayland::isWaylandSession([](const char* name) { return std::getenv(name); });
@@ -1171,6 +1251,9 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
 
     if (activeMonitor_.isVirtual) {
         releaseDxgi();
+#if defined(__linux__) || defined(__unix__)
+        x11_->release();
+#endif
         dxgiRecoveryState_ = DxgiRecoveryState::Disabled;
         lastDxgiAttemptTick_ = 0;
         return true;
@@ -1757,12 +1840,10 @@ bool copyXImageToBgra(XImage* img, int capW, int capH, uint8_t* dst) {
 bool ScreenCapturer::captureViaX11() {
 #if (defined(__linux__) || defined(__unix__)) && __has_include(<X11/Xlib.h>)
     ++g_x11CaptureCalls;
-    ensureXlibThreads();
-    Display* dpy = XOpenDisplay(nullptr);
+    Display* dpy = x11_->open();
     if (!dpy) return false;
 
-    int screen = DefaultScreen(dpy);
-    Window root = RootWindow(dpy, screen);
+    Window root = DefaultRootWindow(dpy);
 
     int capX = activeMonitor_.x;
     int capY = activeMonitor_.y;
@@ -1770,8 +1851,10 @@ bool ScreenCapturer::captureViaX11() {
     int capH = activeMonitor_.height;
 
     if (capW <= 0 || capH <= 0) {
-        capW = DisplayWidth(dpy, screen);
-        capH = DisplayHeight(dpy, screen);
+        XWindowAttributes now{};   // DisplayWidth would be the size when the connection was opened
+        XGetWindowAttributes(dpy, root, &now);
+        capW = now.width;
+        capH = now.height;
     }
 
     frameW_ = capW;
@@ -1779,41 +1862,11 @@ bool ScreenCapturer::captureViaX11() {
     currentFrame_.resize(static_cast<size_t>(frameW_) * frameH_ * 4);
 
     bool captured = false;
-
-#if __has_include(<X11/extensions/XShm.h>)
-    if (XShmQueryExtension(dpy)) {
-        XShmSegmentInfo shminfo{};
-        XImage* img = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
-                                      ZPixmap, nullptr, &shminfo, capW, capH);
-        if (img) {
-            size_t shmBytes = (img->bytes_per_line > 0 && img->height > 0)
-                ? static_cast<size_t>(img->bytes_per_line) * static_cast<size_t>(img->height)
-                : 0;
-            shminfo.shmid = (shmBytes > 0) ? shmget(IPC_PRIVATE, shmBytes, IPC_CREAT | 0600) : -1;
-            if (shminfo.shmid >= 0) {
-                shminfo.shmaddr = img->data = static_cast<char*>(shmat(shminfo.shmid, nullptr, 0));
-                shminfo.readOnly = False;
-                bool attached = (shminfo.shmaddr != reinterpret_cast<char*>(-1) && XShmAttach(dpy, &shminfo));
-                if (attached) {
-                    XSync(dpy, False);
-                }
-                // Mark for destruction immediately after X server attaches so crashes cannot leak SHM.
-                shmctl(shminfo.shmid, IPC_RMID, nullptr);
-                if (attached) {
-                    if (XShmGetImage(dpy, root, img, capX, capY, AllPlanes)) {
-                        captured = copyXImageToBgra(img, capW, capH, currentFrame_.data());
-                    }
-                    XShmDetach(dpy, &shminfo);
-                }
-                if (shminfo.shmaddr != reinterpret_cast<char*>(-1)) {
-                    shmdt(shminfo.shmaddr);
-                }
-            }
-            img->data = nullptr;
-            XDestroyImage(img);
-        }
+    if (x11_->prepareShm(capW, capH)) {
+        captured = XShmGetImage(dpy, root, x11_->img, capX, capY, AllPlanes) &&
+                   copyXImageToBgra(x11_->img, capW, capH, currentFrame_.data());
+        if (!captured) x11_->giveUpShm();
     }
-#endif
 
     if (!captured) {
         XImage* img = XGetImage(dpy, root, capX, capY, capW, capH, AllPlanes, ZPixmap);
@@ -1823,7 +1876,7 @@ bool ScreenCapturer::captureViaX11() {
         }
     }
 
-    XCloseDisplay(dpy);
+    if (!captured) x11_->release();   // the next picture starts afresh
     hasValidFrame_ = captured;
     return captured;
 #else
@@ -1880,6 +1933,7 @@ bool ScreenCapturer::takeRestoreTokenChange(std::string& token) {
 }
 
 int ScreenCapturer::x11CaptureCallsForTest() { return g_x11CaptureCalls.load(); }
+int ScreenCapturer::x11ConnectionsForTest() { return g_x11Connections.load(); }
 
 CursorState ScreenCapturer::captureCursorState() const {
     CursorState cs;
@@ -1929,9 +1983,7 @@ CursorState ScreenCapturer::captureCursorState() const {
     }
 #endif
 #if __has_include(<X11/Xlib.h>)
-    ensureXlibThreads();
-    Display* dpy = XOpenDisplay(nullptr);
-    if (dpy) {
+    if (Display* dpy = x11_->open()) {
         Window root = DefaultRootWindow(dpy);
         Window rootRet, childRet;
         int rootX = 0, rootY = 0, winX = 0, winY = 0;
@@ -1943,7 +1995,6 @@ CursorState ScreenCapturer::captureCursorState() const {
             cs.normX = std::clamp(static_cast<float>(relX) / std::max(1, frameW_), 0.0f, 1.0f);
             cs.normY = std::clamp(static_cast<float>(relY) / std::max(1, frameH_), 0.0f, 1.0f);
         }
-        XCloseDisplay(dpy);
     }
 #endif
 #endif

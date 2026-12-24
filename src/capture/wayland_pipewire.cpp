@@ -102,6 +102,7 @@ PixelFormat fromSpa(uint32_t f) {
 struct PipeWireStream::Impl {
     std::shared_ptr<LatestFrame> sink;
     std::atomic<PwState> state{PwState::Stopped};
+    std::atomic<uint32_t> rate{0};   // pictures/s agreed on
     Api api;
     pw_thread_loop* loop = nullptr;
     pw_context* context = nullptr;
@@ -127,6 +128,7 @@ struct PipeWireStream::Impl {
         self->format = fromSpa(info.format);
         self->width = static_cast<int>(info.size.width);
         self->height = static_cast<int>(info.size.height);
+        self->rate = info.framerate.denom ? info.framerate.num / info.framerate.denom : 0;
         // Ask for plain memory buffers only (no GPU buffers), which is all convertToBgra can read.
         uint8_t buffer[256];
         spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
@@ -185,7 +187,7 @@ struct PipeWireStream::Impl {
             uint8_t buffer[1024];
             spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
             spa_rectangle defSize{1280, 720}, minSize{1, 1}, maxSize{16384, 16384};
-            spa_fraction defRate{30, 1}, minRate{0, 1}, maxRate{120, 1};
+            spa_fraction defRate{60, 1}, minRate{0, 1}, maxRate{120, 1};
             const spa_pod* params[1];
             params[0] = static_cast<const spa_pod*>(spa_pod_builder_add_object(
                 &b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
@@ -257,6 +259,8 @@ void PipeWireStream::stop() {
 
 PwState PipeWireStream::state() const { return impl_->state; }
 
+uint32_t PipeWireStream::rateForTest() const { return impl_->rate; }
+
 #else   // built without the PipeWire headers: the stream is simply unavailable
 
 struct PipeWireStream::Impl {
@@ -279,6 +283,8 @@ bool PipeWireStream::start(int fd, uint32_t) {
 void PipeWireStream::stop() {}
 
 PwState PipeWireStream::state() const { return impl_->state; }
+
+uint32_t PipeWireStream::rateForTest() const { return 0; }
 
 #endif
 
