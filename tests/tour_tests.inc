@@ -276,9 +276,9 @@ void testTourBlocksInput() {
         const std::string before = b.settle();
         const AppSettings s = b.id.settings();
         const UiRect box = b.app->tourBoxForTest();
-        for (float y = 50.0f; y < b.h; y += 22.0f) {
+        for (float y = 20.0f; y < b.h; y += 22.0f) {
             for (float x = 6.0f; x < b.w; x += 36.0f) {
-                if (box.contains(x, y)) continue;
+                if (box.contains(x, y) || (y < 44.0f && x > b.w - 145.0f)) continue;   // the window's own buttons work
                 b.moveTo(x, y);
                 for (MouseButtonId m : { MouseButtonId::Left, MouseButtonId::Right }) {
                     b.app->onMouseButton(m, true, x, y);
@@ -423,6 +423,87 @@ void testTourKeepsGlideHome() {
     TEST_ASSERT(rest() == 1);
 }
 
+// Steps 5 to 8 show a session that is not there: a drawing under the real bar, and nothing behind it
+void testTourSample() {
+    TEST_ASSERT(tourSteps().size() == 10);
+    const auto path = std::filesystem::temp_directory_path() / "cppdesk_tour_sample.ini";
+    auto saved = [&] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    for (const char* page : { "home_desks", "settings_about", "sidebar_collapsed" }) {
+        for (int way = 0; way < 2; ++way) {   // to the end, and skipped in the middle of the sample
+            UiBench b(5418, page);
+            b.id.setConfigPathForTest(path);
+            TEST_ASSERT(b.id.save());
+            const std::string file = saved(), before = b.settle();
+            const ActiveTab tab = b.app->activeTabForTest();
+            const size_t history = b.id.recentSessions().size();
+            b.app->startTour();
+            for (size_t i = 0; i < (way == 0 ? tourSteps().size() : 7); ++i) {
+                const std::string ops = b.settle();
+                b.app->onTick();
+                const bool sample = i >= 4 && i <= 7;
+                TEST_ASSERT(drawsText(ops, "Sample computer") == sample && drawsText(ops, "This desk is ready") == !sample);
+                TEST_ASSERT(drawsText(ops, "Keyboard shortcuts") == (i == 6));   // the open More menu
+                TEST_ASSERT(!b.has("sess_disconnect") && !b.has("sess_chat") && !b.has("sess_record"));   // under the dimming, out of reach
+                TEST_ASSERT(b.app->activeTabForTest() != ActiveTab::RemoteSession);   // what every path that sends asks for
+                TEST_ASSERT(b.net->viewerStats().state == ViewerConnectionState::Disconnected && b.app->sessionTabsForTest().tabCount() == 0);
+                b.app->goToTourStep(static_cast<int>(i) + 1);
+            }
+            if (way == 1) b.app->endTour();
+            TEST_ASSERT(b.settle() == before && b.app->activeTabForTest() == tab);
+            TEST_ASSERT(b.id.recentSessions().size() == history && saved() == file);
+            TEST_ASSERT(b.app->sessionTabsForTest().tabCount() == 0);
+        }
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+// Someone at the door, or an update that cannot wait, takes the sample away at once
+void testTourSampleGivesWay() {
+    {
+        UiBench b(5419, "settings_about");
+        b.app->startTour();
+        b.app->goToTourStep(6);
+        TEST_ASSERT(drawsText(b.settle(), "Sample computer"));
+        UpdateInfo info;
+        info.success = info.checkSucceeded = info.updateRequired = info.mandatory = true;
+        info.latestVersion = "9.9.9";
+        b.app->onUpdateCheckDone(info, false);
+        b.app->onTick();
+        const std::string ops = b.frame();
+        TEST_ASSERT(!tourShown(ops) && !drawsText(ops, "Sample computer") && !drawsText(ops, "Keyboard shortcuts") && b.app->activeTabForTest() == ActiveTab::Settings);
+        TEST_ASSERT(drawsText(b.settle(), "Update required"));
+    }
+    {
+        FixHHost host(5420);
+        host.net->setAutoAcceptIncoming(false);
+        TEST_ASSERT(host.net->start());
+        FakeShell shell;
+        AppUi app(host.id, *host.net, shell, "");
+        ui::RecordingCanvas rc;
+        auto ops = [&](int frames) {
+            for (int i = 0; i < frames; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
+            return rc.serialize();
+        };
+        app.startTour();
+        app.goToTourStep(4);
+        TEST_ASSERT(drawsText(ops(60), "Sample computer"));
+        FixHWire v;
+        auto login = std::async(std::launch::async, [&] { return v.loginAsViewer(host.net->hostListenPort()); });
+        TEST_ASSERT(fixHWait([&] { return host.net->pendingIncomingRequest().active; }, 8000));
+        const std::string first = ops(1);
+        TEST_ASSERT(!tourShown(first) && !drawsText(first, "Sample computer") && app.activeTabForTest() == ActiveTab::Dashboard);
+        ops(60);
+        TEST_ASSERT(app.regionRect("modal_accept").has_value());
+        host.net->respondToIncomingRequest(false, 0);
+        login.get();
+        TEST_ASSERT(!tourShown(ops(60)));
+    }
+}
+
 } // namespace
 
 void testTour() {
@@ -441,4 +522,6 @@ void testTour() {
     testTourMotion();
     testTourGivesWay();
     testTourKeepsGlideHome();
+    testTourSample();
+    testTourSampleGivesWay();
 }

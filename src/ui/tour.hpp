@@ -12,9 +12,9 @@ namespace cppdesk {
 struct TourStep {
     const char*              title;
     const char*              text;
-    ActiveTab                tab;
+    ActiveTab                tab;       // RemoteSession: the sample session
     SettingsPage             page;      // where tab is Settings
-    std::vector<std::string> regions;   // the click areas it explains, or "home_list"
+    std::vector<std::string> regions;   // the click areas it explains, "home_list" or "stage"
 };
 
 inline const std::vector<TourStep>& tourSteps() {
@@ -27,6 +27,14 @@ inline const std::vector<TourStep>& tourSteps() {
           ActiveTab::Dashboard, SettingsPage::General, { "home_list" } },
         { "Tools", "Files, recordings, and controlling several computers together.",
           ActiveTab::Dashboard, SettingsPage::General, { "side_files", "side_recordings", "side_group" } },
+        { "Remote screen", "This is a sample. In a real session, your mouse and keyboard work on the other computer.",
+          ActiveTab::RemoteSession, SettingsPage::General, { "stage" } },
+        { "Sound and chat", "Change the volume, or send a message.",
+          ActiveTab::RemoteSession, SettingsPage::General, { "sess_audio_btn", "sess_chat" } },
+        { "More", "Record, take a screenshot, draw on the screen, and more.",
+          ActiveTab::RemoteSession, SettingsPage::General, { "sess_more", "sess_more_menu_absorb" } },
+        { "End", "Finish the session here.",
+          ActiveTab::RemoteSession, SettingsPage::General, { "sess_disconnect" } },
         { "Picture and sound", "Choose the quality. Very high runs at 60 FPS.",
           ActiveTab::Settings, SettingsPage::PictureSound, { "sett_prof_low", "sett_prof_bal", "sett_prof_high", "sett_prof_ultra" } },
         { "Access", "Set a password and choose what visitors may do. Replay this tour from Settings > General.",

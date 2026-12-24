@@ -837,7 +837,7 @@ void AppUi::drawFrame(float width, float height) {
 
     // A session takes the whole window: the sidebar slides away, and comes back over the picture when asked
     const bool hasSession = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
-    const bool inSession = hasSession && activeTab_ == ActiveTab::RemoteSession;
+    const bool inSession = (hasSession && activeTab_ == ActiveTab::RemoteSession) || tourSample_;
     const float topOffset = inSession ? 0.0f : theme::barHeight;   // a session's own bar is the top of the window
     if (!inSession) sessMore_ = showDisplayMenu_ = showAdminMenu_ = showQualityMenu_ = showAudioVolumePopup_ = false;
     if (!inSession && sideOpen_) {   // the page under an open sidebar changed: it is simply there now
@@ -882,7 +882,9 @@ void AppUi::drawFrame(float width, float height) {
         canvas_->setTransform(ui::Transform2D::translation(glideX, glideY));
     }
 
-    if (activeTab_ == ActiveTab::Dashboard) {
+    if (tourSample_) {
+        drawTourSample(contentBounds);
+    } else if (activeTab_ == ActiveTab::Dashboard) {
         drawDashboardView(contentBounds, enterAlpha);
     } else if (activeTab_ == ActiveTab::RemoteSession) {
         if (hasSession) drawRemoteSessionView(contentBounds, enterAlpha);
@@ -947,7 +949,7 @@ void AppUi::drawFrame(float width, float height) {
     if (sideShown_ > 0.5f && (deskPopover_ || deskPopoverT_ > 0.004f)) drawDeskPopover(width, height);
     if (sideShown_ > 0.5f && (userMenu_ || userMenuT_ > 0.004f)) drawUserMenu(width, height);
 
-    if (activeTab_ == ActiveTab::RemoteSession && !isFullscreen_ && (sessMore_ || sessMoreAnimT_ > 0.004f)) {
+    if (((activeTab_ == ActiveTab::RemoteSession && !isFullscreen_) || tourSample_) && (sessMore_ || sessMoreAnimT_ > 0.004f)) {
         drawPopoverMenu(sessMoreItems_, sessMoreBtnRect_.right, sessMoreBtnRect_.bottom + 4.0f, true,
                         sessMore_, sessMoreAnimT_, width, height, "sess_more_menu");
     }
@@ -6660,7 +6662,10 @@ void AppUi::goToTourStep(int step) {
     tourStep_ = tourDrawn_ = step;
     tourStepT_ = tourStepVel_ = 0.0f;
     const TourStep& s = tourSteps()[static_cast<size_t>(step)];
-    switchTab(s.tab);
+    tourSample_ = s.tab == ActiveTab::RemoteSession;
+    switchTab(tourSample_ ? ActiveTab::Dashboard : s.tab);
+    sessMore_ = s.regions.front() == "sess_more";   // that step explains the open menu
+    widgetAnims_["side_page"].toggleT = tourSample_ ? 0.0f : theme::sidebarWidth;   // no slide: the opening goes where things are
     if (s.tab == ActiveTab::Settings) {
         openSettingsPage(s.page);
         settingsJump_ = s.page == SettingsPage::Access ? "Incoming connections" : "Picture";   // the group it explains
@@ -6672,11 +6677,12 @@ void AppUi::goToTourStep(int step) {
 void AppUi::endTour() {
     if (tourStep_ < 0) return;
     tourStep_ = -1;
+    tourSample_ = sessMore_ = false;
     settingsJump_.clear();
     switchTab(tourReturn_.tab);
     openSettingsPage(tourReturn_.page);
     settingsBack_ = tourReturn_.settingsBack;
-    settingsScrollOffset_ = settingsScrollTarget_ = tourReturn_.settingsScroll;
+    settingsMaxScroll_ = settingsScrollOffset_ = settingsScrollTarget_ = tourReturn_.settingsScroll;   // the limit was the last step's page's
     sideScroll_ = tourReturn_.sideScroll;
     showFileDrawer_ = tourReturn_.drawer;
     homeGridSelect_ = tourReturn_.gridSelect;
@@ -6693,11 +6699,40 @@ UiRect AppUi::tourTarget() const {
     };
     for (const std::string& id : tourSteps()[static_cast<size_t>(tourStep_)].regions) {
         if (id == "home_list") add(homeListRect_);
+        if (id == "stage") add(stageRect_);
         for (const ClickRegion& c : clickRegions_) if (c.id == id) add(c.rect);
     }
     if (!lit) return {};
     const UiRect r = lit->inflate(6.0f, 4.0f);
     return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, frameWidth_), std::min(r.bottom, frameHeight_) };
+}
+
+// The real session bar over a drawing of somebody's desktop
+void AppUi::drawTourSample(const UiRect& bounds) {
+    ViewerSessionStats stats;
+    stats.state = ViewerConnectionState::Connected;
+    stats.remoteHostname = "Sample computer";
+    stats.fps = 30.0f;
+    drawSessionBar({ bounds.left, bounds.top, bounds.right, bounds.top + theme::barHeight }, stats);
+    stageRect_ = { bounds.left, bounds.top + theme::barHeight, bounds.right, bounds.bottom };
+    fillRoundRect(stageRect_, 0.0f, COL_STAGE_BG);
+
+    // Drawn on a screen of 160 by 90
+    const float s = std::min(stageRect_.width() / 160.0f, stageRect_.height() / 90.0f);
+    const float ox = stageRect_.centerX() - 80.0f * s, oy = stageRect_.centerY() - 45.0f * s;
+    auto box = [&](float x, float y, float w, float h, float r, ui::Color c) { fillRoundRect({ ox + x * s, oy + y * s, ox + (x + w) * s, oy + (y + h) * s }, r * s, c); };
+    const ui::Color paper = rgba(255, 255, 255), line = rgba(214, 219, 228), frame = rgba(236, 239, 244), accent = rgba(74, 124, 201);
+    box(0, 0, 160, 90, 0, rgba(58, 92, 138));
+    for (int i = 0; i < 3; ++i) box(5, 6.0f + 12.0f * i, 7, 7, 1.2f, i == 1 ? rgba(240, 196, 92) : rgba(226, 233, 243));   // icons
+    box(24, 9, 76, 56, 1.6f, frame);   // a document
+    box(24, 14, 76, 51, 1.6f, paper);
+    box(30, 20, 30, 3, 0.6f, accent);
+    for (int i = 0; i < 7; ++i) box(30, 28.0f + 5.0f * i, i % 3 == 2 ? 42.0f : 62.0f, 1.8f, 0.6f, line);
+    box(88, 30, 56, 44, 1.6f, frame);   // a chart in front of it
+    box(88, 35, 56, 39, 1.6f, paper);
+    for (int i = 0; i < 5; ++i) box(95.0f + 9.0f * i, 66.0f - 5.0f * (i + 1), 5, 5.0f * (i + 1), 0.6f, i == 4 ? accent : line);
+    box(0, 83, 160, 7, 0, rgba(30, 41, 59));   // the taskbar
+    for (int i = 0; i < 4; ++i) box(6.0f + 7.5f * i, 84.5f, 4, 4, 0.8f, i == 0 ? accent : rgba(148, 163, 184));
 }
 
 // The app stays in view, dimmed around the part a step explains; the opening and the box glide there on one spring
@@ -10217,7 +10252,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
              "modal_address_book", "modal_recording_player", "modal_omnibar", "toast", "tooltip",
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
-             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_last",
+             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last",
              // Dark twins of the screens the redesign touched (light and dark are both first-class)
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
@@ -10245,6 +10280,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     sideOpen_ = false;
     showWelcome_ = name == "welcome";
     tourStep_ = -1;
+    tourSample_ = false;
     welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
     isFullscreen_ = floatingToolbarPinned_ = false;
     floatingToolbarY_ = -64.0f;
@@ -10345,7 +10381,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     } else if (name.starts_with("tour_")) {
         activeTab_ = ActiveTab::Dashboard;
         startTour();
-        goToTourStep(name == "tour_home" ? 1 : static_cast<int>(tourSteps().size()) - 1);
+        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 4 : static_cast<int>(tourSteps().size()) - 1);
     } else if (name == "desk_popover") {
         activeTab_ = ActiveTab::Dashboard;
         deskPopover_ = true;

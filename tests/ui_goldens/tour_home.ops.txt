@@ -78,7 +78,7 @@ pushOpacity 1.00
 drawText 612.00 186.00 888.00 208.00 Subheading LC c0.11,0.11,0.12,1.00 |Connect
 drawText 612.00 212.00 888.00 250.00 Tooltip LC c0.35,0.35,0.36,1.00 |To control another computer, enter its ID and press Connect.
 popOpacity
-drawText 612.00 262.00 682.00 292.00 Small LC c0.39,0.39,0.41,1.00 |2 of 6
+drawText 612.00 262.00 682.00 292.00 Small LC c0.39,0.39,0.41,1.00 |2 of 10
 fillRoundRect 828.00 262.00 888.00 292.00 r7.00 c0.77,0.33,0.18,1.00
 drawText 828.00 262.00 888.00 292.00 Small CC c1.00,1.00,1.00,1.00 |Next
 fillRoundRect 764.00 262.00 820.00 292.00 r7.00 c0.94,0.94,0.95,1.00

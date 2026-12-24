@@ -412,6 +412,7 @@ private:
     static UiRect tourBox(const TourPlace& p) { return { p[4], p[5], p[4] + kTourBoxW, p[5] + p[6] }; }
     static constexpr float kTourBoxW = 312.0f;
     void drawTour(float width, float height);
+    void drawTourSample(const UiRect& bounds);
     void drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live);
     bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
     bool sessionRunning() const;                    // in either direction
@@ -878,6 +879,7 @@ private:
 
     // The tour
     int                     tourStep_ = -1;            // -1: not running
+    bool                    tourSample_ = false;       // a made-up session is drawn; activeTab_ stays off RemoteSession, so nothing is sent
     int                     tourDrawn_ = 0;            // the step on screen, also while the tour fades away
     int                     tourBefore_ = 0;           // the step it came from, fading out with reduced motion
     float                   tourAnimT_ = 0.0f;
