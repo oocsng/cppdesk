@@ -1245,6 +1245,51 @@ void testUiWiderFont() {
     }
 }
 
+// Twice a second a picture is kept for rewind. Packing it must not hold up the window.
+void testUiRewindKeepsPicturesAside() {
+    UiBench b(5074, "session_view");
+    const int w = 3840, h = 3840;   // square, so an old picture is easy to tell from a wide one
+    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>((i * 7) ^ (i >> 9));
+    TEST_ASSERT(fixHWait([&] { return b.app->rewindPicturesForTest() == 1; }));   // the picture it opened with
+    bool aside = false;   // a frame came back before its picture was kept
+    for (size_t i = 1; i <= 4; ++i) {
+        b.net->injectViewerFrameForTest(px, w, h);
+        b.shell.clock += 1000;
+        b.frame();
+        aside = aside || b.app->rewindPicturesForTest() <= i;
+        TEST_ASSERT(fixHWait([&] { return b.app->rewindPicturesForTest() == i + 1; }, 10000));
+    }
+    TEST_ASSERT(aside);
+
+    auto pictureWidth = [&] {
+        float width = 0.0f;
+        std::istringstream in(b.settle());
+        for (std::string line; std::getline(in, line);) {
+            ui::Rect r{};
+            if (std::sscanf(line.c_str(), "drawImage %*d %f %f %f %f", &r.left, &r.top, &r.right, &r.bottom) == 4) width = std::max(width, r.right - r.left);
+        }
+        return width;
+    };
+    auto oneSecondBack = [&] {
+        b.app->applySnapshotState("session_tools");   // a new 16:9 picture, with rewind open
+        b.settle();
+        TEST_ASSERT(b.click("audio_pop_scrim"));
+        b.settle();
+        TEST_ASSERT(b.click("btn_rewind_prev"));
+        return pictureWidth();
+    };
+    TEST_ASSERT(std::fabs(oneSecondBack() - b.h) < 2.0f);   // the kept square picture is there
+
+    // Ended while a picture is still being packed: the next session must not show it
+    b.app->applySnapshotState("session_view");
+    b.net->injectViewerFrameForTest(px, w, h);
+    b.shell.clock += 1000;
+    b.frame();
+    b.app->onCloseRequested();
+    TEST_ASSERT(oneSecondBack() > b.h + 100.0f);
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -1278,4 +1323,5 @@ void testMinimalUi() {
     testUiShortcutsGoRemote();
     testUiShortcutsByMouse();
     testUiWiderFont();
+    testUiRewindKeepsPicturesAside();
 }

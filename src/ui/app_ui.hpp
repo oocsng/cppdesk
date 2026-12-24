@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
+#include <future>
 #include <optional>
 #include <memory>
 #include <mutex>
@@ -221,6 +222,7 @@ public:
     const SessionTabManager& sessionTabsForTest() const { return sessionTabs_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
+    size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
 
 private:
@@ -926,6 +928,8 @@ private:
     int                     rewindCachedW_ = 0;
     int                     rewindCachedH_ = 0;
     uint64_t                lastRewindPushTickMs_ = 0;
+    std::future<void>       rewindPush_;   // after rewindBuffer_: going away waits for it
+    void clearRewind();
 
     // Dual-Peer Collaborative Scratchpad UI
     std::string             scratchpadTextEdit_;

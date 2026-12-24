@@ -76,6 +76,12 @@ float smoothStepEase(float t) {
 
 } // namespace
 
+// A picture still being packed would otherwise land in the next session's rewind
+void AppUi::clearRewind() {
+    if (rewindPush_.valid()) rewindPush_.wait();
+    rewindBuffer_.clear();
+}
+
 void AppUi::hardResetViewerUiState() {
     frameBufferBgra_.clear();
     frameBufferBgra_.shrink_to_fit();
@@ -87,7 +93,7 @@ void AppUi::hardResetViewerUiState() {
     bitmapW_ = 0;
     bitmapH_ = 0;
 
-    rewindBuffer_.clear();
+    clearRewind();
     rewindCachedFrameBgra_.clear();
     rewindCachedFrameBgra_.shrink_to_fit();
     rewindCachedW_ = 0;
@@ -2080,7 +2086,7 @@ std::string AppUi::sessionTabTitle(const SessionTab& tab) {
 void AppUi::endSession() {
     if (sessionRecorder_.isRecording()) sessionRecorder_.stopRecording();
     if (network_.isVoiceIntercomActive()) network_.stopVoiceIntercom();
-    rewindBuffer_.clear();
+    clearRewind();
     showRewindScrubber_ = false;
     rewindFrozen_ = false;
     rewindOffsetMs_ = 0;
@@ -2498,9 +2504,13 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
                 }
             }
             uint64_t nowTick = shell_->nowMs();
-            if (nowTick - lastRewindPushTickMs_ >= 500) {
+            if (nowTick - lastRewindPushTickMs_ >= 500 &&
+                (!rewindPush_.valid() || rewindPush_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
                 lastRewindPushTickMs_ = nowTick;
-                rewindBuffer_.pushFrame(nowTick, frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
+                // Packing a 4K picture takes longer than several frames, so it is done beside the window
+                rewindPush_ = std::async(std::launch::async, [this, nowTick, bgra = frameBufferBgra_, w = frameBufferW_, h = frameBufferH_] {
+                    rewindBuffer_.pushFrame(nowTick, bgra.data(), w, h);
+                });
             }
             if (!rewindFrozen_) {
                 if (!remoteBitmap_.valid() || bitmapW_ != frameBufferW_ || bitmapH_ != frameBufferH_) {
@@ -8338,7 +8348,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         if (network_.isVoiceIntercomActive()) {
             network_.stopVoiceIntercom();
         }
-        rewindBuffer_.clear();
+        clearRewind();
         showRewindScrubber_ = false;
         rewindFrozen_ = false;
         rewindOffsetMs_ = 0;
@@ -9315,7 +9325,7 @@ void AppUi::onTick() {
         if (network_.isVoiceIntercomActive()) {
             network_.stopVoiceIntercom();
         }
-        rewindBuffer_.clear();
+        clearRewind();
         showRewindScrubber_ = false;
         rewindFrozen_ = false;
         rewindOffsetMs_ = 0;
