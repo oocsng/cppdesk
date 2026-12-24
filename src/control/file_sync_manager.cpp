@@ -454,6 +454,8 @@ bool FileSyncManager::computeBlockHashes(
     outHashes.clear();
     if (fileSize == 0) return true;
     if (fileSize > MAX_SYNC_FILE_BYTES) return false;
+    // Before the open: Windows can take a second to close a big file, and a session that is ending waits for it
+    if (keepGoing && !keepGoing()) return false;
 
     std::ifstream is(toFsPath(fullPath), std::ios::binary);
     if (!is.is_open()) return false;

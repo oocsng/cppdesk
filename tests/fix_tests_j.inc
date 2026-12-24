@@ -1377,6 +1377,12 @@ void longWorkCanStopAndDoesNotBlock() {
         SyncHashRespPayload ha;
         host.handleHashReqHost(h, ha);
         TEST_ASSERT(calls == 20 && ha.blockHashes.empty());
+        // Told to stop, it does not open the file at all: Windows can take a second to close a big one. Asked
+        // before the open, so a file that is not there still asks.
+        std::vector<std::array<uint8_t, 32>> none;
+        calls = 0;
+        TEST_ASSERT(!FileSyncManager::computeBlockHashes((shared / "gone").string(), 100, none, [&] { ++calls; return false; }));
+        TEST_ASSERT(calls == 1);
         host.reset();
         std::error_code ec;
         fs::remove_all(base, ec);
