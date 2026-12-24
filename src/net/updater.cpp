@@ -258,6 +258,7 @@ void readReleaseJson(const std::string& responseBody, UpdateInfo& info) {
         info.checkSucceeded = true;
         info.success = true;
         info.updateRequired = AutoUpdater::isNewerVersion(info.latestVersion, info.currentVersion);
+        info.mandatory = AutoUpdater::mustUpdate(info.releaseNotes, info.currentVersion, info.latestVersion);
     } else {
         info.errorMessage = "No release tag found in GitHub API response";
     }
@@ -379,6 +380,17 @@ bool AutoUpdater::isNewerVersion(const std::string& candidateVer, const std::str
     if (candMin > baseMin) return true;
     if (candMin < baseMin) return false;
     return candPat > basePat;
+}
+
+bool AutoUpdater::mustUpdate(const std::string& releaseNotes, const std::string& current, const std::string& latest) {
+    const std::string mark = "<!-- cppdesk-required:";
+    std::istringstream lines(releaseNotes);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(mark, 0) != 0) continue;   // not inside a line: generated notes repeat pull request titles
+        const std::string oldest = line.substr(mark.size());
+        return isNewerVersion(oldest, current) && !isNewerVersion(oldest, latest);   // never locked without a release that opens it
+    }
+    return false;
 }
 
 std::string AutoUpdater::extractJsonString(const std::string& json, const std::string& key) {

@@ -513,6 +513,9 @@ static void testFixesC_UpdaterAndSimd() {
         TEST_ASSERT(older.releaseUrl == "https://github.com/oocsng/cppdesk/releases/tag/v1.2.3");
         const UpdateInfo same = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.3");
         TEST_ASSERT(same.success && !same.updateRequired);
+        fakeCurl("printf '%s' '{\"tag_name\":\"v1.2.3\",\"body\":\"Fixes\\r\\n<!-- cppdesk-required: 1.2.2 -->\\r\\n\",\"assets\":[]}'");
+        TEST_ASSERT(AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.1").mandatory);
+        TEST_ASSERT(!AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.2").mandatory);
 
         fakeCurl("exit 22");   // what curl -f does on an HTTP error
         const UpdateInfo failed = AutoUpdater::queryLatestReleaseSync("oocsng", "cppdesk", "1.2.2");

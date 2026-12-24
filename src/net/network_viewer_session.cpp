@@ -500,7 +500,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             std::vector<uint8_t> payload;
             if (!recvFrame(vSock, hdr, payload)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "The remote desk didn't respond to the sign-in request.");
+                    setStatus(ViewerConnectionState::Error, std::string("The remote desk didn't respond. If it has an older version, update CppDesk there to ") + CPP_DESK_VERSION + ".");
                 }
                 abortHandshake();
                 return false;
