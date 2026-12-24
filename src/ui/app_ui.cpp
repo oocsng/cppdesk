@@ -305,6 +305,9 @@ bool AppUi::stepAnimations(float dt) {
     float targetHwAccelModal = showHwAccelRestartModal_ ? 1.0f : 0.0f;
     if (stepSpring(hwAccelModalAnimT_, hwAccelModalAnimVel_, targetHwAccelModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
 
+    // The welcome card: with reduced motion it still fades
+    if (UiPlatform::stepMotion(welcomeAnimT_, welcomeAnimVel_, showWelcome_ ? 1.0f : 0.0f, theme::motion::standard.omega, theme::motion::standard.zeta, dt, 0.0012f, false)) active = true;
+
     // 15. Session Recording Player Modal Spring
     float targetPlayerModal = showRecordingPlayer_ ? 1.0f : 0.0f;
     if (stepSpring(recordingPlayerModalAnimT_, recordingPlayerModalAnimVel_, targetPlayerModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
@@ -814,6 +817,10 @@ void AppUi::drawToggleSwitch(
 
 void AppUi::drawFrame(float width, float height) {
     clickRegions_.clear();
+    if (showWelcome_ && guideMustWait()) {   // off at once; it comes back when Home is idle
+        showWelcome_ = false;
+        welcomeAnimT_ = welcomeAnimVel_ = 0.0f;
+    }
     // Blur saves the name: focus moved on, or the page was left with the field still focused
     const bool nameFocused = focusedField_ == FocusedField::DisplayName && activeTab_ == ActiveTab::Settings &&
                              settingsPage_ == SettingsPage::General;
@@ -1024,6 +1031,8 @@ void AppUi::drawFrame(float width, float height) {
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
     }
+    if (welcomeAnimT_ > 0.004f) drawWelcomeCard(width, height, welcomeAnimT_);
+    if (guiding()) activeTooltips_.clear();   // nothing under it says its name
     drawWindowButtons(width);
 
     // Live hover detection
@@ -3387,16 +3396,12 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
             } }, "Reset all settings?", "You can't undo this.", "Reset"),
     }, x, rx, y);
 
+    std::vector<MenuEntry> tutorialButton;
+    if (!sessionRunning()) tutorialButton.push_back({ "sett_show_tutorial", "Show tutorial", false, [this]() { showWelcome(); } });
     drawGroup("About", {
         { 68.0f, [this](const UiRect& r) {
             const UiRect icon = { r.left, r.centerY() - 20.0f, r.left + 40.0f, r.centerY() + 20.0f };
-            ensureAppIconImage();
-            if (appIconBitmap_.valid()) {
-                canvas_->drawImage(appIconBitmap_, { icon.left, icon.top, icon.right, icon.bottom }, 1.0f);
-            } else {
-                fillRoundRect(icon, 10.0f, COL_PRIMARY_ACCENT);
-                drawText("CD", icon, ui::FontRole::Subheading, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
-            }
+            drawAppIcon(icon);
             const float w = std::ceil(canvas_->measureTextWidth("Check for updates", ui::FontRole::Small)) + 26.0f;
             const UiRect check = { r.right - w, r.centerY() - 15.0f, r.right, r.centerY() + 15.0f };
             drawButton("sett_check_updates_top", check, isCheckingUpdates_ ? "Checking..." : "Check for updates", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
@@ -3411,6 +3416,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
             { "sett_view_release_top", "Release notes", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/releases/latest"); } },
             { "sett_about_github", "GitHub", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk"); } },
             { "sett_about_license", "License", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/blob/main/LICENSE"); } } }),
+        actionRow("Tutorial", sessionRunning() ? "End your session first" : "Takes about a minute.", tutorialButton),
     }, x, rx, y);
 }
 
@@ -6591,6 +6597,79 @@ void AppUi::drawHwAccelRestartModal(float width, float height, float modalProgre
     canvas_->setTransform(ui::Transform2D::identity());
 }
 
+void AppUi::drawAppIcon(const UiRect& r) {
+    ensureAppIconImage();
+    if (appIconBitmap_.valid()) {
+        canvas_->drawImage(appIconBitmap_, { r.left, r.top, r.right, r.bottom }, 1.0f);
+    } else {
+        fillRoundRect(r, 10.0f, COL_PRIMARY_ACCENT);
+        drawText("CD", r, ui::FontRole::Subheading, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
+    }
+}
+
+// ---------------- The welcome card and the guided tour ----------------
+
+bool AppUi::sessionRunning() const {
+    return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0 || fleet_.size() > 0 || someoneOnThisDesk();
+}
+
+bool AppUi::guideMustWait() const {
+    return sessionRunning() || !autoConnectTarget_.empty() || showUpdateRequiredModal_ || showLinkConnectModal_ || showPairOfferModal_ ||
+           network_.pendingIncomingRequest().active;
+}
+
+bool AppUi::homeIdle() const {
+    return activeTab_ == ActiveTab::Dashboard && !guideMustWait() && !anyModalActive() && !showFileDrawer_ && !homeGridSelect_ &&
+           !homeMenu_ && !homeMore_ && !userMenu_ && !deskPopover_;
+}
+
+void AppUi::showWelcome() {
+    showWelcome_ = true;
+    shell_->invalidate();
+}
+
+void AppUi::answerWelcome(bool tour) {
+    showWelcome_ = false;
+    changeSettings([](AppSettings& s) { s.welcomeSeen = true; });
+    if (tour) startTour();
+    shell_->invalidate();
+}
+
+void AppUi::startTour() {}
+
+void AppUi::drawWelcomeCard(float width, float height, float progress) {
+    const float alpha = std::clamp(progress, 0.0f, 1.0f);
+    fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(0, 0, 0, 0.30f * alpha));
+
+    const float mw = 400.0f, mh = 244.0f;
+    const UiRect card = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
+    if (showWelcome_) clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "tour_scrim", []() {}, false });
+
+    const float scale = g_reduceMotion ? 1.0f : 0.96f + 0.04f * progress;
+    canvas_->setTransform(ui::Transform2D::scale(scale, scale, card.centerX(), card.centerY()));
+    canvas_->pushOpacity(alpha);   // the card and its words fade as one
+    drawCardSurface(card, 18.0f, 1.0f);
+
+    const float mx = card.left + 28.0f, mrx = card.right - 28.0f;
+    float my = card.top + 28.0f;
+    drawAppIcon({ card.centerX() - 28.0f, my, card.centerX() + 28.0f, my + 56.0f });
+    my += 72.0f;
+    drawText("Welcome to CppDesk", { mx, my, mrx, my + 28.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY, ui::HAlign::Center);
+    my += 32.0f;
+    drawText("Want a quick tour? It takes about a minute.", { mx, my, mrx, my + 22.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY, ui::HAlign::Center);
+    my += 48.0f;
+    const float btnW = (mrx - mx - 12.0f) * 0.5f;
+    const size_t regions = clickRegions_.size();
+    drawButton("tour_welcome_skip", { mx, my, mx + btnW, my + 36.0f }, "Skip", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
+               [this]() { answerWelcome(false); }, ui::FontRole::Small);
+    drawButton("tour_welcome_start", { mrx - btnW, my, mrx, my + 36.0f }, "Take the tour", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { answerWelcome(true); }, ui::FontRole::Small);
+    if (!showWelcome_) clickRegions_.erase(clickRegions_.begin() + static_cast<std::ptrdiff_t>(regions), clickRegions_.end());   // fading away
+
+    canvas_->popOpacity();
+    canvas_->setTransform(ui::Transform2D::identity());
+}
+
 void AppUi::openRecordingPlayer(const std::string& filePath) {
     if (!recordingPlayer_) {
         recordingPlayer_ = std::make_unique<SessionRecordingPlayer>();
@@ -7402,7 +7481,7 @@ bool AppUi::anyModalActive() const {
            recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
            runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
-           showUpdateRequiredModal_;
+           showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f;
 }
 
 bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const {
@@ -7653,6 +7732,21 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         return; // Block all other interaction while mandatory update is pending
     }
 
+    // The welcome card and the tour take every click: only their own buttons and the window's answer
+    if (guiding()) {
+        if (btn != MouseButtonId::Left) return;
+        mouseLeftDown_ = isDown;
+        pressedWidgetId_.clear();
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
+        if (isDown && hit != clickRegions_.rend() && (hit->id.starts_with("tour_") || hit->id.starts_with("win_"))) {
+            pressedWidgetId_ = hit->id;
+            const std::function<void()> cb = hit->onClick;
+            cb();
+        }
+        shell_->invalidate();
+        return;
+    }
+
     // Release active whiteboard stroke or remote canvas button even if released outside the canvas
     if (!isDown) {
         if (whiteboardStrokeActive_ && btn == MouseButtonId::Left) {
@@ -7899,7 +7993,7 @@ void AppUi::onMouseWheel(int delta) {
 }
 
 void AppUi::onCharInput(char16_t ch) {
-    if (showUpdateRequiredModal_) {
+    if (showUpdateRequiredModal_ || guiding() || (guideEnterHeld_ && (ch == u'\r' || ch == u'\n'))) {
         return;
     }
     if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas) {
@@ -8077,6 +8171,19 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             showUpdateRequiredModal_ = false;
             showPeerMismatchModal_ = false;
             shell_->invalidate();
+        }
+        return;
+    }
+    if (vk == VK_RETURN && guideEnterHeld_) {   // still down from the welcome card, or let go
+        guideEnterHeld_ = isDown;
+        return;
+    }
+    if (guiding()) {
+        if (isDown && vk == VK_RETURN) {
+            guideEnterHeld_ = true;
+            answerWelcome(true);
+        } else if (isDown && vk == VK_ESCAPE) {
+            answerWelcome(false);
         }
         return;
     }
@@ -9237,6 +9344,7 @@ float AppUi::drawHostPermissionCard(float x, float rx, float y, const ui::HostPe
 void AppUi::onFocusChanged(bool focused) {
     if (focused) systemReducedMotion_ = shell_->systemPrefersReducedMotion();
     if (!focused) {
+        guideEnterHeld_ = false;
         mouseLeftDown_ = false;
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;
@@ -9302,7 +9410,7 @@ void AppUi::onCaptureLost() {
 
 ui::CursorShape AppUi::cursorShape() const {
     if (hoveredIsTextInput_) return ui::CursorShape::IBeam;
-    if (!hoveredWidgetId_.empty()) return ui::CursorShape::Hand;
+    if (!hoveredWidgetId_.empty() && hoveredWidgetId_ != "tour_scrim") return ui::CursorShape::Hand;
     return ui::CursorShape::Arrow;
 }
 
@@ -9669,7 +9777,8 @@ void AppUi::onTick() {
         flushPendingMouseMove();
     }
 
-    glideTick(tickNow, vStats, hostStatus.active);
+    if (!guiding()) glideTick(tickNow, vStats, hostStatus.active);   // the pointer at an edge must not connect now
+    if (!guiding() && !snapshotFrozen_ && !identity_.settings().welcomeSeen && homeIdle()) showWelcome();
 
     bool micMonitoringActive = (activeTab_ == ActiveTab::Settings && network_.isVoiceMonitoring());
     const uint64_t rest = shell_->isWindowForeground() ? 125 : 1000;   // the caret and the breathing dot; behind other windows only the facts
@@ -9717,7 +9826,7 @@ void AppUi::onWindowDestroyed() {
 }
 
 void AppUi::startAutoConnect() {
-    if (!autoConnectTarget_.empty()) connectTo(autoConnectTarget_);
+    if (!autoConnectTarget_.empty()) connectTo(std::exchange(autoConnectTarget_, {}));
 }
 
 void AppUi::connectTo(const std::string& deskId) {
@@ -9741,6 +9850,7 @@ void AppUi::restoreFromTray(NotificationType contextType) {
     if (notificationMgr_) {
         notificationMgr_->stopFlash();
     }
+    if (contextType == NotificationType::ChatMessage || contextType == NotificationType::FileTransferDone) showWelcome_ = false;   // they asked for the panel
     if (contextType == NotificationType::ChatMessage) {
         showFileDrawer_ = true;
         drawerTab_ = DrawerTab::LiveChat;
@@ -9939,7 +10049,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
              "modal_address_book", "modal_recording_player", "modal_omnibar", "toast", "tooltip",
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
-             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty",
+             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome",
              // Dark twins of the screens the redesign touched (light and dark are both first-class)
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
@@ -9965,6 +10075,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotViewerState_.reset();
     snapshotSessionBusy_ = false;
     sideOpen_ = false;
+    showWelcome_ = name == "welcome";
+    welcomeAnimT_ = welcomeAnimVel_ = 0.0f;
     isFullscreen_ = floatingToolbarPinned_ = false;
     floatingToolbarY_ = -64.0f;
     showPerformanceHud_ = showRewindScrubber_ = showAudioVolumePopup_ = whiteboardActive_ = false;
@@ -10059,7 +10171,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         displayNameEdit_ = "Jane";
     }
     network_.injectViewerFrameForTest({}, 0, 0);
-    if (name == "dashboard_light") {
+    if (name == "dashboard_light" || name == "welcome") {
         activeTab_ = ActiveTab::Dashboard;
     } else if (name == "desk_popover") {
         activeTab_ = ActiveTab::Dashboard;
@@ -10288,7 +10400,7 @@ void AppUi::applySnapshotState(const std::string& name) {
 }
 
 void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, float dropY) {
-    if (showUpdateRequiredModal_) {
+    if (showUpdateRequiredModal_ || guiding()) {
         return;
     }
     if (activeTab_ == ActiveTab::Fleet) {   // onto a tile: that PC only; anywhere else in the grid: every PC

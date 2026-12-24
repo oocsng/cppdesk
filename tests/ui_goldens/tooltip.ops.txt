@@ -107,7 +107,7 @@ drawText 988.00 1220.00 1044.00 1250.00 Small CC c0.78,0.24,0.23,1.00 |Reset
 drawText 456.00 1215.00 976.00 1235.00 Body LC c0.11,0.11,0.12,1.00 |All settings
 drawText 456.00 1235.00 976.00 1253.00 Small LC c0.35,0.35,0.36,1.00 |Resets all settings to their defaults.
 drawText 440.00 1294.00 1060.00 1314.00 BodyBold LC c0.11,0.11,0.12,1.00 |About
-fillRoundRect 440.00 1322.00 1060.00 1452.00 r10.00 c0.96,0.96,0.96,1.00
+fillRoundRect 440.00 1322.00 1060.00 1514.00 r10.00 c0.96,0.96,0.96,1.00
 fillRoundRect 456.00 1336.00 496.00 1376.00 r10.00 c0.77,0.33,0.18,1.00
 drawText 456.00 1336.00 496.00 1376.00 Subheading CC c1.00,1.00,1.00,1.00 |CD
 fillRoundRect 916.00 1341.00 1044.00 1371.00 r7.00 c0.94,0.94,0.95,1.00
@@ -126,8 +126,13 @@ fillRoundRect 794.00 1406.00 898.00 1436.00 r7.00 c0.94,0.94,0.95,1.00
 drawText 794.00 1406.00 898.00 1436.00 Small CC c0.11,0.11,0.12,1.00 |Release notes
 drawText 456.00 1401.00 782.00 1421.00 Body LC c0.11,0.11,0.12,1.00 |Free and open source
 drawText 456.00 1421.00 782.00 1439.00 Small LC c0.35,0.35,0.36,1.00 |Fast, secure remote desktop for Windows
+fillRoundRect 456.00 1452.00 1044.00 1453.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 940.00 1468.00 1044.00 1498.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 940.00 1468.00 1044.00 1498.00 Small CC c0.11,0.11,0.12,1.00 |Show tutorial
+drawText 456.00 1463.00 928.00 1483.00 Body LC c0.11,0.11,0.12,1.00 |Tutorial
+drawText 456.00 1483.00 928.00 1501.00 Small LC c0.35,0.35,0.36,1.00 |Takes about a minute.
 popClip
-fillRoundRect 1269.00 52.00 1275.00 441.58 r3.00 c0.39,0.39,0.41,0.35
+fillRoundRect 1269.00 52.00 1275.00 425.46 r3.00 c0.39,0.39,0.41,0.35
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
 strokePath M1254.00,14.60 A1261.40,22.00,4.95,ccw,small A1254.00,14.60,7.40,cw,large c0.35,0.35,0.36,1.00 w1.50

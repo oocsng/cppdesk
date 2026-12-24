@@ -204,6 +204,10 @@ public:
     // A link or shortcut opened while the app runs. The ID can come from any program or web page: check it, then ask.
     void askToConnect(const std::string& deskId);
 
+    // The welcome card of the first launch, which offers the guided tour.
+    void showWelcome();
+    void startTour();
+
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
     NotificationManager* notifications() const { return notificationMgr_.get(); }
@@ -394,6 +398,13 @@ private:
     void drawUpdateRequiredModal(float width, float height, float modalProgress);
     void drawRebootConfirmModal(float width, float height, float modalProgress);
     void drawHwAccelRestartModal(float width, float height, float modalProgress);
+    void drawAppIcon(const UiRect& r);
+    void drawWelcomeCard(float width, float height, float progress);
+    void answerWelcome(bool tour);
+    bool guiding() const { return showWelcome_; }   // the welcome card has the window to itself
+    bool sessionRunning() const;                    // in either direction
+    bool guideMustWait() const;                     // a session, or something that needs an answer
+    bool homeIdle() const;
     void drawAudioVolumePopup(float anchorX, float anchorY);
     void drawRecordingPlayerModal(float width, float height, float modalProgress);
     void drawToastBanner(float width, float height, float toastProgress);
@@ -846,6 +857,12 @@ private:
     std::string             prevHostClientName_;
     std::unordered_set<uint32_t> notifiedCompletedTransferIds_;
     bool                    prevHasPendingIncoming_ = false;
+
+    // The welcome card
+    bool                    showWelcome_ = false;
+    float                   welcomeAnimT_ = 0.0f;
+    float                   welcomeAnimVel_ = 0.0f;
+    bool                    guideEnterHeld_ = false;   // the Enter that answered it must not reach the page under it
 
     // Mandatory Auto-Updater state (v3.0.0)
     bool                    showUpdateRequiredModal_ = false;
