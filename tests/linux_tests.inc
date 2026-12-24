@@ -87,11 +87,13 @@ void testX11CaptureReuse() {
             return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), std::filesystem::directory_iterator{});
         };
 
-        // The screen's size, as a desktop changes it
-        XRRScreenResources* res = XRRGetScreenResourcesCurrent(dpy, root);
+        // The screen's size, as a desktop changes it. Never on somebody's own screen: only in CI, or when asked to
+        const bool mayResize = std::getenv("CI") || std::getenv("CPPDESK_TEST_X11_RESIZE");
+        if (!mayResize) std::cout << "  size changes skipped: set CPPDESK_TEST_X11_RESIZE=1 on a virtual display" << std::endl;
+        XRRScreenResources* res = mayResize ? XRRGetScreenResourcesCurrent(dpy, root) : nullptr;
         XRROutputInfo* output = res && res->noutput > 0 ? XRRGetOutputInfo(dpy, res, res->outputs[0]) : nullptr;
         XRRCrtcInfo* crtc = output && output->crtc ? XRRGetCrtcInfo(dpy, res, output->crtc) : nullptr;
-        TEST_ASSERT(crtc != nullptr);
+        TEST_ASSERT(crtc != nullptr || !mayResize);
         const int smallW = fullW - 320, smallH = fullH - 200;
         RRMode smallMode = 0;
         if (crtc) {
