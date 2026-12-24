@@ -14,6 +14,7 @@
 #include "virtual_display_manager.hpp"
 #include "privacy_cloak_manager.hpp"
 #include "wayland_helpers.hpp"
+#include "wgc_capture.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -161,12 +162,16 @@ public:
     enum class DxgiRecoveryState { Active, FallbackGdi, Disabled };
     DxgiRecoveryState dxgiRecoveryState() const { return dxgiRecoveryState_; }
     void triggerDxgiAccessLostForTest();
+#if defined(_WIN32)
+    void refuseDuplicationForTest(bool wgcStarts);   // as on a PC that refuses duplication, or where WGC just failed too
+#endif
 
     // Raw frame access for tests
     int frameWidth() const { return frameW_; }
     int frameHeight() const { return frameH_; }
     const std::vector<uint8_t>& currentFrameBgra() const { return currentFrame_; }
     bool usingDxgi() const { return dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active; }
+    bool usingWgc() const;
 
     // Telemetry latency metrics
     float lastCaptureLatencyMs() const { return lastCaptureLatencyMs_; }
@@ -197,6 +202,7 @@ private:
     void releaseDxgi();
     void releaseGdiResources();
     bool captureViaDxgi(bool& outFrameUpdated, std::vector<RECT>& outDirtyRects, bool& outHasExplicitDirtyRects);
+    bool captureViaWgc();
     bool captureViaGdi();
     bool captureViaCoreGraphics();
     bool captureViaX11();
@@ -209,6 +215,11 @@ private:
     bool                      dxgiInitialized_ = false;
     DxgiRecoveryState         dxgiRecoveryState_ = DxgiRecoveryState::Active;
     uint64_t                  lastDxgiAttemptTick_ = 0;
+#if defined(_WIN32)
+    WgcCapture                wgc_;                         // used while duplicationRefused_
+    bool                      duplicationRefused_ = false;  // Windows never allows it here, or it cannot do the screen's format
+    uint64_t                  lastWgcAttemptTick_ = 0;
+#endif
     bool                      hasValidFrame_ = false;
 #if defined(__APPLE__)
     std::unique_ptr<MacCaptureStream> macStream_;
