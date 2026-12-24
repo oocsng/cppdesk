@@ -7773,6 +7773,7 @@ void checkBuiltInFont(Canvas& canvas) {
     TEST_ASSERT(std::fabs(got - want) <= 1.5f);
     TEST_ASSERT(canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::BodyBold) > got + 1.0f);
     TEST_ASSERT(std::fabs(canvas.measureTextWidth("1111111111", ui::FontRole::Body) - canvas.measureTextWidth("0000000000", ui::FontRole::Body)) < 0.5f);
+    TEST_ASSERT(canvas.measureTextWidth("----------", ui::FontRole::Body) < 5.5f * theme::type::body.size);   // only the digits: hyphens keep their own width
 }
 #endif
 
@@ -13926,6 +13927,7 @@ int main(int argc, char** argv) {
         testInputCoalescingAndZeroAllocEvents(); std::cout << "Test 38 done\n" << std::flush;
         testHostOutboxAndCachedGeometries(); std::cout << "Test 39 done\n" << std::flush;
         testParallelViewerDecodeAndTabFrameCache(); std::cout << "Test 40 done\n" << std::flush;
+        testJpegTilesSideBySide();
         testAvx2BlitRowBgraOpaque(); std::cout << "Test 41 done\n" << std::flush;
 #if defined(_WIN32)
         testZeroAllocAudioAndStackWideText(); std::cout << "Test 42 done\n" << std::flush;

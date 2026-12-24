@@ -265,7 +265,15 @@ PangoLayout* CairoCanvas::layout(cairo_t* cr, std::string_view utf8, FontRole fo
     pango_layout_context_changed(l);
     pango_layout_set_font_description(l, fonts_[static_cast<size_t>(font)]);
     PangoAttrList* attrs = pango_attr_list_new();
-    pango_attr_list_insert(attrs, pango_attr_font_features_new("tnum=1"));   // equal digits, so changing numbers stay put
+    for (size_t i = 0; i < utf8.size(); ++i) {   // equal digits, so changing numbers stay put; digits only, as tnum widens hyphens too
+        const size_t start = i;
+        while (i < utf8.size() && utf8[i] >= '0' && utf8[i] <= '9') ++i;
+        if (i == start) continue;
+        PangoAttribute* tnum = pango_attr_font_features_new("tnum=1");
+        tnum->start_index = static_cast<guint>(start);
+        tnum->end_index = static_cast<guint>(i);
+        pango_attr_list_insert(attrs, tnum);
+    }
     if (font == FontRole::Tooltip) {   // the wrapped text needs more room between its lines than Inter gives
         pango_attr_list_insert(attrs, pango_attr_line_height_new_absolute(static_cast<int>(1.33f * theme::type::tooltip.size * PANGO_SCALE)));
     }

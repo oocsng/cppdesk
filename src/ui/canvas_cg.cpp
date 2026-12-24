@@ -22,13 +22,13 @@ float clockwiseSweep(float a0, float a1) {
     return s;
 }
 
-// Inter with digits of one width (the "tnum" feature), so a changing number does not move.
-CTFontDescriptorRef tabularInter() {
+// The built-in Inter; tabular: with digits of one width (the "tnum" feature), so a changing number does not move.
+CTFontDescriptorRef interDescriptor(bool tabular) {
     CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, kUiFont, static_cast<CFIndex>(uiFontSize()),
                                                  kCFAllocatorNull);
     CTFontDescriptorRef plain = CTFontManagerCreateFontDescriptorFromData(data);
     CFRelease(data);
-    if (!plain) return nullptr;
+    if (!plain || !tabular) return plain;
     const int one = 1;
     CFNumberRef on = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &one);
     const void* featureKeys[] = { kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue };
@@ -51,8 +51,9 @@ CTFontDescriptorRef tabularInter() {
 }
 
 // The built-in Inter at a weight (its 'wght' axis), or null if it cannot be made.
-CTFontRef interFont(float size, int weight) {
-    static const CTFontDescriptorRef inter = tabularInter();
+CTFontRef interFont(float size, int weight, bool tabular = false) {
+    static const CTFontDescriptorRef descriptors[2] = { interDescriptor(false), interDescriptor(true) };
+    const CTFontDescriptorRef inter = descriptors[tabular];
     if (!inter) return nullptr;
     const int32_t tag = 0x77676874;   // 'wght'
     CFNumberRef axis = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &tag);
@@ -96,13 +97,16 @@ CGCanvas::CGCanvas() {
                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
                                            theme::type::mono, theme::type::tooltip, theme::type::title };
     for (size_t i = 0; i < fonts_.size(); ++i) {
-        fonts_[i] = makeFont(styles[i].size, styles[i].weight, i == static_cast<size_t>(FontRole::Mono));
+        const bool mono = i == static_cast<size_t>(FontRole::Mono);
+        fonts_[i] = makeFont(styles[i].size, styles[i].weight, mono);
+        if (!mono) digitFonts_[i] = interFont(styles[i].size, styles[i].weight, true);
     }
 }
 
 CGCanvas::~CGCanvas() {
     detach();
     for (CTFontRef f : fonts_) if (f) CFRelease(f);
+    for (CTFontRef f : digitFonts_) if (f) CFRelease(f);
 }
 
 void CGCanvas::attach(CGContextRef bitmap, float dpiScale) {
@@ -295,9 +299,17 @@ CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float 
     const void* values[] = { fonts_[static_cast<size_t>(font)], kCFBooleanTrue };
     CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
-    CFAttributedStringRef astr = CFAttributedStringCreate(kCFAllocatorDefault, str, attrs);
-    CTTypesetterRef ts = CTTypesetterCreateWithAttributedString(astr);
     const CFIndex length = CFStringGetLength(str);
+    CFMutableAttributedStringRef astr = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0);
+    CFAttributedStringReplaceString(astr, CFRangeMake(0, 0), str);
+    CFAttributedStringSetAttributes(astr, CFRangeMake(0, length), attrs, true);
+    const CTFontRef digits = digitFonts_[static_cast<size_t>(font)];
+    for (CFIndex i = 0; digits && i < length; ++i) {   // digits only: the feature widens hyphens and brackets too
+        const CFIndex start = i;
+        while (i < length && CFStringGetCharacterAtIndex(str, i) >= '0' && CFStringGetCharacterAtIndex(str, i) <= '9') ++i;
+        if (i > start) CFAttributedStringSetAttribute(astr, CFRangeMake(start, i - start), kCTFontAttributeName, digits);
+    }
+    CTTypesetterRef ts = CTTypesetterCreateWithAttributedString(astr);
     const CGFloat width = wrapWidth > 0.0f ? wrapWidth : kNoWrap;
     for (CFIndex start = 0; start < length;) {
         CFIndex count = CTTypesetterSuggestLineBreak(ts, start, width);

@@ -287,7 +287,11 @@ IDWriteTextLayout* D2DCanvas::layout(std::string_view utf8, FontRole font, float
     const std::wstring w = widen(utf8);
     IDWriteTextLayout* text = nullptr;
     if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), format(font), width, height, &text))) return nullptr;
-    if (digits_) text->SetTypography(digits_, { 0, static_cast<UINT32>(w.size()) });
+    for (UINT32 i = 0; digits_ && i < w.size(); ++i) {   // digits only: the feature widens hyphens and brackets too
+        const UINT32 start = i;
+        while (i < w.size() && w[i] >= L'0' && w[i] <= L'9') ++i;
+        if (i > start) text->SetTypography(digits_, { start, i - start });
+    }
     return text;
 }
 
