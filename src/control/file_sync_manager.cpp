@@ -38,6 +38,8 @@ constexpr size_t MAX_SYNC_ENTRIES = 100000;
 constexpr size_t MAX_SCAN_BYTES = 8 * 1024 * 1024;   // one reply; the host's send queue holds 16 MB
 constexpr size_t MAX_ITEM_PATH_BYTES = 4096;          // no desk can list a longer one: Windows stops at 260, Linux at 4096
 constexpr size_t MAX_OUTSTANDING_ITEMS = 32;
+constexpr size_t MAX_HASHED_AHEAD = 16;   // files asked about and not finished; with the rest, less than the 128 packets a host queues
+constexpr uint64_t MAX_AHEAD_FILE_BYTES = 1024 * 1024;   // the host hashes a bigger one only when its turn comes
 constexpr size_t MAX_HOST_FILE_REQUESTS = 256;
 constexpr uint64_t PEER_TIMEOUT_MS = 120000;
 constexpr const char* OLD_PEER_MESSAGE = "The other desk runs an older CppDesk that cannot sync folders safely. Update it and try again.";
@@ -339,10 +341,12 @@ bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out
         last = raw;
         std::error_code entryEc;
         const auto type = entry.symlink_status(entryEc).type();
-        const bool plain = !isReparseOrSymlink(entry.path()) &&
-            (type == std::filesystem::file_type::directory || type == std::filesystem::file_type::regular);
-        if (!plain) it.disable_recursion_pending();
         SyncFileEntry e;
+        // statFile refuses links itself, and on Windows looking for one is the slowest step here
+        const bool readable = type == std::filesystem::file_type::regular && statFile(entry.path(), e.sizeBytes, e.mtimeSec);
+        const bool plain = readable || (!isReparseOrSymlink(entry.path()) &&
+            (type == std::filesystem::file_type::directory || type == std::filesystem::file_type::regular));
+        if (!plain) it.disable_recursion_pending();
         e.relativePath = FileSyncManager::normalizePath(raw);
         if (e.relativePath != raw || toFsPath(raw) != rel) {   // the other side could not name it, so leave it out and say so
             ++skipped;
@@ -360,7 +364,7 @@ bool scanTree(const std::filesystem::path& root, std::vector<SyncFileEntry>& out
             e.isDirectory = 2;
         } else if (type == std::filesystem::file_type::directory) {
             e.isDirectory = 1;
-        } else if (!statFile(entry.path(), e.sizeBytes, e.mtimeSec)) {
+        } else if (!readable) {
             why = "cannot read \"" + raw + "\"";
             return false;
         }
@@ -1076,6 +1080,7 @@ void FileSyncManager::itemDoneLocked(uint32_t id, bool ok, const std::string& wh
         auto in = incomingFiles_.find(id);
         if (in != incomingFiles_.end()) {
             std::error_code ec;
+            in->second.part.reset();
             if (!in->second.partFullPath.empty()) std::filesystem::remove(in->second.partFullPath, ec);
             incomingFiles_.erase(in);
         }
@@ -1165,8 +1170,9 @@ std::string FileSyncManager::deleteInsideLocked(const std::string& normPath, boo
 }
 
 void FileSyncManager::removePartFilesLocked() {
-    for (const auto& kv : incomingFiles_) {
+    for (auto& kv : incomingFiles_) {
         if (!kv.second.partFullPath.empty()) {
+            kv.second.part.reset();   // Windows does not delete an open file
             std::error_code ec;
             std::filesystem::remove(kv.second.partFullPath, ec);
         }
@@ -1290,12 +1296,52 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
         if (!sendPacket(PacketType::SYNC_ACTION_REQ, payload)) return sendFailed();
     }
 
+    // Asks for the hashes of the first files at once, or many small ones would each wait for a round trip
+    auto askForHashes = [&]() {
+        std::vector<SyncHashReqPayload> toSend;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (state_ != SyncState::Syncing) return true;
+            size_t unfinished = static_cast<size_t>(std::count_if(awaiting_.begin(), awaiting_.end(), [](const auto& kv) {
+                return kv.second.actionType == static_cast<uint8_t>(SyncActionType::FileDone);
+            }));
+            for (auto& task : outgoingFiles_) {
+                if (unfinished >= MAX_HASHED_AHEAD) break;
+                if (task.hashesRequested) continue;
+                if (&task != &outgoingFiles_.front() && task.target.exists && task.target.size > MAX_AHEAD_FILE_BYTES) break;
+                SyncHashReqPayload hashReq;
+                hashReq.syncId = activeSyncId_;
+                hashReq.fileId = task.fileId;
+                hashReq.relativePath = task.relativePath;
+                hashReq.mtimeSec = task.mtimeSec;
+                hashReq.target = task.target;
+                task.hashesRequested = true;
+                task.sentBefore = sentBlockBytes_;
+                SyncActionReqPayload& item = awaiting_[task.fileId];
+                item.actionId = task.fileId;
+                item.actionType = static_cast<uint8_t>(SyncActionType::FileDone);
+                item.targetPath = task.relativePath;
+                lastPeerTickMs_ = GetTickCount64();
+                toSend.push_back(std::move(hashReq));
+                ++unfinished;
+            }
+        }
+        for (const auto& hashReq : toSend) {
+            std::vector<uint8_t> payload;
+            serializeSyncHashReq(hashReq, payload);
+            if (!sendPacket(PacketType::SYNC_HASH_REQ, payload)) return false;
+        }
+        return true;
+    };
+
     // 2. Lazily stream outgoing file blocks without holding mutex_ across disk I/O or sendPacket
+    if (maxBlocks > 0 && !askForHashes()) return sendFailed();
     int blocksSent = 0;
+    std::ifstream source;        // kept open for this turn only, so nobody is kept from changing the file
+    uint32_t sourceFileId = 0;
     while (blocksSent < maxBlocks) {
-        enum class Step { Done, SendHashReq, ScanDirty, SendBlock };
+        enum class Step { Done, AskForHashes, ScanDirty, SendBlock };
         Step step = Step::Done;
-        SyncHashReqPayload hashReq;
         std::filesystem::path sourcePath;
         uint64_t totalSize = 0;
         uint32_t compareFirst = 0;
@@ -1316,18 +1362,7 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
             auto& fileTask = outgoingFiles_.front();
 
             if (!fileTask.hashesRequested) {
-                hashReq.syncId = activeSyncId_;
-                hashReq.fileId = fileTask.fileId;
-                hashReq.relativePath = fileTask.relativePath;
-                hashReq.mtimeSec = fileTask.mtimeSec;
-                hashReq.target = fileTask.target;
-                fileTask.hashesRequested = true;
-                SyncActionReqPayload& item = awaiting_[fileTask.fileId];
-                item.actionId = fileTask.fileId;
-                item.actionType = static_cast<uint8_t>(SyncActionType::FileDone);
-                item.targetPath = fileTask.relativePath;
-                lastPeerTickMs_ = GetTickCount64();
-                step = Step::SendHashReq;
+                step = Step::AskForHashes;
             } else if (!fileTask.hashesReceived) {
                 // Waiting for peer SYNC_HASH_RESP; exit without spinning.
                 break;
@@ -1363,10 +1398,8 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
             }
         }
 
-        if (step == Step::SendHashReq) {
-            std::vector<uint8_t> payload;
-            serializeSyncHashReq(hashReq, payload);
-            if (!sendPacket(PacketType::SYNC_HASH_REQ, payload)) return sendFailed();
+        if (step == Step::AskForHashes) {
+            if (!askForHashes()) return sendFailed();
             break;
         }
 
@@ -1412,12 +1445,15 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
             if (totalSize == 0) {
                 blockPayload.blockHash = CryptoUtils::sha256("", 0);
             } else {
-                std::ifstream is(sourcePath, std::ios::binary);
-                is.seekg(static_cast<std::streamoff>(blockPayload.blockOffset), std::ios::beg);
+                if (!source.is_open() || sourceFileId != fileId) {
+                    source = std::ifstream(sourcePath, std::ios::binary);
+                    sourceFileId = fileId;
+                }
+                source.seekg(static_cast<std::streamoff>(blockPayload.blockOffset), std::ios::beg);
                 size_t toRead = static_cast<size_t>(std::min<uint64_t>(SYNC_BLOCK_SIZE, totalSize - blockPayload.blockOffset));
                 blockPayload.blockData.resize(toRead);
-                is.read(reinterpret_cast<char*>(blockPayload.blockData.data()), toRead);
-                if (is.gcount() != static_cast<std::streamsize>(toRead)) {
+                source.read(reinterpret_cast<char*>(blockPayload.blockData.data()), toRead);
+                if (source.gcount() != static_cast<std::streamsize>(toRead)) {
                     if (!skipFile(fileId, "it could not be read")) return sendFailed();
                     continue;
                 }
@@ -1435,6 +1471,7 @@ bool FileSyncManager::pumpOutgoingSync(const SendPacketFn& sendPacket, int maxBl
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 unansweredBytes_ += blockBytes;
+                sentBlockBytes_ += blockBytes;
             }
             if (!sendPacket(PacketType::SYNC_DELTA_BLOCK, payload)) return sendFailed();
 
@@ -1496,11 +1533,12 @@ bool FileSyncManager::handleHashResp(const SyncHashRespPayload& resp) {
         return false;
     }
     for (auto& task : outgoingFiles_) {
-        if (task.fileId == resp.fileId) {
+        if (task.fileId == resp.fileId && task.hashesRequested && !task.hashesReceived) {
             task.targetHashes = resp.blockHashes;
             task.targetFileSize = resp.targetFileSize;
             task.hashesReceived = true;
-            unansweredBytes_ = 0;   // the host works in order, so the file before this one is behind it
+            // The host works in order, so what was sent before this was asked is behind it
+            unansweredBytes_ = std::min(unansweredBytes_, sentBlockBytes_ - task.sentBefore);
             lastPeerTickMs_ = GetTickCount64();
             return true;
         }
@@ -1527,6 +1565,7 @@ void FileSyncManager::registerIncomingFileLocked(
             }
         }
         if (!oldestIt->second.partFullPath.empty()) {
+            oldestIt->second.part.reset();
             std::error_code ec;
             std::filesystem::remove(oldestIt->second.partFullPath, ec);
         }
@@ -1597,6 +1636,7 @@ bool FileSyncManager::handleDeltaBlock(const SyncDeltaBlockPayload& block, SyncA
     auto in = incomingFiles_.find(block.fileId);
     if (in != incomingFiles_.end()) {
         std::error_code ec;
+        in->second.part.reset();
         if (!ok && !in->second.partFullPath.empty()) std::filesystem::remove(in->second.partFullPath, ec);
         incomingFiles_.erase(in);
     }
@@ -1733,16 +1773,17 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
             }
         }
 
+#if defined(_WIN32)
+        in.part.reset(_wfopen(partP.c_str(), L"r+b"));
+#else
+        in.part.reset(fopen(partP.c_str(), "r+be"));
+#endif
         in.initialized = true;
     }
 
     // 2. Seek and write delta block payload into staging .part file
     {
-#if defined(_WIN32)
-        FILE* fp = _wfopen(in.partFullPath.c_str(), L"r+b");
-#else
-        FILE* fp = fopen(in.partFullPath.c_str(), "r+b");
-#endif
+        FILE* fp = in.part.get();   // stays open for the whole file: opening it for every block took longer than writing
         if (!fp) {
             why = "its temporary file could not be written";
             return false;
@@ -1753,7 +1794,6 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
 #else
         if (fseeko(fp, static_cast<off_t>(block.blockOffset), SEEK_SET) != 0) {
 #endif
-            fclose(fp);
             why = "its temporary file could not be written";
             return false;
         }
@@ -1761,13 +1801,11 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
         if (!block.blockData.empty()) {
             size_t written = fwrite(block.blockData.data(), 1, block.blockData.size(), fp);
             if (written != block.blockData.size()) {
-                fclose(fp);
                 why = "its temporary file could not be written";
                 return false;
             }
         }
-        const bool flushed = fflush(fp) == 0;
-        if (fclose(fp) != 0 || !flushed) {
+        if (fflush(fp) != 0) {
             why = "its temporary file could not be written";
             return false;
         }
@@ -1784,8 +1822,9 @@ bool FileSyncManager::applyDeltaBlockLocked(const SyncDeltaBlockPayload& block, 
     // 3. Finalize only once all expected dirty blocks have arrived
     if (in.receivedBlocks >= in.totalBlocks) {
         std::error_code ec;
+        const bool closed = fclose(in.part.release()) == 0;
         std::filesystem::resize_file(in.partFullPath, in.totalSize, ec);
-        if (ec) {
+        if (ec || !closed) {
             why = "its temporary file could not be written";
             return false;
         }

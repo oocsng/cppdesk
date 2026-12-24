@@ -4,6 +4,7 @@
 #include "../core/crypto_identity.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -247,6 +248,7 @@ private:
         size_t dirtyCursor = 0;
         bool hashesRequested = false;
         bool hashesReceived = false;
+        uint64_t sentBefore = 0;      // sentBlockBytes_ when they were requested
         uint32_t scanCursor = 0;      // blocks compared with the target so far
         bool scanDone = false;
         SyncExpect target;            // what the preview saw at the destination
@@ -265,6 +267,7 @@ private:
         std::string relativePath;
         std::filesystem::path targetFullPath;
         std::filesystem::path partFullPath;
+        std::unique_ptr<FILE, int (*)(FILE*)> part{ nullptr, &std::fclose };
         uint64_t totalSize = 0;
         uint64_t mtimeSec = 0;
         uint32_t totalBlocks = 0;
@@ -354,6 +357,7 @@ private:
     std::vector<SyncDiffItem> pendingDeletes_;                      // viewer: run last, from the back, and only if every copy worked
     bool deleting_ = false;                                         // every copy worked, so the deletes have begun
     uint64_t unansweredBytes_ = 0;    // viewer: file data the host has not worked through yet
+    uint64_t sentBlockBytes_ = 0;     // all file data sent so far
     uint64_t workedBytes_ = 0;        // host: file data worked through and not yet reported
 
     // Incoming Staging
