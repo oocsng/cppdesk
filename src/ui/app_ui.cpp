@@ -8360,16 +8360,16 @@ void AppUi::onCharInput(char16_t ch) {
 }
 
 void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended) {
+    if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
+        if (!isDown) guideKeyHeld_ = 0;
+        return;
+    }
     if (showUpdateRequiredModal_) {
         if (isDown && vk == VK_ESCAPE && showPeerMismatchModal_) {
             showUpdateRequiredModal_ = false;
             showPeerMismatchModal_ = false;
             shell_->invalidate();
         }
-        return;
-    }
-    if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
-        if (!isDown) guideKeyHeld_ = 0;
         return;
     }
     if (guiding()) {
