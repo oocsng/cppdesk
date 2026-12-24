@@ -164,6 +164,7 @@ public:
     void triggerDxgiAccessLostForTest();
 #if defined(_WIN32)
     void refuseDuplicationForTest(bool wgcStarts);   // as on a PC that refuses duplication, or where WGC just failed too
+    void misplaceMonitorForTest() { activeMonitor_.x -= 640; }   // as when the monitor has moved since the last picture
 #endif
 
     // Raw frame access for tests

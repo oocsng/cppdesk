@@ -1207,16 +1207,14 @@ void ScreenCapturer::refuseDuplicationForTest(bool wgcStarts) {
 
 bool ScreenCapturer::usingWgc() const { return wgc_.running(); }
 
-// The attached monitor at (or nearest) the cached place, as for duplication; its place is where it is now
-static HMONITOR followMonitor(MonitorDesc& desc) {
-    const HMONITOR monitor = MonitorFromPoint({ desc.x, desc.y }, MONITOR_DEFAULTTONEAREST);
+// Where the monitor is now. False when it is gone.
+static bool readPlace(HMONITOR monitor, MonitorDesc& desc) {
     MONITORINFO info{};
     info.cbSize = sizeof(info);
-    if (GetMonitorInfoW(monitor, &info)) {
-        desc.x = info.rcMonitor.left;
-        desc.y = info.rcMonitor.top;
-    }
-    return monitor;
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    desc.x = info.rcMonitor.left;
+    desc.y = info.rcMonitor.top;
+    return true;
 }
 
 bool ScreenCapturer::captureViaWgc() {
@@ -1225,12 +1223,16 @@ bool ScreenCapturer::captureViaWgc() {
         const uint64_t now = GetTickCount64();
         if (now - lastWgcAttemptTick_ < 2000) return false;
         lastWgcAttemptTick_ = now;
-        if (!wgc_.start(followMonitor(activeMonitor_))) return false;
+        // The attached monitor at (or nearest) the cached place, as for duplication
+        if (!wgc_.start(MonitorFromPoint({ activeMonitor_.x, activeMonitor_.y }, MONITOR_DEFAULTTONEAREST))) return false;
     }
+    const HMONITOR monitor = wgc_.monitor();
     int w = frameW_, h = frameH_;
-    if (!wgc_.copyLatest(currentFrame_, w, h, frameWritten_)) return false;
+    const bool copied = wgc_.copyLatest(currentFrame_, w, h, frameWritten_);
+    // The picture follows the monitor when the layout changes, so the cover and the pointer must too. GDI copies from there.
+    if (!readPlace(monitor, activeMonitor_)) wgc_.stop();
+    if (!copied || !wgc_.running()) return false;
     if (w != frameW_ || h != frameH_) {
-        followMonitor(activeMonitor_);
         frameW_ = activeMonitor_.width = w;
         frameH_ = activeMonitor_.height = h;
         prevTileHashes_.clear();

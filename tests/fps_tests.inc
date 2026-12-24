@@ -67,6 +67,19 @@ void testFrameSleepIsAccurate() {
     TEST_ASSERT(lateMs[30] < 4.0);   // the usual frame: a busy PC may delay single ones
 }
 
+void testSharedMonitorPlace() {
+    std::cout << "[FPS] the pointer follows a monitor that moves...\n" << std::flush;
+    MonitorDesc desc, now;
+    desc.x = 1920;
+    now.x = 2560;
+    now.y = -120;
+    TEST_ASSERT(!net_detail::updateSharedMonitor(desc, now, 1920, 1080));   // same size: nothing for the viewer
+    TEST_ASSERT(desc.x == 2560 && desc.y == -120 && desc.width == 1920 && desc.height == 1080);
+    TEST_ASSERT(net_detail::updateSharedMonitor(desc, now, 1280, 720));
+    TEST_ASSERT(desc.x == 2560 && desc.width == 1280 && desc.height == 720);
+    TEST_ASSERT(!net_detail::updateSharedMonitor(desc, now, 1280, 720));
+}
+
 #if defined(_WIN32)
 // A window of one colour on the primary monitor, kept in front
 struct FpsColourWindow {
@@ -94,10 +107,11 @@ struct FpsColourWindow {
         GdiFlush();
     }
     // The middle of the window in the capturer's last picture
-    bool shownIn(const ScreenCapturer& c, COLORREF colour) const {
+    bool shownIn(const ScreenCapturer& c, COLORREF colour) const { return shownIn(c, colour, c.currentMonitor()); }
+    bool shownIn(const ScreenCapturer& c, COLORREF colour, const MonitorDesc& monitor) const {
         RECT r{};
         GetWindowRect(hwnd, &r);
-        const int x = (r.left + r.right) / 2 - c.currentMonitor().x, y = (r.top + r.bottom) / 2 - c.currentMonitor().y;
+        const int x = (r.left + r.right) / 2 - monitor.x, y = (r.top + r.bottom) / 2 - monitor.y;
         const uint8_t* p = &c.currentFrameBgra()[(static_cast<size_t>(y) * c.frameWidth() + x) * 4];
         return std::abs(p[0] - GetBValue(colour)) < 8 && std::abs(p[1] - GetGValue(colour)) < 8 && std::abs(p[2] - GetRValue(colour)) < 8;
     }
@@ -150,6 +164,13 @@ void testWgcCapture() {
     TEST_ASSERT(px == std::vector<uint8_t>(4, 77));
     wgc.stop();
     TEST_ASSERT(!wgc.running() && !wgc.copyLatest(px, w, h, isNew) && !isNew);
+
+    // Started, but no picture ever comes: it gives up
+    TEST_ASSERT(wgc.start(MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY)));
+    wgc.withholdPicturesForTest();
+    const uint64_t from = GetTickCount64();
+    while (wgc.running() && GetTickCount64() - from < 3000) TEST_ASSERT(!wgc.copyLatest(px, w, h, isNew));
+    TEST_ASSERT(!wgc.running() && GetTickCount64() - from > 500);
 }
 
 void testCaptureOrder() {
@@ -167,7 +188,7 @@ void testCaptureOrder() {
     TEST_ASSERT(g.until([&] { return window.shownIn(g.capturer, blue); }));
     if (wgcWorks) {
         TEST_ASSERT(g.until([&] { return g.tiles.empty(); }));   // nothing new, nothing sent
-        g.until([] { return false; }, 700);                      // trying duplication again must not end it
+        g.until([] { return false; }, 1500);                     // neither a still screen nor trying duplication again ends it
         TEST_ASSERT(g.capturer.usingWgc());
     }
 
@@ -184,7 +205,10 @@ void testCaptureOrder() {
 
 void testCloakCoversWgc() {
     std::cout << "[FPS] the privacy cloak covers what WGC captures...\n" << std::flush;
-    if (!fpsWgcWorksHere()) return;
+    if (!fpsWgcWorksHere()) {
+        std::cout << "  not available here\n";
+        return;
+    }
     const COLORREF red = RGB(200, 40, 90), blue = RGB(30, 60, 220);
     FpsColourWindow window(L"fps payroll", red);
     FpsGrab g;
@@ -203,6 +227,18 @@ void testCloakCoversWgc() {
     }, 300);
     TEST_ASSERT(g.capturer.usingWgc() && frames > 5 && shown == 0);
     TEST_ASSERT(window.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E)));
+
+    // The monitor gets another place in the layout, at the same size: the cover follows
+    const MonitorDesc place = g.capturer.currentMonitor();
+    g.capturer.misplaceMonitorForTest();
+    g.until([&] {
+        window.paint(++frames % 2 ? red : blue);
+        shown += window.shownIn(g.capturer, red, place) || window.shownIn(g.capturer, blue, place);
+        return false;
+    }, 500);
+    TEST_ASSERT(g.capturer.usingWgc() && shown == 0);
+    TEST_ASSERT(window.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E), place));
+    TEST_ASSERT(g.capturer.currentMonitor().x == place.x && g.capturer.currentMonitor().y == place.y);
     g.capturer.privacyCloak().setEnabled(false);
     TEST_ASSERT(g.until([&] {
         window.paint(++frames % 2 ? red : blue);
@@ -215,6 +251,7 @@ void testFps() {
     testFramePacerHoldsEachRate();
     testFramePacerAfterStall();
     testFrameSleepIsAccurate();
+    testSharedMonitorPlace();
 #if defined(_WIN32)
     testWgcCapture();
     testCaptureOrder();

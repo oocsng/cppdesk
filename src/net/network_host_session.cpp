@@ -1988,15 +1988,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
             if (gotFrame) {
                 // Detect dynamic desktop resolution change mid-session
-                if (capturer.frameWidth() != currentMonDesc.width || capturer.frameHeight() != currentMonDesc.height) {
-                    {
-                        std::lock_guard<std::mutex> ml(monDescMutex);
-                        currentMonDesc = capturer.currentMonitor();
-                        currentMonDesc.width = capturer.frameWidth();
-                        currentMonDesc.height = capturer.frameHeight();
-                    }
-                    enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
+                bool resized;
+                {
+                    std::lock_guard<std::mutex> ml(monDescMutex);
+                    resized = updateSharedMonitor(currentMonDesc, capturer.currentMonitor(), capturer.frameWidth(), capturer.frameHeight());
                 }
+                if (resized) enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
 
                 if (!dirtyTiles.empty()) {
                     size_t estCap = 6;

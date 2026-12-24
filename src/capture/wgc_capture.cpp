@@ -108,6 +108,7 @@ struct WgcCapture::Impl {
     ComPtr<NewestFrame> newest;
     EventRegistrationToken arrivedToken{};
     bool hasPicture = false;
+    uint64_t startedTick = 0;
 
     ~Impl() {
         closeObject(session.Get());
@@ -165,6 +166,7 @@ struct WgcCapture::Impl {
         // dropped without being copied.
         ComPtr<IGraphicsCaptureSession5> interval;
         if (SUCCEEDED(session->QueryInterface(kGraphicsCaptureSession5, reinterpret_cast<void**>(interval.GetAddressOf())))) interval->put_MinUpdateInterval({ 40'000 });   // 4 ms, in 100 ns
+        startedTick = GetTickCount64();
         return SUCCEEDED(session->StartCapture());
     }
 
@@ -203,6 +205,13 @@ void WgcCapture::stop() { impl_.reset(); }
 
 bool WgcCapture::running() const { return impl_ != nullptr; }
 
+HMONITOR WgcCapture::monitor() const { return impl_ ? impl_->monitor : nullptr; }
+
+void WgcCapture::withholdPicturesForTest() {
+    impl_->pool->remove_FrameArrived(impl_->arrivedToken);
+    impl_->newest->take(std::chrono::milliseconds(0));
+}
+
 bool WgcCapture::copyLatest(std::vector<uint8_t>& bgra, int& w, int& h, bool& isNew) {
     isNew = false;
     if (!impl_) return false;
@@ -210,7 +219,8 @@ bool WgcCapture::copyLatest(std::vector<uint8_t>& bgra, int& w, int& h, bool& is
     if (!frame) {   // a still screen, or one that is gone
         MONITORINFO info{};
         info.cbSize = sizeof(info);
-        if (!GetMonitorInfoW(impl_->monitor, &info) || FAILED(impl_->device->GetDeviceRemovedReason())) {
+        if (!GetMonitorInfoW(impl_->monitor, &info) || FAILED(impl_->device->GetDeviceRemovedReason()) ||
+            (!impl_->hasPicture && GetTickCount64() - impl_->startedTick > 1000)) {
             stop();
             return false;
         }
