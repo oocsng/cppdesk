@@ -353,6 +353,7 @@ elseif(UNIX AND NOT APPLE)
     install(PROGRAMS $<TARGET_FILE:CppDesk> DESTINATION bin RENAME cppdesk)
     install(FILES platform/linux/cppdesk.desktop DESTINATION share/applications)
     install(FILES assets/icon.png DESTINATION share/icons/hicolor/256x256/apps RENAME cppdesk.png)
+    install(FILES assets/fonts/Inter-LICENSE.txt DESTINATION share/doc/cppdesk)   # for the built-in font
 
     set(CPACK_GENERATOR DEB)
     set(CPACK_PACKAGE_NAME cppdesk)
