@@ -19,9 +19,36 @@ void testNotificationName() {
     TEST_ASSERT(between("cppdesk.manifest", "<description>", "</description>") == "CppDesk");
 }
 
+// The monitors changed: the shared one stays the shared one, whatever its number, place or size is now
+void testSharedMonitorAfterChange() {
+    std::cout << "[TEST] The shared monitor is found again after the monitors change..." << std::endl;
+    auto monitor = [](int index, const char* name, int x, int w, bool isVirtual = false) {
+        MonitorDesc m;
+        m.index = index;
+        m.name = name;
+        m.x = x;
+        m.y = 0;
+        m.width = w;
+        m.height = 1080;
+        m.isVirtual = isVirtual;
+        return m;
+    };
+    const MonitorDesc was = monitor(1, "DP-1", 1920, 1920);
+    auto now = [&](const std::vector<MonitorDesc>& list) { return ScreenCapturer::findMonitorAgain(list, was); };
+    TEST_ASSERT(now({ monitor(0, "HDMI-1", 0, 1920), monitor(1, "DP-1", 1920, 1280) }) == 1);      // another size
+    TEST_ASSERT(now({ monitor(0, "DP-1", 0, 1920) }) == 0);                                        // the one before it is gone
+    TEST_ASSERT(now({ monitor(0, "eDP-1", 1920, 800), monitor(1, "HDMI-1", 2720, 1920), monitor(2, "DP-1", 0, 1920) }) == 2);
+    TEST_ASSERT(now({ monitor(0, "eDP-1", 1600, 800), monitor(1, "HDMI-1", 0, 1600), monitor(2, "Virtual", 1920, 800, true) }) == 0);   // gone: the nearest
+
+    MonitorDesc desc = was, moved = was;
+    moved.index = 0;
+    TEST_ASSERT(net_detail::updateSharedMonitor(desc, moved, was.width, was.height));   // the viewer hears its new number
+    TEST_ASSERT(desc.index == 0 && !net_detail::updateSharedMonitor(desc, moved, was.width, was.height));
+}
+
 #if defined(__linux__)
 // The connection to the display and its shared memory stay between pictures, follow a size change, survive error replies
-// and are given back at the end.
+// and are given back at the end. A session follows the size change too.
 void testX11CaptureReuse() {
     std::cout << "[TEST] X11 capture: one connection for many pictures, size changes, errors, nothing left behind..." << std::endl;
     std::map<std::string, std::string> saved;
@@ -132,24 +159,27 @@ void testX11CaptureReuse() {
             TEST_ASSERT(segments().second == segmentsBefore.second);
 
             if (crtc) {
-                // The screen shrinks before the capturer hears of it: the X server answers with an error
+                // The next picture has the screen's new size, over the same connection
                 resize(true);
                 paint(smallW, smallH, 0x3366CC, 0xFF8800);
-                TEST_ASSERT(!capture(cap));
-                TEST_ASSERT(segments() == segmentsBefore);
-                cap.enumerateMonitors();
-                cap.selectMonitor(0);
                 TEST_ASSERT(capture(cap));
                 TEST_ASSERT(shows(cap, smallW, smallH, 0x3366CC, 0xFF8800));
 
                 resize(false);
                 paint(fullW, fullH, 0x99CC33, 0x112233);
-                cap.enumerateMonitors();
-                cap.selectMonitor(0);
                 TEST_ASSERT(capture(cap));
                 TEST_ASSERT(shows(cap, fullW, fullH, 0x99CC33, 0x112233));
                 TEST_ASSERT(segments().first <= segmentsBefore.first + 1);
+                TEST_ASSERT(ScreenCapturer::x11ConnectionsForTest() - opened == 1);
             }
+
+            // The monitor is no longer where the capturer thinks: the X server answers with an error, and the next picture is right
+            cap.misplaceMonitorForTest();
+            TEST_ASSERT(!capture(cap));
+            TEST_ASSERT(segments() == segmentsBefore);
+            paint(fullW, fullH, 0x445566, 0x778899);
+            TEST_ASSERT(capture(cap));
+            TEST_ASSERT(shows(cap, fullW, fullH, 0x445566, 0x778899));
 
             // A virtual display is not read from X11: the shared memory goes when it is picked
             uint32_t virtualId = 0;
@@ -179,6 +209,49 @@ void testX11CaptureReuse() {
         }
         TEST_ASSERT(segments() == segmentsBefore);
         TEST_ASSERT(openFiles() == filesBefore);
+
+        if (crtc) {   // a whole session: the viewer hears the new size, gets pictures of it, and its pointer lands where it should
+            FixHHost host(5320);
+            TEST_ASSERT(host.net->start());
+            FixHWire v;
+            TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+            auto told = [&](int w, int h) {
+                return v.waitFor(PacketType::VIDEO_CONFIG, 4000, [&](const std::vector<uint8_t>& p) {
+                    ByteReader r(p);
+                    const int index = r.readI32(), cw = r.readI32(), ch = r.readI32(), monitors = r.readU16();
+                    const int first = r.readI32(), x = r.readI32(), y = r.readI32(), mw = r.readI32(), mh = r.readI32();
+                    return index == 0 && first == 0 && x == 0 && y == 0 && monitors == 1 && cw == w && ch == h && mw == w && mh == h;
+                });
+            };
+            auto pictured = [&](int w, int h) {
+                return v.waitFor(PacketType::VIDEO_FRAME_TILES, 4000, [&](const std::vector<uint8_t>& p) {
+                    ByteReader r(p);
+                    const int pw = r.readU16(), ph = r.readU16();
+                    return pw == w && ph == h;
+                });
+            };
+            auto pointerFollows = [&](int w, int h) {
+                ByteWriter move;
+                move.writeF32(0.75f);
+                move.writeF32(0.75f);
+                v.send(PacketType::INPUT_MOUSE_MOVE, move.buffer());
+                return fixHWait([&] {
+                    Window a = 0, b = 0;
+                    int x = 0, y = 0, wx = 0, wy = 0;
+                    unsigned int mask = 0;
+                    XQueryPointer(dpy, root, &a, &b, &x, &y, &wx, &wy, &mask);
+                    return std::abs(x - w * 3 / 4) <= 1 && std::abs(y - h * 3 / 4) <= 1;
+                }, 2000);
+            };
+            TEST_ASSERT(told(fullW, fullH) && pictured(fullW, fullH) && pointerFollows(fullW, fullH));
+            for (const bool small : {true, false}) {
+                const int w = small ? smallW : fullW, h = small ? smallH : fullH;
+                resize(small);
+                TEST_ASSERT(told(w, h));
+                TEST_ASSERT(pictured(w, h));
+                TEST_ASSERT(pointerFollows(w, h));
+            }
+        }
 
         if (smallMode) {
             XRRDeleteOutputMode(dpy, res->outputs[0], smallMode);

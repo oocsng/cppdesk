@@ -146,6 +146,11 @@ public:
     // Enumerate all connected displays
     std::vector<MonitorDesc> enumerateMonitors();
 
+    const std::vector<MonitorDesc>& monitors() const { return monitors_; }   // as last enumerated
+
+    // Which of the monitors is the one that was shared: the same name, or else the nearest place, as on Windows
+    static int findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was);
+
     // Select active monitor index (0-based)
     bool selectMonitor(int monitorIndex);
     int currentMonitorIndex() const { return activeMonitorIdx_; }
@@ -164,8 +169,8 @@ public:
     void triggerDxgiAccessLostForTest();
 #if defined(_WIN32)
     void refuseDuplicationForTest(bool wgcStarts);   // as on a PC that refuses duplication, or where WGC just failed too
-    void misplaceMonitorForTest() { activeMonitor_.x -= 640; }   // as when the monitor has moved since the last picture
 #endif
+    void misplaceMonitorForTest() { activeMonitor_.x -= 640; }   // as when the monitor has moved since the last picture
 
     // Raw frame access for tests
     int frameWidth() const { return frameW_; }
@@ -208,6 +213,7 @@ private:
     bool captureViaGdi();
     bool captureViaCoreGraphics();
     bool captureViaX11();
+    void followMonitorLayout();
     bool captureViaWayland();
     void addMovedTiles(uint8_t* dirtyMask, int cols, int rows, size_t dirtyCount, std::vector<EncodedTile>& outTiles);
     CursorState captureCursorState() const;

@@ -928,14 +928,42 @@ struct ScreenCapturer::X11State {
     XImage*         img = nullptr;    // its pixels are the shared memory; null until the first picture
     XShmSegmentInfo shm{};
     bool            noShm = false;    // this display does not share memory with us: read pictures over the connection
+    bool            layoutChanged = false;   // monitors may have another place or size than when they were last listed
+    int             randrEvents = 0;         // the number of RandR's first event; 0 when the display has no RandR
 
     Display* open() {
         if (!dpy) {
             ensureXlibThreads();
             dpy = XOpenDisplay(nullptr);
-            if (dpy) ++g_x11Connections;
+            if (dpy) {
+                ++g_x11Connections;
+                layoutChanged = true;   // changes from before this connection are not announced to it
+#if __has_include(<X11/extensions/Xrandr.h>)
+                int errors = 0;
+                if (XRRQueryExtension(dpy, &randrEvents, &errors)) {
+                    XRRSelectInput(dpy, DefaultRootWindow(dpy), RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask);
+                    XSync(dpy, False);
+                } else {
+                    randrEvents = 0;
+                }
+#endif
+            }
         }
         return dpy;
+    }
+
+    // Looks at what the display has announced, without asking it anything.
+    bool takeLayoutChange() {
+        while (XEventsQueued(dpy, QueuedAfterReading) > 0) {
+            XEvent e;
+            XNextEvent(dpy, &e);
+#if __has_include(<X11/extensions/Xrandr.h>)
+            if (randrEvents && (e.type == randrEvents + RRScreenChangeNotify || e.type == randrEvents + RRNotify)) layoutChanged = true;
+#endif
+        }
+        const bool changed = layoutChanged;
+        layoutChanged = false;
+        return changed;
     }
 
     bool prepareShm(int w, int h) {
@@ -1264,6 +1292,33 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
 
     initDxgiForMonitor(monitorIndex);
     return true;
+}
+
+int ScreenCapturer::findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was) {
+    int found = 0;
+    long long best = -1;
+    for (int i = 0; i < static_cast<int>(monitors.size()); ++i) {
+        const MonitorDesc& m = monitors[i];
+        if (m.isVirtual) continue;
+        if (m.name == was.name) return i;
+        const long long away = std::llabs(static_cast<long long>(m.x) - was.x) + std::llabs(static_cast<long long>(m.y) - was.y);
+        if (best < 0 || away < best) {
+            best = away;
+            found = i;
+        }
+    }
+    return found;
+}
+
+void ScreenCapturer::followMonitorLayout() {
+    const MonitorDesc was = activeMonitor_;
+    enumerateMonitors();
+    const int index = activeMonitorIdx_ < 0 ? -1 : findMonitorAgain(monitors_, was);
+    if (index >= 0) {
+        const MonitorDesc& now = monitors_[index];
+        if (index == activeMonitorIdx_ && now.x == was.x && now.y == was.y && now.width == was.width && now.height == was.height) return;
+    }
+    selectMonitor(index);
 }
 
 void ScreenCapturer::releaseDxgi() {
@@ -1842,6 +1897,10 @@ bool ScreenCapturer::captureViaX11() {
     ++g_x11CaptureCalls;
     Display* dpy = x11_->open();
     if (!dpy) return false;
+    if (x11_->takeLayoutChange()) {
+        followMonitorLayout();
+        if (activeMonitor_.isVirtual) return false;   // not read from X11: picking it has closed the connection
+    }
 
     Window root = DefaultRootWindow(dpy);
 
