@@ -29,7 +29,7 @@ fillEllipse 24.00 482.00 3.60 3.60 c0.77,0.33,0.18,1.00
 drawText 34.00 472.00 200.00 492.00 Small LC c0.66,0.26,0.12,1.00 |Connected to this desk
 drawText 20.00 492.00 200.00 512.00 BodyBold LC c0.11,0.11,0.12,1.00 |Office
 drawText 20.00 512.00 200.00 530.00 Small LC c0.35,0.35,0.36,1.00 |123 456 789
-drawText 20.00 536.00 200.00 556.00 BodyBold LC c0.66,0.36,0.07,1.00 |Screen shared, control is off
+drawText 20.00 536.00 206.00 556.00 BodyBold LC c0.66,0.36,0.07,1.00 |Screen shared, control is off
 drawText 20.00 556.00 200.00 588.00 Tooltip LC c0.35,0.35,0.36,1.00 |The other person can see your screen but cannot control it.
 drawText 20.00 596.00 150.00 624.00 Body LC c0.11,0.11,0.12,1.00 |Mouse & keyboard
 fillRoundRect 162.00 599.00 200.00 621.00 r11.00 c0.77,0.33,0.18,1.00

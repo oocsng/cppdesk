@@ -1,10 +1,16 @@
 #include "canvas_cairo.hpp"
 
 #include "theme.hpp"
+#include "ui_font.hpp"
+
+#include <fontconfig/fontconfig.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 namespace cppdesk::ui {
 
@@ -26,19 +32,43 @@ float clockwiseSweep(float a0, float a1) {
     return s;
 }
 
+// Fontconfig takes a font by its path only, so the built-in Inter is offered as a file in memory that stays open.
+void addBuiltInFont() {
+    static const bool added = [] {
+        const int fd = memfd_create("InterVariable.ttf", MFD_CLOEXEC);
+        size_t done = 0;
+        while (fd >= 0 && done < uiFontSize()) {
+            const ssize_t n = write(fd, kUiFont + done, uiFontSize() - done);
+            if (n <= 0) {
+                close(fd);
+                return false;
+            }
+            done += static_cast<size_t>(n);
+        }
+        const std::string path = "/proc/self/fd/" + std::to_string(fd);
+        return fd >= 0 && FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(path.c_str())) == FcTrue;
+    }();
+    (void)added;   // without it the next family in the list is used
+}
+
 } // namespace
 
 CairoCanvas::CairoCanvas() {
-    // Segoe UI and Consolas first, so a Linux box that has them looks like Windows; then close relatives.
-    const char* uiFamilies = "Segoe UI,Inter,Noto Sans,Ubuntu,Cantarell,DejaVu Sans,Sans";
+    addBuiltInFont();
+    // Then Segoe UI and Consolas, so a Linux box that has them looks like Windows; then close relatives.
+    const char* uiFamilies = "Inter Variable,Segoe UI,Inter,Noto Sans,Ubuntu,Cantarell,DejaVu Sans,Sans";
     const char* monoFamilies = "Consolas,DejaVu Sans Mono,Noto Sans Mono,Monospace";
     const theme::type::Style styles[9] = { theme::type::hero, theme::type::heading, theme::type::subheading,
                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
                                            theme::type::mono, theme::type::tooltip, theme::type::title };
     for (size_t i = 0; i < fonts_.size(); ++i) {
         fonts_[i] = pango_font_description_new();
-        pango_font_description_set_family(fonts_[i], i == static_cast<size_t>(FontRole::Mono) ? monoFamilies : uiFamilies);
-        pango_font_description_set_weight(fonts_[i], static_cast<PangoWeight>(styles[i].weight));
+        const bool mono = i == static_cast<size_t>(FontRole::Mono);
+        pango_font_description_set_family(fonts_[i], mono ? monoFamilies : uiFamilies);
+        // Fontconfig 2.13 (Ubuntu 22.04) offers a variable font's regular weight only, and thickens it when bold is asked
+        // for. So Inter gets its weight from the variation, and never more than semi-bold is asked for.
+        pango_font_description_set_weight(fonts_[i], static_cast<PangoWeight>(mono ? styles[i].weight : std::min(styles[i].weight, 600)));
+        if (!mono) pango_font_description_set_variations(fonts_[i], ("wght=" + std::to_string(styles[i].weight)).c_str());
         pango_font_description_set_absolute_size(fonts_[i], styles[i].size * PANGO_SCALE);
     }
     measureSurface_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
@@ -233,8 +263,25 @@ PangoLayout* CairoCanvas::layout(cairo_t* cr, std::string_view utf8, FontRole fo
     cairo_font_options_set_hint_metrics(opts, CAIRO_HINT_METRICS_OFF);
     pango_cairo_context_set_font_options(pango_layout_get_context(l), opts);
     cairo_font_options_destroy(opts);
+    // Pango also rounds each glyph to whole pixels, which spaces Inter unevenly and can make bold as narrow as regular.
+    pango_context_set_round_glyph_positions(pango_layout_get_context(l), FALSE);
     pango_layout_context_changed(l);
     pango_layout_set_font_description(l, fonts_[static_cast<size_t>(font)]);
+    PangoAttrList* attrs = pango_attr_list_new();
+    for (size_t i = 0; i < utf8.size(); ++i) {   // equal digits, so changing numbers stay put; digits only, as tnum widens hyphens too
+        const size_t start = i;
+        while (i < utf8.size() && utf8[i] >= '0' && utf8[i] <= '9') ++i;
+        if (i == start) continue;
+        PangoAttribute* tnum = pango_attr_font_features_new("tnum=1");
+        tnum->start_index = static_cast<guint>(start);
+        tnum->end_index = static_cast<guint>(i);
+        pango_attr_list_insert(attrs, tnum);
+    }
+    if (font == FontRole::Tooltip) {   // the wrapped text needs more room between its lines than Inter gives
+        pango_attr_list_insert(attrs, pango_attr_line_height_new_absolute(static_cast<int>(1.33f * theme::type::tooltip.size * PANGO_SCALE)));
+    }
+    pango_layout_set_attributes(l, attrs);
+    pango_attr_list_unref(attrs);
     pango_layout_set_text(l, utf8.data(), static_cast<int>(utf8.size()));
     return l;
 }

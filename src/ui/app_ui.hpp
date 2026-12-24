@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
+#include <future>
 #include <optional>
 #include <memory>
 #include <mutex>
@@ -221,6 +222,7 @@ public:
     const SessionTabManager& sessionTabsForTest() const { return sessionTabs_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
+    size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
 
 private:
@@ -279,6 +281,7 @@ private:
     // Windows-specific wording only where the Windows-only service capability exists.
     bool onWindowsShell() const { return shell_->has(ui::Capability::UrlProtocol); }
     void applyWindowThemeAttribute();
+    void copyText(const std::string& text, const std::string& done);   // `done` is shown when it worked
     void switchTab(ActiveTab newTab);
 
     // Advances every spring by dt (returns true if any is still moving)
@@ -332,6 +335,9 @@ private:
     void drawGroup(const std::string& title, const std::vector<SettingRow>& rows, float x, float rx, float& y);
     SettingRow switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp = false);
     SettingRow controlRow(std::string label, float controlW, std::function<void(const UiRect&)> control, std::string help = {});
+    // A name, a line about the current value, and a button that opens a menu of values
+    SettingRow pickRow(std::string label, std::string detail, std::string id, std::vector<MenuEntry> values);
+    void drawMenuButton(const std::string& id, const UiRect& r, const std::string& name, std::function<void()> act);
     SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
     template <class F> void changeSettings(F change) {
         AppSettings s = identity_.settings();
@@ -658,6 +664,12 @@ private:
     float                        audioInputMenuAnimVel_ = 0.0f;
     float                        audioOutputMenuAnimT_ = 0.0f;
     float                        audioOutputMenuAnimVel_ = 0.0f;
+    bool                         pickOpen_ = false;   // the menu of a pickRow
+    float                        pickAnimT_ = 0.0f;
+    float                        pickAnimVel_ = 0.0f;
+    std::string                  pickId_;
+    UiRect                       pickAt_{};
+    std::vector<MenuEntry>       pickValues_;
     float                        vuSmoothLevel_ = 0.0f;
     UiRect                       audioInputBtnRect_{};
     UiRect                       audioOutputBtnRect_{};
@@ -917,6 +929,8 @@ private:
     int                     rewindCachedW_ = 0;
     int                     rewindCachedH_ = 0;
     uint64_t                lastRewindPushTickMs_ = 0;
+    std::future<void>       rewindPush_;   // after rewindBuffer_: going away waits for it
+    void clearRewind();
 
     // Dual-Peer Collaborative Scratchpad UI
     std::string             scratchpadTextEdit_;

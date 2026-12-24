@@ -72,6 +72,22 @@ inline int socketPoll(pollfd_t* fds, size_t count, int timeoutMs) {
 }
 #endif
 
+// Whether a file or clipboard piece can go out without waiting for the link
+inline bool pieceCanGoOut(socket_t s) {
+    pollfd_t pfd{};
+    pfd.fd = s;
+    pfd.events = POLLOUT;
+    if (socketPoll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLOUT)) return false;
+#if defined(__APPLE__)
+    // macOS calls a socket writable at 2 KB of room, and a piece is 64 KB
+    int queued = 0, size = 0;
+    socklen_t queuedLen = sizeof(queued), sizeLen = sizeof(size);
+    if (getsockopt(s, SOL_SOCKET, SO_NWRITE, &queued, &queuedLen) == 0 && getsockopt(s, SOL_SOCKET, SO_SNDBUF, &size, &sizeLen) == 0 &&
+        queued > 0 && size - queued < 128 * 1024) return false;
+#endif
+    return true;
+}
+
 inline void setSocketSendTimeoutMs(socket_t s, int timeoutMs) {
 #if defined(_WIN32)
     DWORD dwTimeout = static_cast<DWORD>(timeoutMs);
@@ -315,6 +331,26 @@ inline uint16_t boundPortOf(SOCKET s, uint16_t fallback) {
     if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) == 0 && a.sin_port != 0) return ntohs(a.sin_port);
     return fallback;
 }
+
+// How many 64 KB pieces of a file a session sends per turn. It starts with a few and takes more while the round trip
+// stays short, so a fast link is used and on a slow one the picture and the input do not wait behind the file.
+struct FilePace {
+    static constexpr int kMin = 4, kMax = 64;
+    int pieces = kMin;
+    void onRoundTrip(uint32_t ms) {
+        shortest_ = std::min(shortest_, ms);
+        if (ms > shortest_ + 30) slower();
+        else pieces = std::min(kMax, slowed_ ? pieces + 1 : pieces * 2);
+    }
+    void slower() {
+        pieces = std::max(kMin, pieces / 2);
+        slowed_ = true;
+    }
+
+private:
+    uint32_t shortest_ = 0xFFFFFFFFu - 30;
+    bool slowed_ = false;
+};
 
 bool isOsAssignedPortsForTest();
 

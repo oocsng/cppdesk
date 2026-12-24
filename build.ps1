@@ -14,6 +14,7 @@ if (-not (Test-Path $Gpp)) {
 
 $CoreSources = @(
     "src/simd/simd_kernels.S",
+    "src/ui/ui_font.S",
     "src/core/crypto_identity.cpp",
     "src/core/profile.cpp",
     "src/capture/screen_capture.cpp",

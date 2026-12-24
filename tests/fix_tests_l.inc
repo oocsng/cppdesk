@@ -601,6 +601,63 @@ void fixL_LaunchFolder() {
 }
 #endif
 
+// Files use the speed of the link (each turn of the session sent only 256 KB), and on a slow one the session goes on
+void fixL_FileSpeed() {
+    std::cout << "[FIX-L] file speed, both ways...\n" << std::flush;
+    namespace fs = std::filesystem;
+    FixHHost host(4986), viewer(4987);
+    host.id.setUnattendedPassword("FixL#2026pass");
+    host.id.setUnattendedEnabled(true);
+    TEST_ASSERT(host.net->start() && viewer.net->start());
+    TEST_ASSERT(viewer.net->connectToRemote("127.0.0.1:" + std::to_string(host.id.listenPort()), "FixL#2026pass"));
+    TEST_ASSERT(fixHWait([&] { return viewer.net->viewerStats().state == ViewerConnectionState::Connected; }, 15000));
+    const fs::path source = host.dir / "speed.bin";
+    fixIMakeFile(source, 64u * 1024 * 1024);
+    for (const bool up : { true, false }) {
+        NetworkEngine& from = up ? *viewer.net : *host.net;
+        NetworkEngine& to = up ? *host.net : *viewer.net;
+        const fs::path in = host.dir / (up ? "up" : "down");
+        fs::create_directories(in);
+        to.fileTransferManager().setReceiveDirectory(in.string());
+        const uint64_t start = GetTickCount64();
+        TEST_ASSERT(from.sendFile(source.string(), FileOfferTarget::DefaultDownloads, 0.0f, 0.0f,
+                                  up ? SessionTarget::Viewer : SessionTarget::Host) != 0);
+        TEST_ASSERT(fixHWait([&] { return fs::exists(in / "speed.bin"); }, 60000));
+        const uint64_t ms = GetTickCount64() - start;
+        std::cout << "  64 MB " << (up ? "to the host" : "to the viewer") << " in " << ms << " ms\n";
+        TEST_ASSERT(ms < 4000);
+    }
+
+    FixILink link(host.id.listenPort());
+    viewer.net->disconnectViewer();
+    TEST_ASSERT(fixHWait([&] { return !host.net->hostSessionStatus().active; }, 15000));
+    TEST_ASSERT(viewer.net->connectToRemote(link.address(), "FixL#2026pass"));
+    TEST_ASSERT(fixHWait([&] { return viewer.net->viewerStats().state == ViewerConnectionState::Connected; }, 15000));
+    link.msPer64K = 15;
+    TEST_ASSERT(viewer.net->sendFile(source.string()) != 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));   // the buffers on the way are full now
+    const size_t before = viewer.net->chatMessages().size();
+    const uint64_t start = GetTickCount64();
+    for (int i = 0; i < 100; ++i) host.net->sendChatMessage("still here");
+    TEST_ASSERT(fixHWait([&] { return viewer.net->chatMessages().size() >= before + 100; }, 20000));
+    std::cout << "  100 messages next to a slow upload in " << GetTickCount64() - start << " ms\n";
+    TEST_ASSERT(GetTickCount64() - start < 3000);
+    link.msPer64K = 0;
+}
+
+// The round trip sets the pace: up fast at first, down at the first delay, then up slowly, and never below the start
+void fixL_FilePace() {
+    net_detail::FilePace pace;
+    for (int i = 0; i < 10; ++i) pace.onRoundTrip(20);
+    TEST_ASSERT(pace.pieces == net_detail::FilePace::kMax);
+    pace.onRoundTrip(80);
+    TEST_ASSERT(pace.pieces == net_detail::FilePace::kMax / 2);
+    pace.onRoundTrip(20);
+    TEST_ASSERT(pace.pieces == net_detail::FilePace::kMax / 2 + 1);
+    for (int i = 0; i < 20; ++i) pace.onRoundTrip(5000);
+    TEST_ASSERT(pace.pieces == net_detail::FilePace::kMin);
+}
+
 // The remote file browser needs mouse and keyboard as well as file transfer
 void fixL_BrowserNeedsInput() {
     std::cout << "[FIX-L] remote file browser permissions...\n" << std::flush;
@@ -1038,6 +1095,8 @@ void testFixesL() {
     fixL_ClipboardOffHost();
     fixL_ClipboardOffViewer();
 #endif
+    fixL_FilePace();
+    fixL_FileSpeed();
     fixL_HostSaysWhatItCanDo();
 #if defined(_WIN32)
     fixL_RelayPort();

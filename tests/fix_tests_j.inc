@@ -882,7 +882,7 @@ void hashingHostIsNotSilent() {
     });
     w.viewer.pumpOutgoingSync(w.sendToHost, 4);
     w.deliverToHost();
-    TEST_ASSERT(calls == 6 && w.toViewer.size() == 2 && w.toViewer.back().first == PacketType::SYNC_HASH_RESP);
+    TEST_ASSERT(calls == 7 && w.toViewer.size() == 2 && w.toViewer.back().first == PacketType::SYNC_HASH_RESP);
     SyncStatusUpdatePayload s;
     TEST_ASSERT(w.toViewer.front().first == PacketType::SYNC_STATUS_UPDATE &&
                 deserializeSyncStatusUpdate(w.toViewer.front().second.data(), w.toViewer.front().second.size(), s));
@@ -1118,6 +1118,40 @@ void blocksWaitForTheHost() {
     w.deliverToViewer();
     w.run();
     TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && get(base / "shared" / "big.bin") == text);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// Many small files do not each wait for a round trip, and never fill the 128 packets a host queues
+void smallFilesGoTogether() {
+    std::cout << "  [J] small files go together" << std::endl;
+    const fs::path base = freshDir("small");
+    for (int i = 0; i < 100; ++i) put(base / "local" / ("n" + std::to_string(i)), std::string(100 + i, 's'));
+    const std::string big(3 * 1024 * 1024, 'g');
+    put(base / "local" / "n50big", big + "new");
+    put(base / "shared" / "n50big", big);
+    shiftTime(base / "shared" / "n50big", -500);
+    Wire w;
+    w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+    w.preview(base / "local", SyncMode::PushMirror, false);
+    TEST_ASSERT(w.viewer.startSync());
+    size_t most = 0;
+    int trips = 0;
+    bool bigAlone = true;
+    for (; trips < 400 && w.viewer.syncState() == SyncState::Syncing; ++trips) {
+        for (int i = 0; i < 10; ++i) w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+        most = std::max(most, w.toHost.size());
+        for (size_t i = 0; i < w.toHost.size(); ++i) {
+            SyncHashReqPayload q;
+            if (w.toHost[i].first != PacketType::SYNC_HASH_REQ || !deserializeSyncHashReq(w.toHost[i].second.data(), w.toHost[i].second.size(), q)) continue;
+            if (q.relativePath == "n50big") for (size_t k = i + 1; k < w.toHost.size(); ++k) bigAlone = bigAlone && w.toHost[k].first != PacketType::SYNC_DELTA_BLOCK;
+        }
+        w.deliverToHost();
+        w.deliverToViewer();
+    }
+    TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && w.viewer.status().copiedCount == 101);
+    TEST_ASSERT(trips < 60 && most < 128 && bigAlone);
+    TEST_ASSERT(tree(base / "shared") == tree(base / "local") && get(base / "shared" / "n50big") == big + "new");
     std::error_code ec;
     fs::remove_all(base, ec);
 }
@@ -1377,6 +1411,12 @@ void longWorkCanStopAndDoesNotBlock() {
         SyncHashRespPayload ha;
         host.handleHashReqHost(h, ha);
         TEST_ASSERT(calls == 20 && ha.blockHashes.empty());
+        // Told to stop, it does not open the file at all: Windows can take a second to close a big one. Asked
+        // before the open, so a file that is not there still asks.
+        std::vector<std::array<uint8_t, 32>> none;
+        calls = 0;
+        TEST_ASSERT(!FileSyncManager::computeBlockHashes((shared / "gone").string(), 100, none, [&] { ++calls; return false; }));
+        TEST_ASSERT(calls == 1);
         host.reset();
         std::error_code ec;
         fs::remove_all(base, ec);
@@ -1431,6 +1471,11 @@ void longWorkCanStopAndDoesNotBlock() {
         std::vector<std::array<uint8_t, 32>> hashes;
         TEST_ASSERT(FileSyncManager::computeBlockHashes((p.shared / "huge.bin").string(), bytes, hashes));
         const auto whole = std::chrono::steady_clock::now() - t0;
+        const auto i0 = std::chrono::steady_clock::now();
+        p.host.disconnectHostClient();                                   // what ending an idle session costs on this machine
+        const auto idle = std::chrono::steady_clock::now() - i0;
+        p.viewer.disconnectViewer();
+        p.connect();
         TEST_ASSERT(p.preview(SyncMode::PushMirror, false) == SyncState::DiffReady);
         TEST_ASSERT(p.start(SyncMode::PushMirror, false));
         std::this_thread::sleep_for(whole / 10);
@@ -1438,8 +1483,9 @@ void longWorkCanStopAndDoesNotBlock() {
         p.host.disconnectHostClient();
         const auto took = std::chrono::steady_clock::now() - t1;
         std::cout << "  [J] whole hash " << std::chrono::duration_cast<std::chrono::milliseconds>(whole).count() << " ms, disconnect "
-                  << std::chrono::duration_cast<std::chrono::milliseconds>(took).count() << " ms" << std::endl;
-        TEST_ASSERT(took < whole / 2);
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(took).count() << " ms, idle "
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(idle).count() << " ms" << std::endl;
+        TEST_ASSERT(took < idle + whole / 2);
         p.viewer.disconnectViewer();
     }
     // What the host's reader may queue: no packet larger than a block with its header, and no file data without permission
@@ -1584,6 +1630,7 @@ void testFixesJ() {
 #endif
     fixj::longWorkCanStopAndDoesNotBlock();
     fixj::blocksWaitForTheHost();
+    fixj::smallFilesGoTogether();
     fixj::readerNeverWaits();
     fixj::deletesComeInPortions();
     fixj::foldersComeInPortions();

@@ -116,7 +116,7 @@ void testFixesD() {
             viewer.generateDiffPlan();
             TEST_ASSERT(viewer.startSync());
 
-            // Pump #1: sends SYNC_HASH_REQ for first file
+            // Pump #1: sends SYNC_HASH_REQ for both files
             std::vector<SyncHashReqPayload> hashReqs;
             std::vector<SyncDeltaBlockPayload> deltaBlocks;
             bool reentrantOk = false;
@@ -136,11 +136,11 @@ void testFixesD() {
 
             viewer.pumpOutgoingSync(sendFn, 4);
             TEST_ASSERT(reentrantOk);
-            TEST_ASSERT(hashReqs.size() == 1);
+            TEST_ASSERT(hashReqs.size() == 2);
 
             // #6: Second pump BEFORE hash response arrives must NOT spin/deadlock!
             viewer.pumpOutgoingSync(sendFn, 4);
-            TEST_ASSERT(hashReqs.size() == 1);
+            TEST_ASSERT(hashReqs.size() == 2);
 
             // Deliver hash requests and delta blocks end-to-end across both files (including 0-byte shrink!)
             for (int iter = 0; iter < 16 && viewer.syncState() == SyncState::Syncing; ++iter) {

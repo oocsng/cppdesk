@@ -1,6 +1,7 @@
 #include "canvas_cg.hpp"
 
 #include "theme.hpp"
+#include "ui_font.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,100 +22,47 @@ float clockwiseSweep(float a0, float a1) {
     return s;
 }
 
-// DirectWrite weight (400 normal, 600 semi-bold, 700 bold) to the Core Text weight trait.
-CGFloat ctWeight(int dwWeight) {
-    if (dwWeight >= 700) return 0.4;
-    if (dwWeight >= 600) return 0.3;
-    return 0.0;
-}
-
-// The weight trait Core Text reports for a font, from -1 (thin) to 1 (black); 0 is regular.
-CGFloat reportedWeight(CTFontRef f) {
-    CGFloat w = 0.0;
-    CFDictionaryRef traits = CTFontCopyTraits(f);
-    if (traits) {
-        CFNumberRef n = static_cast<CFNumberRef>(CFDictionaryGetValue(traits, kCTFontWeightTrait));
-        if (n) CFNumberGetValue(n, kCFNumberCGFloatType, &w);
-        CFRelease(traits);
-    }
-    return w;
-}
-
-CFDictionaryRef traitsAttribute(CGFloat weight) {
-    CFNumberRef wn = CFNumberCreate(kCFAllocatorDefault, kCFNumberCGFloatType, &weight);
-    const void* tk[] = { kCTFontWeightTrait };
-    const void* tv[] = { wn };
-    CFDictionaryRef traits = CFDictionaryCreate(kCFAllocatorDefault, tk, tv, 1, &kCFTypeDictionaryKeyCallBacks,
-                                                &kCFTypeDictionaryValueCallBacks);
-    const void* ak[] = { kCTFontTraitsAttribute };
-    const void* av[] = { traits };
-    CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, ak, av, 1, &kCFTypeDictionaryKeyCallBacks,
+// The built-in Inter; tabular: with digits of one width (the "tnum" feature), so a changing number does not move.
+CTFontDescriptorRef interDescriptor(bool tabular) {
+    CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, kUiFont, static_cast<CFIndex>(uiFontSize()),
+                                                 kCFAllocatorNull);
+    CTFontDescriptorRef plain = CTFontManagerCreateFontDescriptorFromData(data);
+    CFRelease(data);
+    if (!plain || !tabular) return plain;
+    const int one = 1;
+    CFNumberRef on = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &one);
+    const void* featureKeys[] = { kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue };
+    const void* featureValues[] = { CFSTR("tnum"), on };
+    CFDictionaryRef tnum = CFDictionaryCreate(kCFAllocatorDefault, featureKeys, featureValues, 2,
+                                              &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    const void* list[] = { tnum };
+    CFArrayRef features = CFArrayCreate(kCFAllocatorDefault, list, 1, &kCFTypeArrayCallBacks);
+    const void* keys[] = { kCTFontFeatureSettingsAttribute };
+    const void* values[] = { features };
+    CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
-    CFRelease(traits);
-    CFRelease(wn);
-    return attrs;
+    CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(plain, attrs);
+    CFRelease(attrs);
+    CFRelease(features);
+    CFRelease(tnum);
+    CFRelease(on);
+    CFRelease(plain);
+    return d;
 }
 
-// The system UI font at a weight. How to ask for a weight differs between macOS versions, so try the ways in turn and
-// keep the first whose reported weight is close to the one wanted.
-CTFontRef systemFont(float size, int dwWeight) {
-    const CGFloat want = ctWeight(dwWeight);
-    CTFontRef base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
-    if (want == 0.0 || !base) return base;
-    auto close = [&](CTFontRef f) { return f && std::fabs(reportedWeight(f) - want) < 0.08; };
-
-    CTFontRef f = nullptr;
-    {   // A copy of the system font with the weight trait.
-        CFDictionaryRef attrs = traitsAttribute(want);
-        CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(attrs);
-        f = CTFontCreateCopyWithAttributes(base, size, nullptr, desc);
-        CFRelease(desc);
-        CFRelease(attrs);
-    }
-    if (close(f)) { CFRelease(base); return f; }
-    if (f) CFRelease(f);
-
-    {   // The system font by name plus the weight trait.
-        CFDictionaryRef traitsOnly = traitsAttribute(want);
-        const void* ak[] = { kCTFontNameAttribute, kCTFontTraitsAttribute };
-        const void* av[] = { CFSTR(".AppleSystemUIFont"), CFDictionaryGetValue(traitsOnly, kCTFontTraitsAttribute) };
-        CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, ak, av, 2, &kCFTypeDictionaryKeyCallBacks,
-                                                   &kCFTypeDictionaryValueCallBacks);
-        CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(attrs);
-        f = CTFontCreateWithFontDescriptor(desc, size, nullptr);
-        CFRelease(desc);
-        CFRelease(attrs);
-        CFRelease(traitsOnly);
-    }
-    if (close(f)) { CFRelease(base); return f; }
-    if (f) CFRelease(f);
-
-    {   // The weight axis of the variable system font (tag 'wght').
-        const int32_t tag = 0x77676874;
-        const double value = dwWeight;
-        CFNumberRef key = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &tag);
-        CFNumberRef val = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &value);
-        CFDictionaryRef axes = CFDictionaryCreate(kCFAllocatorDefault, reinterpret_cast<const void**>(&key),
-                                                  reinterpret_cast<const void**>(&val), 1, &kCFTypeDictionaryKeyCallBacks,
-                                                  &kCFTypeDictionaryValueCallBacks);
-        const void* ak[] = { kCTFontVariationAttribute };
-        const void* av[] = { axes };
-        CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, ak, av, 1, &kCFTypeDictionaryKeyCallBacks,
-                                                   &kCFTypeDictionaryValueCallBacks);
-        CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes(attrs);
-        f = CTFontCreateCopyWithAttributes(base, size, nullptr, desc);
-        CFRelease(desc);
-        CFRelease(attrs);
-        CFRelease(axes);
-        CFRelease(val);
-        CFRelease(key);
-    }
-    if (close(f)) { CFRelease(base); return f; }
-    if (f) CFRelease(f);
-
-    // Last resort: the bold system font for anything from semi-bold up.
-    CFRelease(base);
-    return CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, size, nullptr);
+// The built-in Inter at a weight (its 'wght' axis), or null if it cannot be made.
+CTFontRef interFont(float size, int weight, bool tabular = false) {
+    static const CTFontDescriptorRef descriptors[2] = { interDescriptor(false), interDescriptor(true) };
+    const CTFontDescriptorRef inter = descriptors[tabular];
+    if (!inter) return nullptr;
+    const int32_t tag = 0x77676874;   // 'wght'
+    CFNumberRef axis = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &tag);
+    CTFontDescriptorRef desc = CTFontDescriptorCreateCopyWithVariation(inter, axis, weight);
+    CFRelease(axis);
+    if (!desc) return nullptr;
+    CTFontRef f = CTFontCreateWithFontDescriptor(desc, size, nullptr);
+    CFRelease(desc);
+    return f;
 }
 
 CTFontRef makeFont(float size, int weight, bool mono) {
@@ -122,7 +70,8 @@ CTFontRef makeFont(float size, int weight, bool mono) {
         CTFontRef f = CTFontCreateWithName(weight >= 600 ? CFSTR("Menlo-Bold") : CFSTR("Menlo-Regular"), size, nullptr);
         if (f) return f;
     }
-    return systemFont(size, weight);
+    if (CTFontRef f = interFont(size, weight)) return f;
+    return CTFontCreateUIFontForLanguage(weight >= 600 ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, nullptr);
 }
 
 } // namespace
@@ -148,13 +97,16 @@ CGCanvas::CGCanvas() {
                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
                                            theme::type::mono, theme::type::tooltip, theme::type::title };
     for (size_t i = 0; i < fonts_.size(); ++i) {
-        fonts_[i] = makeFont(styles[i].size, styles[i].weight, i == static_cast<size_t>(FontRole::Mono));
+        const bool mono = i == static_cast<size_t>(FontRole::Mono);
+        fonts_[i] = makeFont(styles[i].size, styles[i].weight, mono);
+        if (!mono) digitFonts_[i] = interFont(styles[i].size, styles[i].weight, true);
     }
 }
 
 CGCanvas::~CGCanvas() {
     detach();
     for (CTFontRef f : fonts_) if (f) CFRelease(f);
+    for (CTFontRef f : digitFonts_) if (f) CFRelease(f);
 }
 
 void CGCanvas::attach(CGContextRef bitmap, float dpiScale) {
@@ -347,9 +299,17 @@ CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float 
     const void* values[] = { fonts_[static_cast<size_t>(font)], kCFBooleanTrue };
     CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
-    CFAttributedStringRef astr = CFAttributedStringCreate(kCFAllocatorDefault, str, attrs);
-    CTTypesetterRef ts = CTTypesetterCreateWithAttributedString(astr);
     const CFIndex length = CFStringGetLength(str);
+    CFMutableAttributedStringRef astr = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0);
+    CFAttributedStringReplaceString(astr, CFRangeMake(0, 0), str);
+    CFAttributedStringSetAttributes(astr, CFRangeMake(0, length), attrs, true);
+    const CTFontRef digits = digitFonts_[static_cast<size_t>(font)];
+    for (CFIndex i = 0; digits && i < length; ++i) {   // digits only: the feature widens hyphens and brackets too
+        const CFIndex start = i;
+        while (i < length && CFStringGetCharacterAtIndex(str, i) >= '0' && CFStringGetCharacterAtIndex(str, i) <= '9') ++i;
+        if (i > start) CFAttributedStringSetAttribute(astr, CFRangeMake(start, i - start), kCTFontAttributeName, digits);
+    }
+    CTTypesetterRef ts = CTTypesetterCreateWithAttributedString(astr);
     const CGFloat width = wrapWidth > 0.0f ? wrapWidth : kNoWrap;
     for (CFIndex start = 0; start < length;) {
         CFIndex count = CTTypesetterSuggestLineBreak(ts, start, width);
@@ -365,6 +325,11 @@ CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float 
         out.ascent = static_cast<float>(asc);
         out.lineHeight = static_cast<float>(asc + desc + lead);
         out.maxWidth = std::max(out.maxWidth, out.widths.back());
+    }
+    if (font == FontRole::Tooltip && !out.lines.empty()) {   // Inter's own line height is too tight for wrapped text
+        const float lineHeight = 1.33f * theme::type::tooltip.size;
+        out.ascent += (lineHeight - out.lineHeight) / 2.0f;
+        out.lineHeight = lineHeight;
     }
     CFRelease(ts);
     CFRelease(astr);

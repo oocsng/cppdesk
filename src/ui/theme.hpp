@@ -78,8 +78,8 @@ namespace radius { inline constexpr float sm = 6.0f, md = 12.0f, lg = 16.0f; }
 
 namespace type {
 struct Style { float size; int weight; };  // weight: DirectWrite numeric weight (400 normal, 600 semi-bold, 700 bold)
-inline constexpr Style hero{33.0f, 700}, title{26.0f, 600}, heading{18.5f, 600}, subheading{14.5f, 600}, body{13.0f, 400},
-                       bodyBold{13.0f, 600}, caption{12.0f, 400}, mono{14.0f, 700}, tooltip{11.5f, 400};
+inline constexpr Style hero{33.0f, 700}, title{26.0f, 600}, heading{19.0f, 600}, subheading{15.0f, 600}, body{13.5f, 400},
+                       bodyBold{13.5f, 600}, caption{12.5f, 400}, mono{14.0f, 700}, tooltip{12.0f, 400};
 }
 
 namespace motion {

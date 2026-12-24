@@ -405,7 +405,7 @@ public:
                      float dropNx = 0.0f, float dropNy = 0.0f,
                      SessionTarget target = SessionTarget::Auto);
     bool cancelFileTransfer(uint32_t transferId, SessionTarget target);   // target: the item's session
-    bool pushLocalClipboardNow();   // false when the text is too long for some connected desk
+    bool pushLocalClipboardNow(std::string txt = ClipboardManager::getClipboardUtf8());   // false when the text is too long for some connected desk
     bool sendChatMessage(const std::string& text);
     bool sendChatImage(const std::vector<uint8_t>& jpegData, uint32_t w, uint32_t h, const std::string& caption = "");
     std::vector<ChatMessageEntry> chatMessages() const;

@@ -952,7 +952,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
         // 5. Connected! Receive encrypted video tiles, cursor updates, clipboard, files, and chat
         uint64_t lastMetricTick = nowTickMs();
-        uint64_t lastPingTick = 0;
+        uint64_t lastPingTick = 0, lastClipboardTick = 0, lastFileTick = 0;
+        FilePace filePace;
         ClipboardTextSender outgoingText;
         ClipboardTextAssembler incomingText;
         uint32_t framesInWindow = 0;
@@ -967,7 +968,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             while (viewerActive_.load() && running_.load()) {
                 uint64_t now = nowTickMs();
 
-                if (now - lastPingTick >= 1000) {
+                if (fileManager_.hasActiveTransfers()) lastFileTick = now;
+                const bool filesMoving = now - lastFileTick < 2000;
+                if (!filesMoving) filePace = {};
+                if (now - lastPingTick >= (filesMoving ? 200u : 1000u)) {   // both sides set their file pace by the round trip
                     lastPingTick = now;
                     uint32_t curRtt = 0;
                     {
@@ -976,7 +980,10 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
                     PingPacket pp{ now, curRtt };
                     sendViewerEncryptedPacket(PacketType::PING, 0, &pp, sizeof(pp));
+                }
 
+                if (now - lastClipboardTick >= 1000) {
+                    lastClipboardTick = now;
                     std::string newClip;
                     if (clipboardSyncEnabled_.load() && clipboardManager_.pollLocalChange(newClip) &&
                         peerCanTakeText(newClip, hostTakesLongText_)) {
@@ -990,10 +997,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 }
 
                 // Only when it can go out at once: a send that waits for a slow link would hold up the picture
-                pollfd_t canSend{};
-                canSend.fd = toWinSock(vSock);
-                canSend.events = POLLOUT;
-                if (outgoingText.pending() && socketPoll(&canSend, 1, 0) > 0 && (canSend.revents & POLLOUT)) {
+                if (outgoingText.pending() && pieceCanGoOut(toWinSock(vSock))) {
                     uint8_t granted = 0;
                     {
                         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
@@ -1004,8 +1008,19 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
                 }
 
-                fileManager_.pumpOutgoingChunks(sendPacketHelper, 4, SessionTarget::Viewer);
-                fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 4);
+                fileManager_.pumpOutgoingChunks(sendPacketHelper, 0, SessionTarget::Viewer);   // cancels go out at once
+                for (int sent = 0; sent < filePace.pieces; ++sent) {
+                    // A piece that waits for a slow link would hold up the picture, and so would all of them in a row
+                    if (!pieceCanGoOut(toWinSock(vSock))) break;
+                    pollfd_t arrived{};
+                    arrived.fd = toWinSock(vSock);
+                    arrived.events = POLLIN;
+                    if (sent >= 16 && socketPoll(&arrived, 1, 0) != 0) break;
+                    const bool file = fileManager_.pumpOutgoingChunks(sendPacketHelper, 1, SessionTarget::Viewer);
+                    const bool sync = fileSyncMgr_.pumpOutgoingSync(sendPacketHelper, 1);
+                    if (!file && !sync) break;
+                    lastFileTick = now;
+                }
                 if (fileSyncMgr_.checkTimeout(GetTickCount64())) sendSyncAbort(SessionTarget::Viewer);
 
                 SOCKET ws = toWinSock(vSock);
@@ -1373,6 +1388,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         case PacketType::PONG: {
                             uint64_t sentTs = r.readU64();
                             uint64_t rtt = nowTickMs() - sentTs;
+                            filePace.onRoundTrip(static_cast<uint32_t>(rtt));
                             std::lock_guard<std::mutex> lock(viewerStatsMutex_);
                             viewerStats_.rttMs = static_cast<uint32_t>(rtt);
                             viewerStats_.rttHistory.push_back(static_cast<float>(rtt));

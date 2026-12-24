@@ -790,6 +790,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         std::atomic<uint8_t> requestedTargetFps{clampTargetFps(identity_.settings().targetFps)};
         std::atomic<bool> adaptiveFpsEnabled{identity_.settings().adaptiveFps};
         std::atomic<uint32_t> hostMeasuredRttMs{0};
+        std::atomic<bool> newRoundTrip{false};
         std::atomic<int> requestedMonitor{0};
         std::atomic<bool> forceKeyframeFlag{true};
         std::atomic<float> avgSendMs{4.0f};
@@ -1013,6 +1014,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             uint64_t ts = r.readU64();
                             if (r.hasRemaining(4)) {
                                 hostMeasuredRttMs.store(r.readU32());
+                                newRoundTrip.store(true);
                             }
                             sendHostEncryptedPacket(PacketType::PONG, 0, &ts, sizeof(ts));
                             break;
@@ -1843,6 +1845,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         uint64_t lastDiagnosticsSend = 0;
         uint64_t lastHudSend = 0;
         CursorState prevCursor{};
+        FilePace filePace;
+        uint64_t lastFileTick = 0;
         std::vector<EncodedTile> dirtyTiles;
         dirtyTiles.reserve(64);
 
@@ -2000,15 +2004,31 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
 
             // A full outbox ends the session, so file data waits while a slow link drains it
             constexpr size_t kMaxQueuedBeforeFileData = 8;
-            bool outboxHasRoom = false, textQueued = false;
+            constexpr size_t kMaxQueuedForMoreFileData = 4 * 1024 * 1024;
+            constexpr size_t kMaxItemsBeforeMoreFiles = 96;   // small files take three packets each; the folder sync fits after them
+            bool outboxHasRoom = false, roomForMore = false, textQueued = false;
             {
                 std::lock_guard<std::mutex> lk(outboxMutex);
                 outboxHasRoom = outbox.size() < kMaxQueuedBeforeFileData;
+                roomForMore = outboxBytes < kMaxQueuedForMoreFileData;
                 for (const auto& item : outbox) textQueued = textQueued || item.type == PacketType::CLIPBOARD_TEXT;
             }
             const bool maySendFiles = outboxHasRoom && (hostLivePermissions_.load() & PERM_FILE_TRANSFER);
-            fileManager_.pumpOutgoingChunks(sendPacketHelper, maySendFiles ? 4 : 0, SessionTarget::Host);
-            if (maySendFiles) hostSyncMgr.pumpOutgoingSync(sendPacketHelper, 4);
+            if (frameStart - lastFileTick >= 2000) filePace = {};
+            if (newRoundTrip.exchange(false)) filePace.onRoundTrip(hostMeasuredRttMs.load());
+            if (!outboxHasRoom) filePace.slower();
+            const int pieces = roomForMore ? filePace.pieces : FilePace::kMin;
+            auto queueIsShort = [&] {
+                std::lock_guard<std::mutex> lk(outboxMutex);
+                return outbox.size() < kMaxItemsBeforeMoreFiles;
+            };
+            bool filesSent = fileManager_.pumpOutgoingChunks(sendPacketHelper, 0, SessionTarget::Host);   // cancels go out at once
+            for (int sent = 0; maySendFiles && sent < pieces && queueIsShort(); ++sent) {
+                if (!fileManager_.pumpOutgoingChunks(sendPacketHelper, 1, SessionTarget::Host)) break;
+                filesSent = true;
+            }
+            if (maySendFiles && hostSyncMgr.pumpOutgoingSync(sendPacketHelper, pieces)) filesSent = true;
+            if (filesSent) lastFileTick = frameStart;
 
             if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
                 lastClipboardCheck = frameStart;

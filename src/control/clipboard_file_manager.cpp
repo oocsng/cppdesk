@@ -410,15 +410,8 @@ std::string ClipboardManager::getClipboardUtf8() {
     if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
         return {};
     }
-    bool opened = false;
-    for (int i = 0; i < 8; ++i) {
-        if (OpenClipboard(nullptr)) {
-            opened = true;
-            break;
-        }
-        Sleep(5);
-    }
-    if (!opened) {
+    const OpenedClipboard clipboard(8);
+    if (!clipboard) {
         return {};
     }
 
@@ -435,7 +428,6 @@ std::string ClipboardManager::getClipboardUtf8() {
             GlobalUnlock(hData);
         }
     }
-    CloseClipboard();
     return result;
 }
 
@@ -445,22 +437,14 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
     int wLen = MultiByteToWideChar(CP_UTF8, 0, utf8Text.c_str(), -1, nullptr, 0);
     if (wLen <= 0) return false;
 
-    bool opened = false;
-    for (int i = 0; i < 8; ++i) {
-        if (OpenClipboard(nullptr)) {
-            opened = true;
-            break;
-        }
-        Sleep(5);
-    }
-    if (!opened) {
+    const OpenedClipboard clipboard(8);
+    if (!clipboard) {
         return false;
     }
     EmptyClipboard();
 
     HGLOBAL hGlobal = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(wLen) * sizeof(wchar_t));
     if (!hGlobal) {
-        CloseClipboard();
         return false;
     }
 
@@ -478,7 +462,6 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
         GlobalFree(hGlobal);
     }
 
-    CloseClipboard();
     return ok;
 }
 
@@ -486,19 +469,18 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint
     if (!IsClipboardFormatAvailable(CF_BITMAP)) {
         return false;
     }
-    if (!OpenClipboard(nullptr)) {
+    const OpenedClipboard clipboard;
+    if (!clipboard) {
         return false;
     }
 
     HBITMAP hBmp = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP));
     if (!hBmp) {
-        CloseClipboard();
         return false;
     }
 
     BITMAP bm{};
     if (!GetObjectW(hBmp, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0) {
-        CloseClipboard();
         return false;
     }
 
@@ -550,7 +532,6 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint
     DeleteDC(hdcDst);
     DeleteDC(hdcSrc);
     ReleaseDC(nullptr, hdcScreen);
-    CloseClipboard();
 
     if (encoded.empty()) {
         return false;
@@ -1794,8 +1775,7 @@ ClipboardFileTransferManager::~ClipboardFileTransferManager() {
         state_->destroyed = true;
         state_->incoming.cancelled = true;
         state_->incoming.inProgress = false;
-        state_->pendingReq.failed = true;
-        state_->pendingReq.active = false;
+        state_->asked.clear();
         state_->activeSendFn = nullptr;
         state_->chunkCv.notify_all();
         state_->incoming = {};
@@ -1952,6 +1932,10 @@ void ClipboardFileTransferManager::handleRemoteFileList(uint32_t transferId, con
         state_->incoming.cancelled = false;
         state_->incoming.startTimeMs = 0;
         state_->incoming.transferRateMBs = 0.0f;
+        state_->asked.clear();
+        state_->readFile = NO_FILE;
+        state_->askAhead = 1;
+        state_->fastestMs = std::numeric_limits<uint64_t>::max();
         state_->activeSendFn = sendPacket;
         state_->chunkCv.notify_all();   // a paste of the files this offer replaces ends now
     }
@@ -1976,60 +1960,75 @@ bool ClipboardFileTransferManager::fetchChunkFromState(SharedState& st, uint64_t
 
     st.incoming.inProgress = true;
     st.incoming.currentFileIndex = fileIndex;
-    if (fileIndex < st.incoming.files.size()) {
-        const auto& f = st.incoming.files[fileIndex];
-        st.incoming.currentFileName = wideToUtf8(f.fileName);
-    }
     if (st.incoming.startTimeMs == 0) {
         st.incoming.startTimeMs = currentTimeMs();
     }
+    if (fileIndex >= st.incoming.files.size()) return false;
+    st.incoming.currentFileName = wideToUtf8(st.incoming.files[fileIndex].fileName);
+    const uint64_t fileSize = st.incoming.files[fileIndex].fileSize;
+    const uint64_t end = std::min<uint64_t>(offset + std::min(length, CLIPBOARD_PIECE_BYTES), fileSize);
+    if (!st.activeSendFn || offset > fileSize) return false;
 
-    st.pendingReq.transferId = st.incoming.transferId;
-    st.pendingReq.fileIndex = fileIndex;
-    st.pendingReq.offset = offset;
-    st.pendingReq.length = length;
-    st.pendingReq.active = true;
-    st.pendingReq.completed = false;
-    st.pendingReq.failed = false;
-    st.pendingReq.data.clear();
+    if (fileIndex != st.readFile || offset != st.readOffset) {   // not where the last read ended: nothing asked for so far is of use
+        st.asked.clear();
+        st.askOffset = offset;
+        if (offset != 0) st.askAhead = 1;
+    }
+    st.readFile = NO_FILE;   // until this read has worked
+    outData.clear();
+    while (offset < end) {
+        std::vector<ClipboardFileRequestHeader> toSend;
+        while (st.asked.size() < st.askAhead && st.askOffset < fileSize) {
+            ClipboardFileRequestHeader req{};
+            req.transferId = st.incoming.transferId;
+            req.fileIndex = fileIndex;
+            req.offset = st.askOffset;
+            req.length = static_cast<uint32_t>(std::min<uint64_t>(CLIPBOARD_PIECE_BYTES, fileSize - st.askOffset));
+            st.asked.push_back({ fileIndex, req.offset, req.length, currentTimeMs() });
+            st.askOffset += req.length;
+            toSend.push_back(req);
+        }
+        const SendPacketFn sendFn = st.activeSendFn;
+        lock.unlock();
+        bool sent = true;
+        for (const auto& req : toSend) {
+            std::vector<uint8_t> pkt(sizeof(req));
+            std::memcpy(pkt.data(), &req, sizeof(req));
+            sent = sent && sendFn(PacketType::CLIPBOARD_FILE_REQUEST, pkt);
+        }
+        lock.lock();
 
-    SendPacketFn sendFn = st.activeSendFn;
-    uint32_t tId = st.incoming.transferId;
-    lock.unlock();
-
-    if (sendFn) {
-        ClipboardFileRequestHeader reqHdr{};
-        reqHdr.transferId = tId;
-        reqHdr.fileIndex = fileIndex;
-        reqHdr.offset = offset;
-        reqHdr.length = length;
-        std::vector<uint8_t> pkt(sizeof(reqHdr));
-        std::memcpy(pkt.data(), &reqHdr, sizeof(reqHdr));
-        if (!sendFn(PacketType::CLIPBOARD_FILE_REQUEST, pkt)) {
-            lock.lock();
-            st.pendingReq.active = false;
-            st.pendingReq.failed = true;
+        // A cancel, a new offer or a read somewhere else takes the piece away
+        const auto waiting = [&] {
+            return !st.destroyed && !st.incoming.cancelled && st.incoming.offerSerial == offerSerial && !st.asked.empty() &&
+                   st.asked.front().fileIndex == fileIndex && st.asked.front().offset + st.asked.front().used == offset;
+        };
+        if (sent) {
+            st.chunkCv.wait_for(lock, std::chrono::seconds(15), [&] {
+                return !waiting() || st.asked.front().completed || st.asked.front().failed;
+            });
+        }
+        if (!waiting()) return false;
+        AskedPiece& piece = st.asked.front();
+        if (!sent || !piece.completed) {
+            st.asked.clear();   // what still arrives of it is no longer expected
             return false;
         }
-    } else {
-        lock.lock();
-        st.pendingReq.active = false;
-        return false;
+        const size_t take = static_cast<size_t>(std::min<uint64_t>(end - offset, piece.data.size() - piece.used));
+        outData.insert(outData.end(), piece.data.begin() + piece.used, piece.data.begin() + piece.used + take);
+        piece.used += static_cast<uint32_t>(take);
+        offset += take;
+        if (piece.used < piece.data.size()) break;
+        const bool whole = piece.data.size() == piece.length;
+        st.asked.pop_front();
+        if (!whole) {   // the file got shorter over there: the next read asks again from here
+            st.asked.clear();
+            st.askOffset = offset;
+            break;
+        }
     }
-
-    lock.lock();
-    bool ok = st.chunkCv.wait_for(lock, std::chrono::seconds(15), [&st, offerSerial]() {
-        return st.destroyed || st.pendingReq.completed || st.pendingReq.failed || st.incoming.cancelled ||
-               st.incoming.offerSerial != offerSerial;
-    });
-
-    if (st.incoming.offerSerial != offerSerial) return false;
-    st.pendingReq.active = false;
-    if (!ok || st.destroyed || st.pendingReq.failed || st.incoming.cancelled) {
-        return false;
-    }
-
-    outData = std::move(st.pendingReq.data);
+    st.readFile = fileIndex;
+    st.readOffset = offset;
     st.incoming.transferredBytes += outData.size();
 
     uint64_t nowMs = currentTimeMs();
@@ -2136,36 +2135,38 @@ void ClipboardFileTransferManager::handleFileChunk(uint32_t transferId, uint32_t
         return;
     }
 
-    // Only accept chunks matching the active in-flight request within declared file bounds.
-    if (!state_->pendingReq.active ||
-        state_->pendingReq.transferId != transferId ||
-        state_->pendingReq.fileIndex != fileIndex ||
-        state_->pendingReq.offset != offset) {
-        return;
-    }
+    // Only accept a piece that was asked for and has not come yet, within declared file bounds.
+    const auto piece = std::find_if(state_->asked.begin(), state_->asked.end(), [&](const AskedPiece& p) {
+        return p.fileIndex == fileIndex && p.offset == offset && !p.completed && !p.failed;
+    });
+    if (piece == state_->asked.end()) return;
 
     if (fileIndex >= state_->incoming.files.size() ||
-        len > state_->pendingReq.length ||
+        len > piece->length ||
         offset > state_->incoming.files[fileIndex].fileSize ||
         len > state_->incoming.files[fileIndex].fileSize - offset ||
         (len > 0 && !data)) {
-        state_->pendingReq.failed = true;
-        state_->pendingReq.active = false;
+        piece->failed = true;
         state_->chunkCv.notify_all();
         return;
     }
 
     auto digest = CryptoUtils::sha256(data, len);
     if (std::memcmp(digest.data(), sha256, 32) != 0) {
-        state_->pendingReq.failed = true;
-        state_->pendingReq.active = false;
+        piece->failed = true;
         state_->chunkCv.notify_all();
         return;
     }
 
-    state_->pendingReq.data.assign(data, data + len);
-    state_->pendingReq.completed = true;
-    state_->pendingReq.active = false;
+    // Ask further ahead only while that does not make the pieces late: on a slow link they would hold up the picture
+    const uint64_t tookMs = currentTimeMs() - piece->askedMs;
+    state_->fastestMs = std::min(state_->fastestMs, tookMs);
+    if (tookMs <= state_->fastestMs + 20) state_->askAhead = std::min(state_->askAhead + 1, MAX_ASK_AHEAD);
+    else if (state_->askAhead > 1) --state_->askAhead;
+    else state_->fastestMs = tookMs;   // asked alone, so this is what the link needs now
+
+    piece->data.assign(data, data + len);
+    piece->completed = true;
     state_->chunkCv.notify_all();
 }
 
@@ -2176,8 +2177,7 @@ void ClipboardFileTransferManager::handleFileCancel(uint32_t transferId, uint32_
         if (state_->incoming.transferId == transferId && state_->incoming.session == session) {
             state_->incoming.cancelled = true;
             state_->incoming.inProgress = false;
-            state_->pendingReq.failed = true;
-            state_->pendingReq.active = false;
+            state_->asked.clear();
             state_->chunkCv.notify_all();
             purgeStaging();
             shouldClear = true;
@@ -2195,8 +2195,7 @@ void ClipboardFileTransferManager::cancelActiveTransfer(const SendPacketFn& send
         std::lock_guard<std::mutex> lock(state_->mutex);
         state_->incoming.cancelled = true;
         state_->incoming.inProgress = false;
-        state_->pendingReq.failed = true;
-        state_->pendingReq.active = false;
+        state_->asked.clear();
         tId = state_->incoming.transferId;
         sendFn = sendPacket ? sendPacket : state_->activeSendFn;
         state_->chunkCv.notify_all();
@@ -2218,8 +2217,7 @@ void ClipboardFileTransferManager::reset(SessionTarget session) {
         auto ending = [&](SessionTarget s) { return session == SessionTarget::Auto || s == session; };
         if (ending(state_->outgoing.session)) state_->outgoing = {};
         if (!ending(state_->incoming.session)) return;
-        state_->pendingReq.failed = true;
-        state_->pendingReq.active = false;
+        state_->asked.clear();
         state_->chunkCv.notify_all();
         purgeStaging();
         state_->incoming = {};

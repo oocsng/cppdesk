@@ -1,7 +1,9 @@
 #include "canvas_d2d.hpp"
 
 #include "theme.hpp"
+#include "ui_font.hpp"
 
+#include <dwrite_3.h>
 #include <string>
 
 namespace cppdesk::ui {
@@ -43,36 +45,85 @@ void release(T*& p) {
     }
 }
 
+struct BuiltInFont {
+    IDWriteFontCollection* fonts = nullptr;
+    std::wstring family;   // Windows versions name a variable font differently, so it is read back
+};
+
+// The built-in Inter, kept until the app ends. Empty before Windows 10 1703, which cannot load a font from memory.
+const BuiltInFont& builtInFont(IDWriteFactory* dwrite) {
+    static const BuiltInFont* const font = [dwrite] {
+        auto* out = new BuiltInFont;
+        IDWriteFactory5* factory = nullptr;
+        if (FAILED(dwrite->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&factory)))) return out;
+        IDWriteInMemoryFontFileLoader* loader = nullptr;
+        IDWriteFontFile* data = nullptr;
+        IDWriteFontSetBuilder1* builder = nullptr;
+        IDWriteFontSet* set = nullptr;
+        IDWriteFontCollection1* fonts = nullptr;
+        IDWriteFontFamily1* family = nullptr;
+        IDWriteLocalizedStrings* names = nullptr;
+        wchar_t name[128] = {};
+        if (SUCCEEDED(factory->CreateInMemoryFontFileLoader(&loader)) && SUCCEEDED(factory->RegisterFontFileLoader(loader)) &&
+            SUCCEEDED(loader->CreateInMemoryFontFileReference(factory, kUiFont, static_cast<UINT32>(uiFontSize()), nullptr, &data)) &&
+            SUCCEEDED(factory->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(data)) &&
+            SUCCEEDED(builder->CreateFontSet(&set)) && SUCCEEDED(factory->CreateFontCollectionFromFontSet(set, &fonts)) &&
+            SUCCEEDED(fonts->GetFontFamily(0, &family)) && SUCCEEDED(family->GetFamilyNames(&names)) &&
+            SUCCEEDED(names->GetString(0, name, 128))) {
+            out->family = name;
+            out->fonts = fonts;
+            fonts = nullptr;
+        }
+        release(names);
+        release(family);
+        release(fonts);
+        release(set);
+        release(builder);
+        release(data);
+        release(loader);   // the factory keeps it while it is registered
+        release(factory);
+        return out;
+    }();
+    return *font;
+}
+
 } // namespace
 
 D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwrite_(dwrite) {
-    // The same families, sizes and weights the Windows UI has always used.
+    if (!dwrite_) return;
+    const BuiltInFont& inter = builtInFont(dwrite_);
+    const wchar_t* const ui = inter.fonts ? inter.family.c_str() : L"Segoe UI";
     struct Spec { const wchar_t* family; theme::type::Style style; bool wrap; };
     const Spec specs[9] = {
-        { L"Segoe UI", theme::type::hero, false },        // HeroId
-        { L"Segoe UI", theme::type::heading, false },     // Heading
-        { L"Segoe UI", theme::type::subheading, false },  // Subheading
-        { L"Segoe UI", theme::type::body, false },        // Body
-        { L"Segoe UI", theme::type::bodyBold, false },    // BodyBold
-        { L"Segoe UI", theme::type::caption, false },     // Small
+        { ui, theme::type::hero, false },                 // HeroId
+        { ui, theme::type::heading, false },              // Heading
+        { ui, theme::type::subheading, false },           // Subheading
+        { ui, theme::type::body, false },                 // Body
+        { ui, theme::type::bodyBold, false },             // BodyBold
+        { ui, theme::type::caption, false },              // Small
         { L"Consolas", theme::type::mono, false },        // Mono
-        { L"Segoe UI", theme::type::tooltip, true },      // Tooltip
-        { L"Segoe UI", theme::type::title, false },       // Title
+        { ui, theme::type::tooltip, true },               // Tooltip
+        { ui, theme::type::title, false },                // Title
     };
-    if (!dwrite_) return;
     for (size_t i = 0; i < formats_.size(); ++i) {
-        dwrite_->CreateTextFormat(specs[i].family, nullptr, static_cast<DWRITE_FONT_WEIGHT>(specs[i].style.weight),
+        dwrite_->CreateTextFormat(specs[i].family, specs[i].family == ui ? inter.fonts : nullptr, static_cast<DWRITE_FONT_WEIGHT>(specs[i].style.weight),
                                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, specs[i].style.size, L"en-us",
                                   &formats_[i]);
         if (formats_[i]) {
             formats_[i]->SetWordWrapping(specs[i].wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+            if (specs[i].wrap && inter.fonts) {   // Inter's own lines are too close together to read as a paragraph
+                formats_[i]->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, specs[i].style.size * 1.33f, specs[i].style.size * 1.03f);
+            }
         }
     }
+    // Every digit as wide as the next, so a changing number does not shift
+    if (inter.fonts && SUCCEEDED(dwrite_->CreateTypography(&digits_))) digits_->AddFontFeature({ DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1 });
 }
 
 D2DCanvas::~D2DCanvas() {
     detach();
     for (auto*& f : formats_) release(f);
+    release(digits_);
 }
 
 void D2DCanvas::attach(ID2D1RenderTarget* rt, float /*dpiScale*/) {
@@ -225,46 +276,40 @@ void D2DCanvas::drawText(std::string_view utf8, Rect r, FontRole font, Color c, 
     fmt->SetParagraphAlignment(v == VAlign::Top ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR
                                : v == VAlign::Bottom ? DWRITE_PARAGRAPH_ALIGNMENT_FAR
                                : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    // Short strings convert on the stack, as the window's drawText always has.
-    if (utf8.size() < 512) {
-        wchar_t stackWide[512];
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), stackWide, 512);
-        if (wlen > 0) {
-            rt_->DrawText(stackWide, static_cast<UINT32>(wlen), fmt, d2dRect(r), brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-        return;
+    if (IDWriteTextLayout* text = layout(utf8, font, r.width(), r.height())) {
+        rt_->DrawTextLayout(D2D1::Point2F(r.left, r.top), text, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        text->Release();
     }
-    std::wstring w = widen(utf8);
-    rt_->DrawText(w.c_str(), static_cast<UINT32>(w.size()), fmt, d2dRect(r), brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+IDWriteTextLayout* D2DCanvas::layout(std::string_view utf8, FontRole font, float width, float height) const {
+    if (!dwrite_ || !format(font) || utf8.empty()) return nullptr;
+    const std::wstring w = widen(utf8);
+    IDWriteTextLayout* text = nullptr;
+    if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), format(font), width, height, &text))) return nullptr;
+    for (UINT32 i = 0; digits_ && i < w.size(); ++i) {   // digits only: the feature widens hyphens and brackets too
+        const UINT32 start = i;
+        while (i < w.size() && w[i] >= L'0' && w[i] <= L'9') ++i;
+        if (i > start) text->SetTypography(digits_, { start, i - start });
+    }
+    return text;
 }
 
 float D2DCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
-    IDWriteTextFormat* fmt = format(font);
-    if (!dwrite_ || !fmt || utf8.empty()) return 0.0f;
-    std::wstring w = widen(utf8);
-    IDWriteTextLayout* layout = nullptr;
-    if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, 100000.0f, 1000.0f, &layout)) ||
-        !layout) {
-        return 0.0f;
-    }
+    IDWriteTextLayout* text = layout(utf8, font, 100000.0f, 1000.0f);
+    if (!text) return 0.0f;
     DWRITE_TEXT_METRICS m{};
-    layout->GetMetrics(&m);
-    layout->Release();
+    text->GetMetrics(&m);
+    text->Release();
     return m.widthIncludingTrailingWhitespace;
 }
 
 Point D2DCanvas::measureTextBlock(std::string_view utf8, FontRole font, float maxWidth) {
-    IDWriteTextFormat* fmt = format(font);
-    if (!dwrite_ || !fmt || utf8.empty()) return Point{};
-    std::wstring w = widen(utf8);
-    IDWriteTextLayout* layout = nullptr;
-    if (FAILED(dwrite_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, maxWidth, 1000.0f, &layout)) ||
-        !layout) {
-        return Point{};
-    }
+    IDWriteTextLayout* text = layout(utf8, font, maxWidth, 1000.0f);
+    if (!text) return Point{};
     DWRITE_TEXT_METRICS m{};
-    layout->GetMetrics(&m);
-    layout->Release();
+    text->GetMetrics(&m);
+    text->Release();
     return Point{ m.width, m.height };
 }
 

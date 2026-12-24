@@ -6,6 +6,7 @@
 
 #include "ui_window.hpp"
 #include "canvas_cg.hpp"
+#include "dpi.hpp"
 #include "../control/input_injector.hpp"
 #include "../control/mac_permissions.hpp"
 #include "../control/shortcut_manager.hpp"
@@ -122,7 +123,8 @@ struct CppDeskWindowMacImpl {
     NSMenuItem* muteItem = nil;
     ui::CursorShape currentCursor = ui::CursorShape::Arrow;
 
-    float scale = 1.0f;   // back buffer pixels per DIP (the screen's backing scale factor)
+    float zoom = 1.0f;    // points per DIP: the user's text size
+    float scale = 1.0f;   // back buffer pixels per DIP: the screen's backing scale factor times zoom
     int widthPx = 0, heightPx = 0;
     std::vector<uint8_t> pixels;
     CGContextRef bitmap = nullptr;
@@ -162,6 +164,9 @@ struct CppDeskWindowMacImpl {
     void setCursorShape(ui::CursorShape shape);
     void freeBackBuffer();
     void allocateBackBuffer(int w, int h);
+    void updateZoom();
+    void growToSmallest();
+    void applyTextSize();
     void syncBackBuffer();
     void paint();
     void destroyWindow();
@@ -258,8 +263,8 @@ struct CppDeskWindowMacImpl {
 // The pointer in DIPs from the top-left, which is what the screens use (this view is not flipped).
 - (NSPoint)dipPoint:(NSEvent*)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    p.y = self.bounds.size.height - p.y;
-    return p;
+    const CGFloat zoom = impl_ ? impl_->zoom : 1.0;
+    return NSMakePoint(p.x / zoom, (self.bounds.size.height - p.y) / zoom);
 }
 
 - (void)moved:(NSEvent*)event {
@@ -400,7 +405,7 @@ struct CppDeskWindowMacImpl {
     for (NSURL* url in urls) paths.push_back(cppdesk::fromNs(url.path));
     if (paths.empty()) return NO;
     NSPoint p = [self convertPoint:sender.draggingLocation fromView:nil];
-    impl_->app->onFilesDropped(paths, static_cast<float>(p.x), static_cast<float>(self.bounds.size.height - p.y));
+    impl_->app->onFilesDropped(paths, static_cast<float>(p.x) / impl_->zoom, static_cast<float>(self.bounds.size.height - p.y) / impl_->zoom);
     return YES;
 }
 
@@ -593,6 +598,9 @@ public:
     void setDarkTitleBar(bool dark) override {
         if (live()) w_->window.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     }
+    void applyTextSize() override {
+        if (live()) w_->applyTextSize();
+    }
     void quitApp() override {
         if (w_) w_->requestClose();
     }
@@ -779,13 +787,46 @@ void CppDeskWindowMacImpl::allocateBackBuffer(int w, int h) {
     needsPaint = true;
 }
 
+// The room for the window's content on its screen, in points.
+static NSSize contentRoom(NSWindow* window) {
+    NSScreen* screen = window.screen ? window.screen : [NSScreen mainScreen];
+    return [window contentRectForFrameRect:screen.visibleFrame].size;
+}
+
+void CppDeskWindowMacImpl::updateZoom() {
+    const NSSize room = contentRoom(window);
+    zoom = textScale(identity.settings().textSize, std::min(static_cast<float>(room.width) / kMinWidthDips,
+                                                            static_cast<float>(room.height) / kMinHeightDips));
+    window.contentMinSize = NSMakeSize(kMinWidthDips * zoom, kMinHeightDips * zoom);
+}
+
+// Bigger text needs a bigger smallest window: grow this one if it is now too small.
+void CppDeskWindowMacImpl::growToSmallest() {
+    const NSSize now = view.bounds.size, least = window.contentMinSize;
+    if (now.width < least.width || now.height < least.height) {
+        [window setContentSize:NSMakeSize(std::max(now.width, least.width), std::max(now.height, least.height))];
+        const NSRect f = window.frame, room = (window.screen ? window.screen : [NSScreen mainScreen]).visibleFrame;
+        [window setFrameOrigin:NSMakePoint(std::max(NSMinX(room), std::min(NSMinX(f), NSMaxX(room) - NSWidth(f))),
+                                           std::max(NSMinY(room), std::min(NSMinY(f), NSMaxY(room) - NSHeight(f))))];
+    }
+}
+
+void CppDeskWindowMacImpl::applyTextSize() {
+    updateZoom();
+    growToSmallest();
+    app->onResized();
+}
+
 // Follow the view: its size or the screen's scale (moving to another display) changed.
 void CppDeskWindowMacImpl::syncBackBuffer() {
     if (!view || !window) return;
-    const float s = std::max(1.0f, static_cast<float>(window.backingScaleFactor));
+    const float before = zoom;
+    updateZoom();   // the window may be on another screen now
+    if (zoom != before) growToSmallest();
+    const float backing = std::max(1.0f, static_cast<float>(window.backingScaleFactor)), s = backing * zoom;
     const NSSize b = view.bounds.size;
-    const int w = std::max(1, static_cast<int>(std::lround(b.width * s)));
-    const int h = std::max(1, static_cast<int>(std::lround(b.height * s)));
+    const int w = std::max(1, static_cast<int>(std::lround(b.width * backing)));
+    const int h = std::max(1, static_cast<int>(std::lround(b.height * backing)));
     if (w == widthPx && h == heightPx && s == scale && bitmap) return;
     scale = s;
     allocateBackBuffer(w, h);
@@ -1007,7 +1048,10 @@ bool CppDeskWindow::create(void* /*displayContext*/, int /*showCommand*/) {
                                                    defer:NO];
         if (!w.window) return false;
         w.window.releasedWhenClosed = NO;
-        w.window.contentMinSize = NSMakeSize(kMinWidthDips, kMinHeightDips);
+        w.updateZoom();
+        const NSSize room = contentRoom(w.window), least = w.window.contentMinSize;
+        [w.window setContentSize:NSMakeSize(std::max(least.width, std::min(room.width, static_cast<CGFloat>(kInitialWidthDips * w.zoom))),
+                                            std::max(least.height, std::min(room.height, static_cast<CGFloat>(kInitialHeightDips * w.zoom))))];
         w.window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
         std::string title = "CppDesk";
         if (identity_.instanceId() > 1) title += " #" + std::to_string(identity_.instanceId());
@@ -1021,7 +1065,7 @@ bool CppDeskWindow::create(void* /*displayContext*/, int /*showCommand*/) {
         w.window.appearance = [NSAppearance appearanceNamed:identity_.settings().darkTheme ? NSAppearanceNameDarkAqua
                                                                                             : NSAppearanceNameAqua];
 
-        w.view = [[CppDeskView alloc] initWithFrame:content];
+        w.view = [[CppDeskView alloc] initWithFrame:[w.window contentRectForFrameRect:w.window.frame]];
         w.view->impl_ = &w;
         w.window.contentView = w.view;
         w.delegate = [[CppDeskWindowDelegate alloc] init];

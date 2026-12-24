@@ -95,10 +95,10 @@ void testUiSwitchGlides() {
 }
 
 void testUiSegmentSlides() {
-    UiBench b(5002, "settings_display");
+    UiBench b(5002, "settings_appearance");
     // The raised pill under the chosen segment
     auto pill = [&](const std::string& ops) {
-        const auto first = b.app->regionRect("sett_sc_fit"), last = b.app->regionRect("sett_sc_orig");
+        const auto first = b.app->regionRect("sett_motion_System"), last = b.app->regionRect("sett_motion_Off");
         std::optional<ui::Rect> hit;
         std::istringstream in(ops);
         for (std::string line; std::getline(in, line);) {
@@ -111,17 +111,39 @@ void testUiSegmentSlides() {
     };
     const auto a = pill(b.settle());
     TEST_ASSERT(a.has_value());
-    TEST_ASSERT(b.click("sett_sc_orig"));
+    TEST_ASSERT(b.click("sett_motion_Off"));
     b.frame(0.128);
     std::string ops;
     for (int i = 0; i < 5; ++i) ops = b.frame();
     const auto m = pill(ops), z = pill(b.settle());
-    const auto target = b.app->regionRect("sett_sc_orig");
+    const auto target = b.app->regionRect("sett_motion_Off");
     TEST_ASSERT(m && z && target);
     if (a && m && z && target) {
         TEST_ASSERT(m->left > a->left + 4.0f && m->left < z->left - 4.0f);
         TEST_ASSERT(std::fabs(z->left - target->left) < 1.0f);
     }
+}
+
+// A menu that is fading away takes no more clicks
+void testUiClosingMenuIsDead() {
+    UiBench b(5033, "settings_display");
+    TEST_ASSERT(b.click("sett_fps_menu"));
+    b.settle();
+    TEST_ASSERT(b.has("sett_fps_30"));
+    b.app->onMouseButton(MouseButtonId::Left, true, 3.0f, 3.0f);   // beside the menu closes it
+    b.app->onMouseButton(MouseButtonId::Left, false, 3.0f, 3.0f);
+    const std::string ops = b.frame();
+    TEST_ASSERT(drawsText(ops, "15 FPS") && !b.has("sett_fps_30") && b.has("sett_fps_menu"));
+}
+
+// The text size is saved and used at once, and resetting the settings puts it back
+void testUiTextSize() {
+    UiBench b(5032, "settings_appearance");
+    TEST_ASSERT(b.click("sett_text_Largest"));
+    TEST_ASSERT(b.id.settings().textSize == 3 && b.shell.textSizes == 1);
+    b.settle();
+    TEST_ASSERT(b.click("sett_text_Small"));
+    TEST_ASSERT(b.id.settings().textSize == 0 && b.shell.textSizes == 2);
 }
 
 // A control without words shows its name after a short rest of the pointer, on every screen
@@ -445,6 +467,43 @@ void testUiSettingsPages() {
     TEST_ASSERT(b.click("side_back"));
     b.settle();
     TEST_ASSERT(b.has("btn_connect"));
+}
+
+// A preset says what it sets, the rows under it follow, and a menu picks one value
+void testUiPictureSettings() {
+    UiBench b(5035, "settings_display");
+    std::string ops = b.settle();
+    for (const char* w : { "15 FPS \xC2\xB7 Fast", "30 FPS \xC2\xB7 Balanced", "45 FPS \xC2\xB7 Balanced", "60 FPS \xC2\xB7 High" }) TEST_ASSERT(drawsText(ops, w));
+    TEST_ASSERT(b.click("sett_prof_ultra"));
+    ops = b.settle();
+    TEST_ASSERT(b.id.settings().targetFps == 60 && b.id.settings().defaultQuality == QualityPreset::Ultra && !b.id.settings().adaptiveFps);
+    TEST_ASSERT(drawsText(ops, "60 FPS") && drawsText(ops, "Sets the frame rate and quality below in one go."));
+
+    TEST_ASSERT(!b.has("sett_fps_30") && b.click("sett_fps_menu"));
+    b.settle();
+    TEST_ASSERT(b.has("sett_fps_15") && b.has("sett_fps_60") && !b.has("sett_q_fast"));
+    TEST_ASSERT(b.click("sett_fps_30"));
+    ops = b.settle();
+    TEST_ASSERT(b.id.settings().targetFps == 30 && !b.has("sett_fps_30"));
+    TEST_ASSERT(drawsText(ops, "Your own mix of the settings below."));
+
+    TEST_ASSERT(b.click("sett_scale_menu"));
+    b.settle();
+    TEST_ASSERT(b.click("sett_sc_str"));
+    ops = b.settle();
+    TEST_ASSERT(b.id.settings().defaultScaleMode == 1 && drawsText(ops, "Fills the window. The picture can look stretched."));
+
+    // Escape, scrolling and leaving the page all close an open menu
+    TEST_ASSERT(b.click("sett_quality_menu"));
+    b.settle();
+    TEST_ASSERT(b.has("sett_q_fast"));
+    b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+    b.settle();
+    TEST_ASSERT(!b.has("sett_q_fast") && b.has("sett_quality_menu"));
+    TEST_ASSERT(b.click("sett_quality_menu"));
+    b.app->onWheel(0.0f, -120.0f, 600.0f, 300.0f);
+    b.settle();
+    TEST_ASSERT(!b.has("sett_q_fast"));
 }
 
 // Every block can be reached in the smallest window, and the page scrolls to its very end
@@ -819,7 +878,9 @@ void testUiSmallThings() {
         b.settle();
         TEST_ASSERT(!b.has("sett_ask_yes") && b.click("sett_reset_defaults"));
         b.settle();
+        const int sized = b.shell.textSizes;
         TEST_ASSERT(b.click("sett_ask_yes") && b.id.settings().targetFps != 15);
+        TEST_ASSERT(b.shell.textSizes == sized + 1);
     }
 }
 
@@ -1154,10 +1215,111 @@ void testUiShortcutsByMouse() {
     TEST_ASSERT(!b.has("island_fs_btn") && b.has("btn_connect"));
 }
 
+// The wider built-in font in a narrow window, and hint text on the surfaces that are always dark
+void testUiWiderFont() {
+    // The drawText call for these words: where, and in what colour
+    auto textOf = [](const std::string& ops, const std::string& words) {
+        std::pair<ui::Rect, ui::Color> t{};
+        std::istringstream in(ops);
+        for (std::string line; std::getline(in, line);) {
+            if (line.rfind("drawText ", 0) != 0 || !line.ends_with("|" + words)) continue;
+            std::sscanf(line.c_str(), "drawText %f %f %f %f", &t.first.left, &t.first.top, &t.first.right, &t.first.bottom);
+            std::sscanf(line.c_str() + line.find(" c") + 2, "%f,%f,%f", &t.second.r, &t.second.g, &t.second.b);
+        }
+        return t;
+    };
+
+    UiBench files(5070, "drawer_file_manager");
+    TEST_ASSERT(drawsText(files.settle(), "Type a path, press Enter"));
+    files.w = 900.0f;
+    files.h = 600.0f;
+    TEST_ASSERT(drawsText(files.settle(), "Type a path"));
+
+    UiBench picture(5071, "settings_display");
+    picture.w = 900.0f;
+    picture.h = 600.0f;
+    const std::string cards = picture.settle();
+    const auto name = textOf(cards, "Low bandwidth").first;
+    const auto card = picture.app->regionRect("sett_prof_low");
+    float bars = 1e9f;   // the leftmost signal bar beside the name
+    std::istringstream in(cards);
+    for (std::string line; std::getline(in, line);) {
+        ui::Rect r{};
+        if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f", &r.left, &r.top, &r.right, &r.bottom) == 4 && card &&
+            r.right - r.left < 3.5f && r.left > card->centerX() && card->contains(r.left, r.top)) bars = std::min(bars, r.left);
+    }
+    TEST_ASSERT(bars - name.left >= 105.0f && bars < 1e9f);   // Inter draws the name 97 wide, plus room to breathe
+
+    UiBench mac(5072, "dashboard_mac_permissions");
+    const std::string perms = mac.settle();
+    const auto label = textOf(perms, "Screen Recording").first;
+    const auto allow = mac.app->regionRect("btn_perm_screen");
+    TEST_ASSERT(allow && allow->left - label.left >= 123.0f);   // 115 of words, plus room to breathe
+
+    // Hint text on the dark console and player is readable in the light theme (WCAG AA)
+    auto luminance = [](const ui::Color& c) {
+        auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+        return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+    };
+    for (const auto& [state, words] : { std::pair<const char*, const char*>{ "drawer_terminal", "Run a command on the remote desk." },
+                                        std::pair<const char*, const char*>{ "modal_recording_player", "Open a recording to play it, go through it or cut a clip." } }) {
+        UiBench b(5073, state);
+        const auto hint = textOf(b.settle(), words).second;
+        TEST_ASSERT((luminance(hint) + 0.05f) / (luminance(ui::Color{ 28 / 255.0f, 28 / 255.0f, 30 / 255.0f, 1.0f }) + 0.05f) >= 4.5f);
+    }
+}
+
+// Twice a second a picture is kept for rewind. Packing it must not hold up the window.
+void testUiRewindKeepsPicturesAside() {
+    UiBench b(5074, "session_view");
+    const int w = 3840, h = 3840;   // square, so an old picture is easy to tell from a wide one
+    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+    for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>((i * 7) ^ (i >> 9));
+    TEST_ASSERT(fixHWait([&] { return b.app->rewindPicturesForTest() == 1; }));   // the picture it opened with
+    bool aside = false;   // a frame came back before its picture was kept
+    for (size_t i = 1; i <= 4; ++i) {
+        b.net->injectViewerFrameForTest(px, w, h);
+        b.shell.clock += 1000;
+        b.frame();
+        aside = aside || b.app->rewindPicturesForTest() <= i;
+        TEST_ASSERT(fixHWait([&] { return b.app->rewindPicturesForTest() == i + 1; }, 10000));
+    }
+    TEST_ASSERT(aside);
+
+    auto pictureWidth = [&] {
+        float width = 0.0f;
+        std::istringstream in(b.settle());
+        for (std::string line; std::getline(in, line);) {
+            ui::Rect r{};
+            if (std::sscanf(line.c_str(), "drawImage %*d %f %f %f %f", &r.left, &r.top, &r.right, &r.bottom) == 4) width = std::max(width, r.right - r.left);
+        }
+        return width;
+    };
+    auto oneSecondBack = [&] {
+        b.app->applySnapshotState("session_tools");   // a new 16:9 picture, with rewind open
+        b.settle();
+        TEST_ASSERT(b.click("audio_pop_scrim"));
+        b.settle();
+        TEST_ASSERT(b.click("btn_rewind_prev"));
+        return pictureWidth();
+    };
+    TEST_ASSERT(std::fabs(oneSecondBack() - b.h) < 2.0f);   // the kept square picture is there
+
+    // Ended while a picture is still being packed: the next session must not show it
+    b.app->applySnapshotState("session_view");
+    b.net->injectViewerFrameForTest(px, w, h);
+    b.shell.clock += 1000;
+    b.frame();
+    b.app->onCloseRequested();
+    TEST_ASSERT(oneSecondBack() > b.h + 100.0f);
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
     testUiSegmentSlides();
+    testUiTextSize();
+    testUiClosingMenuIsDead();
     testUiHoverNames();
     testUiSidebarKeepsTheGuest();
     testUiSidebarNavigates();
@@ -1171,6 +1333,7 @@ void testMinimalUi() {
     testUiSessionPicture();
     testUiSessionStates();
     testUiSettingsPages();
+    testUiPictureSettings();
     testUiSettingsScroll();
     testUiSettingsSafety();
     testUiLongTextInField();
@@ -1185,4 +1348,6 @@ void testMinimalUi() {
     testUiSessionLockSetting();
     testUiShortcutsGoRemote();
     testUiShortcutsByMouse();
+    testUiWiderFont();
+    testUiRewindKeepsPicturesAside();
 }

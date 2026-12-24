@@ -632,6 +632,7 @@ void testAppSettingsAndAdaptiveFps() {
         AppSettings s = idSave.settings();
         s.darkTheme = true;
         s.reduceMotion = 1;
+        s.textSize = 3;
         s.targetFps = 60;
         s.adaptiveFps = false;
         s.defaultQuality = QualityPreset::LowBandwidth;
@@ -654,6 +655,7 @@ void testAppSettingsAndAdaptiveFps() {
         AppSettings loaded = idLoad.settings();
         TEST_ASSERT(loaded.darkTheme == true);
         TEST_ASSERT(loaded.reduceMotion == 1);
+        TEST_ASSERT(loaded.textSize == 3);
         TEST_ASSERT(loaded.targetFps == 60);
         TEST_ASSERT(loaded.adaptiveFps == false);
         TEST_ASSERT(loaded.defaultQuality == QualityPreset::LowBandwidth);
@@ -674,6 +676,7 @@ void testAppSettingsAndAdaptiveFps() {
         AppSettings def = idLoad.settings();
         TEST_ASSERT(def.darkTheme == false);
         TEST_ASSERT(def.reduceMotion == 0);
+        TEST_ASSERT(def.textSize == 1);
         TEST_ASSERT(def.targetFps == 30);
         TEST_ASSERT(def.adaptiveFps == true);
         TEST_ASSERT(def.defaultQuality == QualityPreset::Balanced);
@@ -1331,8 +1334,8 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 4);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.1.0");
-    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010100);
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.1.1");
+    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010101);
 
     // 2. Semantic Version Triad Parsing
     int maj = 0, min = 0, pat = 0;
@@ -4098,6 +4101,39 @@ void testParallelViewerDecodeAndTabFrameCache() {
         TEST_ASSERT(tabA->cachedFrameBgra.size() == dummyFrame.size());
         TEST_ASSERT(tabA->cachedFrameBgra[0] == 0xAB);
     }
+}
+
+// Tiles are decoded on several threads at once: each comes out as when it is decoded alone, and damaged ones among them do no harm
+void testJpegTilesSideBySide() {
+    std::cout << "[TEST] JPEG tiles decoded side by side, some of them damaged..." << std::endl;
+    constexpr int kW = 256, kH = 128, kCanvas = 320;
+    std::vector<uint8_t> pixels(kW * kH * 4);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<uint8_t>(i * i / 977);
+    const std::vector<uint8_t> jpeg = TileCodec::encodeJpeg(pixels.data(), kW, kH, 75);
+    std::vector<uint8_t> alone;
+    int w = 0, h = 0;
+    TEST_ASSERT(TileCodec::decodeJpeg(jpeg.data(), jpeg.size(), alone, w, h) && w == kW && h == kH);
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([&, t] {
+            std::vector<uint8_t> canvas(kCanvas * kCanvas * 4), damaged;
+            for (int i = 0; i < 60; ++i) {
+                const uint16_t x = static_cast<uint16_t>(t * 8), y = static_cast<uint16_t>(i);
+                damaged.assign(jpeg.begin(), jpeg.begin() + static_cast<std::ptrdiff_t>(jpeg.size() * (i + 1) / 61));
+                damaged[damaged.size() / 2] ^= 0xFF;
+                TileCodec::decodeJpegIntoCanvas(damaged.data(), damaged.size(), canvas.data(), kCanvas, kCanvas, x, y, kW, kH);
+                if (!TileCodec::decodeJpegIntoCanvas(jpeg.data(), jpeg.size(), canvas.data(), kCanvas, kCanvas, x, y, kW, kH)) ++wrong;
+                for (int r = 0; r < kH; ++r) {
+                    for (int c = 0; c < kW; ++c) {
+                        if (std::memcmp(&canvas[((y + r) * kCanvas + x + c) * 4], &alone[(r * kW + c) * 4], 3) != 0) ++wrong;
+                    }
+                }
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    TEST_ASSERT(wrong == 0);
 }
 
 void testAvx2BlitRowBgraOpaque() {
@@ -6953,13 +6989,13 @@ void testThemeScales() {
 
     TEST_ASSERT(theme::type::title.size == 26.0f && theme::type::title.weight == 600);
     TEST_ASSERT(theme::type::hero.size == 33.0f && theme::type::hero.weight == 700);
-    TEST_ASSERT(theme::type::heading.size == 18.5f && theme::type::heading.weight == 600);
-    TEST_ASSERT(theme::type::subheading.size == 14.5f && theme::type::subheading.weight == 600);
-    TEST_ASSERT(theme::type::body.size == 13.0f && theme::type::body.weight == 400);
-    TEST_ASSERT(theme::type::bodyBold.size == 13.0f && theme::type::bodyBold.weight == 600);
-    TEST_ASSERT(theme::type::caption.size == 12.0f && theme::type::caption.weight == 400);
+    TEST_ASSERT(theme::type::heading.size == 19.0f && theme::type::heading.weight == 600);
+    TEST_ASSERT(theme::type::subheading.size == 15.0f && theme::type::subheading.weight == 600);
+    TEST_ASSERT(theme::type::body.size == 13.5f && theme::type::body.weight == 400);
+    TEST_ASSERT(theme::type::bodyBold.size == 13.5f && theme::type::bodyBold.weight == 600);
+    TEST_ASSERT(theme::type::caption.size == 12.5f && theme::type::caption.weight == 400);
     TEST_ASSERT(theme::type::mono.size == 14.0f && theme::type::mono.weight == 700);
-    TEST_ASSERT(theme::type::tooltip.size == 11.5f && theme::type::tooltip.weight == 400);
+    TEST_ASSERT(theme::type::tooltip.size == 12.0f && theme::type::tooltip.weight == 400);
 
     // Everyday UI never bounces: every motion spring is critically damped.
     for (const auto& s : { theme::motion::themeBlend, theme::motion::hover, theme::motion::press,
@@ -6999,6 +7035,13 @@ void testDpiConversion() {
     TEST_ASSERT(fits.size == 1220 && fits.pos == 100);
     SpanFit secondMonitor = fitSpanToWork(50, 800, 1920, 3840);
     TEST_ASSERT(secondMonitor.size == 800 && secondMonitor.pos == 1920);
+
+    // The text size makes the whole window bigger, but never so much that the smallest window leaves the screen.
+    TEST_ASSERT(textScale(0, 9.0f) == 1.0f);
+    for (uint8_t size = 1; size < 4; ++size) TEST_ASSERT(textScale(size, 9.0f) >= textScale(size - 1, 9.0f) + 0.1f);
+    TEST_ASSERT(textScale(200, 9.0f) == textScale(3, 9.0f));
+    TEST_ASSERT(textScale(3, 1.2f) == 1.2f);
+    TEST_ASSERT(textScale(3, 0.5f) == 1.0f);   // a tiny screen keeps the normal size
 
     // 1:1 mode: the canvas origin must land on a whole physical pixel, or the image is resampled and soft.
     float snapped = snapToPx(10.4f, 144);
@@ -7731,6 +7774,19 @@ void testRecordingCanvas() {
     }
 }
 
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
+// The text is set in the built-in Inter, whatever fonts this PC has: its "n" is 0.6 of the size wide
+template <class Canvas>
+void checkBuiltInFont(Canvas& canvas) {
+    const float want = 20.0f * 0.5908f * theme::type::body.size, got = canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::Body);
+    if (std::fabs(got - want) > 1.5f) std::cout << "  text is " << got << " wide, Inter is " << want << "\n";
+    TEST_ASSERT(std::fabs(got - want) <= 1.5f);
+    TEST_ASSERT(canvas.measureTextWidth("nnnnnnnnnnnnnnnnnnnn", ui::FontRole::BodyBold) > got + 1.0f);
+    TEST_ASSERT(std::fabs(canvas.measureTextWidth("1111111111", ui::FontRole::Body) - canvas.measureTextWidth("0000000000", ui::FontRole::Body)) < 0.5f);
+    TEST_ASSERT(canvas.measureTextWidth("----------", ui::FontRole::Body) < 5.5f * theme::type::body.size);   // only the digits: hyphens keep their own width
+}
+#endif
+
 #if defined(_WIN32)
 // Offscreen Direct2D target over a WIC bitmap, so the canvas can be drawn and read back without a window.
 struct WicTarget {
@@ -7797,6 +7853,7 @@ void testD2DCanvas() {
         TEST_ASSERT(target.anyBrighter(100, 10, 190, 40, 128));                       // the text drew
         TEST_ASSERT(target.pixel(150, 80)[2] < 10);                                   // background untouched
         TEST_ASSERT(canvas.frameBalanced());
+        checkBuiltInFont(canvas);
         canvas.detach();
     }
 
@@ -8087,6 +8144,10 @@ struct CairoTarget {
 void testCairoCanvas() {
     std::cout << "[TEST 73] Cairo canvas backend (scene, images, state, arcs, text, speed)..." << std::endl;
     checkCanvasBackend<ui::CairoCanvas, CairoTarget>();
+    ui::CairoCanvas canvas;
+    checkBuiltInFont(canvas);
+    const float twoLines = 2.0f * 1.33f * theme::type::tooltip.size;   // wrapped text has room between its lines
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("nnnn nnnn", ui::FontRole::Tooltip, 40.0f).y - twoLines) < 0.5f);
 }
 #endif
 
@@ -8121,6 +8182,9 @@ struct CgTarget {
 void testCgCanvas() {
     std::cout << "[TEST 80] Core Graphics canvas backend (scene, images, state, arcs, text, speed)..." << std::endl;
     checkCanvasBackend<ui::CGCanvas, CgTarget>();
+    ui::CGCanvas canvas;
+    checkBuiltInFont(canvas);
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y - 1.33f * theme::type::tooltip.size) < 0.5f);
 }
 #endif
 
@@ -9124,6 +9188,8 @@ public:
     bool fullscreen = false;
     bool setFullscreen(bool on) override { fullscreen = on; return true; }
     void setDarkTitleBar(bool) override {}
+    int textSizes = 0;
+    void applyTextSize() override { ++textSizes; }
     void quitApp() override {}
     bool relaunchElevated() override { return false; }
     void playAlertSound() override {}
@@ -13873,6 +13939,7 @@ int main(int argc, char** argv) {
         testInputCoalescingAndZeroAllocEvents(); std::cout << "Test 38 done\n" << std::flush;
         testHostOutboxAndCachedGeometries(); std::cout << "Test 39 done\n" << std::flush;
         testParallelViewerDecodeAndTabFrameCache(); std::cout << "Test 40 done\n" << std::flush;
+        testJpegTilesSideBySide();
         testAvx2BlitRowBgraOpaque(); std::cout << "Test 41 done\n" << std::flush;
 #if defined(_WIN32)
         testZeroAllocAudioAndStackWideText(); std::cout << "Test 42 done\n" << std::flush;
