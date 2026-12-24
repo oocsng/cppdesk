@@ -493,6 +493,136 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
     hostNet.stop();
 }
 
+// A paste asks for the next pieces before it needs them, and takes only what it asked for
+void testFixesI_PasteAsksAhead() {
+    const uint32_t piece = 64 * 1024, size = 40 * piece + 1234;
+    std::vector<uint8_t> file(size);
+    for (size_t i = 0; i < file.size(); ++i) file[i] = static_cast<uint8_t>(i * 31 + i / 251);
+    const std::vector<VirtualFileEntry> files = { { 0, L"big.bin", size, 0x80 }, { 1, L"other.bin", size, 0x80 } };
+
+    ClipboardFileTransferManager mgr;
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<ClipboardFileRequestHeader> wanted;
+    bool stop = false, wrongRequest = false;
+    size_t most = 0, asked = 0;
+    enum class Peer { Honest, BadHash, TooLong, Unasked, Short } peer = Peer::Honest;
+    auto answer = [&](const ClipboardFileRequestHeader& r, Peer how) {
+        const auto from = file.begin() + static_cast<std::ptrdiff_t>(r.offset);
+        std::vector<uint8_t> data(from, from + static_cast<std::ptrdiff_t>(std::min<uint64_t>(r.length, size - r.offset)));
+        if (how == Peer::Short) data.resize(100);
+        if (how == Peer::TooLong) data.resize(r.length + 1);
+        auto sha = CryptoUtils::sha256(data.data(), data.size());
+        if (how == Peer::BadHash) sha[0] ^= 1;
+        mgr.handleFileChunk(500, r.fileIndex, r.offset, data.data(), data.size(), sha.data());
+    };
+    std::thread other([&] {
+        std::unique_lock<std::mutex> lock(m);
+        for (;;) {
+            cv.wait(lock, [&] { return stop || !wanted.empty(); });
+            if (stop) return;
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));   // the way there and back
+            lock.lock();
+            if (wanted.empty()) continue;
+            const ClipboardFileRequestHeader r = wanted.front();
+            wanted.pop_front();
+            const Peer how = peer;
+            lock.unlock();
+            if (how == Peer::Unasked) {
+                const std::vector<uint8_t> evil(r.length, 0xEE);
+                const auto sha = CryptoUtils::sha256(evil.data(), evil.size());
+                mgr.handleFileChunk(500, 1, r.offset, evil.data(), evil.size(), sha.data());              // another file
+                mgr.handleFileChunk(500, 0, r.offset + 17 * piece, evil.data(), evil.size(), sha.data()); // beyond what may be asked for
+                mgr.handleFileChunk(499, 0, r.offset, evil.data(), evil.size(), sha.data());              // another offer
+                answer(r, Peer::Honest);
+                mgr.handleFileChunk(500, 0, r.offset, evil.data(), evil.size(), sha.data());              // a second answer
+            } else {
+                answer(r, how);
+            }
+            lock.lock();
+        }
+    });
+    auto send = [&](PacketType t, const std::vector<uint8_t>& p) {
+        ClipboardFileRequestHeader r{};
+        if (t != PacketType::CLIPBOARD_FILE_REQUEST || p.size() != sizeof(r)) return true;
+        std::memcpy(&r, p.data(), sizeof(r));
+        std::lock_guard<std::mutex> lock(m);
+        if (r.transferId != 500 || r.length == 0 || r.length > piece || r.offset + r.length > size) wrongRequest = true;
+        wanted.push_back(r);
+        ++asked;
+        most = std::max(most, wanted.size());
+        cv.notify_all();
+        return true;
+    };
+    auto peerIs = [&](Peer how) {
+        std::lock_guard<std::mutex> lock(m);
+        peer = how;
+        wanted.clear();
+        most = asked = 0;
+    };
+    auto readsWhole = [&](uint32_t step) {
+        std::vector<uint8_t> got, part;
+        while (got.size() < size && mgr.fetchChunk(0, got.size(), step, part) && !part.empty()) {
+            // As before: never more than 64 KB at a time, and never less while there is more
+            if (part.size() != std::min<size_t>({ step, piece, size - got.size() })) return false;
+            got.insert(got.end(), part.begin(), part.end());
+        }
+        return got == file;
+    };
+
+    mgr.handleRemoteFileList(500, files, send);
+    for (const uint32_t step : { piece, 1024u * 1024, 40000u, 4096u }) {
+        peerIs(Peer::Honest);
+        TEST_ASSERT(readsWhole(step));
+        std::lock_guard<std::mutex> lock(m);
+        TEST_ASSERT(most > 1 && most <= 16);
+        TEST_ASSERT(asked == 41 && !wrongRequest);
+    }
+    peerIs(Peer::Unasked);
+    TEST_ASSERT(readsWhole(piece));
+    std::vector<uint8_t> out;
+    for (const Peer bad : { Peer::BadHash, Peer::TooLong }) {
+        peerIs(bad);
+        TEST_ASSERT(!mgr.fetchChunk(0, 0, piece, out));
+        peerIs(Peer::Honest);
+        TEST_ASSERT(mgr.fetchChunk(0, 0, piece, out) && out.size() == piece);
+    }
+    // A look at one place asks for that place only
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    peerIs(Peer::Honest);
+    TEST_ASSERT(mgr.fetchChunk(0, 20 * piece + 5, 10, out) && std::equal(out.begin(), out.end(), file.begin() + 20 * piece + 5) && out.size() == 10);
+    { std::lock_guard<std::mutex> lock(m); TEST_ASSERT(asked == 1); }
+    // The file got shorter over there
+    peerIs(Peer::Short);
+    TEST_ASSERT(mgr.fetchChunk(1, 0, piece, out) && out.size() == 100);
+    // Two readers at once may fail, but neither is ever given the other's bytes
+    peerIs(Peer::Honest);
+    std::atomic<int> wrong{0};
+    auto reads = [&](uint64_t from) {
+        std::vector<uint8_t> part;
+        for (uint64_t at = from; at < from + 15 * piece; at += piece) {
+            if (mgr.fetchChunk(0, at, piece, part) && !std::equal(part.begin(), part.end(), file.begin() + static_cast<std::ptrdiff_t>(at))) ++wrong;
+        }
+    };
+    std::thread second([&] { reads(20 * piece); });
+    reads(0);
+    second.join();
+    TEST_ASSERT(wrong == 0);
+    // A cancel ends it, also for pieces that are already here
+    peerIs(Peer::Honest);
+    TEST_ASSERT(mgr.fetchChunk(0, 0, piece, out) && mgr.fetchChunk(0, piece, piece, out));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    mgr.handleFileCancel(500);
+    TEST_ASSERT(!mgr.fetchChunk(0, 2 * piece, piece, out));
+    {
+        std::lock_guard<std::mutex> lock(m);
+        stop = true;
+    }
+    cv.notify_all();
+    other.join();
+}
+
 // An empty clipboard is nothing new to send
 bool fixIEmptyClipboard() {
 #if defined(_WIN32)
@@ -929,6 +1059,7 @@ void testFixesI() {
     testFixesI_NameTakenMeanwhile(base);
     testFixesI_Sessions(base);
     testFixesI_ClipboardBelongsToSession(base);
+    testFixesI_PasteAsksAhead();
     testFixesI_ClipboardFromManyThreads();
     testFixesI_Clipboard(base);
     testFixesI_LongClipboard(base);
