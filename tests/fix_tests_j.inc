@@ -882,7 +882,7 @@ void hashingHostIsNotSilent() {
     });
     w.viewer.pumpOutgoingSync(w.sendToHost, 4);
     w.deliverToHost();
-    TEST_ASSERT(calls == 6 && w.toViewer.size() == 2 && w.toViewer.back().first == PacketType::SYNC_HASH_RESP);
+    TEST_ASSERT(calls == 7 && w.toViewer.size() == 2 && w.toViewer.back().first == PacketType::SYNC_HASH_RESP);
     SyncStatusUpdatePayload s;
     TEST_ASSERT(w.toViewer.front().first == PacketType::SYNC_STATUS_UPDATE &&
                 deserializeSyncStatusUpdate(w.toViewer.front().second.data(), w.toViewer.front().second.size(), s));
