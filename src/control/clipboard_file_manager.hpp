@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <deque>
 #include <mutex>
 #include <condition_variable>
 #include <fstream>
@@ -317,12 +318,16 @@ private:
         float                         transferRateMBs = 0.0f;
     };
 
-    struct PendingChunkRequest {
-        uint32_t             transferId = 0;
+    static constexpr uint32_t CLIPBOARD_PIECE_BYTES = 64 * 1024;   // no version sends more at a time
+    static constexpr size_t   MAX_ASK_AHEAD = 16;                  // pieces asked for and not read yet: 1 MB of memory
+    static constexpr uint32_t NO_FILE = 0xFFFFFFFFu;
+
+    struct AskedPiece {
         uint32_t             fileIndex = 0;
         uint64_t             offset = 0;
         uint32_t             length = 0;
-        bool                 active = false;
+        uint64_t             askedMs = 0;
+        uint32_t             used = 0;   // bytes of data already read
         bool                 completed = false;
         bool                 failed = false;
         std::vector<uint8_t> data;
@@ -334,7 +339,12 @@ private:
         SendPacketFn             activeSendFn;
         OutgoingState            outgoing;
         IncomingState            incoming;
-        PendingChunkRequest      pendingReq;
+        std::deque<AskedPiece>   asked;               // pieces of one file, in the order they are read
+        uint32_t                 readFile = NO_FILE;  // where the last read ended
+        uint64_t                 readOffset = 0;
+        uint64_t                 askOffset = 0;       // the next piece to ask for
+        size_t                   askAhead = 1;        // how many may be asked for at once
+        uint64_t                 fastestMs = 0;       // the shortest wait for a piece of this offer
         uint64_t                 lastOfferSerial = 0;
         bool                     destroyed = false;
     };

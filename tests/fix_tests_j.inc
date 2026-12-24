@@ -1122,6 +1122,40 @@ void blocksWaitForTheHost() {
     fs::remove_all(base, ec);
 }
 
+// Many small files do not each wait for a round trip, and never fill the 128 packets a host queues
+void smallFilesGoTogether() {
+    std::cout << "  [J] small files go together" << std::endl;
+    const fs::path base = freshDir("small");
+    for (int i = 0; i < 100; ++i) put(base / "local" / ("n" + std::to_string(i)), std::string(100 + i, 's'));
+    const std::string big(3 * 1024 * 1024, 'g');
+    put(base / "local" / "n50big", big + "new");
+    put(base / "shared" / "n50big", big);
+    shiftTime(base / "shared" / "n50big", -500);
+    Wire w;
+    w.host.setHostFolder((base / "shared").string(), "", w.sendToViewer);
+    w.preview(base / "local", SyncMode::PushMirror, false);
+    TEST_ASSERT(w.viewer.startSync());
+    size_t most = 0;
+    int trips = 0;
+    bool bigAlone = true;
+    for (; trips < 400 && w.viewer.syncState() == SyncState::Syncing; ++trips) {
+        for (int i = 0; i < 10; ++i) w.viewer.pumpOutgoingSync(w.sendToHost, 4);
+        most = std::max(most, w.toHost.size());
+        for (size_t i = 0; i < w.toHost.size(); ++i) {
+            SyncHashReqPayload q;
+            if (w.toHost[i].first != PacketType::SYNC_HASH_REQ || !deserializeSyncHashReq(w.toHost[i].second.data(), w.toHost[i].second.size(), q)) continue;
+            if (q.relativePath == "n50big") for (size_t k = i + 1; k < w.toHost.size(); ++k) bigAlone = bigAlone && w.toHost[k].first != PacketType::SYNC_DELTA_BLOCK;
+        }
+        w.deliverToHost();
+        w.deliverToViewer();
+    }
+    TEST_ASSERT(w.viewer.syncState() == SyncState::Completed && w.viewer.status().copiedCount == 101);
+    TEST_ASSERT(trips < 60 && most < 128 && bigAlone);
+    TEST_ASSERT(tree(base / "shared") == tree(base / "local") && get(base / "shared" / "n50big") == big + "new");
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
 // The host's reader takes input whatever the sync worker is busy with, and drops an oversized packet unread
 void readerNeverWaits() {
     std::cout << "  [J] the host reads on while sync is busy" << std::endl;
@@ -1596,6 +1630,7 @@ void testFixesJ() {
 #endif
     fixj::longWorkCanStopAndDoesNotBlock();
     fixj::blocksWaitForTheHost();
+    fixj::smallFilesGoTogether();
     fixj::readerNeverWaits();
     fixj::deletesComeInPortions();
     fixj::foldersComeInPortions();
