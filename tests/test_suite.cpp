@@ -53,6 +53,8 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/extensions/Xrandr.h>
+#include <X11/extensions/XShm.h>
 #include <X11/keysym.h>
 #undef CursorShape   // X.h's query-shape constant collides with ui::CursorShape
 #undef Success       // ...and its status code with VirtualDisplayStatusCode::Success
@@ -12298,6 +12300,8 @@ void testRealPipeWire() {
         TEST_ASSERT(w == 320 && h == 240);
         TEST_ASSERT(px[c] == 255 && px[c + 1] == 0 && px[c + 2] == 0 && px[c + 3] == 255);   // a solid blue source
     }
+    std::cout << "  agreed rate: " << stream.rateForTest() << " pictures/s" << std::endl;
+    TEST_ASSERT(stream.rateForTest() == 60);   // what the source offers
     TEST_ASSERT(stream.state() == cppdesk::wayland::PwState::Streaming);
     stream.stop();
 }
@@ -14007,6 +14011,7 @@ int main(int argc, char** argv) {
         testHostEndsSessionWhenSharingEnds(); std::cout << "Test 96 done\n" << std::flush;
         testPulseStream(); std::cout << "Test 98 done\n" << std::flush;
         testLinuxVoiceIntercom(); std::cout << "Test 99 done\n" << std::flush;
+        testX11CaptureReuse(); std::cout << "X11 capture reuse test done\n" << std::flush;
 #endif
 #if defined(__APPLE__)
         testMacWindow(); std::cout << "Test 81 done\n" << std::flush;

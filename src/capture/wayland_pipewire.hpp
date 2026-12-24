@@ -28,6 +28,7 @@ public:
     bool start(int fd, uint32_t nodeId);
     void stop();   // idempotent
     PwState state() const;
+    uint32_t rateForTest() const;   // pictures/s agreed with the desktop, 0 when it named none (tests)
 
 private:
     struct Impl;

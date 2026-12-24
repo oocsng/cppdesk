@@ -1,4 +1,4 @@
-// The name Windows shows on notifications.
+// X11 screen capture between pictures, and the name Windows shows on notifications.
 
 // Windows shows the exe's FileDescription as the sender of its notifications, so it is the name alone.
 void testNotificationName() {
@@ -18,3 +18,177 @@ void testNotificationName() {
     TEST_ASSERT(between("cppdesk.rc", "\"FileDescription\", \"", "\"") == "CppDesk");
     TEST_ASSERT(between("cppdesk.manifest", "<description>", "</description>") == "CppDesk");
 }
+
+#if defined(__linux__)
+// The connection to the display and its shared memory stay between pictures, follow a size change, survive error replies
+// and are given back at the end.
+void testX11CaptureReuse() {
+    std::cout << "[TEST] X11 capture: one connection for many pictures, size changes, errors, nothing left behind..." << std::endl;
+    std::map<std::string, std::string> saved;
+    for (const char* name : {"WAYLAND_DISPLAY", "XDG_SESSION_TYPE"}) {
+        if (const char* v = std::getenv(name)) saved[name] = v;
+        unsetenv(name);
+    }
+    Display* dpy = XOpenDisplay(nullptr);
+    TEST_ASSERT(dpy != nullptr);
+    if (dpy) {
+        const int screen = DefaultScreen(dpy);
+        const Window root = RootWindow(dpy, screen);
+        const int fullW = DisplayWidth(dpy, screen), fullH = DisplayHeight(dpy, screen);
+        XSetWindowAttributes at{};
+        at.override_redirect = True;
+        Window win = XCreateWindow(dpy, root, 0, 0, fullW, fullH, 0, CopyFromParent, InputOutput, CopyFromParent,
+                                   CWOverrideRedirect, &at);
+        XMapRaised(dpy, win);
+        GC gc = XCreateGC(dpy, win, 0, nullptr);
+
+        // One colour everywhere except the last row and column of a w x h screen
+        auto paint = [&](int w, int h, unsigned long inside, unsigned long edge) {
+            XSetForeground(dpy, gc, edge);
+            XFillRectangle(dpy, win, gc, 0, 0, fullW, fullH);
+            XSetForeground(dpy, gc, inside);
+            XFillRectangle(dpy, win, gc, 0, 0, w - 1, h - 1);
+            XSync(dpy, False);
+        };
+        auto shows = [](const ScreenCapturer& cap, int w, int h, unsigned long inside, unsigned long edge) {
+            const auto& f = cap.currentFrameBgra();
+            if (cap.frameWidth() != w || cap.frameHeight() != h || f.size() != static_cast<size_t>(w) * h * 4) return false;
+            auto pixel = [&](int x, int y) {
+                const uint8_t* p = &f[(static_cast<size_t>(y) * w + x) * 4];
+                return static_cast<unsigned long>(p[0] | p[1] << 8 | p[2] << 16);
+            };
+            return pixel(0, 0) == inside && pixel(w / 2, h / 2) == inside && pixel(w - 2, h - 2) == inside &&
+                   pixel(w - 1, 0) == edge && pixel(0, h - 1) == edge && pixel(w - 1, h - 1) == edge;
+        };
+        auto capture = [](ScreenCapturer& cap) {
+            std::vector<EncodedTile> tiles;
+            bool key = false;
+            CursorState cursor;
+            return cap.captureDirtyTiles(false, QualityPreset::Balanced, tiles, key, cursor);
+        };
+        // This process's shared memory: how many pieces, and how many of them are not marked for removal
+        auto segments = [] {
+            std::ifstream in("/proc/sysvipc/shm");
+            std::string line;
+            std::getline(in, line);
+            std::pair<int, int> n{0, 0};
+            while (std::getline(in, line)) {
+                std::istringstream row(line);
+                long key = 0, id = 0, size = 0, creator = 0;
+                std::string perms;
+                row >> key >> id >> perms >> size >> creator;
+                if (creator != getpid()) continue;
+                ++n.first;
+                if (!(std::strtol(perms.c_str(), nullptr, 8) & 01000)) ++n.second;   // SHM_DEST
+            }
+            return n;
+        };
+        auto openFiles = [] {
+            return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), std::filesystem::directory_iterator{});
+        };
+
+        // The screen's size, as a desktop changes it
+        XRRScreenResources* res = XRRGetScreenResourcesCurrent(dpy, root);
+        XRROutputInfo* output = res && res->noutput > 0 ? XRRGetOutputInfo(dpy, res, res->outputs[0]) : nullptr;
+        XRRCrtcInfo* crtc = output && output->crtc ? XRRGetCrtcInfo(dpy, res, output->crtc) : nullptr;
+        TEST_ASSERT(crtc != nullptr);
+        const int smallW = fullW - 320, smallH = fullH - 200;
+        RRMode smallMode = 0;
+        if (crtc) {
+            std::string name = "cppdesk-test";
+            XRRModeInfo info{};
+            info.width = static_cast<unsigned>(smallW);
+            info.height = static_cast<unsigned>(smallH);
+            info.name = name.data();
+            info.nameLength = static_cast<unsigned>(name.size());
+            smallMode = XRRCreateMode(dpy, root, &info);
+            XRRAddOutputMode(dpy, res->outputs[0], smallMode);
+        }
+        auto resize = [&](bool small) {
+            const int w = small ? smallW : fullW, h = small ? smallH : fullH;
+            auto setMode = [&] {
+                XRRSetCrtcConfig(dpy, res, output->crtc, CurrentTime, 0, 0, small ? smallMode : crtc->mode, crtc->rotation, res->outputs, 1);
+            };
+            if (small) setMode();   // the monitor must fit in the screen all the time
+            XRRSetScreenSize(dpy, root, w, h, w * 254 / 960, h * 254 / 960);
+            if (!small) setMode();
+            XSync(dpy, False);
+        };
+
+        const auto segmentsBefore = segments();
+        const auto filesBefore = openFiles();
+        {
+            ScreenCapturer cap;
+            const int opened = ScreenCapturer::x11ConnectionsForTest();
+            for (unsigned long i = 1; i <= 10; ++i) {
+                paint(fullW, fullH, 0x102030 * i, 0xFFFFFF - i);
+                TEST_ASSERT(capture(cap));
+                TEST_ASSERT(shows(cap, fullW, fullH, 0x102030 * i, 0xFFFFFF - i));
+            }
+            TEST_ASSERT(ScreenCapturer::x11ConnectionsForTest() - opened == 1);
+            TEST_ASSERT(segments().first == segmentsBefore.first + (XShmQueryExtension(dpy) ? 1 : 0));
+            TEST_ASSERT(segments().second == segmentsBefore.second);
+
+            if (crtc) {
+                // The screen shrinks before the capturer hears of it: the X server answers with an error
+                resize(true);
+                paint(smallW, smallH, 0x3366CC, 0xFF8800);
+                TEST_ASSERT(!capture(cap));
+                TEST_ASSERT(segments() == segmentsBefore);
+                cap.enumerateMonitors();
+                cap.selectMonitor(0);
+                TEST_ASSERT(capture(cap));
+                TEST_ASSERT(shows(cap, smallW, smallH, 0x3366CC, 0xFF8800));
+
+                resize(false);
+                paint(fullW, fullH, 0x99CC33, 0x112233);
+                cap.enumerateMonitors();
+                cap.selectMonitor(0);
+                TEST_ASSERT(capture(cap));
+                TEST_ASSERT(shows(cap, fullW, fullH, 0x99CC33, 0x112233));
+                TEST_ASSERT(segments().first <= segmentsBefore.first + 1);
+            }
+
+            // A virtual display is not read from X11: the shared memory goes when it is picked
+            uint32_t virtualId = 0;
+            TEST_ASSERT(VirtualDisplayManager::instance().createVirtualDisplay(640, 480, 60, false, &virtualId));
+            const auto monitors = cap.enumerateMonitors();
+            cap.selectMonitor(static_cast<int>(monitors.size()) - 1);
+            TEST_ASSERT(cap.currentMonitor().isVirtual && capture(cap));
+            TEST_ASSERT(segments() == segmentsBefore);
+            VirtualDisplayManager::instance().destroyVirtualDisplay(virtualId);
+            cap.enumerateMonitors();
+            cap.selectMonitor(0);
+            paint(fullW, fullH, 0x5566AA, 0x00FF00);
+            TEST_ASSERT(capture(cap));
+            TEST_ASSERT(shows(cap, fullW, fullH, 0x5566AA, 0x00FF00));
+
+            int pictures = 0;
+            const auto start = std::chrono::steady_clock::now();
+            double seconds = 0;
+            while ((seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()) < 2.0) {
+                paint(fullW, fullH, 0x010203u * (pictures % 80 + 1), 0);
+                if (!capture(cap)) break;
+                ++pictures;
+            }
+            std::cout << "  X11 capture: " << static_cast<int>(pictures / seconds) << " pictures/s at " << fullW << "x" << fullH
+                      << std::endl;
+            TEST_ASSERT(pictures > 0);
+        }
+        TEST_ASSERT(segments() == segmentsBefore);
+        TEST_ASSERT(openFiles() == filesBefore);
+
+        if (smallMode) {
+            XRRDeleteOutputMode(dpy, res->outputs[0], smallMode);
+            XRRDestroyMode(dpy, smallMode);
+        }
+        if (crtc) XRRFreeCrtcInfo(crtc);
+        if (output) XRRFreeOutputInfo(output);
+        if (res) XRRFreeScreenResources(res);
+        XFreeGC(dpy, gc);
+        XDestroyWindow(dpy, win);
+        XCloseDisplay(dpy);
+    }
+    for (const auto& [name, value] : saved) setenv(name.c_str(), value.c_str(), 1);
+}
+#endif

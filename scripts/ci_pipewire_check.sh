@@ -12,7 +12,7 @@ sleep 2
 wireplumber > "$LOGS/wireplumber.log" 2>&1 &
 sleep 3
 gst-launch-1.0 videotestsrc is-live=true pattern=blue \
-  ! video/x-raw,format=BGRx,width=320,height=240,framerate=30/1 \
+  ! video/x-raw,format=BGRx,width=320,height=240,framerate=60/1 \
   ! pipewiresink stream-properties="props,media.class=Video/Source,node.name=cppdesk-test" > "$LOGS/gst.log" 2>&1 &
 sleep 4
 

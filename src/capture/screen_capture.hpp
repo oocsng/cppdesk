@@ -187,6 +187,7 @@ public:
     void setSoundSink(std::function<void(const int16_t* interleavedStereo, size_t frames)> sink) { soundSink_ = std::move(sink); }
     bool takeRestoreTokenChange(std::string& token);
     static int x11CaptureCallsForTest();   // how often the X11 capture path was entered (tests)
+    static int x11ConnectionsForTest();    // how many display connections capturing has opened (tests)
 
     // Privacy Cloak manager
     PrivacyCloakManager& privacyCloak() { return privacyCloak_; }
@@ -216,6 +217,10 @@ private:
     uint64_t                  macLastStartMs_ = 0;
     int                       macLogicalW_ = 0;
     int                       macLogicalH_ = 0;
+#endif
+#if defined(__linux__) || defined(__unix__)
+    struct X11State;
+    std::unique_ptr<X11State> x11_;   // released when a capture fails and at the end
 #endif
 
     // GDI handle recycling cache
