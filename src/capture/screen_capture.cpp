@@ -1109,6 +1109,11 @@ std::vector<MonitorDesc> ScreenCapturer::enumerateMonitors() {
 
 bool ScreenCapturer::selectMonitor(int monitorIndex) {
     if (monitors_.empty()) enumerateMonitors();
+#if defined(_WIN32)
+    wgc_.stop();
+    duplicationRefused_ = false;
+    lastWgcAttemptTick_ = 0;
+#endif
 
     if (monitorIndex == -1) {
         activeMonitorIdx_ = -1;
@@ -1184,12 +1189,58 @@ void ScreenCapturer::releaseDxgi() {
 }
 
 void ScreenCapturer::triggerDxgiAccessLostForTest() {
+#if defined(_WIN32)
+    wgc_.stop();
+    duplicationRefused_ = false;
+#endif
     dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;
     lastDxgiAttemptTick_ = GetTickCount64();
     releaseDxgi();
 }
 
 #if defined(_WIN32)
+void ScreenCapturer::refuseDuplicationForTest(bool wgcStarts) {
+    triggerDxgiAccessLostForTest();
+    duplicationRefused_ = true;
+    lastWgcAttemptTick_ = wgcStarts ? 0 : GetTickCount64();
+}
+
+bool ScreenCapturer::usingWgc() const { return wgc_.running(); }
+
+// Where the monitor is now. False when it is gone.
+static bool readPlace(HMONITOR monitor, MonitorDesc& desc) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    desc.x = info.rcMonitor.left;
+    desc.y = info.rcMonitor.top;
+    return true;
+}
+
+bool ScreenCapturer::captureViaWgc() {
+    if (!duplicationRefused_) return false;
+    if (!wgc_.running()) {
+        const uint64_t now = GetTickCount64();
+        if (now - lastWgcAttemptTick_ < 2000) return false;
+        lastWgcAttemptTick_ = now;
+        // The attached monitor at (or nearest) the cached place, as for duplication
+        if (!wgc_.start(MonitorFromPoint({ activeMonitor_.x, activeMonitor_.y }, MONITOR_DEFAULTTONEAREST))) return false;
+    }
+    const HMONITOR monitor = wgc_.monitor();
+    int w = frameW_, h = frameH_;
+    const bool copied = wgc_.copyLatest(currentFrame_, w, h, frameWritten_);
+    // The picture follows the monitor when the layout changes, so the cover and the pointer must too. GDI copies from there.
+    if (!readPlace(monitor, activeMonitor_)) wgc_.stop();
+    if (!copied || !wgc_.running()) return false;
+    if (w != frameW_ || h != frameH_) {
+        frameW_ = activeMonitor_.width = w;
+        frameH_ = activeMonitor_.height = h;
+        prevTileHashes_.clear();
+    }
+    hasValidFrame_ = true;
+    return true;
+}
+
 bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     releaseDxgi();
 
@@ -1278,6 +1329,7 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
 
     hr = dxgiOutput1->DuplicateOutput(dxgi_->device, &dxgi_->duplication);
     dxgiOutput1->Release();
+    duplicationRefused_ = hr == DXGI_ERROR_UNSUPPORTED;
     if (FAILED(hr) || !dxgi_->duplication) {
         releaseDxgi();
         return false;
@@ -1295,7 +1347,8 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     if (srcFmt == DXGI_FORMAT_B8G8R8A8_UNORM || srcFmt == DXGI_FORMAT_R8G8B8A8_UNORM) {
         texDesc.Format = srcFmt;
     } else {
-        dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;   // let GDI handle HDR desktops
+        dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;   // let WGC or GDI handle HDR desktops
+        duplicationRefused_ = true;
         releaseDxgi();
         return false;
     }
@@ -1318,6 +1371,8 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     return true;
 }
 #else
+bool ScreenCapturer::usingWgc() const { return false; }
+bool ScreenCapturer::captureViaWgc() { return false; }
 bool ScreenCapturer::initDxgiForMonitor(int) { return false; }
 #endif
 
@@ -2042,7 +2097,7 @@ bool ScreenCapturer::captureDirtyTiles(
         auto steadyNow = std::chrono::steady_clock::now();
         uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(steadyNow.time_since_epoch()).count());
 #endif
-        if (now - lastDxgiAttemptTick_ >= 500) {
+        if (!usingWgc() && now - lastDxgiAttemptTick_ >= 500) {
             lastDxgiAttemptTick_ = now;
             if (initDxgiForMonitor(activeMonitorIdx_)) {
                 dxgiRecoveryState_ = DxgiRecoveryState::Active;
@@ -2079,6 +2134,9 @@ bool ScreenCapturer::captureDirtyTiles(
         if (dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active) {
             captured = captureViaDxgi(dxgiUpdated, dxgiDirtyRects, hasExplicitDirtyRects);
             frameWritten_ = dxgiUpdated;
+        } else if (captureViaWgc()) {
+            captured = true;
+            hasExplicitDirtyRects = !frameWritten_;   // nothing new: no tile to look at
         }
         if (!captured || !hasValidFrame_) {
             if (!captureViaGdi()) {

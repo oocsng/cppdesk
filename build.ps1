@@ -19,6 +19,7 @@ $CoreSources = @(
     "src/core/cpace.cpp",
     "src/core/profile.cpp",
     "src/capture/screen_capture.cpp",
+    "src/capture/wgc_capture.cpp",
     "src/capture/avatar_image.cpp",
     "src/control/input_injector.cpp",
     "src/control/shell_clipboard.cpp",
@@ -111,7 +112,8 @@ $Libs = @(
     "-ladvapi32",
     "-lwinmm",
     "-lwinhttp",
-    "-lpsapi"
+    "-lpsapi",
+    "-lruntimeobject"
 )
 
 $Windres = "C:\msys64\ucrt64\bin\windres.exe"

@@ -1,4 +1,5 @@
 #include "network_internal.hpp"
+#include "frame_pacer.hpp"
 #include "../core/cpace.hpp"
 #if defined(_WIN32)
 #include "../control/windows_service_manager.hpp"
@@ -1900,6 +1901,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         ScopedThreadJoiner joinReader{readerThread, endSession};
 
         // Main capture & streaming loop with 15 / 30 / 60 FPS pacing + Automatic Network Congestion FPS Drop
+        FramePacer pacer;
         uint64_t lastClipboardCheck = 0;
         ClipboardTextSender outgoingText;
         uint64_t lastDiagnosticsSend = 0;
@@ -1986,15 +1988,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
             if (gotFrame) {
                 // Detect dynamic desktop resolution change mid-session
-                if (capturer.frameWidth() != currentMonDesc.width || capturer.frameHeight() != currentMonDesc.height) {
-                    {
-                        std::lock_guard<std::mutex> ml(monDescMutex);
-                        currentMonDesc = capturer.currentMonitor();
-                        currentMonDesc.width = capturer.frameWidth();
-                        currentMonDesc.height = capturer.frameHeight();
-                    }
-                    enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
+                bool resized;
+                {
+                    std::lock_guard<std::mutex> ml(monDescMutex);
+                    resized = updateSharedMonitor(currentMonDesc, capturer.currentMonitor(), capturer.frameWidth(), capturer.frameHeight());
                 }
+                if (resized) enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
 
                 if (!dirtyTiles.empty()) {
                     size_t estCap = 6;
@@ -2108,13 +2107,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 }
             }
 
-            uint64_t elapsed = nowTickMs() - frameStart;
-            uint64_t targetInterval = (effectiveFps >= 60) ? 16 :
-                                      (effectiveFps >= 45) ? 22 :
-                                      (effectiveFps >= 30) ? 33 : 66;
-            if (elapsed < targetInterval) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(targetInterval - elapsed));
-            }
+            sleepUntilFrame(pacer.nextWake(std::chrono::steady_clock::now(), effectiveFps));
         }
 
         endSession();

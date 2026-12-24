@@ -50,6 +50,18 @@ inline uint64_t nowTickMs() {
 #endif
 }
 
+// Keeps what the host knows of the shared monitor true: the pointer goes where it says. True when the size changed, which
+// the viewer must hear about.
+inline bool updateSharedMonitor(MonitorDesc& desc, const MonitorDesc& now, int w, int h) {
+    const bool resized = desc.width != w || desc.height != h;
+    if (resized || desc.x != now.x || desc.y != now.y) {
+        desc = now;
+        desc.width = w;
+        desc.height = h;
+    }
+    return resized;
+}
+
 inline void setTcpNoDelay(socket_t s) {
     NetworkEngine::setTcpNoDelay(s);
 }

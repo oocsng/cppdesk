@@ -19,6 +19,7 @@
 #include "../src/net/network_engine.hpp"
 #include "../src/net/updater.hpp"
 #include "../src/net/connection_limiter.hpp"
+#include "../src/net/frame_pacer.hpp"
 #include "../src/net/relay_owner.hpp"
 #include "../src/net/fleet_manager.hpp"
 #include "../src/core/win_compat.hpp"
@@ -13150,6 +13151,7 @@ void testOsAssignedPorts() {
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
 #include "tile_tests.inc"
+#include "fps_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14029,6 +14031,7 @@ int main(int argc, char** argv) {
         testFixesL(); std::cout << "Fix tests L done\n" << std::flush;
         testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
+        testFps(); std::cout << "FPS tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";
