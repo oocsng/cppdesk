@@ -8187,7 +8187,7 @@ void AppUi::onMouseWheel(int delta) {
 }
 
 void AppUi::onCharInput(char16_t ch) {
-    if (showUpdateRequiredModal_ || guiding() || (guideEnterHeld_ && (ch == u'\r' || ch == u'\n'))) {
+    if (showUpdateRequiredModal_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
         return;
     }
     if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas) {
@@ -8368,13 +8368,13 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         return;
     }
-    if (vk == VK_RETURN && guideEnterHeld_) {   // still down from the welcome card, or let go
-        guideEnterHeld_ = isDown;
+    if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
+        if (!isDown) guideKeyHeld_ = 0;
         return;
     }
     if (guiding()) {
         if (!isDown) return;
-        if (vk == VK_RETURN) guideEnterHeld_ = true;
+        if (vk == VK_RETURN || vk == VK_ESCAPE) guideKeyHeld_ = vk;
         if (showWelcome_) {
             if (vk == VK_RETURN) answerWelcome(true);
             else if (vk == VK_ESCAPE) answerWelcome(false);
@@ -9544,7 +9544,7 @@ float AppUi::drawHostPermissionCard(float x, float rx, float y, const ui::HostPe
 void AppUi::onFocusChanged(bool focused) {
     if (focused) systemReducedMotion_ = shell_->systemPrefersReducedMotion();
     if (!focused) {
-        guideEnterHeld_ = false;
+        guideKeyHeld_ = 0;
         mouseLeftDown_ = false;
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;

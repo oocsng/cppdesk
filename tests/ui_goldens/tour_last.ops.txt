@@ -157,22 +157,22 @@ popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 fillPath M0.00,0.00 L1280.00,0.00 L1280.00,800.00 L0.00,800.00 Z M462.00,92.00 A450.00,104.00,12.00,ccw,small L450.00,288.00 A462.00,300.00,12.00,ccw,small L1038.00,300.00 A1050.00,288.00,12.00,ccw,small L1050.00,104.00 A1038.00,92.00,12.00,ccw,small Z c0.00,0.00,0.00,0.55
 pushOpacity 1.00
-fillRoundRect 580.00 306.00 920.00 470.00 r28.00 c0.00,0.00,0.00,0.02
-fillRoundRect 584.00 308.00 916.00 464.00 r24.00 c0.00,0.00,0.00,0.02
-fillRoundRect 587.00 309.50 913.00 459.50 r21.00 c0.00,0.00,0.00,0.02
-fillRoundRect 590.00 311.00 910.00 455.00 r18.00 c0.00,0.00,0.00,0.02
-fillRoundRect 592.00 312.00 908.00 452.00 r16.00 c0.00,0.00,0.00,0.02
-fillRoundRect 593.50 312.75 906.50 449.75 r14.50 c0.00,0.00,0.00,0.02
-fillRoundRect 594.00 312.00 906.00 448.00 r14.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 594.00 312.00 906.00 448.00 r14.00 c0.91,0.91,0.92,1.00 w1.00
+fillRoundRect 580.00 306.00 920.00 486.00 r28.00 c0.00,0.00,0.00,0.02
+fillRoundRect 584.00 308.00 916.00 480.00 r24.00 c0.00,0.00,0.00,0.02
+fillRoundRect 587.00 309.50 913.00 475.50 r21.00 c0.00,0.00,0.00,0.02
+fillRoundRect 590.00 311.00 910.00 471.00 r18.00 c0.00,0.00,0.00,0.02
+fillRoundRect 592.00 312.00 908.00 468.00 r16.00 c0.00,0.00,0.00,0.02
+fillRoundRect 593.50 312.75 906.50 465.75 r14.50 c0.00,0.00,0.00,0.02
+fillRoundRect 594.00 312.00 906.00 464.00 r14.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 594.00 312.00 906.00 464.00 r14.00 c0.91,0.91,0.92,1.00 w1.00
 pushOpacity 1.00
 drawText 612.00 326.00 888.00 348.00 Subheading LC c0.11,0.11,0.12,1.00 |Access
-drawText 612.00 352.00 888.00 390.00 Tooltip LC c0.35,0.35,0.36,1.00 |Set a password and choose what visitors may do. Replay this tour from Settings > General.
+drawText 612.00 352.00 888.00 406.00 Tooltip LC c0.35,0.35,0.36,1.00 |Choose what visitors may do. Set a password from This desk, at the bottom left. Replay this tour from Settings > General.
 popOpacity
-drawText 612.00 402.00 682.00 432.00 Small LC c0.39,0.39,0.41,1.00 |10 of 10
-fillRoundRect 828.00 402.00 888.00 432.00 r7.00 c0.77,0.33,0.18,1.00
-drawText 828.00 402.00 888.00 432.00 Small CC c1.00,1.00,1.00,1.00 |Done
-fillRoundRect 764.00 402.00 820.00 432.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 764.00 402.00 820.00 432.00 Small CC c0.11,0.11,0.12,1.00 |Back
+drawText 612.00 418.00 682.00 448.00 Small LC c0.39,0.39,0.41,1.00 |10 of 10
+fillRoundRect 828.00 418.00 888.00 448.00 r7.00 c0.77,0.33,0.18,1.00
+drawText 828.00 418.00 888.00 448.00 Small CC c1.00,1.00,1.00,1.00 |Done
+fillRoundRect 764.00 418.00 820.00 448.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 764.00 418.00 820.00 448.00 Small CC c0.11,0.11,0.12,1.00 |Back
 popOpacity
 endFrame

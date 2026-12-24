@@ -875,7 +875,7 @@ private:
     bool                    showWelcome_ = false;
     float                   welcomeAnimT_ = 0.0f;
     float                   welcomeAnimVel_ = 0.0f;
-    bool                    guideEnterHeld_ = false;   // the Enter that answered it must not reach the page under it
+    uint16_t                guideKeyHeld_ = 0;         // the Enter or Esc that answered it must not reach the page under it
 
     // The tour
     int                     tourStep_ = -1;            // -1: not running

@@ -14,6 +14,12 @@ void tourKey(UiBench& b, uint16_t vk) {
     b.app->onKey(KeyEvent{ vk, 0, false, false });
 }
 
+// The settings file as it is on disk; the history is in it
+std::string savedConfig(const IdentityManager& id) {
+    std::ifstream in(id.configFilePath(), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
 bool welcomeShown(UiBench& b) { return drawsText(b.settle(), "Welcome to CppDesk"); }
 
 // New people see it once; a config from before it existed is somebody who knows the app
@@ -94,6 +100,26 @@ void testWelcomeKeys() {
         e.settle();
     }
     TEST_ASSERT(e.id.settings().welcomeSeen && e.app->activeTabForTest() == ActiveTab::Dashboard && e.app->sessionTabsForTest().tabCount() == 0);
+}
+
+// Esc closes the card or the tour once: its repeat does not take the window out of full screen, the next press does
+void testGuideHeldEsc() {
+    for (const bool card : { true, false }) {
+        UiBench b(5421);
+        tourKey(b, VK_F11);
+        TEST_ASSERT(b.shell.fullscreen);
+        if (card) b.app->showWelcome();
+        else b.app->startTour();
+        b.settle();
+        for (int i = 0; i < 3; ++i) {
+            b.app->onKey(KeyEvent{ VK_ESCAPE, 0, true, false });
+            b.settle();
+        }
+        TEST_ASSERT(b.app->tourTarget().width() == 0.0f && !welcomeShown(b) && b.shell.fullscreen);
+        b.app->onKey(KeyEvent{ VK_ESCAPE, 0, false, false });
+        tourKey(b, VK_ESCAPE);
+        TEST_ASSERT(!b.shell.fullscreen);
+    }
 }
 
 // It grows from 96% to 100% while it fades in; with Reduce motion it only fades
@@ -427,16 +453,12 @@ void testTourKeepsGlideHome() {
 void testTourSample() {
     TEST_ASSERT(tourSteps().size() == 10);
     const auto path = std::filesystem::temp_directory_path() / "cppdesk_tour_sample.ini";
-    auto saved = [&] {
-        std::ifstream in(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), {});
-    };
     for (const char* page : { "home_desks", "settings_about", "sidebar_collapsed" }) {
         for (int way = 0; way < 2; ++way) {   // to the end, and skipped in the middle of the sample
             UiBench b(5418, page);
             b.id.setConfigPathForTest(path);
             TEST_ASSERT(b.id.save());
-            const std::string file = saved(), before = b.settle();
+            const std::string file = savedConfig(b.id), before = b.settle();
             const ActiveTab tab = b.app->activeTabForTest();
             const size_t history = b.id.recentSessions().size();
             b.app->startTour();
@@ -453,7 +475,7 @@ void testTourSample() {
             }
             if (way == 1) b.app->endTour();
             TEST_ASSERT(b.settle() == before && b.app->activeTabForTest() == tab);
-            TEST_ASSERT(b.id.recentSessions().size() == history && saved() == file);
+            TEST_ASSERT(b.id.recentSessions().size() == history && savedConfig(b.id) == file);
             TEST_ASSERT(b.app->sessionTabsForTest().tabCount() == 0);
         }
     }
@@ -465,6 +487,10 @@ void testTourSample() {
 void testTourSampleGivesWay() {
     {
         UiBench b(5419, "settings_about");
+        b.id.addOrUpdateRecentSession(123456789, "Reception", "127.0.0.1");
+        const std::string file = savedConfig(b.id);
+        const size_t history = b.id.recentSessions().size();
+        TEST_ASSERT(!file.empty() && history > 0);
         b.app->startTour();
         b.app->goToTourStep(6);
         TEST_ASSERT(drawsText(b.settle(), "Sample computer"));
@@ -476,9 +502,11 @@ void testTourSampleGivesWay() {
         const std::string ops = b.frame();
         TEST_ASSERT(!tourShown(ops) && !drawsText(ops, "Sample computer") && !drawsText(ops, "Keyboard shortcuts") && b.app->activeTabForTest() == ActiveTab::Settings);
         TEST_ASSERT(drawsText(b.settle(), "Update required"));
+        TEST_ASSERT(savedConfig(b.id) == file && b.id.recentSessions().size() == history && b.app->sessionTabsForTest().tabCount() == 0);
     }
     {
         FixHHost host(5420);
+        host.id.addOrUpdateRecentSession(123456789, "Reception", "127.0.0.1");
         host.net->setAutoAcceptIncoming(false);
         TEST_ASSERT(host.net->start());
         FakeShell shell;
@@ -488,6 +516,9 @@ void testTourSampleGivesWay() {
             for (int i = 0; i < frames; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
             return rc.serialize();
         };
+        const std::string file = savedConfig(host.id);
+        const size_t history = host.id.recentSessions().size();
+        TEST_ASSERT(!file.empty() && history > 0);
         app.startTour();
         app.goToTourStep(4);
         TEST_ASSERT(drawsText(ops(60), "Sample computer"));
@@ -498,6 +529,7 @@ void testTourSampleGivesWay() {
         TEST_ASSERT(!tourShown(first) && !drawsText(first, "Sample computer") && app.activeTabForTest() == ActiveTab::Dashboard);
         ops(60);
         TEST_ASSERT(app.regionRect("modal_accept").has_value());
+        TEST_ASSERT(savedConfig(host.id) == file && host.id.recentSessions().size() == history && app.sessionTabsForTest().tabCount() == 0);
         host.net->respondToIncomingRequest(false, 0);
         login.get();
         TEST_ASSERT(!tourShown(ops(60)));
@@ -511,6 +543,7 @@ void testTour() {
     testWelcomeSeenConfig();
     testWelcomeCard();
     testWelcomeKeys();
+    testGuideHeldEsc();
     testWelcomeMotion();
     testWelcomeWaits();
     testShowTutorialAgain();

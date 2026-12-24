@@ -37,7 +37,7 @@ inline const std::vector<TourStep>& tourSteps() {
           ActiveTab::RemoteSession, SettingsPage::General, { "sess_disconnect" } },
         { "Picture and sound", "Choose the quality. Very high runs at 60 FPS.",
           ActiveTab::Settings, SettingsPage::PictureSound, { "sett_prof_low", "sett_prof_bal", "sett_prof_high", "sett_prof_ultra" } },
-        { "Access", "Set a password and choose what visitors may do. Replay this tour from Settings > General.",
+        { "Access", "Choose what visitors may do. Set a password from This desk, at the bottom left. Replay this tour from Settings > General.",
           ActiveTab::Settings, SettingsPage::Access, { "sett_auto_accept", "sett_def_perm_input", "sett_def_perm_clip", "sett_def_perm_file" } },
     };
     return steps;
