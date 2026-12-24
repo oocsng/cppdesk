@@ -100,14 +100,14 @@ bool WaylandShare::latestFrame(std::vector<uint8_t>& bgra, int& width, int& heig
         }
     }
     if (source_->broken()) {
-        fail(lk, ShareState::Failed, "The picture of your screen stopped arriving.");
+        fail(lk, ShareState::Failed, "The desktop stopped sending the picture of your screen.");
         return false;
     }
     bool isNew = false;
     if (!source_->sink()->copy(bgra, width, height, isNew)) {
         const auto waited = std::chrono::steady_clock::now() - sourceStartedAt_;
         if (!gotFrame_ && waited > std::chrono::milliseconds(opts_.firstFrameTimeoutMs)) {
-            fail(lk, ShareState::Failed, "The picture of your screen never arrived.");
+            fail(lk, ShareState::Failed, "The desktop never sent a picture of your screen.");
         }
         return false;
     }

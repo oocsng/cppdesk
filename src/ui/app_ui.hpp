@@ -59,7 +59,7 @@ enum class ActiveTab : uint8_t {
     Dashboard     = 0,
     RemoteSession = 1,
     Settings      = 2,
-    Fleet         = 3     // "Do it on all": a grid of paired PCs
+    Fleet         = 3     // "Group control": a grid of paired PCs
 };
 
 enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide };
@@ -114,7 +114,7 @@ enum class DrawerTab : uint8_t {
 
 // UiRect is provided by ui_platform.hpp (using UiRect = UiPlatformRect;)
 
-// The "Do it on all" grid: count 16:9 tiles in ceil(sqrt(count)) columns, centred in area.
+// The "Group control" grid: count 16:9 tiles in ceil(sqrt(count)) columns, centred in area.
 std::vector<UiRect> fleetGridLayout(size_t count, const UiRect& area, float gap);
 // The index of the tile under (x, y), or -1.
 int fleetTileAt(const std::vector<UiRect>& tiles, float x, float y);
@@ -129,7 +129,8 @@ struct ClickRegion {
 enum class UiIcon {
     Grid, Star, Nearby, Tag, Monitor, Folder, Gear, Sidebar, Plus, Back, Pointer, Sound, SoundOff, Chat, Fullscreen,
     Dots, Person, Lock, Globe, Glide, Mic, Check,
-    Power, Pin, Play, Pause, StepBack, StepForward
+    Power, Pin, Play, Pause, StepBack, StepForward,
+    Sun, Moon, UpDown
 };
 
 struct WidgetAnimState {
@@ -163,7 +164,7 @@ public:
     // At most maxBytes of UTF-8 text with "..." at the end when cut, never inside a letter.
     static std::string shorten(const std::string& s, size_t maxBytes);
     void applySnapshotState(const std::string& name);
-    // Opens the "Do it on all" grid on these PCs: the picker's Open grid, and tests.
+    // Opens the "Group control" grid on these PCs: the picker's Open grid, and tests.
     void openFleetGrid(const std::vector<FleetMember>& members);
 
     // Input, already translated by the shell. Coordinates are DIPs.
@@ -178,6 +179,7 @@ public:
     void onCaptureLost();
     bool isTextInputFocused() const { return focusedField_ != FocusedField::None && focusedField_ != FocusedField::RemoteCanvas; }
     ui::CursorShape cursorShape() const;
+    ui::WindowArea windowAreaAt(float x, float y) const;   // Capability::OwnFrame: where the window drags, and its three buttons
 
     // Window events.
     void onResized();
@@ -224,6 +226,11 @@ public:
     ActiveTab activeTabForTest() const { return activeTab_; }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
+    void showGuestForTest(const std::string& name) {
+        snapshotHostStatus_.emplace();
+        snapshotHostStatus_->active = true;
+        snapshotHostStatus_->viewerHostname = name;
+    }
 
 private:
     // WinShell implements services that need the UI state (update download, service actions).
@@ -237,7 +244,7 @@ private:
     unsigned uiDpi() const;
 
     bool                    lastAnimMoving_ = false;
-    uint32_t                idleTickCounter_ = 0;      // onTick repaints every 4th tick when idle
+    uint64_t                restDrawnMs_ = 0;          // when onTick last asked for a frame
     float                   frameWidth_ = 1280.0f;      // size of the last rendered frame, in DIPs
     float                   frameHeight_ = 800.0f;
     bool                    snapshotFrozen_ = false;    // a snapshot state holds animation time still
@@ -302,9 +309,18 @@ private:
     void drawSidebar(float height);
     float drawDeskBlock(float height);
     void drawDeskPopover(float winW, float winH);
+    void drawUserRow(float height);
+    void drawUserMenu(float winW, float winH);
+    void drawThemeButton(float width);
+    void drawWindowButtons(float width);
+    float windowButtonsWidth() const { return shell_->has(ui::Capability::OwnFrame) && !isFullscreen_ ? 3.0f * 46.0f : 0.0f; }
+    void drawBadge(const UiRect& button, ui::Color ground);   // something new or live behind this button
+    bool someoneOnThisDesk() const { return snapshotHostStatus_ ? snapshotHostStatus_->active : network_.hostSessionStatus().active; }
+    void setDarkTheme(bool dark);
     void closeDeskPopover();
     void endPasswordEdit();
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
+    void pickGroup();
     void drawSessionsEmptyView(const UiRect& bounds, float alpha);
     void drawDashboardView(const UiRect& bounds, float alpha = 1.0f);
     void startUpdate();   // download and install where the shell can, else open the release page
@@ -590,6 +606,10 @@ private:
     bool                    deskPopover_ = false;      // the This desk panel: copy, new code, password
     float                   deskPopoverT_ = 0.0f;
     float                   deskPopoverVel_ = 0.0f;
+    bool                    userMenu_ = false;         // the menu of the user panel, bottom left
+    float                   userMenuT_ = 0.0f;
+    float                   userMenuVel_ = 0.0f;
+    bool                    guestSeen_ = false;        // someone was on this desk in the last frame
 
     float                   themeAnimT_ = 0.0f;
     float                   themeAnimVel_ = 0.0f;
@@ -720,7 +740,7 @@ private:
     float                   portForwardModalAnimVel_ = 0.0f;
     std::string             forwardLocalPortEdit_ = "33890";
     std::string             forwardTargetPortEdit_ = "3389";
-    std::string             forwardDescEdit_ = "RDP Remote Desktop";
+    std::string             forwardDescEdit_ = "Remote Desktop (RDP)";
 
     // Dashboard Address Book search & tag filtering (v2.1.0)
     std::string             dashboardFilterTag_ = "All";   // All, Favorites, Nearby or a tag
@@ -734,7 +754,7 @@ private:
     float                   homeScroll_ = 0.0f;
     float                   homeMaxScroll_ = 0.0f;
     float                   homeIntroT_ = 0.0f;        // seconds since Home first showed, capped at 1
-    bool                    homeGridSelect_ = false;   // the list picks paired desks for a "Do it on all" grid
+    bool                    homeGridSelect_ = false;   // the list picks paired desks for a "Group control" grid
     bool                    homeMenu_ = false;
     HomeRow                 homeMenuRow_;
     float                   homeMenuX_ = 0.0f;
@@ -775,7 +795,7 @@ private:
     uint64_t                privacyAskedMs_ = 0;   // 0: nothing asked
     uint32_t                privacyAnswersAtAsk_ = 0;
 
-    // "Do it on all": Home's grid select, then the grid (ActiveTab::Fleet). Keys go to every PC while
+    // "Group control": Home's grid select, then the grid (ActiveTab::Fleet). Keys go to every PC while
     // fleetTypeAll_, else to fleetFocused_; the mouse only ever goes to the tile it is over.
     FleetManager            fleet_;
     uint64_t                glidePickedDesk_ = 0;      // paired PC picked in Settings > Glide, waiting for an edge click
@@ -833,7 +853,7 @@ private:
     float                   updateModalAnimVel_ = 0.0f;
     bool                    isCheckingUpdates_ = false;
     bool                    recordingFailureReported_ = false;
-    std::string             updateStatusText_ = std::string("Version v") + CPP_DESK_VERSION + " (Up to date)";
+    std::string             updateStatusText_ = std::string("Version v") + CPP_DESK_VERSION + " (up to date)";
     UpdateInfo              latestUpdateInfo_{};
     float                   startupUpdateCheckTimer_ = 2.0f;
     bool                    startupCheckTriggered_ = false;

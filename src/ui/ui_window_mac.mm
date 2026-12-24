@@ -1056,6 +1056,7 @@ bool CppDeskWindow::create(void* /*displayContext*/, int /*showCommand*/) {
         std::string title = "CppDesk";
         if (identity_.instanceId() > 1) title += " #" + std::to_string(identity_.instanceId());
         w.window.title = toNs(title);
+        w.window.titleVisibility = NSWindowTitleHidden;   // the Dock and the Window menu still show it
         [w.window center];
         if (identity_.instanceId() > 1) {
             NSPoint o = w.window.frame.origin;

@@ -61,7 +61,9 @@ extern "C" {
 #include <sys/shm.h>
 #include "xlib_threads.hpp"
 #endif
-#if __has_include(<jpeglib.h>)
+#endif
+#if defined(_WIN32) || ((defined(__linux__) || defined(__unix__)) && __has_include(<jpeglib.h>))
+#include <cstdio>
 #include <jpeglib.h>
 #include <csetjmp>
 
@@ -76,7 +78,6 @@ static void safeJpegErrorExit(j_common_ptr cinfo) {
     longjmp(myerr->setjmp_buffer, 1);
 }
 } // namespace
-#endif
 #endif
 #include <zstd.h>
 
@@ -99,27 +100,6 @@ namespace {
 #if defined(_WIN32)
 ULONG_PTR g_gdiplusToken = 0;
 std::once_flag g_gdiplusInitFlag;
-CLSID g_jpegEncoderClsid = {};
-bool g_hasJpegClsid = false;
-
-bool findJpegEncoderClsid(CLSID* pClsid) {
-    UINT num = 0;
-    UINT size = 0;
-    Gdiplus::GetImageEncodersSize(&num, &size);
-    if (size == 0) return false;
-
-    std::vector<uint8_t> buf(size);
-    auto* pImageCodecInfo = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buf.data());
-    Gdiplus::GetImageEncoders(num, size, pImageCodecInfo);
-
-    for (UINT j = 0; j < num; ++j) {
-        if ( std::wcscmp(pImageCodecInfo[j].MimeType, L"image/jpeg") == 0 ) {
-            *pClsid = pImageCodecInfo[j].Clsid;
-            return true;
-        }
-    }
-    return false;
-}
 #endif
 
 constexpr size_t kMaxJpegPixels = 64u * 1024u * 1024u; // 64M pixels (256 MB BGRA)
@@ -215,9 +195,7 @@ void TileCodec::initGdiPlus() {
 #if defined(_WIN32)
     std::call_once(g_gdiplusInitFlag, []() {
         Gdiplus::GdiplusStartupInput input;
-        if (Gdiplus::GdiplusStartup(&g_gdiplusToken, &input, nullptr) == Gdiplus::Ok) {
-            g_hasJpegClsid = findJpegEncoderClsid(&g_jpegEncoderClsid);
-        }
+        Gdiplus::GdiplusStartup(&g_gdiplusToken, &input, nullptr);
     });
 #endif
 }
@@ -248,133 +226,9 @@ bool TileCodec::decompressZstd(const void* src, size_t srcLen, void* dst, size_t
     return !ZSTD_isError(dSize) && dSize == dstCapacity;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || ((defined(__linux__) || defined(__unix__)) && __has_include(<jpeglib.h>))
 
 // No codec lock, here or in decoding: every object is the call's own, so tiles are decoded side by side.
-std::vector<uint8_t> TileCodec::encodeJpeg(const uint8_t* bgra, int width, int height, int quality) {
-    initGdiPlus();
-    if (!g_hasJpegClsid || !bgra || width <= 0 || height <= 0) return {};
-
-    Gdiplus::Bitmap bmp(
-        width,
-        height,
-        width * 4,
-        PixelFormat32bppRGB,
-        const_cast<BYTE*>(bgra)
-    );
-
-    IStream* pStream = SHCreateMemStream(nullptr, 0);
-    if (!pStream) {
-        return {};
-    }
-
-    ULONG q = static_cast<ULONG>(std::clamp(quality, 15, 100));
-    Gdiplus::EncoderParameters params{};
-    params.Count = 1;
-    params.Parameter[0].Guid = Gdiplus::EncoderQuality;
-    params.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
-    params.Parameter[0].NumberOfValues = 1;
-    params.Parameter[0].Value = &q;
-
-    std::vector<uint8_t> result;
-    if (bmp.Save(pStream, &g_jpegEncoderClsid, &params) == Gdiplus::Ok) {
-        STATSTG stat{};
-        if (SUCCEEDED(pStream->Stat(&stat, STATFLAG_NONAME)) && stat.cbSize.QuadPart > 0) {
-            size_t sz = static_cast<size_t>(stat.cbSize.QuadPart);
-            result.resize(sz);
-            LARGE_INTEGER zero{};
-            pStream->Seek(zero, STREAM_SEEK_SET, nullptr);
-            ULONG bytesRead = 0;
-            pStream->Read(result.data(), static_cast<ULONG>(sz), &bytesRead);
-            result.resize(bytesRead);
-        }
-    }
-    pStream->Release();
-    return result;
-}
-
-bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH) {
-    initGdiPlus();
-    if (!jpegData || jpegLen == 0 || jpegLen > static_cast<size_t>((std::numeric_limits<UINT>::max)())) return false;
-
-    int hdrW = 0, hdrH = 0;
-    if (!parseJpegDimensions(jpegData, jpegLen, hdrW, hdrH)) return false;
-    if (static_cast<size_t>(hdrW) * static_cast<size_t>(hdrH) > kMaxJpegPixels) return false;
-
-    IStream* pStream = SHCreateMemStream(jpegData, static_cast<UINT>(jpegLen));
-    if (!pStream) return false;
-
-    bool ok = false;
-    Gdiplus::Bitmap* bmp = Gdiplus::Bitmap::FromStream(pStream, FALSE);
-    if (bmp && bmp->GetLastStatus() == Gdiplus::Ok) {
-        int bmpW = static_cast<int>(bmp->GetWidth());
-        int bmpH = static_cast<int>(bmp->GetHeight());
-        if (bmpW > 0 && bmpH > 0 && bmpW == hdrW && bmpH == hdrH &&
-            static_cast<size_t>(bmpW) * static_cast<size_t>(bmpH) <= kMaxJpegPixels) {
-            Gdiplus::Rect rect(0, 0, bmpW, bmpH);
-            Gdiplus::BitmapData bdata{};
-            if (bmp->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bdata) == Gdiplus::Ok) {
-                outW = bmpW;
-                outH = bmpH;
-                outBgra.resize(static_cast<size_t>(outW) * outH * 4);
-                for (int r = 0; r < outH; ++r) {
-                    const uint8_t* srcRow = static_cast<const uint8_t*>(bdata.Scan0) + r * bdata.Stride;
-                    uint8_t* dstRow = outBgra.data() + static_cast<size_t>(r) * outW * 4;
-                    std::memcpy(dstRow, srcRow, static_cast<size_t>(outW) * 4);
-                }
-                bmp->UnlockBits(&bdata);
-                ok = true;
-            }
-        }
-    }
-    delete bmp;
-    pStream->Release();
-    return ok;
-}
-
-bool TileCodec::decodeJpegIntoCanvas(
-    const uint8_t* jpegData, size_t jpegLen,
-    uint8_t* canvasBgra, int canvasW, int canvasH,
-    uint16_t x, uint16_t y, uint16_t width, uint16_t height)
-{
-    initGdiPlus();
-    if (!jpegData || jpegLen == 0 || jpegLen > static_cast<size_t>((std::numeric_limits<UINT>::max)()) ||
-        !canvasBgra || width == 0 || height == 0) return false;
-    if (static_cast<int>(x) + width > canvasW || static_cast<int>(y) + height > canvasH) return false;
-
-    int hdrW = 0, hdrH = 0;
-    if (!parseJpegDimensions(jpegData, jpegLen, hdrW, hdrH)) return false;
-    if (hdrW != width || hdrH != height ||
-        static_cast<size_t>(hdrW) * static_cast<size_t>(hdrH) > kMaxJpegPixels) return false;
-
-    IStream* pStream = SHCreateMemStream(jpegData, static_cast<UINT>(jpegLen));
-    if (!pStream) return false;
-
-    bool ok = false;
-    Gdiplus::Bitmap* bmp = Gdiplus::Bitmap::FromStream(pStream, FALSE);
-    if (bmp && bmp->GetLastStatus() == Gdiplus::Ok) {
-        int outW = static_cast<int>(bmp->GetWidth());
-        int outH = static_cast<int>(bmp->GetHeight());
-        if (outW == width && outH == height) {
-            Gdiplus::Rect rect(0, 0, outW, outH);
-            Gdiplus::BitmapData bdata{};
-            if (bmp->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bdata) == Gdiplus::Ok) {
-                for (int r = 0; r < height; ++r) {
-                    const uint8_t* srcRow = static_cast<const uint8_t*>(bdata.Scan0) + r * bdata.Stride;
-                    uint8_t* dstRow = canvasBgra + (static_cast<size_t>(y + r) * canvasW + x) * 4;
-                    SimdKernels::blitRowBgraOpaque(dstRow, srcRow, width);
-                }
-                bmp->UnlockBits(&bdata);
-                ok = true;
-            }
-        }
-    }
-    delete bmp;
-    pStream->Release();
-    return ok;
-}
-
-#elif (defined(__linux__) || defined(__unix__)) && __has_include(<jpeglib.h>)
 
 namespace {
 
@@ -386,6 +240,7 @@ bool encodeJpegLibjpeg(
     SafeJpegErrorManager jerr{};
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = safeJpegErrorExit;
+    jerr.pub.output_message = [](j_common_ptr) {};   // damaged tiles would fill stderr
     if (setjmp(jerr.setjmp_buffer)) {
         jpeg_destroy_compress(&cinfo);
         return false;
@@ -395,20 +250,30 @@ bool encodeJpegLibjpeg(
 
     cinfo.image_width = static_cast<JDIMENSION>(width);
     cinfo.image_height = static_cast<JDIMENSION>(height);
+#if defined(JCS_ALPHA_EXTENSIONS)   // libjpeg-turbo reads and writes our pixels as they are
+    cinfo.input_components = 4;
+    cinfo.in_color_space = JCS_EXT_BGRX;
+#else
     cinfo.input_components = 3;
     cinfo.in_color_space = JCS_RGB;
+#endif
     jpeg_set_defaults(&cinfo);
     jpeg_set_quality(&cinfo, std::clamp(quality, 15, 100), TRUE);
     jpeg_start_compress(&cinfo, TRUE);
 
     while (cinfo.next_scanline < cinfo.image_height) {
         const uint8_t* srcRow = bgra + static_cast<size_t>(cinfo.next_scanline) * width * 4;
+#if defined(JCS_ALPHA_EXTENSIONS)
+        (void)rowBuffer;
+        JSAMPROW rowPtr = const_cast<uint8_t*>(srcRow);
+#else
         for (int i = 0; i < width; ++i) {
             rowBuffer[i * 3 + 0] = srcRow[i * 4 + 2]; // R
             rowBuffer[i * 3 + 1] = srcRow[i * 4 + 1]; // G
             rowBuffer[i * 3 + 2] = srcRow[i * 4 + 0]; // B
         }
         JSAMPROW rowPtr = rowBuffer;
+#endif
         jpeg_write_scanlines(&cinfo, &rowPtr, 1);
     }
     jpeg_finish_compress(&cinfo);
@@ -419,13 +284,13 @@ bool encodeJpegLibjpeg(
 bool decodeJpegLibjpeg(
     const uint8_t* jpegData, size_t jpegLen,
     int expectW, int expectH,
-    uint8_t* rowBuffer, uint8_t* bgraDst, int dstStridePixels, int dstX, int dstY, bool useOpaqueBlit,
-    uint8_t* bgraRowTmp)
+    uint8_t* rowBuffer, uint8_t* bgraDst, int dstStridePixels, int dstX, int dstY)
 {
     struct jpeg_decompress_struct cinfo{};
     SafeJpegErrorManager jerr{};
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = safeJpegErrorExit;
+    jerr.pub.output_message = [](j_common_ptr) {};   // damaged tiles would fill stderr
     if (setjmp(jerr.setjmp_buffer)) {
         jpeg_destroy_decompress(&cinfo);
         return false;
@@ -443,7 +308,11 @@ bool decodeJpegLibjpeg(
         return false;
     }
 
+#if defined(JCS_ALPHA_EXTENSIONS)
+    cinfo.out_color_space = JCS_EXT_BGRA;   // opaque
+#else
     cinfo.out_color_space = JCS_RGB;
+#endif
     jpeg_start_decompress(&cinfo);
 
     if (static_cast<int>(cinfo.output_width) != expectW || static_cast<int>(cinfo.output_height) != expectH) {
@@ -453,26 +322,21 @@ bool decodeJpegLibjpeg(
 
     while (cinfo.output_scanline < cinfo.output_height) {
         int r = static_cast<int>(cinfo.output_scanline);
+        uint8_t* dstRow = bgraDst + (static_cast<size_t>(dstY + r) * dstStridePixels + dstX) * 4;
+#if defined(JCS_ALPHA_EXTENSIONS)
+        (void)rowBuffer;
+        JSAMPROW rowPtr = dstRow;
+        jpeg_read_scanlines(&cinfo, &rowPtr, 1);
+#else
         JSAMPROW rowPtr = rowBuffer;
         jpeg_read_scanlines(&cinfo, &rowPtr, 1);
-
-        uint8_t* dstRow = bgraDst + (static_cast<size_t>(dstY + r) * dstStridePixels + dstX) * 4;
-        if (useOpaqueBlit) {
-            for (int i = 0; i < expectW; ++i) {
-                bgraRowTmp[i * 4 + 0] = rowBuffer[i * 3 + 2]; // B
-                bgraRowTmp[i * 4 + 1] = rowBuffer[i * 3 + 1]; // G
-                bgraRowTmp[i * 4 + 2] = rowBuffer[i * 3 + 0]; // R
-                bgraRowTmp[i * 4 + 3] = 0xFF;                 // A
-            }
-            SimdKernels::blitRowBgraOpaque(dstRow, bgraRowTmp, expectW);
-        } else {
-            for (int i = 0; i < expectW; ++i) {
-                dstRow[i * 4 + 0] = rowBuffer[i * 3 + 2]; // B
-                dstRow[i * 4 + 1] = rowBuffer[i * 3 + 1]; // G
-                dstRow[i * 4 + 2] = rowBuffer[i * 3 + 0]; // R
-                dstRow[i * 4 + 3] = 0xFF;                 // A
-            }
+        for (int i = 0; i < expectW; ++i) {
+            dstRow[i * 4 + 0] = rowBuffer[i * 3 + 2]; // B
+            dstRow[i * 4 + 1] = rowBuffer[i * 3 + 1]; // G
+            dstRow[i * 4 + 2] = rowBuffer[i * 3 + 0]; // R
+            dstRow[i * 4 + 3] = 0xFF;                 // A
         }
+#endif
     }
 
     jpeg_finish_decompress(&cinfo);
@@ -510,7 +374,7 @@ bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<
 
     std::vector<uint8_t> rowBuffer(static_cast<size_t>(hdrW) * 3);
     std::vector<uint8_t> decoded(static_cast<size_t>(hdrW) * hdrH * 4);
-    if (!decodeJpegLibjpeg(jpegData, jpegLen, hdrW, hdrH, rowBuffer.data(), decoded.data(), hdrW, 0, 0, false, nullptr)) {
+    if (!decodeJpegLibjpeg(jpegData, jpegLen, hdrW, hdrH, rowBuffer.data(), decoded.data(), hdrW, 0, 0)) {
         return false;
     }
     outW = hdrW;
@@ -534,8 +398,7 @@ bool TileCodec::decodeJpegIntoCanvas(
         static_cast<size_t>(hdrW) * static_cast<size_t>(hdrH) > kMaxJpegPixels) return false;
 
     std::vector<uint8_t> rowBuffer(static_cast<size_t>(width) * 3);
-    std::vector<uint8_t> bgraRow(static_cast<size_t>(width) * 4);
-    return decodeJpegLibjpeg(jpegData, jpegLen, width, height, rowBuffer.data(), canvasBgra, canvasW, x, y, true, bgraRow.data());
+    return decodeJpegLibjpeg(jpegData, jpegLen, width, height, rowBuffer.data(), canvasBgra, canvasW, x, y);
 }
 
 #elif defined(__APPLE__) && __has_include(<ImageIO/ImageIO.h>)
@@ -660,6 +523,20 @@ bool TileCodec::jpegDimensions(const uint8_t* jpegData, size_t jpegLen, int& out
     return parseJpegDimensions(jpegData, jpegLen, outW, outH);
 }
 
+// Tries zstd on a sixteenth of a large tile. A photo is told apart there, before all of it is compressed for nothing.
+static bool samplePacksWorseThan(const uint8_t* bgra, int width, int height, size_t percent) {
+    constexpr int kBands = 4, kBandRows = 4;
+    if (height < kBands * kBandRows) return false;
+    const size_t bandBytes = static_cast<size_t>(width) * 4 * kBandRows;
+    thread_local std::vector<uint8_t> sample;
+    sample.resize(bandBytes * kBands);
+    for (int b = 0; b < kBands; ++b) {
+        const int y = (2 * b + 1) * height / (2 * kBands) - kBandRows / 2;
+        std::memcpy(sample.data() + b * bandBytes, bgra + static_cast<size_t>(y) * width * 4, bandBytes);
+    }
+    return TileCodec::compressZstd(sample.data(), sample.size(), 1).size() > sample.size() * percent / 100;
+}
+
 EncodedTile TileCodec::encodeRect(
     uint16_t x,
     uint16_t y,
@@ -680,27 +557,29 @@ EncodedTile TileCodec::encodeRect(
         return tile;
     }
 
+    // The sample must miss each limit below by a wide margin, so text never becomes a JPEG because of it
     if (preset == QualityPreset::Ultra) {
-        auto zstdData = compressZstd(bgraRect, rawSize, 1);
+        auto zstdData = samplePacksWorseThan(bgraRect, width, height, 60) ? std::vector<uint8_t>{} : compressZstd(bgraRect, rawSize, 1);
         // Prefer lossless Zstd for UI/text unless the tile is large and poorly compressible
         if (!zstdData.empty() && zstdData.size() <= (rawSize * 45) / 100) {
             tile.encoding = TileEncoding::Zstd;
             tile.data = std::move(zstdData);
             return tile;
         }
-        auto jpegData = encodeJpeg(bgraRect, width, height, 90);
+        auto jpegData = encodeJpeg(bgraRect, width, height, 89);   // libjpeg's 89 is GDI+'s 90
         if (!jpegData.empty() && (zstdData.empty() || jpegData.size() < zstdData.size())) {
             tile.encoding = TileEncoding::Jpeg;
             tile.data = std::move(jpegData);
             return tile;
         }
+        if (zstdData.empty()) zstdData = compressZstd(bgraRect, rawSize, 1);
         if (!zstdData.empty()) {
             tile.encoding = TileEncoding::Zstd;
             tile.data = std::move(zstdData);
             return tile;
         }
     } else if (preset == QualityPreset::Balanced) {
-        auto zstdData = compressZstd(bgraRect, rawSize, 1);
+        auto zstdData = samplePacksWorseThan(bgraRect, width, height, 45) ? std::vector<uint8_t>{} : compressZstd(bgraRect, rawSize, 1);
         if (!zstdData.empty() && zstdData.size() <= (rawSize * 22) / 100) {
             tile.encoding = TileEncoding::Zstd;
             tile.data = std::move(zstdData);
@@ -712,6 +591,7 @@ EncodedTile TileCodec::encodeRect(
             tile.data = std::move(jpegData);
             return tile;
         }
+        if (zstdData.empty()) zstdData = compressZstd(bgraRect, rawSize, 1);
         if (!zstdData.empty()) {
             tile.encoding = TileEncoding::Zstd;
             tile.data = std::move(zstdData);
@@ -770,6 +650,17 @@ bool TileCodec::decodeTileIntoCanvas(
             return false;
         }
         pixelSrc = tl_decodeScratch.data();
+    } else if (encoding == TileEncoding::Copy) {
+        uint16_t src[2];
+        if (!tileData || dataSize != sizeof(src)) return false;
+        std::memcpy(src, tileData, sizeof(src));
+        if (static_cast<int>(src[0]) + width > canvasW || static_cast<int>(src[1]) + height > canvasH) return false;
+        for (int i = 0; i < height; ++i) {
+            const int r = src[1] < y ? height - 1 - i : i;   // no row is written over before it is read
+            std::memmove(canvasBgra + (static_cast<size_t>(y + r) * canvasW + x) * 4,
+                         canvasBgra + (static_cast<size_t>(src[1] + r) * canvasW + src[0]) * 4, static_cast<size_t>(width) * 4);
+        }
+        return true;
     } else if (encoding == TileEncoding::RawBGRA) {
         if (!tileData || dataSize != rectBytes) return false;
         pixelSrc = tileData;
@@ -1208,7 +1099,7 @@ std::vector<MonitorDesc> ScreenCapturer::enumerateMonitors() {
         fallback.height = 600;
 #endif
         fallback.isPrimary = true;
-        fallback.name = "Primary Display";
+        fallback.name = "Primary display";
         fallback.isVirtual = false;
         fallback.virtualId = 0;
         monitors_.push_back(fallback);
@@ -1243,7 +1134,7 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
         activeMonitor_.height = std::max(1, maxY - minY);
 #endif
         activeMonitor_.isPrimary = false;
-        activeMonitor_.name = "All Displays (Grid View)";
+        activeMonitor_.name = "All displays";
         activeMonitor_.isVirtual = false;
         activeMonitor_.virtualId = 0;
 
@@ -1638,6 +1529,7 @@ bool ScreenCapturer::captureViaGdi() {
     if (bltOk) {
         std::memcpy(currentFrame_.data(), gdiBits_, static_cast<size_t>(w) * h * 4);
         hasValidFrame_ = true;
+        frameWritten_ = true;
     } else if (!hasValidFrame_) {
         // Fallback synthetic pattern if running inside a headless/sandboxed desktop session
         for (int y = 0; y < h; ++y) {
@@ -1650,6 +1542,7 @@ bool ScreenCapturer::captureViaGdi() {
             }
         }
         hasValidFrame_ = true;
+        frameWritten_ = true;
     }
 
     return hasValidFrame_;
@@ -2002,6 +1895,132 @@ CursorState ScreenCapturer::captureCursorState() const {
     return cs;
 }
 
+// Where the changed tiles' content was before: what is at (x, y) now was at (x + first, y + second). {0, 0}: nothing moved.
+// A guess from a few small patches; the caller compares the pixels.
+static std::pair<int, int> findMove(const uint8_t* now, const uint8_t* before, int w, int h,
+                                    const uint8_t* dirtyMask, int cols, int rows, size_t dirtyCount) {
+    constexpr int kPatches = 8, kPatchW = 16, kPatchH = 8;
+    constexpr int kNear = 64;   // a dragged window is looked for this far in every direction, a scroll over the whole height
+    const size_t stride = static_cast<size_t>(w) * 4;
+    auto at = [stride](const uint8_t* f, int x, int y) { return f + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4; };
+
+    // Patches that start where the colour changes: plain areas look the same everywhere
+    std::pair<int, int> patches[kPatches];
+    int count = 0;
+    size_t seen = 0, next = 0;
+    for (int idx = 0; idx < cols * rows && count < kPatches; ++idx) {
+        if (!dirtyMask[idx] || seen++ < next) continue;
+        const int px = idx % cols * TILE_SIZE, py = idx / cols * TILE_SIZE;
+        const int tw = std::min(TILE_SIZE, w - px), th = std::min(TILE_SIZE, h - py);
+        for (int y = py, found = 0; !found && y + kPatchH <= py + th; y += 4) {
+            const uint8_t* row = at(now, px, y);
+            if (std::memcmp(row, row + 4, static_cast<size_t>(tw - 1) * 4) == 0) continue;
+            for (int x = 0; x + kPatchW <= tw; ++x) {
+                if (std::memcmp(row + x * 4, row + x * 4 + 4, 4) == 0) continue;
+                patches[count++] = { px + x, y };
+                next = seen + dirtyCount / kPatches;
+                found = 1;
+                break;
+            }
+        }
+    }
+
+    std::vector<std::pair<int, int>> votes;
+    auto start = [&](const uint8_t* f, int x, int y) {
+        uint64_t v;
+        std::memcpy(&v, at(f, x, y), sizeof(v));
+        return v;
+    };
+    auto vote = [&](const std::pair<int, int>& p, int x, int y) {
+        const uint8_t *a = at(now, p.first, p.second), *b = at(before, x, y);
+        for (int r = 0; r < kPatchH; ++r) {
+            if (std::memcmp(a + r * stride, b + r * stride, kPatchW * 4) != 0) return;
+        }
+        votes.emplace_back(x - p.first, y - p.second);
+    };
+    // The move most patches agree on, at least two; the shorter one when a pattern repeats
+    auto winner = [&votes] {
+        std::sort(votes.begin(), votes.end());
+        std::pair<int, int> best{ 0, 0 };
+        size_t bestCount = 1;
+        for (size_t i = 0, j = 0; i < votes.size(); i = j) {
+            while (j < votes.size() && votes[j] == votes[i]) ++j;
+            const auto length = [](const std::pair<int, int>& m) { return std::abs(m.first) + std::abs(m.second); };
+            if (j - i > bestCount || (j - i == bestCount && bestCount > 1 && length(votes[i]) < length(best))) {
+                best = votes[i];
+                bestCount = j - i;
+            }
+        }
+        return best;
+    };
+    for (int i = 0; i < count; ++i) {
+        const auto [px, py] = patches[i];
+        const uint64_t first = start(now, px, py);
+        for (int y = 0; y + kPatchH <= h; ++y) {
+            if (start(before, px, y) == first && y != py) vote(patches[i], px, y);
+        }
+    }
+    if (const auto scroll = winner(); scroll.second != 0) return scroll;
+    votes.clear();
+    for (int i = 0; i < count; i += 2) {   // half of them: this looks at far more places
+        const auto [px, py] = patches[i];
+        const uint64_t first = start(now, px, py);
+        for (int y = std::max(0, py - kNear); y <= std::min(h - kPatchH, py + kNear); ++y) {
+            for (int x = std::max(0, px - kNear); x <= std::min(w - kPatchW, px + kNear); ++x) {
+                if (start(before, x, y) == first && x != px) vote(patches[i], x, y);
+            }
+        }
+    }
+    return winner();
+}
+
+// Sends the changed tiles that the viewer can copy from the picture it has, and takes them out of the mask
+void ScreenCapturer::addMovedTiles(uint8_t* dirtyMask, int cols, int rows, size_t dirtyCount, std::vector<EncodedTile>& outTiles) {
+    const std::pair<int, int> move = findMove(currentFrame_.data(), prevFrame_.data(), frameW_, frameH_, dirtyMask, cols, rows, dirtyCount);
+    const int dx = move.first, dy = move.second;   // older clang lets no lambda use a structured binding
+    if (dx == 0 && dy == 0) return;
+    const size_t stride = static_cast<size_t>(frameW_) * 4;
+    auto moved = [&](int tx, int ty) {
+        if (!dirtyMask[static_cast<size_t>(ty) * cols + tx]) return false;
+        const int x = tx * TILE_SIZE, y = ty * TILE_SIZE;
+        const int tw = std::min(TILE_SIZE, frameW_ - x), th = std::min(TILE_SIZE, frameH_ - y);
+        if (x + dx < 0 || y + dy < 0 || x + dx + tw > frameW_ || y + dy + th > frameH_) return false;
+        const uint8_t* now = currentFrame_.data() + y * stride + static_cast<size_t>(x) * 4;
+        const uint8_t* was = prevFrame_.data() + (y + dy) * stride + static_cast<size_t>(x + dx) * 4;
+#if defined(_WIN32)   // elsewhere memcmp is the fast one
+        if (SimdKernels::hasAvx2()) return cppdesk_avx2_tile_diff(was, now, static_cast<int>(stride), tw * 4, th) == 0;
+#endif
+        for (int r = 0; r < th; ++r) {
+            if (std::memcmp(now + r * stride, was + r * stride, static_cast<size_t>(tw) * 4) != 0) return false;
+        }
+        return true;
+    };
+    // In the order in which no copy writes over what a later one reads. Runs of up to 1024 px, the widest tile a viewer takes.
+    constexpr int kMaxRun = 1024 / TILE_SIZE;
+    for (int i = 0; i < rows; ++i) {
+        const int ty = dy > 0 ? i : rows - 1 - i;
+        auto column = [&](int j) { return dx > 0 ? j : cols - 1 - j; };
+        for (int j = 0; j < cols;) {
+            int run = 0;
+            while (run < kMaxRun && j + run < cols && moved(column(j + run), ty)) ++run;
+            if (run == 0) { ++j; continue; }
+            const int tx = std::min(column(j), column(j + run - 1));
+            j += run;
+            std::memset(dirtyMask + static_cast<size_t>(ty) * cols + tx, 0, static_cast<size_t>(run));
+            EncodedTile tile;
+            tile.x = static_cast<uint16_t>(tx * TILE_SIZE);
+            tile.y = static_cast<uint16_t>(ty * TILE_SIZE);
+            tile.width = static_cast<uint16_t>(std::min(frameW_ - tx * TILE_SIZE, run * TILE_SIZE));
+            tile.height = static_cast<uint16_t>(std::min(frameH_ - ty * TILE_SIZE, TILE_SIZE));
+            tile.encoding = TileEncoding::Copy;
+            const uint16_t src[2] = { static_cast<uint16_t>(tile.x + dx), static_cast<uint16_t>(tile.y + dy) };
+            tile.data.resize(sizeof(src));
+            std::memcpy(tile.data.data(), src, sizeof(src));
+            outTiles.push_back(std::move(tile));
+        }
+    }
+}
+
 bool ScreenCapturer::captureDirtyTiles(
     bool forceKeyframe,
     QualityPreset preset,
@@ -2032,6 +2051,20 @@ bool ScreenCapturer::captureDirtyTiles(
         }
     }
 
+    // The last frame, which the viewer has, is kept to find moves in: the new one is written over the one before it.
+    // When no new one comes (nothing changed, or the capture failed) they change places again.
+    prevFrame_.resize(currentFrame_.size());
+    currentFrame_.swap(prevFrame_);
+    frameWritten_ = true;
+    struct SwapBack {
+        ScreenCapturer& c;
+        bool captured = false;
+        void settle() {
+            if (!captured || !c.frameWritten_) c.currentFrame_.swap(c.prevFrame_);
+        }
+        ~SwapBack() { if (!captured) settle(); }
+    } swapBack{ *this };
+
     auto tCapStart = std::chrono::steady_clock::now();
     if (activeMonitor_.isVirtual) {
         captured = VirtualDisplayManager::instance().captureSoftwareSurface(activeMonitor_.virtualId, currentFrame_, frameW_, frameH_);
@@ -2042,8 +2075,10 @@ bool ScreenCapturer::captureDirtyTiles(
         }
     } else {
 #if defined(_WIN32)
+        frameWritten_ = false;
         if (dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active) {
             captured = captureViaDxgi(dxgiUpdated, dxgiDirtyRects, hasExplicitDirtyRects);
+            frameWritten_ = dxgiUpdated;
         }
         if (!captured || !hasValidFrame_) {
             if (!captureViaGdi()) {
@@ -2064,12 +2099,16 @@ bool ScreenCapturer::captureDirtyTiles(
         }
 #endif
     }
+    swapBack.captured = true;
+    swapBack.settle();
     auto tCapEnd = std::chrono::steady_clock::now();
     lastCaptureLatencyMs_ = std::chrono::duration<float, std::milli>(tCapEnd - tCapStart).count();
 
+    bool redacted = false;
     if (privacyCloak_.isEnabled() && !currentFrame_.empty() && frameW_ > 0 && frameH_ > 0) {
         auto rects = privacyCloak_.findSensitiveWindowRects();
         if (!rects.empty()) {
+            redacted = true;
             privacyCloak_.redactCaptureBuffer(
                 currentFrame_.data(), frameW_, frameH_,
                 activeMonitor_.x, activeMonitor_.y, rects
@@ -2085,6 +2124,10 @@ bool ScreenCapturer::captureDirtyTiles(
         }
     }
 
+    // What a cover hid comes back without Windows calling it changed: look at every tile
+    if (redacted || wasRedacted_) hasExplicitDirtyRects = false;
+    wasRedacted_ = redacted || (wasRedacted_ && !frameWritten_);
+
     outCursor = captureCursorState();
     auto tEncStart = std::chrono::steady_clock::now();
 
@@ -2092,8 +2135,10 @@ bool ScreenCapturer::captureDirtyTiles(
     int rows = (frameH_ + TILE_SIZE - 1) / TILE_SIZE;
     size_t totalTiles = static_cast<size_t>(cols) * rows;
 
-    if (prevTileHashes_.size() != totalTiles) {
+    if (prevTileHashes_.size() != totalTiles || prevW_ != frameW_ || prevH_ != frameH_) {
         prevTileHashes_.assign(totalTiles, 0);
+        prevW_ = frameW_;
+        prevH_ = frameH_;
         forceKeyframe = true;
     }
     outIsKeyframe = forceKeyframe;
@@ -2186,6 +2231,8 @@ bool ScreenCapturer::captureDirtyTiles(
     constexpr int MAX_MERGE_ROWS = 4; // 4 * 64 = 256 px
 
     reusableTasks_.clear();
+    constexpr size_t kMinTilesForMove = 8;
+    if (!forceKeyframe && frameWritten_ && dirtyCount >= kMinTilesForMove) addMovedTiles(dirtyMask, cols, rows, dirtyCount, outTiles);
     for (int ty = 0; ty < rows; ++ty) {
         for (int tx = 0; tx < cols; ++tx) {
             size_t idx = static_cast<size_t>(ty) * cols + tx;
@@ -2238,7 +2285,7 @@ bool ScreenCapturer::captureDirtyTiles(
 
     if (!reusableTasks_.empty()) {
         TileThreadPool::instance().parallelEncode(reusableTasks_);
-        outTiles.reserve(reusableTasks_.size());
+        outTiles.reserve(outTiles.size() + reusableTasks_.size());
         for (auto& t : reusableTasks_) {
             outTiles.push_back(std::move(t.result));
         }

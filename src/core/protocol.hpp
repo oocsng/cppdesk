@@ -16,8 +16,8 @@ namespace cppdesk {
 
 constexpr uint32_t PROTOCOL_MAGIC   = 0x43505044; // "CPPD" (CppDesk packet magic)
 constexpr uint32_t RELAY_MAGIC      = 0x4344534B; // "CDSK" (CppDesk relay magic)
-constexpr uint16_t PROTOCOL_VERSION = 4;
-constexpr const char* CPP_DESK_VERSION = "1.1.1";
+constexpr uint16_t PROTOCOL_VERSION = 5;
+constexpr const char* CPP_DESK_VERSION = "1.1.2";
 constexpr uint32_t CPP_DESK_VERSION_NUM = 0x010101;
 
 struct SemanticVersion {
@@ -90,6 +90,7 @@ enum class PacketType : uint8_t {
     PONG                = 0x08,
     DISCONNECT          = 0x09, // Either way. Host -> Viewer may carry a string: why the host ended the session
     TOTP_VERIFY         = 0x0A, // Viewer -> Host: 6-digit TOTP verification code
+    AUTH_CONFIRM        = 0x0B, // Host -> Viewer: u8 slot, 32-byte tag: the host knows the password too. The keys change after it.
 
     // Video & Monitor Control
     VIDEO_CONFIG        = 0x10,
@@ -240,12 +241,12 @@ enum class ConnectionProfile : uint8_t {
 
 inline const char* connectionProfileName(ConnectionProfile profile) {
     switch (profile) {
-        case ConnectionProfile::LowBandwidth:      return "Low Bandwidth";
-        case ConnectionProfile::BalancedBandwidth: return "Balanced Bandwidth";
-        case ConnectionProfile::HighBandwidth:     return "High Bandwidth";
-        case ConnectionProfile::VeryHighBandwidth: return "Very High Bandwidth";
+        case ConnectionProfile::LowBandwidth:      return "Low bandwidth";
+        case ConnectionProfile::BalancedBandwidth: return "Balanced";
+        case ConnectionProfile::HighBandwidth:     return "High";
+        case ConnectionProfile::VeryHighBandwidth: return "Very high";
         case ConnectionProfile::Custom:            return "Custom";
-        default:                                   return "Balanced Bandwidth";
+        default:                                   return "Balanced";
     }
 }
 
@@ -329,7 +330,8 @@ inline uint8_t computeAdaptiveFpsCap(uint8_t userTargetFps, bool adaptiveEnabled
 enum class TileEncoding : uint8_t {
     RawBGRA = 0,
     Zstd    = 1,
-    Jpeg    = 2
+    Jpeg    = 2,
+    Copy    = 3   // u16 x, u16 y: the tile is what the viewer already shows there. Copies run in the order sent, before the frame's other tiles
 };
 
 enum class AuthResultCode : uint8_t {
@@ -345,13 +347,13 @@ enum class AuthResultCode : uint8_t {
 
 // First byte of AUTH_RESPONSE
 constexpr uint8_t AUTH_MODE_NONE           = 0;
-constexpr uint8_t AUTH_MODE_PASSWORD       = 1; // legacy: digest computable from public values, testable offline by an eavesdropper
+// 1 and 3 were password digests that a fake host could test guesses against offline: never use those numbers again
 constexpr uint8_t AUTH_MODE_REBOOT_TOKEN   = 2;
-constexpr uint8_t AUTH_MODE_PASSWORD_BOUND = 3; // digest bound to the ECDH session key (CryptoUtils::bindChallengeResponse)
 constexpr uint8_t AUTH_MODE_PAIRED         = 4; // 32 zero bytes, u16 64 + viewer signature of the 'V' pairing transcript
+constexpr uint8_t AUTH_MODE_CPACE          = 5; // 32 zero bytes, u8 slot count, per slot 65-byte share + 32-byte tag (cpace.hpp)
 
-// Optional trailing byte of AUTH_CHALLENGE; older viewers stop reading before it
-constexpr uint8_t AUTH_CAP_BOUND_RESPONSE  = 0x01;
+// Caps byte of AUTH_CHALLENGE. The challenge ends with u8 slot count and one 65-byte CPace share per slot.
+constexpr uint8_t AUTH_CAP_CPACE           = 0x04;
 // After the caps byte: u8 pairFlags, u16 64 + host pairing public key, u16 64 + host signature of the 'H' transcript
 constexpr uint8_t AUTH_CAP_PAIRING         = 0x02;
 constexpr uint8_t PAIR_FLAG_ALLOW_NEW      = 0x01;

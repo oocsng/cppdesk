@@ -13,6 +13,13 @@ struct FixHWire {
     const PairingKey* hostKey = nullptr;   // loginAsHost: the key it proves, none for a host from before pairing
     uint32_t iterations = CryptoUtils::kDefaultPbkdf2Iterations;   // loginAsHost: what its challenge asks for
     int sendLateMs = 0;  // loginAsViewer: send one more packet after this long, and only then read the answer
+    std::string hostPassword = "pw";   // loginAsHost: what it believes the password is
+    bool confirms = true;              // loginAsHost: proves it knows the password before it accepts
+    std::string viewerPassword;        // loginAsViewer: logs in with it, if set
+    uint8_t viewerMode = AUTH_MODE_CPACE;               // loginAsViewer: the mode number it claims for that
+    std::function<void(cpace::Point&, cpace::Key&)> bend;   // loginAsViewer: changes a share and its tag before they go out
+    std::string helloSeen;             // loginAsViewer: if set, the name it believes its HELLO carried
+    bool confirmed = false;            // loginAsViewer: the host proved it knows the password
     uint64_t firstSeq = 0;   // loginAsHost: the number on its first encrypted frame (loginAsViewer: set txSeq)
 
     ~FixHWire() { close(); }
@@ -58,13 +65,17 @@ struct FixHWire {
         EcdhKeyExchange ecdh;
         if (!ecdh.initialize()) return false;
         const auto& pub = ecdh.localPublicKey();
-        ByteWriter hello;
-        hello.writeU16(PROTOCOL_VERSION);
-        hello.writeU64(viewerId);
-        hello.writeString("FixHViewer");
-        hello.writeU16(static_cast<uint16_t>(pub.size()));
-        hello.writeBytes(pub.data(), pub.size());
-        hello.writeString(version);
+        auto writeHello = [&](ByteWriter& to, const std::string& name) {
+            to.writeU16(PROTOCOL_VERSION);
+            to.writeU64(viewerId);
+            to.writeString(name);
+            to.writeU16(static_cast<uint16_t>(pub.size()));
+            to.writeBytes(pub.data(), pub.size());
+            to.writeString(version);
+        };
+        ByteWriter hello, believed;
+        writeHello(hello, "FixHViewer");
+        writeHello(believed, helloSeen.empty() ? "FixHViewer" : helloSeen);
         FrameHeader h{};
         std::vector<uint8_t> p;
         if (!NetworkEngine::sendFrame(sock, PacketType::HELLO, 0, hello.buffer().data(), hello.buffer().size(), mu)) return false;
@@ -85,17 +96,55 @@ struct FixHWire {
             resp[0] = AUTH_MODE_REBOOT_TOKEN;
             std::memcpy(resp.data() + 1, token.data(), 32);
         }
+        std::array<cpace::LoginSlot, cpace::kMaxLoginSlots> slots;
+        cpace::Bytes sid;
+        confirmed = false;
+        if (!viewerPassword.empty()) {
+            (void)r.readString();
+            r.readU8();   // caps
+            r.readU8();   // pair flags
+            r.readBytesVector(r.readU16());
+            r.readBytesVector(r.readU16());
+            std::array<uint8_t, 16> salt{};
+            r.readBytes(salt.data(), salt.size());
+            const uint32_t iter = r.readU32();
+            sid = cpace::loginSessionId(believed.buffer(), p.data(), p.size() - r.remaining());
+            cpace::Key token{};
+            CryptoUtils::pbkdf2Sha256(viewerPassword, salt.data(), salt.size(), iter, token);
+            resp[0] = viewerMode;
+            const uint8_t n = r.readU8();
+            resp.push_back(n);
+            for (uint8_t i = 0; i < n; ++i) {
+                cpace::Point theirs{};
+                r.readBytes(theirs.data(), theirs.size());
+                if (!slots[i].start(false, token, hostId, viewerId, i, sid) || !slots[i].finish(theirs)) return false;
+                cpace::Point share = slots[i].share();
+                cpace::Key tag = slots[i].ownTag();
+                if (bend) bend(share, tag);
+                resp.insert(resp.end(), share.begin(), share.end());
+                resp.insert(resp.end(), tag.begin(), tag.end());
+            }
+        }
         if (!send(PacketType::AUTH_RESPONSE, resp)) return false;
         if (sendLateMs) {
             std::this_thread::sleep_for(std::chrono::milliseconds(sendLateMs));
             send(PacketType::PING);
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        return waitFor(PacketType::AUTH_RESULT, 8000, [this](const std::vector<uint8_t>& b) {
-                   if (!b.empty()) result = b[0];
-                   if (b.size() > 1) perms = b[1];
-                   return !b.empty() && b[0] == static_cast<uint8_t>(AuthResultCode::Accepted);
-               });
+        for (;;) {
+            if (!readable(8000) || !recv(h, p)) return false;
+            if (h.type == static_cast<uint8_t>(PacketType::AUTH_CONFIRM) && p.size() == 33 && p[0] < slots.size()) {
+                cpace::Key tag{};
+                std::memcpy(tag.data(), p.data() + 1, tag.size());
+                confirmed = slots[p[0]].verifyPeerTag(tag);
+                key = cpace::loginSessionKey(key, slots[p[0]].isk(), sid);
+                if (!confirmed || !tx.initialize(key, false) || !rx.initialize(key, false)) return false;
+            }
+            if (h.type != static_cast<uint8_t>(PacketType::AUTH_RESULT) || p.empty()) continue;
+            result = p[0];
+            if (p.size() > 1) perms = p[1];
+            if (p[0] == static_cast<uint8_t>(AuthResultCode::Accepted)) return true;
+        }
     }
 
     // Plays the host for a viewer that dialled in; the credential it sent lands in mode and digest.
@@ -124,7 +173,8 @@ struct FixHWire {
         w.writeU16(static_cast<uint16_t>(pub.size()));
         w.writeBytes(pub.data(), pub.size());
         w.writeString("");
-        w.writeU8(hostKey ? AUTH_CAP_BOUND_RESPONSE | AUTH_CAP_PAIRING : AUTH_CAP_BOUND_RESPONSE);
+        const cpace::Bytes helloBytes = p;
+        w.writeU8(hostKey ? AUTH_CAP_CPACE | AUTH_CAP_PAIRING : AUTH_CAP_CPACE);
         if (hostKey) {
             PairingKey::Signature sig{};
             if (!hostKey->sign(CryptoUtils::pairingTranscript('H', hostId, viewerId, nonce, pub, viewerPub), sig)) return false;
@@ -137,12 +187,30 @@ struct FixHWire {
         const std::array<uint8_t, 16> salt{};
         w.writeBytes(salt.data(), salt.size());
         w.writeU32(iterations);
+        const cpace::Bytes sid = cpace::loginSessionId(helloBytes, w.buffer().data(), w.buffer().size());
+        cpace::Key token{};
+        cpace::LoginSlot slot;
+        if (!CryptoUtils::pbkdf2Sha256(hostPassword, salt.data(), salt.size(), iterations, token) ||
+            !slot.start(true, token, hostId, viewerId, 0, sid)) return false;
+        w.writeU8(1);
+        w.writeBytes(slot.share().data(), slot.share().size());
         if (!NetworkEngine::sendFrame(sock, PacketType::AUTH_CHALLENGE, 0, w.buffer().data(), w.buffer().size(), mu)) return false;
         if (!ecdh.computeSharedSessionKey(viewerPub.data(), viewerPub.size(), hostId, viewerId, nonce, key)) return false;
         if (!tx.initialize(key, true) || !rx.initialize(key, true)) return false;
         if (!readable(8000) || !recv(h, p) || h.type != static_cast<uint8_t>(PacketType::AUTH_RESPONSE) || p.size() < 33) return false;
         mode = p[0];
         digestHex = CryptoUtils::toHex(p.data() + 1, 32);
+        if (mode == AUTH_MODE_CPACE && confirms && answer == AuthResultCode::Accepted) {
+            cpace::Point theirs{};
+            if (p.size() < 34 + theirs.size() || p[33] != 1) return false;
+            std::memcpy(theirs.data(), p.data() + 34, theirs.size());
+            if (!slot.finish(theirs)) return false;
+            const cpace::Key tag = slot.ownTag();
+            std::vector<uint8_t> proof(1, 0);
+            proof.insert(proof.end(), tag.begin(), tag.end());
+            key = cpace::loginSessionKey(key, slot.isk(), sid);
+            if (!send(PacketType::AUTH_CONFIRM, proof) || !tx.initialize(key, true) || !rx.initialize(key, true)) return false;
+        }
         ByteWriter res;
         res.writeU8(static_cast<uint8_t>(answer));
         res.writeU8(PERM_ALL);
@@ -662,7 +730,7 @@ void fixH_InputDuringLogin() {
     std::string digest;
     const uintptr_t s = l.accept(8000);
     TEST_ASSERT(s != ~uintptr_t(0) && host.loginAsHost(s, 500000011ULL, AuthResultCode::Accepted, mode, digest));
-    TEST_ASSERT(mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(mode == AUTH_MODE_CPACE);
     TEST_ASSERT(host.waitFor(PacketType::INPUT_KEY_EVENT, 5000));   // from here on they arrive
     stop = true;
     hands.join();
@@ -700,7 +768,7 @@ void fixH_RebootTokenViewer() {
     };
 
     viewer.connectToRemote("127.0.0.1:" + std::to_string(a.port), "pw");
-    TEST_ASSERT(serve(a, idA, AuthResultCode::Accepted) && mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(serve(a, idA, AuthResultCode::Accepted) && mode == AUTH_MODE_CPACE);
     TEST_ASSERT(connected());
 
     // Nobody asked for a reboot
@@ -713,14 +781,14 @@ void fixH_RebootTokenViewer() {
     TEST_ASSERT(reboot(token));
     host.close();
     TEST_ASSERT(serve(a, idA, AuthResultCode::InvalidPassword) && mode == AUTH_MODE_REBOOT_TOKEN && digest == token);
-    TEST_ASSERT(serve(a, idA, AuthResultCode::Accepted) && mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(serve(a, idA, AuthResultCode::Accepted) && mode == AUTH_MODE_CPACE);
     TEST_ASSERT(connected() && !viewer.isRebootPending());
     viewer.cancelAutoReconnection();
 
     // Another PC answering at the same address does not get the token
     TEST_ASSERT(reboot(token));
     host.close();
-    TEST_ASSERT(serve(a, idOther, AuthResultCode::Accepted) && mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(serve(a, idOther, AuthResultCode::Accepted) && mode == AUTH_MODE_CPACE);
     TEST_ASSERT(connected());
     viewer.cancelAutoReconnection();
 
@@ -729,7 +797,7 @@ void fixH_RebootTokenViewer() {
     TEST_ASSERT(!viewer.isAutoReconnectingWithToken());
     host.close();
     TEST_ASSERT(fixHWait([&] { return viewer.viewerStats().statusMessage.find("/40") != std::string::npos; }));
-    TEST_ASSERT(serve(a, idA, AuthResultCode::Accepted) && mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(serve(a, idA, AuthResultCode::Accepted) && mode == AUTH_MODE_CPACE);
     TEST_ASSERT(connected());
 
     // Disconnect, then dial another host
@@ -737,7 +805,7 @@ void fixH_RebootTokenViewer() {
     viewer.disconnectViewer();
     TEST_ASSERT(!viewer.isRebootPending() && viewer.rebootResumeToken().empty());
     viewer.connectToRemote("127.0.0.1:" + std::to_string(b.port), "pw");
-    TEST_ASSERT(serve(b, idOther, AuthResultCode::Accepted) && mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(serve(b, idOther, AuthResultCode::Accepted) && mode == AUTH_MODE_CPACE);
     viewer.disconnectViewer();
 }
 

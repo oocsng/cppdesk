@@ -233,6 +233,7 @@ public:
             case ui::WindowPresence::Hidden: ShowWindow(w_.hwnd_, SW_HIDE); break;
         }
     }
+    bool windowMaximized() const override { return w_.hwnd_ && IsZoomed(w_.hwnd_); }
     void setMouseCapture(bool capture) override {
         if (capture) {
             if (w_.hwnd_) SetCapture(w_.hwnd_);
@@ -247,7 +248,7 @@ public:
         if (!w_.hwnd_) return;
         TRACKMOUSEEVENT tme{};
         tme.cbSize = sizeof(tme);
-        tme.dwFlags = TME_LEAVE;
+        tme.dwFlags = w_.frameHot_ ? TME_LEAVE | TME_NONCLIENT : TME_LEAVE;   // the window's own buttons are not client area
         tme.hwndTrack = w_.hwnd_;
         TrackMouseEvent(&tme);
     }
@@ -271,13 +272,13 @@ public:
                              std::function<void(bool, const std::string&)> done) override {
         std::wstring targetPath = AutoUpdater::createStagingExePath();
         if (targetPath.empty()) {
-            done(false, "Failed to prepare secure update staging directory");
+            done(false, "Couldn't create a secure folder for the update");
             return;
         }
         wchar_t currentExe[MAX_PATH]{};
         DWORD exeLen = GetModuleFileNameW(nullptr, currentExe, MAX_PATH);
         if (exeLen == 0 || exeLen >= MAX_PATH) {
-            done(false, "Failed to resolve current executable path");
+            done(false, "Couldn't find the CppDesk program file");
             return;
         }
         std::wstring currExePath(currentExe, exeLen);
@@ -300,7 +301,7 @@ public:
                 }
                 if (!AutoUpdater::validatePeBinary(targetPath)) {
                     DeleteFileW(targetPath.c_str());
-                    done(false, "Validation error: Corrupt PE binary");
+                    done(false, "The update file is damaged");
                     return;
                 }
                 done(true, "Restarting CppDesk...");
@@ -309,7 +310,7 @@ public:
                     CppDeskWindow* self = token->w;
                     if (self && self->hwnd_) PostMessageW(self->hwnd_, WM_APP_FORCE_QUIT, 0, 0);
                 } else {
-                    done(false, "Failed to launch updater helper");
+                    done(false, "Couldn't start the updater");
                 }
             },
             sha256,
@@ -504,6 +505,8 @@ bool CppDeskWindow::create(HINSTANCE hInstance, int nCmdShow) {
         }
     }
 
+    // The frame was measured before this window could answer for it: measure again, now without the title bar
+    SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     applyWindowThemeAttribute();
     DragAcceptFiles(hwnd_, TRUE);
     // When this copy runs as administrator, a link opened by the normal user must still reach it
@@ -703,8 +706,111 @@ LRESULT CALLBACK CppDeskWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+static int resizeEdgePx(HWND hwnd) {
+    const UINT dpi = GetDpiForWindow(hwnd);
+    return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+void CppDeskWindow::extendPageOverTitleBar(NCCALCSIZE_PARAMS& frame) const {
+    RECT& client = frame.rgrc[0];
+    const LONG top = client.top;
+    DefWindowProcW(hwnd_, WM_NCCALCSIZE, TRUE, reinterpret_cast<LPARAM>(&frame));   // keeps the edges that resize, and the shadow
+    client.top = top;
+    if (!IsZoomed(hwnd_)) return;
+    client.top += resizeEdgePx(hwnd_);   // a maximized window hangs over the screen by this much
+    // An auto-hidden taskbar only comes back if the window leaves it a line of pixels
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    auto hidden = [&](UINT edge) {
+        APPBARDATA bar{};
+        bar.cbSize = sizeof(bar);
+        bar.uEdge = edge;
+        bar.rc = mi.rcMonitor;
+        return SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar) != 0;
+    };
+    if (hidden(ABE_TOP)) client.top += 2;
+    if (hidden(ABE_BOTTOM)) client.bottom -= 2;
+    if (hidden(ABE_LEFT)) client.left += 2;
+    if (hidden(ABE_RIGHT)) client.right -= 2;
+}
+
+LRESULT CppDeskWindow::hitTestFrame(POINT screen) const {
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    POINT pt = screen;
+    ScreenToClient(hwnd_, &pt);
+    const int edge = resizeEdgePx(hwnd_);
+    const ui::WindowArea area = app_->windowAreaAt(toDip(pt.x), toDip(pt.y));
+    if (area == ui::WindowArea::Close && (IsZoomed(hwnd_) || pt.y >= edge / 2)) return HTCLOSE;
+    if (!IsZoomed(hwnd_) && pt.y >= 0 && pt.y < edge / 2 + 1) return pt.x < 2 * edge ? HTTOPLEFT : pt.x >= rc.right - 2 * edge ? HTTOPRIGHT : HTTOP;
+    switch (area) {
+        case ui::WindowArea::Caption:  return HTCAPTION;
+        case ui::WindowArea::Minimize: return HTMINBUTTON;
+        case ui::WindowArea::Maximize: return HTMAXBUTTON;   // Windows 11 shows its snap layouts over this
+        default:                       return HTCLIENT;
+    }
+}
+
+// The system knows our three buttons as its own, but we draw them: they light up through AppUi and act on release
+bool CppDeskWindow::handleFrameButton(UINT msg, WPARAM hit, LPARAM lParam) {
+    const bool button = hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
+    if (!button) {
+        if (frameHot_) {
+            frameHot_ = framePressed_ = 0;
+            app_->onMouseLeave();
+        }
+        return false;
+    }
+    POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+    ScreenToClient(hwnd_, &pt);
+    if (!frameHot_) app_->onMouseLeave();   // so it asks for the leave message of this area
+    frameHot_ = static_cast<LRESULT>(hit);
+    app_->onMouseMove(toDip(pt.x), toDip(pt.y));
+    if (msg == WM_NCMOUSEMOVE) return true;
+    const bool down = msg != WM_NCLBUTTONUP;   // a double click is a second press
+    app_->onMouseButton(MouseButtonId::Left, down, toDip(pt.x), toDip(pt.y));
+    if (down) {
+        framePressed_ = frameHot_;
+    } else if (std::exchange(framePressed_, 0) == frameHot_) {
+        PostMessageW(hwnd_, WM_SYSCOMMAND, hit == HTMINBUTTON ? SC_MINIMIZE : hit == HTCLOSE ? SC_CLOSE : IsZoomed(hwnd_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+    }
+    return true;
+}
+
 LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_NCCALCSIZE:
+            if (!wParam || !ownFrame()) break;
+            extendPageOverTitleBar(*reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam));
+            return 0;
+        case WM_NCHITTEST: {
+            if (!ownFrame()) break;
+            const LRESULT hit = DefWindowProcW(hwnd_, msg, wParam, lParam);
+            return hit == HTCLIENT ? hitTestFrame({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) }) : hit;
+        }
+        case WM_NCMOUSEMOVE:
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+        case WM_NCLBUTTONUP:
+            if (handleFrameButton(msg, wParam, lParam)) return 0;
+            break;
+        case WM_NCMOUSELEAVE:
+            handleFrameButton(msg, HTNOWHERE, lParam);
+            break;
+        case WM_NCRBUTTONUP:   // the window menu, as a title bar has it
+            if (wParam == HTCAPTION) {
+                HMENU menu = GetSystemMenu(hwnd_, FALSE);
+                const bool zoomed = IsZoomed(hwnd_);
+                EnableMenuItem(menu, SC_RESTORE, zoomed ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, SC_MAXIMIZE, zoomed ? MF_GRAYED : MF_ENABLED);
+                EnableMenuItem(menu, SC_MOVE, zoomed ? MF_GRAYED : MF_ENABLED);
+                EnableMenuItem(menu, SC_SIZE, zoomed ? MF_GRAYED : MF_ENABLED);
+                const int cmd = TrackPopupMenu(menu, TPM_RETURNCMD, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), 0, hwnd_, nullptr);
+                if (cmd) PostMessageW(hwnd_, WM_SYSCOMMAND, static_cast<WPARAM>(cmd), 0);
+                return 0;
+            }
+            break;
         case WM_SETCURSOR: {
             if (LOWORD(lParam) == HTCLIENT) {
                 shell_->setCursor(app_->cursorShape());
@@ -713,7 +819,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         }
         case WM_MOUSELEAVE:
-            app_->onMouseLeave();
+            if (!frameHot_) app_->onMouseLeave();   // it only moved on to one of the window's own buttons
             return 0;
         case WM_KILLFOCUS:
             app_->onFocusChanged(false);
@@ -838,6 +944,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 1;
 
         case WM_MOUSEMOVE:
+            handleFrameButton(msg, HTCLIENT, lParam);
             app_->onMouseMove(toDip(GET_X_LPARAM(lParam)), toDip(GET_Y_LPARAM(lParam)));
             return 0;
 

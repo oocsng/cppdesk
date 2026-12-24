@@ -97,6 +97,11 @@ private:
     bool loadAppIconPixels(std::vector<uint8_t>& bgra, int& width, int& height);
     void onDropFiles(HDROP hDrop);
     bool setFullscreenWindow(bool on);
+    // The title bar is gone: the page starts at the top edge and AppUi says which part of it is what
+    bool ownFrame() const { return (GetWindowLongPtrW(hwnd_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION; }   // not in full screen
+    void extendPageOverTitleBar(NCCALCSIZE_PARAMS& frame) const;
+    LRESULT hitTestFrame(POINT screen) const;
+    bool handleFrameButton(UINT msg, WPARAM hit, LPARAM lParam);
     void restoreFromTray(NotificationType contextType = NotificationType::GeneralInfo);
 
     // Layout and drawing are in DIPs; Win32 sizes and mouse coordinates are physical pixels.
@@ -109,6 +114,8 @@ private:
     HWND                    hwnd_ = nullptr;
     HMONITOR                monitor_ = nullptr;        // the one updateDpi used
     bool                    draggingFrame_ = false;    // the user is moving or resizing the window
+    LRESULT                 frameHot_ = 0;             // HTMINBUTTON, HTMAXBUTTON or HTCLOSE under the pointer
+    LRESULT                 framePressed_ = 0;         // ... and the one the button went down on
     unsigned                monitorDpi_ = 96;
     unsigned                dpi_ = 96;                 // what everything is drawn at: monitorDpi_ times the user's text size
     WINDOWPLACEMENT         savedWindowPlacement_{};

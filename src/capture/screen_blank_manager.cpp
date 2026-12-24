@@ -116,7 +116,7 @@ static LRESULT CALLBACK BlankCurtainWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
             SelectObject(memDC, hFontPill);
             SetTextColor(memDC, RGB(16, 185, 129));
             RECT pillRc = { cardX + 24, brandRc.bottom + 2, cardX + cardW - 24, brandRc.bottom + 20 };
-            DrawTextW(memDC, L"[ SECURED PRIVACY CURTAIN ACTIVE ]", -1, &pillRc, DT_CENTER | DT_SINGLELINE);
+            DrawTextW(memDC, L"Privacy screen", -1, &pillRc, DT_CENTER | DT_SINGLELINE);
 
             // Custom Security Notice (#CBD5E1, Segoe UI 15pt)
             HFONT hFontNotice = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -156,7 +156,7 @@ static LRESULT CALLBACK BlankCurtainWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
             SelectObject(memDC, hFontFailsafe);
             SetTextColor(memDC, RGB(100, 116, 139));
             RECT hintRc = { cardX + 24, cardRc.bottom - 36, cardX + cardW - 24, cardRc.bottom - 12 };
-            DrawTextW(memDC, L"Local emergency failsafe: Press any host physical key or move mouse to unlock workstation.", -1, &hintRc, DT_CENTER | DT_SINGLELINE);
+            DrawTextW(memDC, L"To end the privacy screen, press any key or move the mouse on this PC.", -1, &hintRc, DT_CENTER | DT_SINGLELINE);
 
             // Transfer backbuffer to screen
             BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
@@ -464,7 +464,7 @@ void ScreenBlankManager::createCurtainWindow() {
     uint64_t deskId = 0;
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
-        activeBrand = brandName_.empty() ? "CppDesk Enterprise Security" : brandName_;
+        activeBrand = brandName_.empty() ? "CppDesk" : brandName_;
         activeNotice = customNotice_.empty() ? "Privacy screen is on. Move the mouse or press a key on this PC to end it." : customNotice_;
         showId = showDeskId_;
         deskId = deskId_;
@@ -481,7 +481,7 @@ void ScreenBlankManager::createCurtainWindow() {
             if (i > 0 && (rawId.size() - i) % 3 == 0) fmtId += "-";
             fmtId += rawId[i];
         }
-        std::string fullText = "Workstation Desk ID: " + fmtId;
+        std::string fullText = "Desk ID: " + fmtId;
         s_curtainConfig.deskIdText = utf8ToWide(fullText);
     } else {
         s_curtainConfig.deskIdText = L"";

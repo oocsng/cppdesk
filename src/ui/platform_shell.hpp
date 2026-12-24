@@ -24,6 +24,7 @@ enum class Capability {
     HostPermissions,     // the OS asks the user to allow screen sharing and control (macOS)
     AutoUpdate,          // download and install a new version from inside the app (Windows, Linux)
     SessionEndLock,      // lock this PC when a session on it ends (Windows)
+    OwnFrame,            // the window has no title bar: the app draws minimize, maximize and close (Windows)
 };
 
 // Permissions a host needs before it can be seen and controlled. Platforms without them report everything allowed.
@@ -34,6 +35,9 @@ struct HostPermissionStatus {
 };
 
 enum class CursorShape { Arrow, Hand, IBeam, ResizeH, ResizeV };
+
+// What a point of the window is to the system, where the app draws its own frame
+enum class WindowArea : uint8_t { Client, Caption, Minimize, Maximize, Close };
 
 enum class WindowPresence : uint8_t { Shown, Minimized, Hidden };   // Hidden = in the tray
 
@@ -92,6 +96,7 @@ public:
     virtual void moveWindowToMonitorAt(Point p) = 0;            // before setFullscreen(true)
     virtual WindowPresence windowPresence() const = 0;
     virtual void setWindowPresence(WindowPresence p) = 0;
+    virtual bool windowMaximized() const { return false; }      // only asked for with Capability::OwnFrame
 
     // Keep receiving mouse events while a button is held outside the window (scrubber drags).
     virtual void setMouseCapture(bool capture) = 0;

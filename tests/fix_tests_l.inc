@@ -33,7 +33,7 @@ void fixL_ReconnectIdentity() {
     const std::initializer_list<const PairingKey*> wrongOnes = {&other, nullptr};
     for (const PairingKey* wrong : wrongOnes) {
         dial();
-        TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+        TEST_ASSERT(serve(&real) && mode == AUTH_MODE_CPACE && connected());
         host.close();
         TEST_ASSERT(!serve(wrong) && mode == 0xFF);
         TEST_ASSERT(refused());
@@ -41,7 +41,7 @@ void fixL_ReconnectIdentity() {
     dial();
     TEST_ASSERT(serve(&real) && connected());
     host.close();
-    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_CPACE && connected());
     const auto proved = me.net->viewerHostKey();
     TEST_ASSERT(proved == real.publicKey());
     for (const PairingKey* wrong : wrongOnes) {
@@ -50,7 +50,7 @@ void fixL_ReconnectIdentity() {
         TEST_ASSERT(refused() && me.net->viewerHostKey() == proved);
     }
     dial(proved);
-    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_PASSWORD_BOUND && connected());
+    TEST_ASSERT(serve(&real) && mode == AUTH_MODE_CPACE && connected());
     // Nothing expected: whoever answers, as before
     dial();
     TEST_ASSERT(serve(&other) && connected() && me.net->viewerHostKey() == other.publicKey());
@@ -320,9 +320,11 @@ void fixL_DeadPeerOptions() {
 void fixL_RelayStaysOff() {
     std::cout << "[FIX-L] the relay on this desk...\n" << std::flush;
     FixHHost host(1);   // only the first instance runs a relay; its config is still in a temp dir
+    AppSettings s = host.id.settings();
+    s.localRelay = true;
+    host.id.updateSettings(s);
     TEST_ASSERT(host.net->start() && host.net->isLocalRelayRunning());
     host.net->stop();
-    AppSettings s = host.id.settings();
     s.localRelay = false;
     host.id.updateSettings(s);
     IdentityManager again(1);
@@ -400,12 +402,14 @@ void fixL_RelayComesUp() {
     {
         FixHHost host(1);
         host.id.setRelayServerAddress("127.0.0.1:" + std::to_string(port));
+        AppSettings s = host.id.settings();
+        s.localRelay = true;
+        host.id.updateSettings(s);
         TEST_ASSERT(host.net->start() && !host.net->isLocalRelayRunning());
         socket_close(taken);
         TEST_ASSERT(fixHWait([&] { return host.net->isLocalRelayRunning(); }, 30000));
         TEST_ASSERT(fixHWait([&] { return host.net->localRelayPeerCount() == 1; }, 30000));
         // Switched off it stays off: the switch saves the setting, then stops the relay
-        AppSettings s = host.id.settings();
         s.localRelay = false;
         host.id.updateSettings(s);
         host.net->stopLocalRelayServer();
@@ -818,7 +822,7 @@ void fixL_ChallengeFloor() {
         TEST_ASSERT(!serve(low) && mode == 0xFF);
         TEST_ASSERT(fixHWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Error; }));
     }
-    TEST_ASSERT(serve(200000) && mode == AUTH_MODE_PASSWORD_BOUND);
+    TEST_ASSERT(serve(200000) && mode == AUTH_MODE_CPACE);
     me.net->disconnectViewer();
 }
 
@@ -861,7 +865,7 @@ void fixL_CallerNotLetIn() {
         app.restoreFromTray(NotificationType::ChatMessage);
         app.onText("private");
         app.onText("\r");
-        TEST_ASSERT(drawK(app).find("|Not sent: the caller has not been let in yet") != std::string::npos);
+        TEST_ASSERT(drawK(app).find("|Not sent. Accept the connection first.") != std::string::npos);
     }
     TEST_ASSERT(fixHWait([&] { return host.net->hostSessionSlotFreeForTest(); }, 15000));
     FixHWire v;
@@ -925,7 +929,9 @@ void fixL_FrameOrder() {
         FixHWire h;
         h.firstSeq = c.first;
         TEST_ASSERT(fixL_ConnectToFake(*me.net, l, h));
-        run(*me.net, h, c.taken, c.back, [&] { return me.net->viewerStats().state == ViewerConnectionState::Reconnecting; });
+        std::vector<uint64_t> taken = c.taken;
+        for (auto& n : taken) ++n;   // the host's proof of the password took a number too
+        run(*me.net, h, taken, c.back + 1, [&] { return me.net->viewerStats().state == ViewerConnectionState::Reconnecting; });
         me.net->disconnectViewer();
     }
 }

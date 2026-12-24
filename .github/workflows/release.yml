@@ -29,7 +29,7 @@ jobs:
         with:
           msystem: UCRT64
           update: false
-          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zstd
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zstd mingw-w64-ucrt-x86_64-libjpeg-turbo
       - name: Check the tag matches the version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -101,12 +101,12 @@ jobs:
       - name: Smoke test the AppImage
         run: |
           ./out/CppDesk-x86_64.AppImage --appimage-extract-and-run --ui-snapshot /tmp/ai
-          test "$(ls /tmp/ai/*.png | wc -l)" -eq 70
+          test "$(ls /tmp/ai/*.png | wc -l)" -eq 73
       - name: Smoke test the .deb
         run: |
           sudo apt-get install -y "./out/cppdesk_${VERSION}_amd64.deb"
           cppdesk --ui-snapshot /tmp/deb
-          test "$(ls /tmp/deb/*.png | wc -l)" -eq 70
+          test "$(ls /tmp/deb/*.png | wc -l)" -eq 73
       - name: Attest Linux packages provenance
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -139,12 +139,12 @@ jobs:
         run: |
           chmod +x out/CppDesk-x86_64.AppImage
           out/CppDesk-x86_64.AppImage --appimage-extract-and-run --ui-snapshot /tmp/clean
-          test "$(ls /tmp/clean/*.png | wc -l)" -eq 70
+          test "$(ls /tmp/clean/*.png | wc -l)" -eq 73
       - name: Install and run the .deb
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./out/cppdesk_*_amd64.deb
           cppdesk --ui-snapshot /tmp/deb
-          test "$(ls /tmp/deb/*.png | wc -l)" -eq 70
+          test "$(ls /tmp/deb/*.png | wc -l)" -eq 73
 
   upload:
     needs: [build-windows, build, packages-on-clean-system]

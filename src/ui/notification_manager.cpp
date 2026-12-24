@@ -190,7 +190,7 @@ void NotificationManager::showContextMenu(int x, int y, const std::string& statu
     AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, IDM_TRAY_STATUS, wStatus.c_str());
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING | (muted_.load() ? MF_CHECKED : MF_UNCHECKED), IDM_TRAY_MUTE, L"Mute Notifications");
+    AppendMenuW(hMenu, MF_STRING | (muted_.load() ? MF_CHECKED : MF_UNCHECKED), IDM_TRAY_MUTE, L"Mute notifications");
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, L"Exit CppDesk");

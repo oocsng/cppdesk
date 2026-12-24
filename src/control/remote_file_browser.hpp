@@ -32,7 +32,7 @@ struct FileBrowserPaneState {
     bool expireLoading(uint64_t nowMs, uint64_t timeoutMs = 10000) {
         if (!isLoading || nowMs - loadStartTick < timeoutMs) return false;
         isLoading = false;
-        statusMessage = "No response from the remote host. It may be running an older version.";
+        statusMessage = "The remote desk didn't respond. It may be running an older version of CppDesk.";
         return true;
     }
 

@@ -1,68 +1,78 @@
 beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
-pushClip 220.00 0.00 1280.00 800.00
-fillEllipse 1064.50 67.00 1.60 1.60 c0.35,0.35,0.36,1.00
-fillEllipse 1070.00 67.00 1.60 1.60 c0.35,0.35,0.36,1.00
-fillEllipse 1075.50 67.00 1.60 1.60 c0.35,0.35,0.36,1.00
-drawText 422.00 48.00 896.00 86.00 Title LC c0.11,0.11,0.12,1.00 |Desks
-fillRoundRect 419.00 97.00 979.00 143.00 r11.00 c0.77,0.33,0.18,0.22
-fillRoundRect 422.00 100.00 976.00 140.00 r8.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 422.00 100.00 976.00 140.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
-drawText 434.00 102.00 964.00 138.00 Body LC c0.39,0.39,0.41,1.00 |Desk ID or name
-pushClip 433.00 102.00 964.00 138.00
-fillRoundRect 433.00 112.00 434.50 128.00 r0.75 c0.77,0.33,0.18,1.00
+pushClip 220.00 44.00 1280.00 800.00
+fillEllipse 1064.50 83.00 1.60 1.60 c0.35,0.35,0.36,1.00
+fillEllipse 1070.00 83.00 1.60 1.60 c0.35,0.35,0.36,1.00
+fillEllipse 1075.50 83.00 1.60 1.60 c0.35,0.35,0.36,1.00
+drawText 422.00 64.00 896.00 102.00 Title LC c0.11,0.11,0.12,1.00 |Desks
+fillRoundRect 419.00 113.00 979.00 159.00 r11.00 c0.77,0.33,0.18,0.22
+fillRoundRect 422.00 116.00 976.00 156.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 422.00 116.00 976.00 156.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
+drawText 434.00 118.00 964.00 154.00 Body LC c0.39,0.39,0.41,1.00 |Desk ID or name
+pushClip 433.00 118.00 964.00 154.00
+fillRoundRect 433.00 128.00 434.50 144.00 r0.75 c0.77,0.33,0.18,1.00
 popClip
-fillRoundRect 986.00 100.00 1078.00 140.00 r8.00 c0.77,0.33,0.18,1.00
-drawText 986.00 100.00 1078.00 140.00 BodyBold CC c1.00,1.00,1.00,1.00 |Connect
-drawText 422.00 274.00 1078.00 300.00 Subheading CC c0.11,0.11,0.12,1.00 |No desks yet
-drawText 422.00 302.00 1078.00 324.00 Body CC c0.35,0.35,0.36,1.00 |Enter a desk ID above, or desks on your network will show up here.
-pushClip 412.00 160.00 1098.00 800.00
+fillRoundRect 986.00 116.00 1078.00 156.00 r8.00 c0.77,0.33,0.18,1.00
+drawText 986.00 116.00 1078.00 156.00 BodyBold CC c1.00,1.00,1.00,1.00 |Connect
+drawText 422.00 290.00 1078.00 316.00 Subheading CC c0.11,0.11,0.12,1.00 |No desks yet
+drawText 422.00 318.00 1078.00 340.00 Body CC c0.35,0.35,0.36,1.00 |Enter a desk ID above. Desks on your network also appear here.
+pushClip 412.00 176.00 1098.00 800.00
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
+strokePath M1254.00,14.60 A1261.40,22.00,4.95,ccw,small A1254.00,14.60,7.40,cw,large c0.35,0.35,0.36,1.00 w1.50
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 fillRoundRect 0.00 0.00 220.00 800.00 r0.00 c0.96,0.96,0.96,1.00
 fillRoundRect 219.00 0.00 220.00 800.00 r0.00 c0.91,0.91,0.92,1.00
-fillRoundRect 10.00 488.00 210.00 489.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 20.00 498.00 200.00 520.00 BodyBold LC c0.11,0.11,0.12,1.00 |Allow screen sharing
-drawText 20.00 522.00 200.00 602.00 Tooltip LC c0.35,0.35,0.36,1.00 |macOS asks you to allow two things before CppDesk can show your screen to someone and let them use your mouse and keyboard. Turn both on below.
-drawText 20.00 612.00 142.00 640.00 BodyBold LC c0.11,0.11,0.12,1.00 |Screen Recording
+fillRoundRect 10.00 744.00 210.00 745.00 r0.00 c0.91,0.91,0.92,1.00
+fillEllipse 32.00 772.00 13.00 13.00 c0.53,0.31,0.46,1.00
+drawText 19.00 759.00 45.00 785.00 Small CC c1.00,1.00,1.00,1.00 |J
+drawText 54.00 751.00 84.00 793.00 BodyBold LC c0.11,0.11,0.12,1.00 |Jane
+drawText 87.00 751.00 182.00 793.00 Small LC c0.39,0.39,0.41,1.00 |· Studio PC
+strokePath M192.62,770.32 L195.00,767.94 L197.38,770.32 c0.39,0.39,0.41,1.00 w1.05
+strokePath M192.62,773.68 L195.00,776.06 L197.38,773.68 c0.39,0.39,0.41,1.00 w1.05
+fillRoundRect 10.00 432.00 210.00 433.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 20.00 442.00 200.00 464.00 BodyBold LC c0.11,0.11,0.12,1.00 |Allow screen sharing
+drawText 20.00 466.00 200.00 546.00 Tooltip LC c0.35,0.35,0.36,1.00 |macOS asks you to allow two things before CppDesk can show your screen to someone and let them use your mouse and keyboard. Turn both on below.
+drawText 20.00 556.00 142.00 584.00 BodyBold LC c0.11,0.11,0.12,1.00 |Screen Recording
+fillRoundRect 144.00 556.00 200.00 584.00 r7.00 c0.77,0.33,0.18,1.00
+drawText 144.00 556.00 200.00 584.00 Small CC c1.00,1.00,1.00,1.00 |Allow...
+drawText 20.00 586.00 200.00 602.00 Tooltip LC c0.35,0.35,0.36,1.00 |lets others see your screen
+drawText 20.00 612.00 142.00 640.00 BodyBold LC c0.11,0.11,0.12,1.00 |Accessibility
 fillRoundRect 144.00 612.00 200.00 640.00 r7.00 c0.77,0.33,0.18,1.00
 drawText 144.00 612.00 200.00 640.00 Small CC c1.00,1.00,1.00,1.00 |Allow...
-drawText 20.00 642.00 200.00 658.00 Tooltip LC c0.35,0.35,0.36,1.00 |lets others see your screen
-drawText 20.00 668.00 142.00 696.00 BodyBold LC c0.11,0.11,0.12,1.00 |Accessibility
-fillRoundRect 144.00 668.00 200.00 696.00 r7.00 c0.77,0.33,0.18,1.00
-drawText 144.00 668.00 200.00 696.00 Small CC c1.00,1.00,1.00,1.00 |Allow...
-drawText 20.00 698.00 200.00 730.00 Tooltip LC c0.35,0.35,0.36,1.00 |lets others use your mouse and keyboard
-drawText 20.00 740.00 180.00 766.00 Heading LC c0.11,0.11,0.12,1.00 |482 910 375
-fillEllipse 190.15 753.00 1.12 1.12 c0.39,0.39,0.41,1.00
-fillEllipse 194.00 753.00 1.12 1.12 c0.39,0.39,0.41,1.00
-fillEllipse 197.85 753.00 1.12 1.12 c0.39,0.39,0.41,1.00
-drawText 20.00 765.00 200.00 783.00 Small LC c0.35,0.35,0.36,1.00 |Code k7m2qpx4
-pushClip 0.00 0.00 219.00 488.00
-fillRoundRect 10.00 36.00 210.00 68.00 r7.00 c0.92,0.92,0.93,1.00
-drawText 20.00 12.00 200.00 36.00 Small LC c0.39,0.39,0.41,1.00 |Desks
-strokeRoundRect 21.69 45.98 36.31 55.44 r1.72 c0.66,0.26,0.12,1.00 w1.29
-strokePath M29.00,55.44 L29.00,58.45 c0.66,0.26,0.12,1.00 w1.29
-strokePath M25.56,58.45 L32.44,58.45 c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 36.00 200.00 68.00 BodyBold LC c0.11,0.11,0.12,1.00 |All
-setTransform 7.22 0.00 0.00 7.22 29.00 84.52
+drawText 20.00 642.00 200.00 674.00 Tooltip LC c0.35,0.35,0.36,1.00 |lets others use your mouse and keyboard
+drawText 20.00 684.00 180.00 710.00 Heading LC c0.11,0.11,0.12,1.00 |482 910 375
+fillEllipse 190.15 697.00 1.12 1.12 c0.39,0.39,0.41,1.00
+fillEllipse 194.00 697.00 1.12 1.12 c0.39,0.39,0.41,1.00
+fillEllipse 197.85 697.00 1.12 1.12 c0.39,0.39,0.41,1.00
+drawText 20.00 709.00 200.00 727.00 Small LC c0.35,0.35,0.36,1.00 |Code k7m2qpx4
+pushClip 0.00 44.00 219.00 432.00
+fillRoundRect 10.00 72.00 210.00 104.00 r7.00 c0.92,0.92,0.93,1.00
+drawText 20.00 48.00 200.00 72.00 Small LC c0.39,0.39,0.41,1.00 |Desks
+strokeRoundRect 21.69 81.98 36.31 91.44 r1.72 c0.66,0.26,0.12,1.00 w1.29
+strokePath M29.00,91.44 L29.00,94.45 c0.66,0.26,0.12,1.00 w1.29
+strokePath M25.56,94.45 L32.44,94.45 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 72.00 200.00 104.00 BodyBold LC c0.11,0.11,0.12,1.00 |All
+setTransform 7.22 0.00 0.00 7.22 29.00 120.52
 strokePath M-0.00,-1.00 L0.25,-0.34 L0.95,-0.31 L0.40,0.13 L0.59,0.81 L-0.00,0.42 L-0.59,0.81 L-0.40,0.13 L-0.95,-0.31 L-0.25,-0.34 Z c0.66,0.26,0.12,1.00 w0.18
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
-drawText 48.00 68.00 200.00 100.00 Body LC c0.11,0.11,0.12,1.00 |Favorites
-fillEllipse 29.00 120.82 1.38 1.38 c0.66,0.26,0.12,1.00
-strokePath M25.99,117.81 A32.01,117.81,4.26,cw,small c0.66,0.26,0.12,1.00 w1.29
-strokePath M23.24,115.05 A34.76,115.05,8.17,cw,small c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 100.00 200.00 132.00 Body LC c0.11,0.11,0.12,1.00 |Nearby
-drawText 20.00 146.00 200.00 170.00 Small LC c0.39,0.39,0.41,1.00 |More
-strokePath M21.69,191.59 L21.69,180.41 L26.42,180.41 L28.31,182.73 L36.31,182.73 L36.31,191.59 Z c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 170.00 200.00 202.00 Body LC c0.11,0.11,0.12,1.00 |Files
-strokePath M22.12,214.39 L24.36,214.39 c0.66,0.26,0.12,1.00 w1.29
-strokePath M28.83,214.39 L35.88,214.39 c0.66,0.26,0.12,1.00 w1.29
-strokeEllipse 26.59 214.39 2.24 2.24 c0.66,0.26,0.12,1.00 w1.29
-strokePath M22.12,221.61 L29.17,221.61 c0.66,0.26,0.12,1.00 w1.29
-strokePath M33.64,221.61 L35.88,221.61 c0.66,0.26,0.12,1.00 w1.29
-strokeEllipse 31.41 221.61 2.24 2.24 c0.66,0.26,0.12,1.00 w1.29
-drawText 48.00 202.00 200.00 234.00 Body LC c0.11,0.11,0.12,1.00 |Settings
+drawText 48.00 104.00 200.00 136.00 Body LC c0.11,0.11,0.12,1.00 |Favorites
+fillEllipse 29.00 156.82 1.38 1.38 c0.66,0.26,0.12,1.00
+strokePath M25.99,153.81 A32.01,153.81,4.26,cw,small c0.66,0.26,0.12,1.00 w1.29
+strokePath M23.24,151.05 A34.76,151.05,8.17,cw,small c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 136.00 200.00 168.00 Body LC c0.11,0.11,0.12,1.00 |Nearby
+drawText 20.00 182.00 200.00 206.00 Small LC c0.39,0.39,0.41,1.00 |Tools
+strokePath M21.69,227.59 L21.69,216.41 L26.42,216.41 L28.31,218.73 L36.31,218.73 L36.31,227.59 Z c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 206.00 200.00 238.00 Body LC c0.11,0.11,0.12,1.00 |Files
+strokePath M25.56,248.67 L34.16,254.00 L25.56,259.33 Z c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 238.00 200.00 270.00 Body LC c0.11,0.11,0.12,1.00 |Recordings
+strokeRoundRect 22.55 279.55 27.88 284.88 r1.38 c0.66,0.26,0.12,1.00 w1.29
+strokeRoundRect 30.12 279.55 35.45 284.88 r1.38 c0.66,0.26,0.12,1.00 w1.29
+strokeRoundRect 22.55 287.12 27.88 292.45 r1.38 c0.66,0.26,0.12,1.00 w1.29
+strokeRoundRect 30.12 287.12 35.45 292.45 r1.38 c0.66,0.26,0.12,1.00 w1.29
+drawText 48.00 270.00 200.00 302.00 Body LC c0.11,0.11,0.12,1.00 |Group control
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+strokeRoundRect 17.50 15.50 34.50 28.50 r2.40 c0.35,0.35,0.36,1.00 w1.50
+strokePath M23.20,15.50 L23.20,28.50 c0.35,0.35,0.36,1.00 w1.50
 endFrame

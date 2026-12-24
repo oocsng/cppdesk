@@ -43,6 +43,11 @@ struct UiBench {
         return true;
     }
     bool has(const std::string& id_) const { return app->regionRect(id_).has_value(); }
+    bool openSettings() {   // through the user panel, bottom left
+        if (!click("user_panel")) return false;
+        settle();
+        return click("user_settings");
+    }
 };
 
 bool drawsText(const std::string& ops, const std::string& text) { return ops.find("|" + text + "\n") != std::string::npos; }
@@ -152,7 +157,7 @@ void testUiHoverNames() {
     const auto row = b.app->regionRect("sett_def_perm_input");
     TEST_ASSERT(row.has_value());
     if (!row) return;
-    const std::string help = "They can move your mouse and type.";
+    const std::string help = "Lets the other person use your mouse and keyboard.";
     auto tips = [&](const std::string& ops) { return ops.find(" Tooltip ") != std::string::npos && drawsText(ops, help); };
     b.moveTo(row->centerX(), row->centerY());
     std::string ops;
@@ -198,11 +203,11 @@ void testUiSidebarKeepsTheGuest() {
     // The list above gives way: it scrolls to its last row
     b.app->switchTabForTest(ActiveTab::Dashboard);
     b.settle();
-    TEST_ASSERT(!b.has("side_settings"));
-    b.moveTo(100.0f, 60.0f);
-    for (int i = 0; i < 12; ++i) b.app->onWheel(0.0f, -120.0f, 100.0f, 60.0f);
+    TEST_ASSERT(!b.has("side_files"));
+    b.moveTo(100.0f, 80.0f);
+    for (int i = 0; i < 12; ++i) b.app->onWheel(0.0f, -120.0f, 100.0f, 80.0f);
     b.settle();
-    TEST_ASSERT(b.has("side_settings") && b.has("btn_disc_host"));
+    TEST_ASSERT(b.has("side_files") && b.has("btn_disc_host") && b.has("user_panel"));
 }
 
 void testUiSidebarNavigates() {
@@ -229,7 +234,7 @@ void testUiSidebarNavigates() {
     ops = b.settle();
     TEST_ASSERT(std::fabs(highlight(ops) - fav->top) < 0.5f);
     TEST_ASSERT(b.has("home_row_0") && !b.has("home_row_1"));   // one favorite
-    TEST_ASSERT(b.click("side_settings"));
+    TEST_ASSERT(b.openSettings());
     TEST_ASSERT(!drawsText(b.settle(), "Desk ID or name") && !b.has("btn_connect"));
     TEST_ASSERT(b.click("side_back"));
     b.settle();
@@ -392,18 +397,18 @@ void testUiSessionBarWhenBusy() {
 // The sidebar makes room for a session and comes back over the picture when asked
 void testUiSessionSidebar() {
     UiBench b(5022, "session_view");
-    TEST_ASSERT(!b.has("side_settings"));
+    TEST_ASSERT(!b.has("user_panel"));
     TEST_ASSERT(b.click("sess_sidebar"));
     b.settle();
-    TEST_ASSERT(b.has("side_settings"));
+    TEST_ASSERT(b.has("user_panel"));
     b.moveTo(800.0f, 500.0f);
     b.app->onMouseButton(MouseButtonId::Left, true, 800.0f, 500.0f);
     b.app->onMouseButton(MouseButtonId::Left, false, 800.0f, 500.0f);
     b.settle();
-    TEST_ASSERT(!b.has("side_settings"));
+    TEST_ASSERT(!b.has("user_panel"));
     TEST_ASSERT(b.click("sess_sidebar"));
     b.settle();
-    TEST_ASSERT(b.click("side_settings"));
+    TEST_ASSERT(b.openSettings());
     b.settle();
     TEST_ASSERT(b.has("sett_page_general") && !b.has("sess_disconnect"));
     TEST_ASSERT(b.click("side_back"));   // back to where Settings was opened from
@@ -438,22 +443,22 @@ void testUiSessionStates() {
     TEST_ASSERT(drawsText(b.settle(), "Error"));   // the tab says it too, not by colour alone
     TEST_ASSERT(b.click("sess_state_close"));
     b.settle();
-    TEST_ASSERT(b.has("side_settings") && !b.has("sess_disconnect"));
+    TEST_ASSERT(b.has("user_panel") && !b.has("sess_disconnect"));
 }
 
 // Five pages instead of eleven, and every setting is still on one of them
 void testUiSettingsPages() {
     UiBench b(5030, "settings_appearance");
     const std::pair<const char*, std::vector<const char*>> pages[] = {
-        { "sett_page_general", { "General", "Username", "Theme", "Reduce motion", "Show remote cursor", "Show frame rate in the session bar", "Flash the taskbar",
-                                 "Play a sound for requests", "Check for updates", "Release notes", "GitHub", "License", "Received files", "Clear", "Reset" } },
+        { "sett_page_general", { "General", "Username", "Theme", "Reduce motion", "Show remote cursor", "Show frame rate in the session bar", "Taskbar alerts",
+                                 "Sound alerts", "Check for updates", "Release notes", "GitHub", "License", "Received files", "Clear", "Reset" } },
         { "sett_page_picture", { "Picture and sound", "Connection preset", "Frame rate", "Adjust automatically on slow connections", "Picture quality", "Scaling",
-                                 "Use the graphics card", "Placeholder screen for headless host", "Microphone", "Test microphone", "Speakers", "Play test sound",
+                                 "Hardware acceleration", "Placeholder display", "Microphone", "Test microphone", "Speakers", "Play test sound",
                                  "Default volume", "Mute remote audio by default" } },
-        { "sett_page_access", { "Access", "Accept without asking", "Allow mouse and keyboard control", "Allow clipboard sharing", "Allow file transfers",
-                                "Shared sync folder", "Lock computer when session ends", "Allow pairing", "Paired desks", "Desks this one can enter",
+        { "sett_page_access", { "Access", "Accept connections automatically", "Allow mouse and keyboard control", "Allow clipboard sharing", "Allow file transfers",
+                                "Shared sync folder", "Lock this desk when a session ends", "Allow pairing", "Paired desks", "Desks this one can access",
                                 "Require a code for unattended access" } },
-        { "sett_page_network", { "Network", "Relay server", "Auth key", "STUN server", "Test & Ping", "Save & Apply", "Run a relay on this desk" } },
+        { "sett_page_network", { "Network", "Relay server", "Authentication key", "STUN server", "Test connection", "Save and apply", "Run a relay on this desk" } },
         { "sett_page_glide", { "Glide" } },
     };
     for (const auto& [page, words] : pages) {
@@ -477,7 +482,7 @@ void testUiPictureSettings() {
     TEST_ASSERT(b.click("sett_prof_ultra"));
     ops = b.settle();
     TEST_ASSERT(b.id.settings().targetFps == 60 && b.id.settings().defaultQuality == QualityPreset::Ultra && !b.id.settings().adaptiveFps);
-    TEST_ASSERT(drawsText(ops, "60 FPS") && drawsText(ops, "Sets the frame rate and quality below in one go."));
+    TEST_ASSERT(drawsText(ops, "60 FPS") && drawsText(ops, "Sets the frame rate and picture quality together."));
 
     TEST_ASSERT(!b.has("sett_fps_30") && b.click("sett_fps_menu"));
     b.settle();
@@ -485,13 +490,13 @@ void testUiPictureSettings() {
     TEST_ASSERT(b.click("sett_fps_30"));
     ops = b.settle();
     TEST_ASSERT(b.id.settings().targetFps == 30 && !b.has("sett_fps_30"));
-    TEST_ASSERT(drawsText(ops, "Your own mix of the settings below."));
+    TEST_ASSERT(drawsText(ops, "Uses the custom settings below."));
 
     TEST_ASSERT(b.click("sett_scale_menu"));
     b.settle();
     TEST_ASSERT(b.click("sett_sc_str"));
     ops = b.settle();
-    TEST_ASSERT(b.id.settings().defaultScaleMode == 1 && drawsText(ops, "Fills the window. The picture can look stretched."));
+    TEST_ASSERT(b.id.settings().defaultScaleMode == 1 && drawsText(ops, "Fills the window. The picture may look stretched."));
 
     // Escape, scrolling and leaving the page all close an open menu
     TEST_ASSERT(b.click("sett_quality_menu"));
@@ -557,8 +562,8 @@ void testUiSettingsSafety() {
     TEST_ASSERT(b.has("sett_mic_test") && !b.net->isVoiceMonitoring());
     UiBench a(5033, "settings_permissions");
     const std::string ops = a.settle();
-    TEST_ASSERT(drawsText(ops, "Anyone who can reach this PC gets in, without a password or two-factor code."));
-    TEST_ASSERT(drawsText(ops, "Desks that got in once can come back without a password. Off by default."));
+    TEST_ASSERT(drawsText(ops, "Anyone who can reach this PC gets in without a password or two-factor code."));
+    TEST_ASSERT(drawsText(ops, "Paired desks can connect again without a password. Off by default."));
 }
 
 // Full screen: a slim row of icons in the middle, everything else in its menu
@@ -675,7 +680,7 @@ void testUiReviewFindings() {
         b.settle();
         b.app->onKey(f11);
         b.settle();
-        TEST_ASSERT(b.has("sess_fullscreen") && !b.has("side_scrim") && !b.has("side_settings"));
+        TEST_ASSERT(b.has("sess_fullscreen") && !b.has("side_scrim") && !b.has("user_panel"));
         UiBench m(5051, "session_fullscreen");
         TEST_ASSERT(m.click("island_qual_btn"));
         m.settle();
@@ -715,7 +720,7 @@ void testUiReviewFindings() {
         UiBench b(5054, "home_desks");
         b.app->onKey(f11);
         b.settle();
-        TEST_ASSERT(b.has("side_settings") && b.has("desk_block"));
+        TEST_ASSERT(b.has("user_panel") && b.has("desk_block"));
     }
     {   // A name card leaves with the pointer
         UiBench b(5055, "session_view");
@@ -751,7 +756,7 @@ void testUiReviewFindings() {
         b.settle();
         TEST_ASSERT(b.click("side_open_" + std::to_string(b.app->sessionTabsForTest().activeTabId())));
         b.settle();
-        TEST_ASSERT(!b.has("side_scrim") && !b.has("side_settings"));
+        TEST_ASSERT(!b.has("side_scrim") && !b.has("user_panel"));
     }
     {   // Closing This desk over a session does not leave typing in Home's box
         UiBench b(5058, "session_view");
@@ -789,7 +794,7 @@ void testUiSmallThings() {
     const KeyEvent esc{ 0x1B, 0x01, true, false };
     {   // Home fades in like Settings
         UiBench b(5060, "home_desks");
-        TEST_ASSERT(b.click("side_settings"));
+        TEST_ASSERT(b.openSettings());
         b.settle();
         TEST_ASSERT(b.click("side_back"));
         const std::string ops = b.frame();
@@ -887,7 +892,7 @@ void testUiSmallThings() {
 // Turned off here, the relay must not be back at the next start
 void testUiRelaySwitch() {
     UiBench b(5098, "settings_network");
-    TEST_ASSERT(b.id.settings().localRelay && b.click("sett_toggle_relay") && b.net->isLocalRelayRunning());
+    TEST_ASSERT(!b.id.settings().localRelay && b.click("sett_toggle_relay") && b.id.settings().localRelay && b.net->isLocalRelayRunning());
     b.settle();
     TEST_ASSERT(b.click("sett_toggle_relay") && !b.net->isLocalRelayRunning() && !b.id.settings().localRelay);
     b.settle();
@@ -998,7 +1003,7 @@ void testUiPrivacyScreen() {
     const std::string waiting = s.b.settle();
     TEST_ASSERT(!drawsText(waiting, "Privacy screen is on") && !s.b.net->viewerStats().privacyModeEngaged);
     s.answer(false);   // not Windows, or it did not come up
-    TEST_ASSERT(s.shows("The privacy screen did not come on"));
+    TEST_ASSERT(s.shows("Couldn't turn on the privacy screen"));
     TEST_ASSERT(s.toggle() && s.asked(true));
     s.answer(true);
     TEST_ASSERT(s.shows("Privacy screen is on"));
@@ -1006,7 +1011,7 @@ void testUiPrivacyScreen() {
     TEST_ASSERT(s.shows("Privacy screen is off"));
     TEST_ASSERT(s.toggle() && s.asked(true));   // a host that stays silent
     s.b.shell.clock += 9000;
-    TEST_ASSERT(s.shows("No answer about the privacy screen"));
+    TEST_ASSERT(s.shows("The remote desk didn't answer the privacy screen request"));
 
     // A dropped link ends it on the host, so the new one does not start as "on"
     s.answer(true);
@@ -1018,7 +1023,7 @@ void testUiPrivacyScreen() {
     const uint8_t viewOnly = 0;
     TEST_ASSERT(s.host.send(PacketType::PERMISSION_UPDATE, &viewOnly, 1));
     TEST_ASSERT(fixHWait([&] { return (s.b.net->viewerStats().grantedPermissions & PERM_INPUT) == 0; }, 3000));
-    TEST_ASSERT(s.toggle() && s.shows("The host has mouse and keyboard control off"));
+    TEST_ASSERT(s.toggle() && s.shows("The remote desk doesn't allow mouse and keyboard control"));
     TEST_ASSERT(!s.host.waitFor(PacketType::PRIVACY_MODE_TOGGLE, 300));
 }
 
@@ -1035,7 +1040,7 @@ void testUiHostCannot() {
         for (uint16_t vk : keys) {
             s.b.shell.clock += 10000;   // the last toast is gone
             s.b.app->onKey(KeyEvent{vk, 0, true, false});
-            TEST_ASSERT(drawsText(s.b.settle(), "Only a Windows desk can do that"));
+            TEST_ASSERT(drawsText(s.b.settle(), "Only available when the remote desk runs Windows"));
         }
         TEST_ASSERT(!s.host.waitFor(PacketType::SYSTEM_ACTION, 300));
         s.b.shell.held.clear();
@@ -1046,7 +1051,7 @@ void testUiHostCannot() {
     }
     for (const std::optional<bool> says : { std::optional<bool>(true), std::optional<bool>() }) {   // Windows, and 1.0.4
         UiSession s(5222, says);
-        const std::pair<uint16_t, const char*> sent[] = { { 'L', "Lock sent" }, { 'D', "Show desktop sent" }, { VK_DELETE, "Sent Ctrl+Alt+Del" } };
+        const std::pair<uint16_t, const char*> sent[] = { { 'L', "Lock command sent" }, { 'D', "Show desktop command sent" }, { VK_DELETE, "Ctrl+Alt+Del sent" } };
         s.b.shell.held = { VK_CONTROL, VK_MENU };
         for (const auto& [vk, words] : sent) {
             s.b.app->onKey(KeyEvent{vk, 0, true, false});
@@ -1061,7 +1066,7 @@ void testUiHostCannot() {
         TEST_ASSERT(s.b.click("island_admin_btn"));
         s.b.settle();
         TEST_ASSERT(s.b.has("drop_adm_reboot") && s.b.click("drop_adm_lock"));
-        TEST_ASSERT(drawsText(s.b.settle(), "Lock sent"));
+        TEST_ASSERT(drawsText(s.b.settle(), "Lock command sent"));
     }
 }
 
@@ -1071,7 +1076,7 @@ void testUiSessionLockSetting() {
     TEST_ASSERT(b.has("sett_lock_disc"));
     b.shell.sessionLock = false;
     const std::string ops = b.settle();
-    TEST_ASSERT(b.has("sett_def_perm_file") && !b.has("sett_lock_disc") && !drawsText(ops, "Lock computer when session ends"));
+    TEST_ASSERT(b.has("sett_def_perm_file") && !b.has("sett_lock_disc") && !drawsText(ops, "Lock this desk when a session ends"));
 }
 
 // While you control the other PC, it gets the shortcuts CppDesk otherwise keeps. Only keys and the bar are used here:
@@ -1262,7 +1267,7 @@ void testUiWiderFont() {
         return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
     };
     for (const auto& [state, words] : { std::pair<const char*, const char*>{ "drawer_terminal", "Run a command on the remote desk." },
-                                        std::pair<const char*, const char*>{ "modal_recording_player", "Open a recording to play it, go through it or cut a clip." } }) {
+                                        std::pair<const char*, const char*>{ "modal_recording_player", "Open a recording to play it or save a clip." } }) {
         UiBench b(5073, state);
         const auto hint = textOf(b.settle(), words).second;
         TEST_ASSERT((luminance(hint) + 0.05f) / (luminance(ui::Color{ 28 / 255.0f, 28 / 255.0f, 30 / 255.0f, 1.0f }) + 0.05f) >= 4.5f);
@@ -1314,6 +1319,253 @@ void testUiRewindKeepsPicturesAside() {
     TEST_ASSERT(oneSecondBack() > b.h + 100.0f);
 }
 
+// Pointing straight at where Connect or the dots show up: they appear once and stay. They used to blink on and off for good
+void testUiRowButtonsStay() {
+    UiBench b(5070, "home_desks");
+    const auto row = b.app->regionRect("home_row_1");
+    TEST_ASSERT(row.has_value());
+    if (!row) return;
+    for (const char* id : { "home_conn_1", "home_more_1" }) {
+        b.moveTo(row->left + 40.0f, row->centerY());
+        b.settle();
+        const auto r = b.app->regionRect(id);
+        TEST_ASSERT(r.has_value());
+        if (!r) return;
+        b.moveTo(2.0f, 2.0f);
+        b.settle();
+        b.moveTo(r->centerX(), r->centerY());
+        int changes = 0;
+        bool shown = b.has(id);
+        for (int i = 0; i < 90; ++i) {
+            b.frame();
+            if (b.has(id) != shown) {
+                shown = !shown;
+                ++changes;
+            }
+        }
+        TEST_ASSERT(shown && changes == 1);
+    }
+}
+
+// Bottom left: who you are, and a menu with your profile, Settings, the shortcuts, updates and help
+void testUiUserPanel() {
+    UiBench b(5071, "home_desks");
+    const auto row = b.app->regionRect("user_panel"), desk = b.app->regionRect("desk_block");
+    TEST_ASSERT(row && desk && row->top >= desk->bottom && row->bottom <= b.h && row->right <= theme::sidebarWidth);
+    TEST_ASSERT(drawsText(b.frame(), "Jane") && !b.has("side_settings"));
+    const char* const items[] = { "user_profile", "user_settings", "user_shortcuts", "user_updates", "user_help" };
+    auto open = [&]() {
+        TEST_ASSERT(b.click("user_panel"));
+        b.settle();
+    };
+    open();
+    for (const char* c : items) TEST_ASSERT(b.has(c));
+    b.app->onKey(KeyEvent{ 0x1B, 0x01, true, false });
+    b.settle();
+    for (const char* c : items) TEST_ASSERT(!b.has(c));
+    open();
+    TEST_ASSERT(b.click("user_help") && b.shell.openedUrls.size() == 1);
+    b.settle();
+    open();
+    TEST_ASSERT(b.click("user_updates") && b.shell.updateChecks == 1);
+    b.settle();
+    open();
+    TEST_ASSERT(b.click("user_shortcuts"));
+    TEST_ASSERT(drawsText(b.settle(), "Keyboard shortcuts"));
+    TEST_ASSERT(b.click("modal_sc_close"));
+    b.settle();
+    open();
+    TEST_ASSERT(b.click("user_profile"));   // straight into the name
+    b.settle();
+    b.app->onText("t");
+    TEST_ASSERT(drawsText(b.settle(), "Janet") && b.has("side_back"));
+}
+
+// One click between light and dark, in the top right corner of every page
+void testUiThemeButton() {
+    for (const char* state : { "home_desks", "settings_network", "session_view" }) {
+        UiBench b(5072, state);
+        const auto r = b.app->regionRect("btn_theme");
+        TEST_ASSERT(r && r->bottom <= theme::barHeight && r->right > b.w - 16.0f);
+        const bool dark = b.id.settings().darkTheme;
+        TEST_ASSERT(b.click("btn_theme") && b.id.settings().darkTheme != dark);
+        b.settle();
+        TEST_ASSERT(b.click("btn_theme") && b.id.settings().darkTheme == dark);
+    }
+    UiBench b(5072, "session_view");
+    const auto end = b.app->regionRect("sess_disconnect"), r = b.app->regionRect("btn_theme");
+    TEST_ASSERT(end && r && end->right <= r->left);
+}
+
+// The left panel folds away and stays away, but never hides someone who is on this desk
+void testUiSidebarCollapses() {
+    UiBench b(5073, "home_desks");
+    const auto before = b.app->regionRect("side_toggle"), field = b.app->regionRect("field_remote_id");
+    TEST_ASSERT(before && field && b.click("side_toggle"));
+    b.settle();
+    TEST_ASSERT(!b.has("desk_block") && !b.has("user_panel") && b.id.settings().sidebarCollapsed);
+    const auto after = b.app->regionRect("side_toggle"), wide = b.app->regionRect("field_remote_id");
+    TEST_ASSERT(before && after && before->left == after->left && before->top == after->top);   // the button stays under the pointer
+    TEST_ASSERT(field && wide && wide->left < field->left);
+    {
+        IdentityManager again(5073);
+        again.loadOrCreate();
+        TEST_ASSERT(again.settings().sidebarCollapsed);
+    }
+    b.app->switchTabForTest(ActiveTab::Settings);   // the pages of Settings live in the panel
+    b.settle();
+    TEST_ASSERT(b.has("side_back") && b.has("sett_page_network"));
+    TEST_ASSERT(b.click("side_back"));
+    b.settle();
+    TEST_ASSERT(!b.has("desk_block"));
+    TEST_ASSERT(b.click("side_toggle"));
+    b.settle();
+    TEST_ASSERT(b.has("desk_block") && !b.id.settings().sidebarCollapsed);
+
+    UiBench g(5074, "dashboard_mic_on");
+    TEST_ASSERT(g.click("side_toggle"));   // folding it on purpose is allowed; the button says someone is here
+    const std::string ops = g.settle();
+    const auto btn = g.app->regionRect("side_toggle");
+    TEST_ASSERT(btn && !g.has("btn_disc_host"));
+    bool dot = false;
+    std::istringstream in(ops);
+    for (std::string line; btn && std::getline(in, line);) {
+        float x = 0.0f, y = 0.0f;
+        if (std::sscanf(line.c_str(), "fillEllipse %f %f", &x, &y) == 2 && btn->contains(x, y)) dot = true;
+    }
+    TEST_ASSERT(dot);
+    UiBench n(5075, "home_desks");
+    TEST_ASSERT(n.click("side_toggle"));
+    n.settle();
+    TEST_ASSERT(!n.has("desk_block"));
+    n.app->showGuestForTest("Dana");   // someone connects: the panel opens by itself
+    n.settle();
+    TEST_ASSERT(n.has("btn_disc_host"));
+}
+
+// Without a title bar the top of the window drags it, and its three buttons sit in the corner over everything
+void testUiOwnFrame() {
+    using ui::WindowArea;
+    auto areaOf = [](UiBench& b, const char* id) {
+        const auto r = b.app->regionRect(id);
+        return r ? b.app->windowAreaAt(r->centerX(), r->centerY()) : WindowArea::Client;
+    };
+    for (const char* state : { "home_desks", "settings_network", "session_view", "modal_address_book", "modal_totp" }) {
+        UiBench b(5076);
+        b.shell.ownFrame = true;
+        b.app->applySnapshotState(state);
+        b.w = 900.0f;
+        b.settle();
+        TEST_ASSERT(areaOf(b, "win_min") == WindowArea::Minimize && areaOf(b, "win_max") == WindowArea::Maximize && areaOf(b, "win_close") == WindowArea::Close);
+        const auto close = b.app->regionRect("win_close");
+        TEST_ASSERT(close && close->right == b.w && close->top == 0.0f && close->width() >= 44.0f);
+        TEST_ASSERT(b.app->windowAreaAt(450.0f, 400.0f) == WindowArea::Client);
+    }
+    UiBench b(5077);
+    b.shell.ownFrame = true;
+    b.app->applySnapshotState("home_desks");
+    b.settle();
+    TEST_ASSERT(b.app->windowAreaAt(640.0f, 12.0f) == WindowArea::Caption && b.app->windowAreaAt(120.0f, 12.0f) == WindowArea::Caption);
+    TEST_ASSERT(areaOf(b, "btn_theme") == WindowArea::Client && areaOf(b, "side_toggle") == WindowArea::Client);
+    const auto theme = b.app->regionRect("btn_theme"), min = b.app->regionRect("win_min");
+    TEST_ASSERT(theme && min && theme->right <= min->left);
+    TEST_ASSERT(b.click("user_panel"));   // an open menu closes on a click up there first
+    b.settle();
+    TEST_ASSERT(b.app->windowAreaAt(640.0f, 12.0f) == WindowArea::Client);
+    b.app->applySnapshotState("modal_address_book");
+    b.settle();
+    TEST_ASSERT(b.app->windowAreaAt(300.0f, 12.0f) == WindowArea::Caption);   // a dialog does not pin the window
+    b.app->applySnapshotState("session_fullscreen");
+    b.settle();
+    TEST_ASSERT(!b.has("win_close") && b.app->windowAreaAt(300.0f, 12.0f) == WindowArea::Client);
+    UiBench other(5077, "home_desks");   // a system title bar: no second set of buttons
+    TEST_ASSERT(!other.has("win_close") && other.has("btn_theme"));
+}
+
+// A still window is not drawn over and over: the caret and the dot get a few frames a second, a window behind others one,
+// and a connected session where nothing happens no more than that. What moves gets every tick.
+void testUiStillWindowRests() {
+    auto redrawsPerSecond = [](UiBench& b) {
+        b.app->onTick();
+        b.settle();
+        b.shell.redraws = 0;
+        for (int i = 0; i < 200; ++i) {   // two seconds
+            b.shell.clock += 10;
+            b.app->onTick();
+        }
+        return b.shell.redraws / 2;
+    };
+    UiBench home(5078, "home_desks");
+    const int still = redrawsPerSecond(home);
+    TEST_ASSERT(still >= 6 && still <= 9);
+    home.shell.foreground = false;
+    TEST_ASSERT(redrawsPerSecond(home) == 1);
+
+    UiSession s(5079);
+    s.b.shell.clock += 10000;   // the greeting is gone
+    TEST_ASSERT(redrawsPerSecond(s.b) <= 9);
+    s.b.net->whiteboardManager().setLaserPointer(0.5f, 0.5f);   // it fades by itself
+    s.b.shell.redraws = 0;
+    s.b.app->onTick();
+    TEST_ASSERT(s.b.shell.redraws >= 1);
+    s.host.close();   // reconnecting: the ring turns
+    TEST_ASSERT(fixHWait([&] { return s.b.net->viewerStats().state != ViewerConnectionState::Connected; }, 5000));
+    s.b.app->onTick();
+    s.b.shell.redraws = 0;
+    for (int i = 0; i < 10; ++i) s.b.app->onTick();
+    TEST_ASSERT(s.b.shell.redraws >= 10);
+}
+
+// A wrong two-factor code says so in the dialog instead of just waiting for another
+void testUiWrongTwoFactorCode() {
+    UiBench b(5080);
+    FixHListener l;
+    FixHWire host;
+    TEST_ASSERT(b.net->startViewerOnly());
+    b.app->connectTo("127.0.0.1:" + std::to_string(l.port));
+    uint8_t mode = 0;
+    std::string digest;
+    const uintptr_t s = l.accept(15000);
+    TEST_ASSERT(s != ~uintptr_t(0) && host.loginAsHost(s, 500000026ULL, AuthResultCode::TotpInvalid, mode, digest));
+    TEST_ASSERT(fixHWait([&] { return b.net->isWaitingForTotp(); }, 5000));
+    TEST_ASSERT(fixHWait([&] { b.app->onTick(); 
+        const std::string f = b.settle();
+        const size_t dialog = f.find("Enter the verification code");   // the page behind it says so too, dimmed
+        return dialog != std::string::npos && f.find("Incorrect code. Try again.", dialog) != std::string::npos; }, 3000));
+    b.net->disconnectViewer();
+}
+
+// Files has company: what else works without a session is one click away, and only the row that is open is lit
+void testUiToolsGroup() {
+    UiBench b(5081, "home_desks");
+    TEST_ASSERT(drawsText(b.settle(), "Tools"));
+    TEST_ASSERT(b.click("side_recordings"));
+    TEST_ASSERT(drawsText(b.settle(), "Open a recording to play it or save a clip."));
+    b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+    b.settle();
+
+    auto litRow = [&b](const char* id) {   // the sliding highlight covers this row
+        const auto r = b.app->regionRect(id);
+        std::istringstream in(b.settle());
+        float l = 0, t = 0;
+        for (std::string line; r && std::getline(in, line);)
+            if (std::sscanf(line.c_str(), "fillRoundRect %f %f", &l, &t) == 2 && l == 10.0f && std::abs(t - r->top) < 0.6f) return true;
+        return false;
+    };
+    TEST_ASSERT(litRow("side_desks_All") && !litRow("side_group"));
+    TEST_ASSERT(b.click("user_panel"));
+    b.settle();
+    TEST_ASSERT(b.click("user_settings"));
+    b.settle();
+    TEST_ASSERT(b.click("side_back"));
+    b.settle();
+    TEST_ASSERT(b.click("side_group"));
+    TEST_ASSERT(drawsText(b.settle(), "Select paired desks on this network to control them together."));
+    TEST_ASSERT(litRow("side_group") && !litRow("side_desks_All"));
+    TEST_ASSERT(b.click("side_desks_All"));
+    TEST_ASSERT(litRow("side_desks_All") && !litRow("side_group"));
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -1350,4 +1602,12 @@ void testMinimalUi() {
     testUiShortcutsByMouse();
     testUiWiderFont();
     testUiRewindKeepsPicturesAside();
+    testUiRowButtonsStay();
+    testUiUserPanel();
+    testUiThemeButton();
+    testUiSidebarCollapses();
+    testUiOwnFrame();
+    testUiStillWindowRests();
+    testUiWrongTwoFactorCode();
+    testUiToolsGroup();
 }

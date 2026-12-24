@@ -188,7 +188,7 @@ struct PortalSession::Impl {
         if (abort.load()) return publish(ShareState::Closed, "Screen sharing was stopped.");
         if (sessionClosed) return publish(ShareState::Closed, "Your desktop ended screen sharing.");
         if (!failure.empty()) return publish(ShareState::Failed, "The desktop could not start screen sharing.");
-        publish(ShareState::Failed, dialog ? "Nobody answered the desktop's question in time."
+        publish(ShareState::Failed, dialog ? "The permission request was not answered in time."
                                            : "The desktop did not answer.");
     }
 
@@ -380,7 +380,7 @@ struct PortalSession::Impl {
         }
         if (fd < 0) {
             if (abort.load() || sessionClosed) bailUnanswered("", false);
-            else publish(ShareState::Failed, "The desktop did not hand over the screen.");
+            else publish(ShareState::Failed, "The desktop did not provide the screen.");
             return false;
         }
 

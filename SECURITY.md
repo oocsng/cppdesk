@@ -88,18 +88,33 @@ CppDesk sends network traffic only to these **4** destinations:
 
 1. **Your local network, for discovery** (`src/net/network_engine.cpp`). While the app runs, it sends a UDP broadcast every 1.5 seconds so other desks can find it. The broadcast holds the 9-digit desk ID, your display name, the computer name and the listening port. It is not encrypted, and there is no setting to turn it off.
 2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
-3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test & Ping** in **Settings > Network**, where you can also change or clear it (choosing the **LAN** preset clears it).
+3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test connection** in **Settings > Network**, where you can also change or clear it (choosing the **LAN** preset clears it).
 4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp` and `src/net/linux_updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Windows and Linux download an update only when you press the update button; macOS never does.
 
 The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
+
+## How a Password Login Works
+
+- Both desks make fresh keys for each connection (ECDH on P-256, AES-256-GCM). A password login then runs [CPace](https://datatracker.ietf.org/doc/draft-irtf-cfrg-cpace/) (`src/core/cpace.cpp`), which mixes the password into those keys without sending anything a password guess can be tested against. That holds for someone who only listens and for a fake desk that you call.
+- A guess costs one connection. A fake desk can try at most two passwords each time you connect to it with a password. A caller gets one try at each password per connection, and five wrong ones lock its address out for a minute. Callers through a relay share one lock.
+- Each side proves that it knows the password. If the desk you call cannot, CppDesk stops and does not call again by itself.
+- Without a password (you approve the caller, or **Accept connections automatically**), the keys protect against listening but do not prove who is at the other end. Pairing the desks does.
+
+## Secrets on Disk
+
+The settings file (`%APPDATA%\CppDesk\config_1.ini`, or `~/.cppdesk/config_1.ini`) holds a salted PBKDF2 hash of the unattended password, the relay key, the two-factor key, this desk's pairing key and the Wayland screen sharing token.
+
+- On Windows these are encrypted for your Windows account (DPAPI), so a copy of the file is of no use on another PC or account. A program already running under your account can still read them. A file from an older version is encrypted the next time settings are saved.
+- On Linux and macOS the file is readable by your account only (mode 0600) and is not encrypted.
+- A secret that cannot be decrypted counts as not set. If that is the two-factor key, password logins are refused until you set up two-factor authentication again; if it is the relay key, the relay on this desk stays off.
 
 ## Open Ports
 
 While the app runs, other computers that can reach yours can connect to these ports:
 
-1. **TCP 50990** (or the next free one): incoming sessions. A caller needs your password, a pairing or your approval. If you turn on **Accept without asking**, a caller without a password gets in too. After a viewer restarts your Windows PC, that viewer can also come back once, within 10 minutes. A caller has 8 seconds to send each login message and 45 seconds for each two-factor code. You have 45 seconds to approve. Only one caller fits at a time, so someone on your network can keep the port busy by calling again and again, but cannot get in that way.
+1. **TCP 50990** (or the next free one): incoming sessions. A caller needs your password, a pairing or your approval. If you turn on **Accept connections automatically**, a caller without a password gets in too. After a viewer restarts your Windows PC, that viewer can also come back once, within 10 minutes. A caller has 8 seconds to send each login message and 45 seconds for each two-factor code. You have 45 seconds to approve. Only one caller fits at a time, so someone on your network can keep the port busy by calling again and again, but cannot get in that way.
 2. **UDP 50998**: discovery on the local network. If TCP 50990 or this port is taken, it uses another UDP port.
-3. **TCP 50999**: a small relay, so other desks can meet through this one. It is on by default and has no key unless you set one in **Settings > Network**, where **Run a relay on this desk** also turns it off for good. Sessions that pass through it stay encrypted between the two desks.
+3. **TCP 50999**: a small relay, so other desks can meet through this one. It is off on a new install; **Run a relay on this desk** in **Settings > Network** turns it on. Older versions had it on by default, and an update keeps it as it was. It has no key unless you set one there. Sessions that pass through it stay encrypted between the two desks.
 
 If CppDesk loses a session, it reconnects only to a PC that proves the same key as before. Hosts from before pairing have no key to prove, so this check does not cover them.
 
@@ -116,7 +131,7 @@ Use this table to focus a manual or automated security review on every sensitive
 
 | Capability | Source Files |
 | --- | --- |
-| Crypto, identity, key pinning, TOTP 2FA | `src/core/crypto_identity.cpp`, `src/core/totp_manager.cpp`, `src/core/protocol.hpp`, `src/net/network_host_session.cpp`, `src/net/network_viewer_session.cpp` |
+| Crypto, identity, key pinning, TOTP 2FA | `src/core/crypto_identity.cpp`, `src/core/cpace.cpp`, `src/core/totp_manager.cpp`, `src/core/protocol.hpp`, `src/net/network_host_session.cpp`, `src/net/network_viewer_session.cpp` |
 | LAN discovery, encrypted framing & brute-force rate limiting | `src/net/network_engine.cpp`, `src/net/connection_limiter.hpp` |
 | Remote shell, process launch/kill, TCP port forwarding, remote file ops | `src/net/network_terminal_tunnel.cpp` |
 | Relay & STUN diagnostics | `src/net/network_relay.cpp`, `relay-dotnet/Program.cs` |
