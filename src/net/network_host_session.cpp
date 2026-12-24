@@ -1,4 +1,5 @@
 #include "network_internal.hpp"
+#include "frame_pacer.hpp"
 #include "../core/cpace.hpp"
 #if defined(_WIN32)
 #include "../control/windows_service_manager.hpp"
@@ -1900,6 +1901,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         ScopedThreadJoiner joinReader{readerThread, endSession};
 
         // Main capture & streaming loop with 15 / 30 / 60 FPS pacing + Automatic Network Congestion FPS Drop
+        FramePacer pacer;
         uint64_t lastClipboardCheck = 0;
         ClipboardTextSender outgoingText;
         uint64_t lastDiagnosticsSend = 0;
@@ -2108,13 +2110,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 }
             }
 
-            uint64_t elapsed = nowTickMs() - frameStart;
-            uint64_t targetInterval = (effectiveFps >= 60) ? 16 :
-                                      (effectiveFps >= 45) ? 22 :
-                                      (effectiveFps >= 30) ? 33 : 66;
-            if (elapsed < targetInterval) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(targetInterval - elapsed));
-            }
+            sleepUntilFrame(pacer.nextWake(std::chrono::steady_clock::now(), effectiveFps));
         }
 
         endSession();
