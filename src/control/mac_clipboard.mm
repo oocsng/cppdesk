@@ -34,13 +34,18 @@ namespace cppdesk {
 
 namespace {
 std::atomic<long> g_offeredChangeCount{-1};   // the pasteboard generation that holds our promised files
-std::mutex g_offerMutex;                       // offers come from network threads
+// NSPasteboard is not thread-safe, and every session and the window use it: one call into it at a time
+std::mutex g_pasteboardMutex;
 NSArray* g_providers = nil;                    // kept here: a pasteboard item may not keep its provider alive
 }
 
 bool macClipboardGetText(std::string& utf8) {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {
-        NSString* text = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        // Our own promised files are no text, and asking them could wait for the main thread while holding the lock
+        if (pb.changeCount == g_offeredChangeCount.load()) return false;
+        NSString* text = [pb stringForType:NSPasteboardTypeString];
         const char* bytes = text ? [text UTF8String] : nullptr;   // NULL for text UTF-8 cannot hold (a lone surrogate)
         if (!bytes) return false;
         utf8 = bytes;
@@ -49,6 +54,7 @@ bool macClipboardGetText(std::string& utf8) {
 }
 
 bool macClipboardSetText(const std::string& utf8) {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {
         NSString* text = [[NSString alloc] initWithBytes:utf8.data() length:utf8.size() encoding:NSUTF8StringEncoding];
         if (!text) return false;   // not valid UTF-8
@@ -59,6 +65,7 @@ bool macClipboardSetText(const std::string& utf8) {
 }
 
 bool macClipboardGetFiles(std::vector<std::string>& paths) {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {
         NSPasteboard* pb = [NSPasteboard generalPasteboard];
         if (pb.changeCount == g_offeredChangeCount.load()) return false;   // reading them would fetch them
@@ -73,7 +80,7 @@ bool macClipboardGetFiles(std::vector<std::string>& paths) {
 }
 
 bool macClipboardOfferFiles(size_t count, std::function<std::optional<std::vector<std::string>>()> fetch) {
-    std::lock_guard<std::mutex> lock(g_offerMutex);
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {
         NSMutableArray* items = [NSMutableArray array];
         NSMutableArray* providers = [NSMutableArray array];
@@ -96,7 +103,7 @@ bool macClipboardOfferFiles(size_t count, std::function<std::optional<std::vecto
 }
 
 void macClipboardClearFiles() {
-    std::lock_guard<std::mutex> lock(g_offerMutex);
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {
         NSPasteboard* pb = [NSPasteboard generalPasteboard];
         if (pb.changeCount == g_offeredChangeCount.load()) [pb clearContents];
