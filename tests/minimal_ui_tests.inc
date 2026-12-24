@@ -1566,6 +1566,47 @@ void testUiToolsGroup() {
     TEST_ASSERT(litRow("side_desks_All") && !litRow("side_group"));
 }
 
+// A release can say in its notes which version is the oldest still allowed
+void testUiMandatoryUpdate() {
+    using U = AutoUpdater;
+    const std::string line = "Text\n<!-- cppdesk-required: 1.1.4 -->\nMore";
+    TEST_ASSERT(U::mustUpdate(line, "1.1.3", "1.1.4") && U::mustUpdate(line, "1.1.2", "1.2.0"));   // also when a later release repeats it
+    TEST_ASSERT(!U::mustUpdate(line, "1.1.4", "1.2.0"));                                            // new enough
+    TEST_ASSERT(!U::mustUpdate(line, "1.1.2", "1.1.3"));                                            // no release to go to
+    TEST_ASSERT(U::mustUpdate("<!-- cppdesk-required: 1.1.4 -->\r\nText", "1.1.3", "1.1.4"));
+    // The title of somebody's pull request ends up in generated notes: only a line of its own counts
+    TEST_ASSERT(!U::mustUpdate("* fix <!-- cppdesk-required: 1.1.4 --> by x", "1.1.3", "1.1.4"));
+    for (const char* bad : { "", "Text", "<!-- cppdesk-required:", "<!-- cppdesk-required: -->", "<!-- cppdesk-required: soon -->" })
+        TEST_ASSERT(!U::mustUpdate(bad, "1.1.3", "1.1.4"));
+
+    UiBench b(5082, "home_desks");
+    UpdateInfo info;
+    info.success = info.checkSucceeded = info.updateRequired = true;
+    info.latestVersion = "9.9.9";
+    info.directDownloadUrl = "https://github.com/oocsng/cppdesk/releases/download/v9.9.9/CppDesk.exe";
+    b.app->onUpdateCheckDone(info, false);
+    b.app->onTick();
+    TEST_ASSERT(!drawsText(b.settle(), "Update required"));   // an ordinary release stays advice
+
+    // A session is not cut off: the lock comes when it ends
+    FixHListener peer;
+    TEST_ASSERT(b.net->startViewerOnly() && b.net->connectToRemote("127.0.0.1:" + std::to_string(peer.port), ""));
+    info.mandatory = true;
+    b.app->onUpdateCheckDone(info, false);
+    b.app->onTick();
+    TEST_ASSERT(!drawsText(b.settle(), "Update required"));
+    b.net->disconnectViewer();
+    TEST_ASSERT(fixHWait([&] { return !b.net->isViewerActive(); }, 5000));
+    b.app->onTick();
+    const std::string ops = b.settle();
+    TEST_ASSERT(drawsText(ops, "Update required") && drawsText(ops, "Download and update") && drawsText(ops, "Exit CppDesk"));
+    b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+    b.click("side_files");
+    TEST_ASSERT(drawsText(b.settle(), "Update required") && !drawsText(b.settle(), "Choose files\xE2\x80\xA6"));
+    TEST_ASSERT(b.click("update_modal_download"));
+    TEST_ASSERT(b.shell.updateDownloads.size() == 1);
+}
+
 void testMinimalUi() {
     std::cout << "[MINIMAL UI] The 1.1.0 look..." << std::endl;
     testUiSwitchGlides();
@@ -1610,4 +1651,5 @@ void testMinimalUi() {
     testUiStillWindowRests();
     testUiWrongTwoFactorCode();
     testUiToolsGroup();
+    testUiMandatoryUpdate();
 }

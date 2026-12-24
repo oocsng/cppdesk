@@ -6351,7 +6351,7 @@ void AppUi::drawUpdateRequiredModal(float width, float height, float modalProgre
         drawText("Update required", badgeRect, ui::FontRole::Small, COL_DANGER_TEXT, ui::HAlign::Center);
         my += 34.0f;
 
-        drawText("Update CppDesk to keep connecting", { mx, my, mrx, my + 30.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+        drawText("Update CppDesk to continue", { mx, my, mrx, my + 30.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
         my += 34.0f;
 
         std::string latestVerClean = latestUpdateInfo_.latestVersion;
@@ -6370,7 +6370,7 @@ void AppUi::drawUpdateRequiredModal(float width, float height, float modalProgre
 
     std::string descText = showPeerMismatchModal_
         ? "You can continue. Update to v" + peerMismatchHostVer_ + " so every feature works on both desks."
-        : "Both desks need compatible versions to connect securely.\n\nYou can't connect until you update.";
+        : "This update fixes an important problem.\n\nYou can't use CppDesk on this PC until you update.";
     drawText(descText, { infoBox.left + 14.0f, infoBox.top + 8.0f, infoBox.right - 14.0f, infoBox.bottom - 8.0f },
              ui::FontRole::Small, COL_TEXT_SECONDARY);
     my = infoBox.bottom + 16.0f;
@@ -9315,6 +9315,11 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
+    // Only the window locks, and not during a session. An unattended PC still answers, so it can be updated from afar.
+    if (latestUpdateInfo_.mandatory && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
+        showUpdateRequiredModal_ = true;
+        shell_->invalidate();
+    }
     if (sessionRecorder_.writeFailed()) {
         if (!recordingFailureReported_) {
             recordingFailureReported_ = true;
@@ -9782,7 +9787,7 @@ void AppUi::onUpdateCheckDone(const UpdateInfo& info, bool manual) {
         if (!cleanVer.empty() && (cleanVer[0] == 'v' || cleanVer[0] == 'V')) {
             cleanVer = cleanVer.substr(1);
         }
-        // A newer release is advice, not a lock: LAN-only and offline users must still be able to connect.
+        // A newer release is advice, not a lock, unless its notes say so (AutoUpdater::mustUpdate)
         updateStatusText_ = "Update available: v" + cleanVer;
         if (manual) showToast("Update v" + cleanVer + " available");
     } else {

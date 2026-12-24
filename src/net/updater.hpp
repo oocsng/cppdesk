@@ -14,6 +14,7 @@ struct UpdateInfo {
     bool checkSucceeded = false;
     bool success = false; // Compatibility alias
     bool updateRequired = false;
+    bool mandatory = false;   // an important release: the app locks until it is installed
     std::string currentVersion = CPP_DESK_VERSION;
     std::string latestVersion;
     std::string downloadUrl = "https://github.com/oocsng/cppdesk/releases/latest";
@@ -64,6 +65,11 @@ public:
 
     // Returns true if candidateVer > baselineVer according to semantic versioning
     static bool isNewerVersion(const std::string& candidateVer, const std::string& baselineVer);
+
+    // True when the release notes name an oldest allowed version that current is below. For an important release, put
+    // <!-- cppdesk-required: 1.1.3 --> on a line of its own in its notes, and keep it in the notes of every later one:
+    // the app only reads the newest release.
+    static bool mustUpdate(const std::string& releaseNotes, const std::string& current, const std::string& latest);
 
     // Synchronous query of the GitHub Releases API (WinHTTP on Windows, the curl program elsewhere)
     static UpdateInfo queryLatestReleaseSync(

@@ -48,16 +48,21 @@ void finishRefusal(uintptr_t clientSock) {
     shutdown(s, SD_SEND);   // not earlier: a relay closes the viewer's end as soon as this one is done
 }
 
-} // namespace
-
-void net_detail::refuseBusy(uintptr_t clientSock) {
+// Every version since 1.0.1 shows this text when it comes instead of the challenge
+void sendRefusal(uintptr_t clientSock, AuthResultCode code, const std::string& text) {
     ByteWriter w;
-    w.writeU8(static_cast<uint8_t>(AuthResultCode::HostBusy));
+    w.writeU8(static_cast<uint8_t>(code));
     w.writeU8(0);
-    w.writeString("Host is already in an active remote session.");
+    w.writeString(text);
     std::mutex m;
     NetworkEngine::sendFrame(clientSock, PacketType::AUTH_RESULT, 0, w.buffer().data(), w.buffer().size(), m);
     finishRefusal(clientSock);
+}
+
+} // namespace
+
+void net_detail::refuseBusy(uintptr_t clientSock) {
+    sendRefusal(clientSock, AuthResultCode::HostBusy, "Host is already in an active remote session.");
     closeWinSock(clientSock);
 }
 
@@ -385,6 +390,10 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             viewerTakesLongText_.store(peerTakesLongClipboardText(viewerAppVersion));
         }
         if (protoVer != PROTOCOL_VERSION || viewerPubBlob.empty()) {
+            if (protoVer != PROTOCOL_VERSION) {
+                sendRefusal(clientSock, AuthResultCode::ProtocolError, std::string("The remote desk has CppDesk ") + CPP_DESK_VERSION +
+                            (protoVer < PROTOCOL_VERSION ? ". Update CppDesk on this PC to connect." : ", which is too old. Update it to connect."));
+            }
             cleanup();
             return;
         }

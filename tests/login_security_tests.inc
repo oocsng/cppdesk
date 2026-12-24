@@ -347,6 +347,47 @@ void sec_RelayDefault() {
     std::filesystem::remove(path, ec);
 }
 
+// A desk from before 1.1.2 cannot connect, in either direction, and the person is told to update
+void sec_OldVersion() {
+    std::cout << "[SEC] desks with an older version...\n" << std::flush;
+    auto host = secHost(5308);
+    for (const uint16_t protocol : { uint16_t(PROTOCOL_VERSION - 1), uint16_t(PROTOCOL_VERSION + 1) }) {
+        TEST_ASSERT(secSlotFree(*host));
+        FixHWire v;
+        TEST_ASSERT(fixHDial(v, host->net->hostListenPort()));
+        ByteWriter hello;
+        hello.writeU16(protocol);
+        hello.writeU64(400000001ULL);
+        hello.writeString("Old");
+        TEST_ASSERT(NetworkEngine::sendFrame(v.sock, PacketType::HELLO, 0, hello.buffer().data(), hello.buffer().size(), v.mu));
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        const bool answered = v.readable(5000) && NetworkEngine::recvFrame(v.sock, h, p) && h.type == static_cast<uint8_t>(PacketType::AUTH_RESULT);
+        TEST_ASSERT(answered);
+        if (!answered) continue;
+        ByteReader r(p);   // read the way 1.0.1 to 1.1.1 do: two bytes, then the text they show
+        r.readU8(); r.readU8();
+        const std::string text = r.readString();
+        TEST_ASSERT(text.find(CPP_DESK_VERSION) != std::string::npos);
+        TEST_ASSERT(text.find(protocol < PROTOCOL_VERSION ? "Update CppDesk on this PC" : "Update it") != std::string::npos);
+    }
+    TEST_ASSERT(secSlotFree(*host) && !host->net->hostSessionStatus().active);
+
+    FixHHost me(5309);   // an old host just hangs up on a newer caller
+    TEST_ASSERT(me.net->startViewerOnly());
+    FixHListener l;
+    me.net->connectToRemote("127.0.0.1:" + std::to_string(l.port), "any");
+    {
+        FixHWire old;
+        old.sock = l.accept(8000);
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        TEST_ASSERT(old.readable(5000) && NetworkEngine::recvFrame(old.sock, h, p));
+    }
+    TEST_ASSERT(fixHWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Error; }, 8000));
+    TEST_ASSERT(me.net->viewerStats().statusMessage.find("older version") != std::string::npos);
+}
+
 } // namespace
 
 void testLoginSecurity() {
@@ -360,4 +401,5 @@ void testLoginSecurity() {
     sec_ConfigSecrets();
     sec_LostTotpKey();
     sec_RelayDefault();
+    sec_OldVersion();
 }
