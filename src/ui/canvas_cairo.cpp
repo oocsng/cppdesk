@@ -60,8 +60,12 @@ CairoCanvas::CairoCanvas() {
                                            theme::type::mono, theme::type::tooltip, theme::type::title };
     for (size_t i = 0; i < fonts_.size(); ++i) {
         fonts_[i] = pango_font_description_new();
-        pango_font_description_set_family(fonts_[i], i == static_cast<size_t>(FontRole::Mono) ? monoFamilies : uiFamilies);
-        pango_font_description_set_weight(fonts_[i], static_cast<PangoWeight>(styles[i].weight));
+        const bool mono = i == static_cast<size_t>(FontRole::Mono);
+        pango_font_description_set_family(fonts_[i], mono ? monoFamilies : uiFamilies);
+        // Fontconfig 2.13 (Ubuntu 22.04) offers a variable font's regular weight only, and thickens it when bold is asked
+        // for. So Inter gets its weight from the variation, and never more than semi-bold is asked for.
+        pango_font_description_set_weight(fonts_[i], static_cast<PangoWeight>(mono ? styles[i].weight : std::min(styles[i].weight, 600)));
+        if (!mono) pango_font_description_set_variations(fonts_[i], ("wght=" + std::to_string(styles[i].weight)).c_str());
         pango_font_description_set_absolute_size(fonts_[i], styles[i].size * PANGO_SCALE);
     }
     measureSurface_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
