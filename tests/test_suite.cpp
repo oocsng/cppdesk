@@ -7764,7 +7764,7 @@ void testRecordingCanvas() {
     }
 }
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 // The text is set in the built-in Inter, whatever fonts this PC has: its "n" is 0.6 of the size wide
 template <class Canvas>
 void checkBuiltInFont(Canvas& canvas) {
@@ -8171,6 +8171,9 @@ struct CgTarget {
 void testCgCanvas() {
     std::cout << "[TEST 80] Core Graphics canvas backend (scene, images, state, arcs, text, speed)..." << std::endl;
     checkCanvasBackend<ui::CGCanvas, CgTarget>();
+    ui::CGCanvas canvas;
+    checkBuiltInFont(canvas);
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y - 1.33f * theme::type::tooltip.size) < 0.5f);
 }
 #endif
 

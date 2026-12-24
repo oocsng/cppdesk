@@ -3,17 +3,26 @@
 #define CPPDESK_UI_FONT "assets/fonts/InterVariable.ttf"
 #endif
 
-#ifdef _WIN32
+// Mach-O puts a leading underscore on C names
+#ifdef __APPLE__
+#define SYMBOL(name) _##name
+#else
+#define SYMBOL(name) name
+#endif
+
+#if defined(_WIN32)
     .section .rdata, "dr"
+#elif defined(__APPLE__)
+    .section __TEXT,__const
 #else
     .section .rodata
 #endif
     .balign 16
-    .globl kUiFont
-    .globl kUiFontEnd
-kUiFont:
+    .globl SYMBOL(kUiFont)
+    .globl SYMBOL(kUiFontEnd)
+SYMBOL(kUiFont):
     .incbin CPPDESK_UI_FONT
-kUiFontEnd:
+SYMBOL(kUiFontEnd):
     .byte 0
 
 #ifdef __ELF__
