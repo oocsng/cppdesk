@@ -207,6 +207,11 @@ public:
     // The welcome card of the first launch, which offers the guided tour.
     void showWelcome();
     void startTour();
+    void goToTourStep(int step);   // past the last one ends the tour
+    void endTour();
+    UiRect tourTarget() const;     // what the step lights up, as drawn in this frame; empty when it is not there
+    UiRect tourOpeningForTest() const { return tourOpening(tourPos_); }
+    UiRect tourBoxForTest() const { return tourBox(tourPos_); }
 
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
@@ -401,7 +406,14 @@ private:
     void drawAppIcon(const UiRect& r);
     void drawWelcomeCard(float width, float height, float progress);
     void answerWelcome(bool tour);
-    bool guiding() const { return showWelcome_; }   // the welcome card has the window to itself
+    // The lit opening and the box beside it: left, top, right and bottom of the one, left, top and height of the other
+    using TourPlace = std::array<float, 7>;
+    static UiRect tourOpening(const TourPlace& p) { return { p[0], p[1], p[2], p[3] }; }
+    static UiRect tourBox(const TourPlace& p) { return { p[4], p[5], p[4] + kTourBoxW, p[5] + p[6] }; }
+    static constexpr float kTourBoxW = 312.0f;
+    void drawTour(float width, float height);
+    void drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live);
+    bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
     bool sessionRunning() const;                    // in either direction
     bool guideMustWait() const;                     // a session, or something that needs an answer
     bool homeIdle() const;
@@ -863,6 +875,24 @@ private:
     float                   welcomeAnimT_ = 0.0f;
     float                   welcomeAnimVel_ = 0.0f;
     bool                    guideEnterHeld_ = false;   // the Enter that answered it must not reach the page under it
+
+    // The tour
+    int                     tourStep_ = -1;            // -1: not running
+    int                     tourDrawn_ = 0;            // the step on screen, also while the tour fades away
+    int                     tourBefore_ = 0;           // the step it came from, fading out with reduced motion
+    float                   tourAnimT_ = 0.0f;
+    float                   tourAnimVel_ = 0.0f;
+    float                   tourStepT_ = 1.0f;         // the words of the new step fading in
+    float                   tourStepVel_ = 0.0f;
+    TourPlace               tourPos_{}, tourVel_{}, tourPosBefore_{};
+    float                   tourW_ = 0.0f, tourH_ = 0.0f;   // the window it was placed in; 0: not placed yet
+    struct {                                           // where the user was
+        ActiveTab tab = ActiveTab::Dashboard, settingsBack = ActiveTab::Dashboard;
+        SettingsPage page = SettingsPage::General;
+        FocusedField focus = FocusedField::None;
+        float settingsScroll = 0.0f, sideScroll = 0.0f;
+        bool drawer = false, gridSelect = false;
+    } tourReturn_;
 
     // Mandatory Auto-Updater state (v3.0.0)
     bool                    showUpdateRequiredModal_ = false;

@@ -1,4 +1,6 @@
 // The welcome card on first launch, and the guided tour.
+#include "../src/ui/tour.hpp"
+
 namespace {
 
 template <class F> void tourSettings(IdentityManager& id, F change) {
@@ -196,6 +198,231 @@ void testShowTutorialAgain() {
     TEST_ASSERT(drawsText(b.settle(), "End your session first") && !b.has("sett_show_tutorial"));
 }
 
+// ---------------- The tour ----------------
+
+void tourStart(UiBench& b) {
+    b.app->startTour();
+    b.settle();
+}
+
+std::string tourCount(size_t step) { return std::to_string(step + 1) + " of " + std::to_string(tourSteps().size()); }
+
+bool tourShown(const std::string& ops) { return ops.find(" of " + std::to_string(tourSteps().size()) + "\n") != std::string::npos; }
+
+bool overlaps(const UiRect& a, const UiRect& b) {
+    return std::min(a.right, b.right) - std::max(a.left, b.left) > 0.5f && std::min(a.bottom, b.bottom) - std::max(a.top, b.top) > 0.5f;
+}
+
+void testTourSteps() {
+    UiBench b(5410);
+    b.app->onTick();
+    b.settle();
+    TEST_ASSERT(b.click("tour_welcome_start"));
+    const size_t last = tourSteps().size() - 1;
+    for (size_t i = 0; i <= last; ++i) {
+        const std::string ops = b.settle();
+        TEST_ASSERT(drawsText(ops, tourCount(i)) && drawsText(ops, tourSteps()[i].title) && drawsText(ops, tourSteps()[i].text));
+        TEST_ASSERT(b.has("tour_back") == (i > 0) && b.has("tour_skip") == (i < last) && drawsText(ops, i < last ? "Next" : "Done"));
+        const UiRect lit = b.app->tourTarget();
+        TEST_ASSERT(lit.width() > 20.0f && lit.height() > 20.0f);
+        TEST_ASSERT(b.click("tour_next"));
+    }
+    TEST_ASSERT(!tourShown(b.settle()) && b.app->activeTabForTest() == ActiveTab::Dashboard && b.has("btn_connect"));
+
+    tourStart(b);
+    b.click("tour_next");
+    b.settle();
+    TEST_ASSERT(b.click("tour_back") && drawsText(b.settle(), tourCount(0)));
+    TEST_ASSERT(b.click("tour_skip") && !tourShown(b.settle()));
+}
+
+void testTourKeys() {
+    UiBench b(5411, "dashboard_light");
+    tourStart(b);
+    tourKey(b, VK_RIGHT);
+    TEST_ASSERT(drawsText(b.settle(), tourCount(1)));
+    tourKey(b, VK_RETURN);
+    TEST_ASSERT(drawsText(b.settle(), tourCount(2)));
+    tourKey(b, VK_LEFT);
+    TEST_ASSERT(drawsText(b.settle(), tourCount(1)));
+    tourKey(b, VK_LEFT);
+    tourKey(b, VK_LEFT);
+    TEST_ASSERT(drawsText(b.settle(), tourCount(0)));   // not before the first
+    tourKey(b, VK_ESCAPE);
+    TEST_ASSERT(!tourShown(b.settle()));
+
+    // One press of Enter is one step, and the one on Done does not reach the page
+    b.app->onText("123456789");
+    tourStart(b);
+    for (size_t i = 0; i < tourSteps().size(); ++i) {
+        for (int held = 0; held < 3; ++held) {
+            b.app->onKey(KeyEvent{ VK_RETURN, 0, true, false });
+            b.app->onText("\r");
+        }
+        if (i + 1 < tourSteps().size()) TEST_ASSERT(drawsText(b.settle(), tourCount(i + 1)));
+        else TEST_ASSERT(!tourShown(b.settle()));
+        if (i + 1 < tourSteps().size()) b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
+    }
+    TEST_ASSERT(b.app->activeTabForTest() == ActiveTab::Dashboard && b.app->sessionTabsForTest().tabCount() == 0);
+}
+
+// Nothing done to the dimmed app reaches it
+void testTourBlocksInput() {
+    for (size_t step = 0; step < tourSteps().size(); ++step) {
+        UiBench b(5412, "dashboard_light");
+        b.h = 600.0f;   // so that Settings scrolls
+        b.app->startTour();
+        b.app->goToTourStep(static_cast<int>(step));
+        const std::string before = b.settle();
+        const AppSettings s = b.id.settings();
+        const UiRect box = b.app->tourBoxForTest();
+        for (float y = 50.0f; y < b.h; y += 22.0f) {
+            for (float x = 6.0f; x < b.w; x += 36.0f) {
+                if (box.contains(x, y)) continue;
+                b.moveTo(x, y);
+                for (MouseButtonId m : { MouseButtonId::Left, MouseButtonId::Right }) {
+                    b.app->onMouseButton(m, true, x, y);
+                    b.app->onMouseButton(m, false, x, y);
+                }
+                b.app->onWheel(0.0f, -120.0f, x, y);
+            }
+        }
+        TEST_ASSERT(b.app->cursorShape() == ui::CursorShape::Arrow);
+        b.moveTo(b.w - 8.0f, 300.0f);   // the scroll bar of Settings
+        b.app->onMouseButton(MouseButtonId::Left, true, b.w - 8.0f, 500.0f);
+        b.app->onMouseMove(b.w - 8.0f, 550.0f);
+        b.app->onMouseButton(MouseButtonId::Left, false, b.w - 8.0f, 550.0f);
+        b.app->onText("abc\r");
+        for (uint16_t vk : { uint16_t(VK_F1), uint16_t(VK_F8), uint16_t(VK_F11), uint16_t(VK_TAB), uint16_t(VK_DOWN), uint16_t(VK_NEXT), uint16_t(VK_END), uint16_t(VK_DELETE) }) tourKey(b, vk);
+        b.shell.held = { VK_CONTROL, VK_SHIFT };
+        for (char k : { 'P', 'T', 'W', 'M', 'N', 'F' }) tourKey(b, static_cast<uint16_t>(k));
+        b.shell.held = { VK_CONTROL };
+        for (char k : { '1', '2', '3', '4', 'T', 'W', 'K', 'V' }) tourKey(b, static_cast<uint16_t>(k));
+        b.shell.held.clear();
+        b.app->onFilesDropped({ "C:/nothing.txt" }, 600.0f, 300.0f);
+        b.app->onMouseLeave();
+        TEST_ASSERT(b.settle() == before);
+        TEST_ASSERT(b.id.settings().defaultPermissions == s.defaultPermissions && b.id.settings().defaultQuality == s.defaultQuality &&
+                    b.id.settings().darkTheme == s.darkTheme && !b.shell.fullscreen);
+    }
+}
+
+// A desk list in letters a quarter wider than the test font's, as another system's may be
+struct WideCanvas : ui::RecordingCanvas {
+    float measureTextWidth(std::string_view t, ui::FontRole f) override { return 1.25f * ui::RecordingCanvas::measureTextWidth(t, f); }
+};
+
+// The box is always whole, and beside what it explains wherever there is room beside it
+void testTourBoxInside() {
+    UiBench b(5413, "dashboard_light");
+    WideCanvas wide;
+    for (uint8_t text = 0; text <= 3; ++text) {
+        tourSettings(b.id, [&](AppSettings& s) { s.textSize = text; });
+        for (const auto& [w, h] : { std::pair{ 900.0f, 600.0f }, { 1280.0f, 800.0f }, { 2560.0f, 1400.0f }, { 640.0f, 420.0f } }) {
+            b.app->startTour();
+            for (size_t i = 0; i < tourSteps().size(); ++i) {
+                b.app->goToTourStep(static_cast<int>(i));
+                for (int f = 0; f < 90; ++f) b.app->render(text % 2 ? static_cast<ui::Canvas&>(wide) : b.rc, w, h, 1.0 / 60.0);
+                const UiRect box = b.app->tourBoxForTest(), lit = b.app->tourTarget();
+                TEST_ASSERT(box.left >= 8.0f && box.top >= 8.0f && box.right <= w - 8.0f && box.bottom <= h - 8.0f);
+                TEST_ASSERT(box.width() > 200.0f && box.height() > 80.0f);
+                if (w < 900.0f) continue;   // smaller than the window can be: whole is enough
+                TEST_ASSERT(lit.width() > 0.0f && lit.left >= 0.0f && lit.top >= 0.0f && lit.right <= w && lit.bottom <= h);
+                if (std::string(tourSteps()[i].regions.front()) != "stage") TEST_ASSERT(!overlaps(box, lit));
+            }
+            b.app->endTour();
+        }
+    }
+}
+
+void testTourFoldedSidebar() {
+    UiBench b(5414, "sidebar_collapsed");
+    TEST_ASSERT(b.id.settings().sidebarCollapsed && !b.has("desk_block"));
+    tourStart(b);
+    TEST_ASSERT(b.app->tourTarget().left >= 0.0f && b.app->tourTarget().width() > 100.0f && b.id.settings().sidebarCollapsed);
+    TEST_ASSERT(b.click("tour_skip"));
+    b.settle();
+    TEST_ASSERT(b.id.settings().sidebarCollapsed && !b.has("desk_block"));
+}
+
+// The opening and the box glide as one and never pass their place; with Reduce motion they fade where they stand
+void testTourMotion() {
+    UiBench b(5415, "dashboard_light");
+    tourStart(b);
+    const UiRect from = b.app->tourBoxForTest(), litFrom = b.app->tourOpeningForTest();
+    TEST_ASSERT(b.click("tour_next"));
+    std::vector<UiRect> box, lit;
+    for (int i = 0; i < 90; ++i) {
+        b.frame();
+        box.push_back(b.app->tourBoxForTest());
+        lit.push_back(b.app->tourOpeningForTest());
+    }
+    const float boxWay = box.back().left - from.left, litWay = lit.back().left - litFrom.left;
+    TEST_ASSERT(std::fabs(boxWay) > 50.0f && std::fabs(litWay) > 50.0f);
+    TEST_ASSERT(std::fabs(box.front().left - from.left) < 0.2f * std::fabs(boxWay));
+    for (size_t i = 1; i < box.size(); ++i) {
+        TEST_ASSERT((box[i].left - box[i - 1].left) * boxWay >= -0.5f);
+        const float p = (box[i].left - from.left) / boxWay, q = (lit[i].left - litFrom.left) / litWay;
+        TEST_ASSERT(p <= 1.005f && std::fabs(p - q) < 0.02f);
+    }
+    TEST_ASSERT(std::fabs(lit.back().left - b.app->tourTarget().left) < 0.5f && std::fabs(lit.back().bottom - b.app->tourTarget().bottom) < 0.5f);
+
+    tourSettings(b.id, [](AppSettings& s) { s.reduceMotion = 1; });
+    b.settle();
+    TEST_ASSERT(b.click("tour_back"));
+    std::string ops = b.frame();
+    TEST_ASSERT(std::fabs(b.app->tourBoxForTest().left - from.left) < 0.5f);
+    const size_t at = ops.find("|" + std::string(tourSteps()[0].text));
+    TEST_ASSERT(at != std::string::npos && opacityAt(ops, at) < 0.9f);
+    ops = b.settle();
+    TEST_ASSERT(opacityAt(ops, ops.find("|" + std::string(tourSteps()[0].text))) > 0.99f && !drawsText(ops, tourSteps()[1].text));
+}
+
+// It ends at once for what needs an answer, and at the page it was started from
+void testTourGivesWay() {
+    UiBench b(5416, "settings_about");
+    tourStart(b);
+    b.app->askToConnect("123456789");
+    TEST_ASSERT(!tourShown(b.frame()) && b.app->activeTabForTest() == ActiveTab::Settings);
+    TEST_ASSERT(drawsText(b.settle(), "Connect to 123 456 789?") && b.has("link_connect_cancel"));
+    b.click("link_connect_cancel");
+    b.settle();
+    TEST_ASSERT(b.has("sett_show_tutorial"));   // the page, scrolled as it was
+
+    tourStart(b);
+    b.app->restoreFromTray(NotificationType::FileTransferDone);   // a clicked notification shows its panel
+    TEST_ASSERT(!tourShown(b.settle()) && drawsText(b.settle(), "Choose files\xE2\x80\xA6"));
+}
+
+// Resting the pointer on an edge with a desk behind it connects; not while the tour explains the window
+void testTourKeepsGlideHome() {
+    UiBench b(5417);
+    const uint64_t desk = 555000501;
+    b.id.addPairedHost({ desk, "Reception", PairingKey::PublicKey{}, 1700000000ULL });
+    tourSettings(b.id, [&](AppSettings& s) {
+        s.welcomeSeen = true;
+        glidePlace(s, GlideEdge::Right, desk);
+    });
+    DiscoveredPeer peer;
+    peer.deskId = desk;
+    peer.hostname = "Reception";
+    peer.ip = "127.0.0.1";
+    peer.port = 1;
+    b.net->injectDiscoveredPeerForTest(peer);
+    b.shell.cursor = ui::Point{ 1919, 540 };
+    auto rest = [&] {
+        for (int i = 0; i < 4; ++i) {
+            b.shell.clock += 200;
+            b.app->onTick();
+        }
+        return b.app->sessionTabsForTest().tabCount();
+    };
+    b.app->startTour();
+    TEST_ASSERT(rest() == 0);
+    b.app->endTour();
+    TEST_ASSERT(rest() == 1);
+}
+
 } // namespace
 
 void testTour() {
@@ -206,4 +433,12 @@ void testTour() {
     testWelcomeMotion();
     testWelcomeWaits();
     testShowTutorialAgain();
+    testTourSteps();
+    testTourKeys();
+    testTourBlocksInput();
+    testTourBoxInside();
+    testTourFoldedSidebar();
+    testTourMotion();
+    testTourGivesWay();
+    testTourKeepsGlideHome();
 }
