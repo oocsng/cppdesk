@@ -10733,6 +10733,7 @@ void testGlideOut() {
     id.addPairedHost({P, "Reception", PairingKey::PublicKey{}, 1700000000ULL});
     AppSettings s = id.settings();
     glidePlace(s, GlideEdge::Right, P);
+    s.welcomeSeen = true;
     id.updateSettings(s);
     DiscoveredPeer peer;
     peer.deskId = P;
@@ -10859,6 +10860,7 @@ void testGlideHome() {
         glidePlace(s, GlideEdge::Left, Q);
         glidePlace(s, GlideEdge::Bottom, R);
         glidePlace(s, GlideEdge::Top, F);
+        s.welcomeSeen = true;
         id.updateSettings(s);
 
         NetworkEngine hostP(pId), hostQ(qId), hostR(rId), net(id);
@@ -13155,6 +13157,7 @@ void testOsAssignedPorts() {
 #include "linux_tests.inc"
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
+#include "tour_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
 
@@ -14039,6 +14042,7 @@ int main(int argc, char** argv) {
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
         testFps(); std::cout << "FPS tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
+        testTour(); std::cout << "Tour tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

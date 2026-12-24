@@ -27,6 +27,7 @@ struct RecentSessionEntry {
 struct AppSettings {
     bool          darkTheme = false;                     // false = Light (White & Blue), true = Dark (Black & Blue)
     bool          sidebarCollapsed = false;              // the panel on the left is folded away
+    bool          welcomeSeen = false;                   // the welcome card was answered
     uint8_t       reduceMotion = 0;                      // 0 = follow the OS, 1 = on, 2 = off
     uint8_t       textSize = 1;                          // 0 = small, 1 = medium, 2 = large, 3 = largest
     uint8_t       targetFps = 30;                        // 15, 30, 45, or 60 FPS
