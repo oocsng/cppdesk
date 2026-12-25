@@ -344,7 +344,7 @@ private:
     void connectHomeRow(const HomeRow& row, bool keepPassword);
     void connectFromHomeBar();
     void removeHomeDesk(const HomeRow& row);
-    void undoHomeRemove();
+    void undoHomeRemove(const RecentSessionEntry& e);
     void openHomeMenu(const HomeRow& row, float x, float y);
     void drawHomeMenu(float winW, float winH);
     struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
@@ -496,6 +496,8 @@ private:
     std::string keepTail(std::string path, float maxW);
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
+    std::string fileTimeStamp() const;
+    float toastActionWidth() const;
     void refreshSystemServiceCache();
     void toggleScreenRecording();
     void sendChatFromInput();
@@ -659,6 +661,8 @@ private:
     std::string             toastText_;
     bool                    toastIsError_ = false;
     uint64_t                toastExpireTick_ = 0;
+    struct ToastAction { std::string label; std::function<void()> run; };
+    std::optional<ToastAction> toastAction_;          // the toast's button; set after showToast, which drops the last one
 
     // Fullscreen Dynamic Island Toolbar state
     float                   floatingToolbarY_ = -64.0f;
@@ -796,7 +800,6 @@ private:
     float                   homeMoreAnimT_ = 0.0f;
     float                   homeMoreAnimVel_ = 0.0f;
     bool                    editingLocalPass_ = false;
-    std::optional<RecentSessionEntry> undoRemoved_;    // the desk the toast's Undo puts back
     bool                    showAddressBookEditModal_ = false;
     float                   addressBookModalAnimT_ = 0.0f;
     float                   addressBookModalAnimVel_ = 0.0f;

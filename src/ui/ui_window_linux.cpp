@@ -560,6 +560,7 @@ public:
         if (!UiPlatform::isSafeExternalUrl(url)) return;
         spawn::detached({ "xdg-open", url });
     }
+    void openFolder(const std::filesystem::path& folder) override { spawn::detached({ "xdg-open", folder.string() }); }
     // Starting a second copy now would hit the single-instance lock; main re-executes after the loop instead.
     void relaunchApp() override {
         if (!w_) return;

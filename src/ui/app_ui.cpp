@@ -237,8 +237,8 @@ bool AppUi::stepAnimations(float dt) {
     bool toastVisible = (!toastText_.empty() && shell_->nowMs() <= toastExpireTick_);
     float targetToast = toastVisible ? 1.0f : 0.0f;
     if (stepSpring(toastAnimT_, toastAnimVel_, targetToast, 28.0f, 0.72f, dt)) active = true;
-    float estTextW = static_cast<float>(toastText_.size()) * 7.6f + 64.0f + (undoRemoved_ ? 76.0f : 0.0f);
-    float hiToast = std::max(220.0f, std::min(560.0f, winW - 40.0f));
+    float estTextW = static_cast<float>(toastText_.size()) * 7.6f + 64.0f + toastActionWidth();
+    float hiToast = std::max(220.0f, std::min(560.0f + toastActionWidth(), winW - 40.0f));
     float targetToastW = std::min(std::max(estTextW, 220.0f), hiToast);
     if (stepSpring(toastWidth_, toastWidthVel_, targetToastW, 30.0f, 0.75f, dt)) active = true;
 
@@ -1791,18 +1791,13 @@ void AppUi::removeHomeDesk(const HomeRow& row) {
     network_.storePeerPicture(row.deskId, {});   // drops the cached file; Undo gets the row back without a picture until the next connect
     homeSel_ = -1;
     showToast("Removed " + row.name, false, 6000);
-    undoRemoved_ = removed;   // after showToast, which drops any older undo
+    if (removed) toastAction_ = { "Undo", [this, e = *removed]() { undoHomeRemove(e); } };
 }
 
-void AppUi::undoHomeRemove() {
-    if (!undoRemoved_) return;
+void AppUi::undoHomeRemove(const RecentSessionEntry& e) {
     // shortcut: the desk comes back at the top of the list, not at its old place; keep an index if people mind
-    const RecentSessionEntry e = *undoRemoved_;
-    undoRemoved_.reset();
     identity_.addOrUpdateRecentSession(e.deskId, e.hostname, e.address, e.alias, e.tag, e.notes);
     if (e.isFavorite) identity_.toggleFavoriteSession(e.deskId);
-    toastExpireTick_ = 0;
-    shell_->invalidate();
 }
 
 void AppUi::openHomeMenu(const HomeRow& row, float x, float y) {
@@ -7586,7 +7581,8 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
         return;
     }
     float alpha = std::clamp(toastProgress, 0.0f, 1.0f);
-    float hiBw = std::max(220.0f, std::min(560.0f, width - 40.0f));
+    const float actionW = toastActionWidth();
+    float hiBw = std::max(220.0f, std::min(560.0f + actionW, width - 40.0f));
     float bw = std::min(std::max(toastWidth_, 220.0f), hiBw);
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
@@ -7605,14 +7601,22 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     } else {
         drawIcon(UiIcon::Check, mx, my, COL_TEXT_ON_ACCENT, 0.72f);
     }
-    const float undoW = undoRemoved_ ? 76.0f : 0.0f;
-    drawText(toastText_, { r.left + 28.0f, r.top, r.right - 18.0f - undoW, r.bottom },
+    drawText(toastText_, { r.left + 28.0f, r.top, r.right - 18.0f - actionW, r.bottom },
              ui::FontRole::BodyBold, COL_TEXT_PRIMARY, ui::HAlign::Center);
-    if (undoRemoved_) {
-        drawButton("toast_undo", { r.right - 6.0f - undoW, r.top + 6.0f, r.right - 6.0f, r.bottom - 6.0f }, "Undo",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 14.0f, [this]() { undoHomeRemove(); }, ui::FontRole::Small);
+    if (toastAction_) {
+        drawButton("toast_action", { r.right - 6.0f - actionW, r.top + 6.0f, r.right - 6.0f, r.bottom - 6.0f }, toastAction_->label,
+                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 14.0f, [this, run = toastAction_->run]() {
+                       toastAction_.reset();
+                       toastExpireTick_ = 0;
+                       run();
+                       shell_->invalidate();
+                   }, ui::FontRole::Small);
     }
     canvas_->popOpacity();
+}
+
+float AppUi::toastActionWidth() const {
+    return toastAction_ ? std::max(76.0f, static_cast<float>(toastAction_->label.size()) * 7.6f + 24.0f) : 0.0f;
 }
 
 void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
@@ -8934,6 +8938,21 @@ void AppUi::openPickFolderDialog(std::string& outPath) {
     });
 }
 
+// 2026-12-25_12-03-10, for file names
+std::string AppUi::fileTimeStamp() const {
+    std::time_t nowT = std::time(nullptr);
+    std::tm st{};
+#if defined(_WIN32)
+    const bool tmOk = (localtime_s(&st, &nowT) == 0);
+#else
+    const bool tmOk = (localtime_r(&nowT, &st) != nullptr);
+#endif
+    if (!tmOk) return std::to_string(shell_->nowMs());
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d_%02d-%02d-%02d", st.tm_year + 1900, st.tm_mon + 1, st.tm_mday, st.tm_hour, st.tm_min, st.tm_sec);
+    return buf;
+}
+
 bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h,
                                   const std::string& prefix, std::string& outFileName) {
     if (!bgra || w <= 0 || h <= 0) return false;
@@ -8947,8 +8966,13 @@ bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, i
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
 
-    outFileName = prefix + "_" + std::to_string(shell_->nowMs()) + ".bmp";
+    const std::string stem = prefix + "_" + fileTimeStamp();
+    outFileName = stem + ".bmp";
     std::filesystem::path fullPath = std::filesystem::path(dir) / outFileName;
+    for (int n = 2; std::filesystem::exists(fullPath, ec); ++n) {   // another one in the same second
+        outFileName = stem + "_" + std::to_string(n) + ".bmp";
+        fullPath = std::filesystem::path(dir) / outFileName;
+    }
 
     BmpFileHeader bfh{};
     bfh.bfType = 0x4D42;
@@ -8983,7 +9007,8 @@ void AppUi::saveRemoteScreenshot() {
 
     std::string fileName;
     if (saveBgraSnapshotToBmp(frameBufferBgra_.data(), frameBufferBgra_.size(), frameBufferW_, frameBufferH_, "Screenshot", fileName)) {
-        showToast("Saved " + fileName);
+        showToast("Saved " + fileName, false, 6000);
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::path(network_.fileTransferManager().receiveDirectory())]() { shell_->openFolder(dir); } };
     } else {
         showToast("Couldn't save the screenshot", true);
     }
@@ -9016,10 +9041,11 @@ void AppUi::toggleScreenRecording() {
             } else {
                 std::snprintf(szBuf, sizeof(szBuf), "%.1f KB", static_cast<double>(fsz) / 1024.0);
             }
-            showToast("Recording saved: " + fname + " (" + szBuf + ")");
+            showToast("Recording saved: " + fname + " (" + szBuf + ")", false, 6000);
         } else {
-            showToast("Recording saved: " + fname + "");
+            showToast("Recording saved: " + fname + "", false, 6000);
         }
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::path(path).parent_path()]() { shell_->openFolder(dir); } };
         shell_->invalidate();
     } else {
         if (frameBufferBgra_.empty() || frameBufferW_ <= 0 || frameBufferH_ <= 0) {
@@ -9032,24 +9058,7 @@ void AppUi::toggleScreenRecording() {
         std::error_code ec;
         std::filesystem::create_directories(recDir, ec);
 
-        std::time_t nowT = std::time(nullptr);
-        std::tm st{};
-        bool tmOk = false;
-#if defined(_WIN32)
-        tmOk = (localtime_s(&st, &nowT) == 0);
-#else
-        tmOk = (localtime_r(&nowT, &st) != nullptr);
-#endif
-        char nameBuf[128];
-        if (tmOk) {
-            std::snprintf(nameBuf, sizeof(nameBuf), "Recording_%04d-%02d-%02d_%02d-%02d-%02d.avi",
-                          st.tm_year + 1900, st.tm_mon + 1, st.tm_mday, st.tm_hour, st.tm_min, st.tm_sec);
-        } else {
-            std::snprintf(nameBuf, sizeof(nameBuf), "Recording_%llu.avi",
-                          static_cast<unsigned long long>(shell_->nowMs()));
-        }
-
-        std::filesystem::path fullPath = recDir / nameBuf;
+        std::filesystem::path fullPath = recDir / ("Recording_" + fileTimeStamp() + ".avi");
         if (sessionRecorder_.startRecording(fullPath.string(), frameBufferW_, frameBufferH_, 30,
                                             &SessionRecorder::steadyNowMs)) {
             sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
@@ -9103,7 +9112,7 @@ void AppUi::toggleShortcutsModal() {
 }
 
 void AppUi::showToast(const std::string& message, bool isError, uint32_t durationMs) {
-    undoRemoved_.reset();
+    toastAction_.reset();
     toastText_ = message;
     toastIsError_ = isError;
     toastExpireTick_ = shell_->nowMs() + durationMs;

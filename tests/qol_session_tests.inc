@@ -138,6 +138,48 @@ void testQolStatistics() {
     TEST_ASSERT(drawsText(b.settle(), "0:03"));
 }
 
+void testQolScreenshots() {
+    UiBench b(5504, "session_view");
+    QolFolder folder(b, "cppdesk_qol_shots");
+    qolKey(b, 'S', { VK_CONTROL, VK_MENU });
+    auto files = folder.files();
+    TEST_ASSERT(files.size() == 1);
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0, end = 0;
+    TEST_ASSERT(!files.empty() && std::sscanf(files[0].c_str(), "Screenshot_%4d-%2d-%2d_%2d-%2d-%2d.bmp%n", &y, &mo, &d, &h, &mi, &se, &end) == 6 &&
+                end == static_cast<int>(files[0].size()) && y >= 2025);
+    TEST_ASSERT(!files.empty() && drawsText(b.settle(), "Saved " + files[0]));
+
+    // Several in one second are all kept
+    for (int i = 0; i < 4; ++i) qolKey(b, 'S', { VK_CONTROL, VK_MENU });
+    TEST_ASSERT(folder.files().size() == 5);
+
+    // Held down it takes one picture, and AltGr+S is a letter
+    b.shell.held = { VK_CONTROL, VK_MENU };
+    for (int i = 0; i < 10; ++i) b.app->onKey({ 'S', 0, true, false });
+    b.app->onKey({ 'S', 0, false, false });
+    b.shell.held.clear();
+    TEST_ASSERT(folder.files().size() == 6);
+    qolKey(b, 'S', { VK_CONTROL, VK_MENU, VK_RMENU });
+    TEST_ASSERT(folder.files().size() == 6);
+
+    // The button opens the folder the file is in, and the toast goes
+    b.settle();
+    TEST_ASSERT(b.click("toast_action"));
+    TEST_ASSERT(b.shell.openedFolders.size() == 1 && b.shell.openedFolders[0] == folder.dir);
+    TEST_ASSERT(!drawsText(b.settle(), "Open folder"));
+
+    // A recording is one folder further
+    for (int i = 0; i < 2; ++i) {
+        TEST_ASSERT(b.click("sess_more"));
+        b.settle();
+        TEST_ASSERT(b.click("sess_record"));
+        b.settle();
+        TEST_ASSERT(b.has("toast_action") == (i == 1));
+    }
+    TEST_ASSERT(folder.files("Recordings").size() == 1 && b.click("toast_action"));
+    TEST_ASSERT(b.shell.openedFolders.size() == 2 && b.shell.openedFolders.back() == folder.dir / "Recordings");
+}
+
 void testQolKeysWhileControlling() {
     QolSession s(5505, 5506, true);
     UiBench& b = s.b;
@@ -194,6 +236,7 @@ void testQolSession() {
     std::cout << "[QOL SESSION] The session view..." << std::endl;
     testQolQualityChoice();
     testQolStatistics();
+    testQolScreenshots();
     testQolKeysWhileControlling();
     testQolMiddleClickClosesTab();
 }

@@ -9148,6 +9148,8 @@ public:
     std::vector<std::string> openedUrls, updateDownloads;
     bool autoUpdate = true;
     void openUrl(const std::string& url) override { openedUrls.push_back(url); }
+    std::vector<std::filesystem::path> openedFolders;
+    void openFolder(const std::filesystem::path& folder) override { openedFolders.push_back(folder); }
     int relaunches = 0;
     void relaunchApp() override { ++relaunches; }
     void setFrameIntervalMs(unsigned) override {}

@@ -580,6 +580,11 @@ public:
             if (u) [[NSWorkspace sharedWorkspace] openURL:u];
         }
     }
+    void openFolder(const std::filesystem::path& folder) override {
+        @autoreleasepool {
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:toNs(folder.string()) isDirectory:YES]];
+        }
+    }
     // Starting a second copy now would hit the single-instance lock; main re-executes after the loop instead.
     void relaunchApp() override {
         if (!w_) return;
