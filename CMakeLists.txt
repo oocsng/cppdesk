@@ -20,6 +20,7 @@ set(CORE_SOURCES
     src/core/qr_matrix.cpp
     src/ai/secret_store.cpp
     src/ai/https_client.cpp
+    src/ai/ai_service.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp

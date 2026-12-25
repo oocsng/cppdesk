@@ -56,6 +56,7 @@ $CoreSources = @(
     "src/core/qr_matrix.cpp",
     "src/ai/secret_store.cpp",
     "src/ai/https_client.cpp",
+    "src/ai/ai_service.cpp",
     "src/capture/session_rewind_buffer.cpp",
     "src/capture/privacy_cloak_manager.cpp",
     "src/control/scratchpad_manager.cpp",
