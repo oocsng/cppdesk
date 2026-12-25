@@ -53,6 +53,8 @@ $CoreSources = @(
 "src/ui/host_permissions.cpp",
     "src/core/totp_manager.cpp",
     "src/core/qr_matrix.cpp",
+    "src/ai/secret_store.cpp",
+    "src/ai/https_client.cpp",
     "src/capture/session_rewind_buffer.cpp",
     "src/capture/privacy_cloak_manager.cpp",
     "src/control/scratchpad_manager.cpp",
@@ -163,7 +165,7 @@ if ($hasDotnetSdk -and ($BuildRelay -or $Test -or $Benchmark)) {
 
 if ($Test) {
     Write-Host "[3/3] Compiling and running CppDeskTests.exe..." -ForegroundColor Cyan
-    & $Gpp @CommonFlags @TestSources -o "CppDeskTests.exe" @Libs
+    & $Gpp @CommonFlags -DCPPDESK_TESTS @TestSources -o "CppDeskTests.exe" @Libs
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to compile CppDeskTests.exe"
     }

@@ -71,8 +71,8 @@ void addHeaderLine(std::string_view line, HttpResult& out);   // "Name: value"
 #if defined(CPPDESK_TESTS)
 // A test build never reaches a maker: every host is http://127.0.0.1:<port>, and nobody while the port is 0.
 void setTestServer(uint16_t port);
-// The options the last send() set on WinHTTP or libcurl, by number; a text option counts as 1
-std::map<long, long> lastOptions();
+// The options the last send() set on WinHTTP or libcurl, by number
+std::map<long, std::string> lastOptions();
 #endif
 
 } // namespace cppdesk::ai

@@ -13302,6 +13302,7 @@ void testOsAssignedPorts() {
 #include "qol_settings_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
+#include "ask_ai_net_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14186,6 +14187,7 @@ int main(int argc, char** argv) {
         testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
         testFps(); std::cout << "FPS tests done\n" << std::flush;
+        testAskAiNet(); std::cout << "Ask AI network tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;

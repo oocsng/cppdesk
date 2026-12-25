@@ -17,6 +17,8 @@ set(CORE_SOURCES
     src/core/profile.cpp
     src/core/totp_manager.cpp
     src/core/qr_matrix.cpp
+    src/ai/secret_store.cpp
+    src/ai/https_client.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp
@@ -142,6 +144,7 @@ elseif(APPLE)
         src/control/mac_clipboard.mm
         src/capture/mac_screen_capture.mm
         src/control/mac_permissions.mm
+        src/ai/https_client_mac.mm
     )
 
     # Prefer static zstd so the macOS app bundle has no Homebrew runtime dependency.
@@ -287,7 +290,7 @@ if(UNIX)
 endif()
 if(APPLE)
     # AppKit code is written for ARC.
-    set_source_files_properties(src/ui/ui_window_mac.mm src/control/mac_clipboard.mm src/capture/mac_screen_capture.mm src/control/mac_permissions.mm tests/mac_test_driver.mm
+    set_source_files_properties(src/ui/ui_window_mac.mm src/control/mac_clipboard.mm src/capture/mac_screen_capture.mm src/control/mac_permissions.mm src/ai/https_client_mac.mm tests/mac_test_driver.mm
         PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
@@ -318,7 +321,8 @@ elseif(UNIX AND NOT APPLE)
 endif()
 if(TARGET CppDeskTests)
     # The UI goldens live in the source tree; CMake builds run the tests from the build directory.
-    target_compile_definitions(CppDeskTests PRIVATE CPPDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    # CPPDESK_TESTS: the AI helper's requests go to a server of the test's own, never to a maker (src/ai/https_client.hpp).
+    target_compile_definitions(CppDeskTests PRIVATE CPPDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" CPPDESK_TESTS)
 endif()
 
 # Fuzzer for the parsers of untrusted input (tests/fuzz_packets.cpp)
@@ -391,7 +395,7 @@ elseif(UNIX AND NOT APPLE)
     set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
     set(CPACK_DEBIAN_PACKAGE_SECTION net)
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "zenity | kdialog, xdg-utils, libnotify-bin, fonts-noto-cjk, fonts-noto-color-emoji")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "zenity | kdialog, xdg-utils, libcurl4t64 | libcurl4, libnotify-bin, fonts-noto-cjk, fonts-noto-color-emoji")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     include(CPack)
 endif()
