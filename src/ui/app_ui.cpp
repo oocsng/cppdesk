@@ -6914,6 +6914,7 @@ void AppUi::openRecordingPlayer(const std::string& filePath) {
     hasTrimIn_ = false;
     hasTrimOut_ = false;
     showRecordingPlayer_ = true;
+    if (focusedField_ != FocusedField::RemoteCanvas) focusedField_ = FocusedField::None;   // its keys are not for a box behind it
     shell_->invalidate();
 }
 
@@ -7225,13 +7226,13 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                        showToast("Open a recording first", true);
                        return;
                    }
-                   std::string dir = network_.fileTransferManager().receiveDirectory();
-                   std::string outPath = (std::filesystem::path(dir) / ("Trimmed_" + std::to_string(shell_->nowMs()) + ".avi")).string();
+                   const std::string outPath = newReceivedFile("Clip", ".avi").string();
                    uint32_t sF = hasTrimIn_ ? trimInFrame_ : 0;
                    uint32_t eF = hasTrimOut_ ? trimOutFrame_ : (recordingPlayer_->totalFrames() - 1);
                    if (recordingPlayer_->trimClip(outPath, sF, eF)) {
                        std::string fname = std::filesystem::path(outPath).filename().string();
-                       showToast("Clip saved: " + fname);
+                       showToast("Clip saved: " + fname, false, 6000);
+                       toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(outPath).parent_path()]() { shell_->openFolder(dir); } };
                    } else {
                        showToast("Couldn't save the clip", true);
                    }
@@ -7246,16 +7247,16 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                        showToast("Open a recording first", true);
                        return;
                    }
-                   std::string dir = network_.fileTransferManager().receiveDirectory();
 #if defined(_WIN32)
                    const char* snapExt = ".png";
 #else
                    const char* snapExt = ".bmp";
 #endif
-                   std::string outPath = (std::filesystem::path(dir) / ("Snapshot_" + std::to_string(shell_->nowMs()) + snapExt)).string();
+                   const std::string outPath = newReceivedFile("Snapshot", snapExt).string();
                    if (recordingPlayer_->exportSnapshot(outPath)) {
                        std::string fname = std::filesystem::path(outPath).filename().string();
-                       showToast("Snapshot saved: " + fname);
+                       showToast("Snapshot saved: " + fname, false, 6000);
+                       toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(outPath).parent_path()]() { shell_->openFolder(dir); } };
                    } else {
                        showToast("Couldn't save the snapshot", true);
                    }
@@ -7723,11 +7724,11 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     canvas_->setTransform(prev);
 }
 
-bool AppUi::anyModalActive() const {
+bool AppUi::anyModalActive(bool besidesPlayer) const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
            showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
-           recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
+           (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
            runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
            showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
@@ -8463,6 +8464,23 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
     }
     // Not the right Alt: AltGr is Ctrl+Alt to Windows, and it types letters
     const bool ctrlAlt = shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_RMENU);
+    if (isDown && showRecordingPlayer_ && recordingPlayer_ && recordingPlayer_->isOpen() && !anyModalActive(true) && !activeFocusedTextBuffer() &&
+        !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_SHIFT)) {
+        bool used = true;
+        if (vk == VK_SPACE) {
+            recordingPlayer_->togglePlayPause();
+            guideKeyHeld_ = VK_SPACE;   // held down it is one press
+        }
+        else if (vk == VK_LEFT) recordingPlayer_->stepFrame(-1);
+        else if (vk == VK_RIGHT) recordingPlayer_->stepFrame(+1);
+        else if (vk == VK_HOME) recordingPlayer_->seekToFrame(0);
+        else if (vk == VK_END && recordingPlayer_->totalFrames() > 0) recordingPlayer_->seekToFrame(recordingPlayer_->totalFrames() - 1);
+        else used = false;
+        if (used) {
+            shell_->invalidate();
+            return;
+        }
+    }
     // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
     if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || ctrlAlt || !controllingRemote())) {
         if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
@@ -9069,6 +9087,17 @@ std::string AppUi::fileTimeStamp() const {
     return buf;
 }
 
+// A name by date and time in the folder for received files that no file has yet
+std::filesystem::path AppUi::newReceivedFile(const std::string& prefix, const std::string& ext) const {
+    const std::filesystem::path dir = network_.fileTransferManager().receiveDirectory();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::string stem = prefix + "_" + fileTimeStamp();
+    std::filesystem::path path = dir / (stem + ext);
+    for (int n = 2; std::filesystem::exists(path, ec); ++n) path = dir / (stem + "_" + std::to_string(n) + ext);   // another one in the same second
+    return path;
+}
+
 bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h,
                                   const std::string& prefix, std::string& outFileName) {
     if (!bgra || w <= 0 || h <= 0) return false;
@@ -9078,17 +9107,8 @@ bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, i
     if (bgraSize < imgSize64) return false;
     const uint32_t imgSize = static_cast<uint32_t>(imgSize64);
 
-    std::string dir = network_.fileTransferManager().receiveDirectory();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-
-    const std::string stem = prefix + "_" + fileTimeStamp();
-    outFileName = stem + ".bmp";
-    std::filesystem::path fullPath = std::filesystem::path(dir) / outFileName;
-    for (int n = 2; std::filesystem::exists(fullPath, ec); ++n) {   // another one in the same second
-        outFileName = stem + "_" + std::to_string(n) + ".bmp";
-        fullPath = std::filesystem::path(dir) / outFileName;
-    }
+    const std::filesystem::path fullPath = newReceivedFile(prefix, ".bmp");
+    outFileName = fullPath.filename().string();
 
     BmpFileHeader bfh{};
     bfh.bfType = 0x4D42;

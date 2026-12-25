@@ -504,6 +504,7 @@ private:
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
     std::string fileTimeStamp() const;
+    std::filesystem::path newReceivedFile(const std::string& prefix, const std::string& ext) const;
     float toastActionWidth() const;
     void refreshSystemServiceCache();
     void toggleScreenRecording();
@@ -523,7 +524,7 @@ private:
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
     void hardResetViewerUiState();
     void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 0);   // 0: 3 s, an error 5 s
-    bool anyModalActive() const;
+    bool anyModalActive(bool besidesPlayer = false) const;
     bool mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const;
     std::string* activeFocusedTextBuffer();
 

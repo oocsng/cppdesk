@@ -13178,6 +13178,7 @@ void testOsAssignedPorts() {
 #include "tour_tests.inc"
 #include "qol_home_tests.inc"
 #include "qol_session_tests.inc"
+#include "qol_settings_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
 
@@ -14065,6 +14066,7 @@ int main(int argc, char** argv) {
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
+        testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
