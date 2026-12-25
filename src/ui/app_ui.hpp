@@ -238,6 +238,8 @@ public:
     void setAiNoteSeen(ai::Maker maker, ai::Way way);
 
     const std::string& askFocusForTest() const { return askTab_; }
+    float askScrollForTest() { return askTalk(showHelp_ ? kHelpTalk : sessionTabs_.activeTabId()).scroll; }
+    bool askImageForTest() const { return askImage_.valid(); }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
 
     // Tray and notifications.
@@ -266,6 +268,7 @@ public:
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
+    void showViewerStateForTest(ViewerConnectionState state) { snapshotViewerState_ = state; }
     void showGuestForTest(const std::string& name, uint8_t permissions = PERM_ALL, bool paired = false) {   // no name: they left
         snapshotHostStatus_.emplace();
         snapshotHostStatus_->active = !name.empty();
@@ -1003,6 +1006,7 @@ private:
         AskShot     shot;                                // the picture itself only of the newest one
         int         picW = 0, picH = 0;
         bool        unfinished = false;
+        uint32_t    no = 0;                              // in its talk, from 1
     };
     struct AskTalk {
         uint64_t             number = 0;                 // for the service; never used twice
@@ -1013,18 +1017,26 @@ private:
         bool                 details = false;
         std::string          detailsText;
         bool                 notes = false;              // what has to be said before the first question is showing
+        bool                 again = false;              // and then the last question goes again, not the one in the box
         bool                 keyOut = false;             // a key was taken out of the text
+        bool                 cut = false;                // what was pasted was too long
+        bool                 noDetails = false;          // the other computer does not tell them
         std::string          say;                        // what went wrong last
         bool                 toSettings = false;         // and Settings is where to put it right
         bool                 noteOpen = false;
-        std::string          note;                       // the session note being written
-        float                scroll = 0.0f, maxScroll = 0.0f;
+        std::map<uint32_t, std::string> drafts;          // the session notes, by the number of their question
+        uint32_t             noteOf = 0, asked = 0;
+        uint64_t             sentMs = 0;
+        float                scroll = 0.0f, maxScroll = 0.0f, viewTop = 0.0f, viewH = 0.0f;
         bool                 follow = true;              // keep the newest question at the top
     };
     static constexpr uint32_t kHelpTalk = UINT32_MAX;
     std::map<uint32_t, AskTalk> askTalks_;               // by session tab
     uint64_t                askNumbers_ = 0;
     uint32_t                askShots_ = 0;
+    std::future<AskShot>    askMaking_;                  // the picture being cut and packed
+    uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
+    bool                    askHelpBack_ = false;        // a question goes back into the Help box when the visitor has left
     ui::ImageId             askImage_{};                 // the preview
     uint32_t                askImageNo_ = 0;
     std::string             askTab_;                     // the control of the page that Tab has reached, when it is not a text box
@@ -1038,17 +1050,21 @@ private:
     AskTalk* sessionTalk();                              // of the tab in use; null without one
     bool askOpen() const;                                // the page is up
     bool askTyping() const;
+    bool askLocked() const;                              // somebody is connected to this PC: nothing of the talks is shown
+    bool askEnded() const;                               // the session is over
     void toggleAsk();
-    void sendAsk(uint32_t key);
-    void askAgain(uint32_t key);
+    void sendAsk(uint32_t key, bool again = false);      // again: the last question once more, whatever is in the box
     void stopAsk(uint32_t key);
     void dropTalk(uint32_t key);
     void takeBack(AskTalk& t);
     void askTick();
-    void askPasted();
+    void askPaste(std::string& into, const std::string& clip, size_t maxLen);
+    bool askScroll(AskTalk& t, uint16_t vk);             // Page Up, Page Down, Home, End
     bool askKey(uint16_t vk);
     void askWheel(int delta);
     void takeAskPicture(AskWhat what, const UiRect& part);
+    void askPictureMade();
+    void askTextOnly();
     std::vector<uint8_t> askSample(const UiRect& part) const;
     void startChoosing();
     void endChoosing();

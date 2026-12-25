@@ -41,7 +41,7 @@ void AppUi::helpKey(uint16_t vk) {
     const std::vector<const HelpPlace*> found = helpRows();
     const int guide = static_cast<int>(found.size());   // it comes after the last result
     const int ask = ai_ && ai_->ready() ? guide + 1 : guide;   // and then "Ask AI"
-    AskTalk* notes = askTalks_.count(kHelpTalk) && askTalk(kHelpTalk).notes ? &askTalk(kHelpTalk) : nullptr;
+    AskTalk* notes = !askLocked() && askTalks_.count(kHelpTalk) && askTalk(kHelpTalk).notes ? &askTalk(kHelpTalk) : nullptr;
     if (notes && (vk == VK_ESCAPE || vk == VK_RETURN)) {
         if (vk == VK_ESCAPE) {
             notes->notes = false;
@@ -58,7 +58,9 @@ void AppUi::helpKey(uint16_t vk) {
     } else if (vk == VK_RETURN) {
         if (helpSel_ >= 0 && helpSel_ < guide) showPlace(found[static_cast<size_t>(helpSel_)]->id);
         else if (helpSel_ == guide) openGuide();
-        else askFromHelp();   // chosen, or there is nothing else to press
+        else if (helpSel_ > guide) askFromHelp();
+    } else if (helpAnswerUp() && askScroll(askTalk(kHelpTalk), vk)) {
+        return;
     } else {
         return;
     }
@@ -176,7 +178,7 @@ void AppUi::drawHelp(float width, float height, float progress) {
         my += answerH;
     } else if (found.empty()) {
         const bool typed = helpQuery_.find_first_not_of(' ') != std::string::npos;
-        drawText(typed ? "Nothing found. Try another word or read the guide." : "For example: send a file, password, sound",
+        drawText(typed && aiReady() ? "Nothing found. Try another word, read the guide or ask the AI." : typed ? "Nothing found. Try another word or read the guide." : "For example: send a file, password, sound",
                  { mx, my, mrx, my + 44.0f }, ui::FontRole::Body, typed ? COL_TEXT_SECONDARY : COL_TEXT_MUTED);
     }
     for (size_t i = 0; i < found.size(); ++i) {
@@ -210,7 +212,7 @@ void AppUi::drawHelp(float width, float height, float progress) {
         drawButton("help_ask", r, "Ask AI", COL_SEC_BTN_BG, can ? COL_SEC_BTN_HV : COL_SEC_BTN_BG,
                    can ? COL_TEXT_PRIMARY : COL_TEXT_MUTED, 7.0f, [this]() { askFromHelp(); }, ui::FontRole::Small);
         if (helpSel_ > static_cast<int>(found.size())) strokeRoundRect(r.inflate(3.0f, 3.0f), 10.0f, COL_BORDER_FOCUS, 2.0f);
-        const char* const why = someoneOnThisDesk() ? "Off while somebody is connected to this PC." : askTalk(kHelpTalk).keyOut ? "A key was taken out of the text." : nullptr;
+        const char* const why = someoneOnThisDesk() ? "Off while somebody is connected to this PC." : askTalk(kHelpTalk).keyOut ? "A key was taken out of the text." : askTalk(kHelpTalk).cut ? "The pasted text was too long and was cut." : nullptr;
         if (why) drawText(why, { mx + guideW, r.top, r.left - 12.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Trailing);
     }
 

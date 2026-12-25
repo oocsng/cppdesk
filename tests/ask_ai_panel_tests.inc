@@ -241,7 +241,7 @@ void testAskTalk() {
     s.type("Why?");
     TEST_ASSERT(s.b.click("ask_send") && s.b.click("ask_send") && s.ai->asked.size() == 1 && s.ai->stopped.empty());   // a double click
     s.b.settle();
-    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 1 && s.b.has("ask_stop") && !s.b.has("ask_copy_0"));
+    TEST_ASSERT(!s.b.has("ask_send") && s.ai->asked.size() == 1 && s.b.has("ask_stop") && !s.b.has("ask_copy_0"));
     s.ai->say("Because it is ");
     TEST_ASSERT(drawsText(s.tick(), "Because it is "));
     TEST_ASSERT(drawsText(s.answer("full."), "Because it is full.") && !s.b.has("ask_stop"));
@@ -272,6 +272,7 @@ void testAskTalk() {
     s.tick();
     TEST_ASSERT(drawsPart(s.b.settle(), "Better?") && s.b.has("ask_settings"));
     TEST_ASSERT(s.click("ask_send") && s.ai->asked.back().turns.back().question == "Better?" && !s.b.has("ask_settings"));
+    s.b.shell.clock += 1000;
     TEST_ASSERT(s.click("ask_stop") && s.ai->stopped.size() == 1);
     TEST_ASSERT(drawsPart(s.tick(), "Better?") && !s.ai->busy);
 
@@ -340,11 +341,11 @@ void testAskDetails() {
 
 void testAskKeyboard() {
     AskBench s(5708);
-    s.b.shell.held = { VK_CONTROL, VK_MENU };
+    s.b.shell.held = { VK_CONTROL, VK_MENU };   // no shortcut of ours: programs over there use it
     tourKey(s.b, 'A');
     s.b.shell.held.clear();
     s.b.settle();
-    TEST_ASSERT(s.b.has("field_ask_question"));
+    TEST_ASSERT(!s.b.has("field_ask_question") && s.click("sess_ask") && s.b.has("field_ask_question"));
     s.type("One");
     s.b.shell.held = { VK_SHIFT };
     s.type("\r");
@@ -369,7 +370,165 @@ void testAskKeyboard() {
     s.b.settle();
     TEST_ASSERT(!s.b.has("field_ask_question"));
     s.click("sess_more");
-    TEST_ASSERT(s.click("island_help_btn") && drawsText(s.b.settle(), "Ctrl + Alt + A"));
+    TEST_ASSERT(s.click("island_help_btn") && drawsText(s.b.settle(), "Ctrl + Alt + C") && !drawsText(s.b.settle(), "Ctrl + Alt + A"));
+}
+
+std::string longText() {
+    std::string s;
+    for (int i = 1; i <= 60; ++i) s += "Line " + std::to_string(i) + " of a long answer that goes on and on.\n";
+    return s;
+}
+
+// Where the drawing puts the top of a text; nullopt: it is not drawn
+std::optional<float> drawnAt(const std::string& ops, const std::string& text) {
+    const size_t at = ops.find(text);
+    if (at == std::string::npos) return {};
+    const size_t line = ops.rfind('\n', at) + 1;
+    float l = 0.0f, t = 0.0f;
+    return std::sscanf(ops.c_str() + line, "drawText %f %f", &l, &t) == 2 ? std::optional<float>(t) : std::nullopt;
+}
+
+// An answer longer than the page: read, stopped and copied without a mouse
+void testAskLongAnswer() {
+    AskBench s(5714);
+    TEST_ASSERT(s.click("sess_ask") && s.click("field_ask_question"));
+    s.type("Why?");
+    const auto send = s.b.app->regionRect("ask_send");
+    TEST_ASSERT(send && s.click("ask_send"));
+    s.ai->say(longText());
+    s.tick();
+    const auto stop = s.b.app->regionRect("ask_stop");
+    TEST_ASSERT(send && stop && stop->left == send->left && stop->top == send->top && stop->right == send->right && stop->bottom == send->bottom && !s.b.has("ask_send"));
+    TEST_ASSERT(s.click("ask_stop") && s.ai->stopped.empty());   // the second half of a double click on Send
+    s.b.shell.clock += 1000;
+    TEST_ASSERT(s.click("ask_stop") && s.ai->stopped.size() == 1);
+    s.tick();
+
+    auto scroll = [&] { return s.b.app->askScrollForTest(); };
+    TEST_ASSERT(scroll() == 0.0f);
+    tourKey(s.b, VK_NEXT);
+    s.b.settle();
+    const float page = scroll();
+    TEST_ASSERT(page > 100.0f);
+    tourKey(s.b, VK_END);
+    s.b.settle();
+    const float end = scroll();
+    TEST_ASSERT(end > page);
+    tourKey(s.b, VK_PRIOR);
+    s.b.settle();
+    TEST_ASSERT(std::abs(end - scroll() - page) < 1.0f);
+    tourKey(s.b, VK_HOME);
+    s.b.settle();
+    TEST_ASSERT(scroll() == 0.0f);
+
+    // Tab brings the button under the answer into view
+    bool there = false;
+    for (int i = 0; i < 14 && !there; ++i) {
+        tourKey(s.b, VK_TAB);
+        s.b.settle();
+        there = s.b.app->askFocusForTest() == "ask_note_0";
+    }
+    const auto note = s.b.app->regionRect("ask_note_0");
+    TEST_ASSERT(there && note && note->left > 0.0f && scroll() > page);
+    tourKey(s.b, VK_RETURN);
+    s.b.settle();
+    TEST_ASSERT(s.b.has("field_ask_note"));
+
+    // What went wrong stands at the end, and no frame before that is empty
+    TEST_ASSERT(s.click("ask_note_back") && s.ask("More?"));
+    s.ai->say("", true, AiFail::KeyWrong);
+    s.b.app->onTick();
+    const auto top = drawnAt(s.b.frame(), "does not accept this key");
+    TEST_ASSERT(top && *top > 0.0f);
+}
+
+// What could be lost, sent twice or sent without being seen
+void testAskKeepsWhatWasWritten() {
+    AskBench s(5715);
+    TEST_ASSERT(s.click("sess_ask") && s.click("ask_what_screen") && s.ask("What is this?"));
+    s.ai->say("It is ");
+    s.ai->say("", true, AiFail::NoNetwork, true);
+    s.tick();
+    TEST_ASSERT(s.click("ask_again"));   // it fails at once: the picture is back, to be seen
+    s.ai->say("", true, AiFail::NoNetwork);
+    s.tick();
+    TEST_ASSERT(s.b.has("ask_new_picture") && s.b.app->askImageForTest());
+
+    // "Try again" leaves alone what was typed since
+    TEST_ASSERT(s.click("ask_send"));
+    s.ai->say("It is ");
+    s.ai->say("", true, AiFail::NoNetwork, true);
+    s.tick();
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("A new one");
+    TEST_ASSERT(s.click("ask_again") && s.ai->asked.back().turns.back().question == "What is this?" && s.ai->asked.back().turns.back().picture);
+    TEST_ASSERT(drawsText(s.b.settle(), "A new one"));
+    s.ai->say("", true, AiFail::NoNetwork);   // still nothing: both are there
+    std::string ops = s.tick();
+    TEST_ASSERT(drawsText(ops, "A new one") && drawsText(ops, "What is this?") && s.b.has("ask_again") && !s.b.has("ask_copy_0"));
+    TEST_ASSERT(s.click("ask_send") && s.ai->asked.back().turns.size() == 1 && s.ai->asked.back().turns[0].question == "A new one");
+    s.answer("A blue screen.");
+
+    // The note keeps what was changed in it
+    TEST_ASSERT(s.click("ask_note_1"));
+    s.type(" MINE");
+    tourKey(s.b, VK_ESCAPE);
+    s.b.settle();
+    TEST_ASSERT(!s.b.has("field_ask_note") && s.click("ask_note_1") && drawsPart(s.b.settle(), " MINE") && s.click("ask_note_back"));
+    TEST_ASSERT(s.click("ask_note_1") && drawsPart(s.b.settle(), " MINE") && s.click("ask_note_back"));
+
+    // Enter that is held asks once, also when the question comes straight back
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("Held?");
+    const size_t before = s.ai->asked.size();
+    s.b.shell.held = { VK_RETURN };
+    s.b.app->onText("\r");
+    s.ai->say("", true, AiFail::Broken);
+    s.ai->updates.back().say = "Too long. Make it shorter.";   // its own words, whatever the kind
+    ops = s.tick();
+    TEST_ASSERT(drawsText(ops, "Held?") && drawsText(ops, "Too long. Make it shorter."));
+    s.b.app->onText("\r");
+    TEST_ASSERT(s.ai->asked.size() == before + 1);
+    s.b.shell.held.clear();
+    s.b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
+
+    // "Text only" drops the earlier picture, and the page says so
+    TEST_ASSERT(s.click("ask_what_screen") && s.click("ask_send"));
+    s.answer("Yes.");
+    TEST_ASSERT(drawsText(s.b.settle(), "The last picture goes along again.") && s.click("ask_what_text"));
+    ops = s.b.settle();
+    TEST_ASSERT(drawsText(ops, "No picture goes along.") && !drawsText(ops, "The last picture goes along again."));
+    TEST_ASSERT(s.ask("Without?") && std::none_of(s.ai->asked.back().turns.begin(), s.ai->asked.back().turns.end(), [](const auto& t) { return t.picture.has_value(); }));
+    s.answer("Fine.");
+
+    // The details are waited for
+    TEST_ASSERT(s.click("ask_details"));
+    s.tick();
+    TEST_ASSERT(!s.ask("With them?") && drawsPart(s.b.settle(), "Waiting for the other computer"));
+    SystemDiagnosticsPayload d;
+    d.osVersion = "Windows 11 Pro";
+    s.b.net->injectDiagnosticsForTest(d);
+    s.tick();
+    TEST_ASSERT(s.click("ask_send") && drawsPart(s.ai->asked.back().turns.back().untrusted, "Windows 11 Pro"));
+
+    // Pasted: a key at the limit is still found, and what is cut is said
+    const QolClipboard clip;
+    if (!clip.ready) return;
+    TEST_ASSERT(s.click("field_ask_question") && ClipboardManager::setClipboardUtf8("\x01" + std::string(3980, 'a') + " " + kAskKey));
+    s.type("\x01\x16");
+    ops = s.b.settle();
+    TEST_ASSERT(!drawsPart(ops, "sk-ant") && drawsText(ops, "A key was taken out of the text."));
+    TEST_ASSERT(ClipboardManager::setClipboardUtf8(std::string(5000, 'b')));
+    s.type("\x01\x16");
+    TEST_ASSERT(drawsText(s.b.settle(), "The pasted text was too long. Only its beginning is there."));
+
+    // A state for the pictures shows no AI unless it brings one
+    s.b.app->applySnapshotState("ask_answer");
+    s.b.settle();
+    TEST_ASSERT(s.b.has("sess_ask"));
+    s.b.app->applySnapshotState("session_view");
+    s.b.settle();
+    TEST_ASSERT(!s.b.has("sess_ask") && !s.b.app->askImageForTest());
 }
 
 void testAskGuest() {
@@ -377,19 +536,54 @@ void testAskGuest() {
     TEST_ASSERT(s.click("sess_ask") && s.ask("Why?"));
     s.ai->say("It may ");
     s.b.app->showGuestForTest("Someone");
+    // The question stops, and the page is locked: one line, nothing of the talk, nothing to press
     std::string ops = s.tick();
-    TEST_ASSERT(!s.ai->busy && s.ai->isBlocked && drawsText(ops, kAskGuest) && drawsPart(ops, "It may ") && drawsPart(ops, "Unfinished."));
-    TEST_ASSERT(s.click("field_ask_question"));
+    TEST_ASSERT(!s.ai->busy && s.ai->isBlocked && drawsText(ops, kAskGuest) && !drawsPart(ops, "It may ") && !drawsPart(ops, "Why?"));
+    TEST_ASSERT(!s.b.has("field_ask_question") && !s.b.has("ask_send") && !s.b.has("ask_again") && !s.b.has("ask_what_part"));
     s.type("More?\r");
-    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 1);
-    TEST_ASSERT(!s.click("ask_again") || s.ai->asked.size() == 1);
+    TEST_ASSERT(s.ai->asked.size() == 1);
     s.b.app->showGuestForTest("");
-    TEST_ASSERT(!drawsPart(s.tick(), kAskGuest) && s.click("ask_send") && s.ai->asked.size() == 2);
+    ops = s.tick();
+    TEST_ASSERT(!drawsPart(ops, kAskGuest) && drawsPart(ops, "It may ") && drawsPart(ops, "Unfinished.") && !drawsPart(ops, "More?"));
 
-    // They connect and the answer comes in the same moment: it is not shown as if nothing happened
+    // They connect and the answer comes in the same moment: it is there when they have left. Note and picture are locked too.
+    TEST_ASSERT(s.click("ask_what_screen") && s.ask("And now?"));
+    s.ai->say("A late answer.", true);
     s.b.app->showGuestForTest("Someone");
-    s.ai->isBlocked = true;
-    TEST_ASSERT(s.ai->asked.size() == 2 && !s.b.app->aiReady());
+    ops = s.tick();
+    TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "A late answer.") && !drawsPart(ops, "And now?") && !s.b.app->askImageForTest());
+    s.b.app->showGuestForTest("");
+    TEST_ASSERT(drawsText(s.tick(), "A late answer.") && s.click("ask_note_1") && s.click("ask_what_screen") == false);
+    s.b.app->showGuestForTest("Someone");
+    ops = s.tick();
+    TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "A late answer.") && !s.b.has("field_ask_note"));
+    s.b.app->showGuestForTest("");
+    TEST_ASSERT(drawsPart(s.tick(), "A late answer.") && s.b.has("field_ask_note"));
+
+    // The same in Help, also for a question that has no answer yet
+    UiBench h(5716, "home_desks");
+    FakeAiService* ai = giveAi(h);
+    ai->setups[0].saved = true;
+    AskBench::sayAll(h);
+    auto tick = [&] { h.app->onTick(); return h.settle(); };
+    h.app->openHelp();
+    h.app->onText("why so?");
+    h.settle();
+    TEST_ASSERT(h.click("help_ask") && ai->busy);
+    ai->say("Because. [send_file]", true);
+    TEST_ASSERT(drawsPart(tick(), "Because."));
+    h.app->showGuestForTest("Someone");
+    ops = tick();
+    TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "Because.") && !drawsPart(ops, "why so?") && !h.has("help_show_send_file"));
+    h.app->showGuestForTest("");
+    TEST_ASSERT(drawsPart(tick(), "Because."));
+    h.app->onText("and why?");
+    h.settle();
+    TEST_ASSERT(h.click("help_ask") && ai->busy);
+    h.app->showGuestForTest("Someone");
+    TEST_ASSERT(!drawsPart(tick(), "and why?"));
+    h.app->showGuestForTest("");
+    TEST_ASSERT(drawsPart(tick(), "and why?"));
 }
 
 // Mouse, wheel, keys and commands that reach the other computer within this time
@@ -440,7 +634,21 @@ void testAskNothingReachesThem() {
     poke(520.0f, 300.0f);
     TEST_ASSERT(s.b.has("field_ask_question") && inputAt(s.host, 300) == 0);
 
+    // Something is still held over there when choosing starts: it is let go, and nothing follows
+    TEST_ASSERT(s.b.click("sess_ask"));
+    s.b.settle();
+    s.b.app->onMouseButton(MouseButtonId::Left, true, 500.0f, 300.0f);
+    s.b.app->onMouseButton(MouseButtonId::Left, false, 500.0f, 300.0f);
+    s.b.app->onKey(KeyEvent{ VK_SHIFT, 0, true, false });
+    s.b.app->onMouseButton(MouseButtonId::Right, true, 500.0f, 300.0f);
+    TEST_ASSERT(s.b.click("sess_ask"));
+    s.b.settle();
+    TEST_ASSERT(inputAt(s.host, 300) >= 4);
     TEST_ASSERT(s.b.click("ask_what_part"));
+    TEST_ASSERT(inputAt(s.host, 300) >= 1);
+    s.b.app->onMouseButton(MouseButtonId::Right, false, 500.0f, 300.0f);
+    s.b.app->onKey(KeyEvent{ VK_SHIFT, 0, false, false });
+    TEST_ASSERT(inputAt(s.host, 300) == 0);
     s.b.settle();
     TEST_ASSERT(!s.b.has("field_ask_question") && drawsPart(s.b.settle(), "Drag a box around it"));
     poke(520.0f, 300.0f);
@@ -451,6 +659,7 @@ void testAskNothingReachesThem() {
     s.b.app->onMouseButton(MouseButtonId::Left, false, 600.0f, 400.0f);
     s.b.settle();
     TEST_ASSERT(s.b.has("field_ask_question") && inputAt(s.host, 300) == 0);
+    TEST_ASSERT(s.shows("This picture is sent"));   // made beside the window's own thread
     TEST_ASSERT(s.b.click("field_ask_question"));
     s.b.app->onText("\x01What?\r");
     TEST_ASSERT(ai->asked.size() == 1 && ai->asked[0].turns[0].picture);
@@ -480,10 +689,32 @@ void testAskNothingReachesThem() {
     s.host.close();
     s.serve();
     TEST_ASSERT(s.b.has("ask_copy_0"));
+
+    // A computer that only shows itself does not tell its details: nobody waits for them for ever
+    ByteWriter w;
+    w.writeU8(PERM_ALL & ~PERM_INPUT);
+    TEST_ASSERT(s.host.send(PacketType::PERMISSION_UPDATE, w.buffer()));
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return (s.b.net->viewerStats().grantedPermissions & PERM_INPUT) == 0; }, 3000));
+    s.b.settle();
+    TEST_ASSERT(s.b.click("ask_details") && s.shows("That computer tells its details only to somebody who may control it."));
+
+    // Over while a part is chosen: the session's own buttons work again, and the page says it
+    TEST_ASSERT(s.b.click("ask_what_part"));
+    s.b.settle();
     s.b.net->disconnectViewer();
     s.b.app->onTick();
-    s.b.settle();
-    TEST_ASSERT(!drawsPart(s.b.settle(), "That."));
+    const std::string ops = s.b.settle();
+    TEST_ASSERT(!drawsPart(ops, "That.") && !drawsPart(ops, "Drag a box around it") && !s.b.has("field_ask_question"));
+
+    // Failed while its tab stays: the page says so, and eats nothing that is typed
+    AskBench f(5717);
+    TEST_ASSERT(f.click("sess_ask") && f.click("ask_what_part") && drawsPart(f.b.settle(), "Drag a box around it"));
+    f.b.app->showViewerStateForTest(ViewerConnectionState::Error);
+    const std::string over = f.tick();
+    TEST_ASSERT(!drawsPart(over, "Drag a box around it") && !f.b.has("field_ask_question") && drawsText(over, "The session has ended."));
+    f.type("lost?");
+    f.b.app->showViewerStateForTest(ViewerConnectionState::Connected);
+    TEST_ASSERT(f.b.has("drawer_tab_ask") && !drawsPart(f.tick(), "lost?") && f.b.has("field_ask_question"));
 }
 
 void testAskTwoSessions() {
@@ -537,6 +768,12 @@ void testAskTwoSessions() {
     b.app->onTick();
     TEST_ASSERT(drawsPart(b.settle(), "Answer of B"));
 
+    // Left while its picture is being made: that picture is for nobody
+    b.net->injectViewerFrameForTest(flat(3840, 2160, 90, 60, 30), 3840, 2160);
+    b.app->onFrameReady();
+    b.settle();
+    TEST_ASSERT(click("ask_what_screen") && !drawsPart(b.settle(), "This picture is sent"));
+
     // Back again: its own question, nothing of the other
     TEST_ASSERT(click("tab_chip_1") && serve(la, ha, first));
     if (!b.has("field_ask_question")) click("sess_ask");
@@ -553,7 +790,7 @@ void testAskTwoSessions() {
     TEST_ASSERT(serve(lb, hb, second) && !ai->busy && ai->stopped.back() == closed);
     if (!b.has("field_ask_question")) click("sess_ask");
     ops = b.settle();
-    TEST_ASSERT(drawsPart(ops, "Answer of B") && !drawsPart(ops, "of A"));
+    TEST_ASSERT(drawsPart(ops, "Answer of B") && !drawsPart(ops, "of A") && !drawsPart(ops, "This picture is sent"));
 
     // Started again by the user: another PC may answer there, so the talk does not go along
     b.app->connectTo("127.0.0.1:" + std::to_string(lb.port));   // while it is connected this only goes back to it
@@ -611,8 +848,32 @@ void testAskInHelp() {
     TEST_ASSERT(drawsPart(ops, "AI answers can be wrong. Check before you act."));
 
     // The keyboard alone: another question goes on with the talk, and Enter shows the place
-    b.app->onText("qwxzv");
+    b.app->onText("qwxzv");   // nothing found: "Ask AI" is chosen, and shows it
     b.settle();
+    tourKey(b, VK_UP);
+    tourKey(b, VK_RETURN);   // the guide, not the maker
+    TEST_ASSERT(ai->asked.size() == 1 && b.shell.openedUrls.size() == 1);
+    b.app->openHelp();
+    b.app->onText("send file");   // found: Enter shows the first, and asks nobody
+    b.settle();
+    tourKey(b, VK_RETURN);
+    TEST_ASSERT(ai->asked.size() == 1);
+    tourKey(b, VK_ESCAPE);
+    b.settle();
+    b.app->openHelp();
+    b.app->onText("why?");
+    b.settle();
+    TEST_ASSERT(b.click("help_ask"));
+    ai->say(longText(), true);
+    b.app->onTick();
+    b.settle();
+    tourKey(b, VK_NEXT);   // a long answer, without a mouse
+    b.settle();
+    TEST_ASSERT(b.app->askScrollForTest() > 50.0f);
+    b.app->onText("qwxzv");
+    ops = b.settle();
+    TEST_ASSERT(drawsText(ops, "Nothing found. Try another word, read the guide or ask the AI."));
+    ai->asked.erase(ai->asked.begin());
     tourKey(b, VK_RETURN);
     b.app->onText("\r");
     TEST_ASSERT(ai->asked.size() == 2 && ai->asked[1].turns.size() == 2 && ai->asked[1].turns[1].question == "qwxzv");
@@ -668,6 +929,8 @@ void testAskAiPanel() {
     testAskCopyAndNote();
     testAskDetails();
     testAskKeyboard();
+    testAskLongAnswer();
+    testAskKeepsWhatWasWritten();
     testAskGuest();
     testAskNothingReachesThem();
     testAskTwoSessions();

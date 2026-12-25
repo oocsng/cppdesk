@@ -5655,7 +5655,6 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         { "Ctrl + Shift + O", "Statistics" },
         { "Ctrl + Shift + M", "Mute" }
     };
-    if (ai_ && ai_->ready()) rows.push_back({ "Ctrl + Alt + A", "Ask AI" });
 
     float rowH = 30.0f;
     const size_t firstCol = 11;
@@ -8226,7 +8225,7 @@ std::string* AppUi::activeFocusedTextBuffer() {
     if (focusedField_ == FocusedField::HelpSearch) return &helpQuery_;
     if (askTyping()) {   // only while the page is there to see
         AskTalk& t = askTalk(sessionTabs_.activeTabId());
-        return focusedField_ == FocusedField::AiQuestion ? &t.question : focusedField_ == FocusedField::AiMessage ? &t.message : &t.note;
+        return focusedField_ == FocusedField::AiQuestion ? &t.question : focusedField_ == FocusedField::AiMessage ? &t.message : &t.drafts[t.noteOf];
     }
     if (focusedField_ == FocusedField::PrivacyKeywords) return &privacyKeywordsEdit_;
     if (focusedField_ == FocusedField::ProcessSearch) return &processSearchQuery_;
@@ -8805,6 +8804,7 @@ void AppUi::onCharInput(char16_t ch) {
             sendTerminalFromInput();
         } else if (focusedField_ == FocusedField::AiQuestion && !shell_->isKeyDown(VK_SHIFT)) {
             sendAsk(sessionTabs_.activeTabId());
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not send again what came back at once
         } else if (focusedField_ == FocusedField::ScratchpadText || focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote) {
             if (target->size() < maxLen) {
                 target->push_back('\n');
@@ -8893,8 +8893,8 @@ void AppUi::onCharInput(char16_t ch) {
                 if (c >= '0' && c <= '9' && target->size() < maxLen) target->push_back(c);
             }
         } else {
-            textinput::appendUtf8Text(*target, clip, maxLen, true);
-            if (askTyping()) askPasted();
+            if (askTyping() || (ai_ && focusedField_ == FocusedField::HelpSearch)) askPaste(*target, clip, maxLen);
+            else textinput::appendUtf8Text(*target, clip, maxLen, true);
         }
         bufferModified = true;
     } else {
@@ -8913,7 +8913,7 @@ void AppUi::onCharInput(char16_t ch) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
     } else if (focusedField_ == FocusedField::HelpSearch && bufferModified) {
-        helpSel_ = findPlaces(helpQuery_).empty() ? -1 : 0;
+        helpSel_ = !findPlaces(helpQuery_).empty() ? 0 : aiReady() && helpQuery_.find_first_not_of(' ') != std::string::npos ? 1 : -1;   // 1: "Ask AI"
     } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
         submitTotpCode();
     }
@@ -9299,11 +9299,6 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shortcutHeld_ = vk;
                 if (vk == 'S') saveRemoteScreenshot();
                 else toggleChat();
-                return;
-            }
-            if (vk == 'A' && ai_ && ai_->ready() && !anyModalActive()) {
-                shortcutHeld_ = vk;
-                toggleAsk();
                 return;
             }
             if (askTyping() && vk != VK_RETURN) return;   // a letter typed with Alt must not lock the other computer
@@ -11051,6 +11046,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     totpSetupOpen_ = false;
     askTalks_.clear();
     askChoosing_ = false;
+    ai_.reset();   // a state shows no AI unless it brings one
 
     auto setDark = [this](bool dark) {
         AppSettings s = identity_.settings();

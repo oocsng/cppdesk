@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <future>
 
 namespace cppdesk {
 
@@ -61,6 +62,11 @@ std::string detailsOf(const SystemDiagnosticsPayload& d) {
     return out;
 }
 
+// The newest picture goes with every question after it, unless its question got no answer
+bool goesAgain(const auto& turns) {
+    return std::any_of(turns.begin(), turns.end(), [](const auto& a) { return !a.shot.pic.png.empty() && !a.answer.empty(); });
+}
+
 // Calls found(start, end, place) for every "[id]" that is exactly the id of a place
 template <class F> void eachPlace(const std::string& text, F found) {
     for (size_t at = text.find('['); at != std::string::npos; at = text.find('[', at + 1)) {
@@ -108,8 +114,15 @@ bool AppUi::askOpen() const {
     return ai_ && showFileDrawer_ && drawerTab_ == DrawerTab::AskAi && !askChoosing_ && activeTab_ == ActiveTab::RemoteSession && sessionTabs_.activeTabId() != 0;
 }
 
+bool AppUi::askLocked() const { return ai_ && (ai_->blocked() || someoneOnThisDesk()); }
+
+bool AppUi::askEnded() const {
+    const ViewerConnectionState state = snapshotViewerState_ ? *snapshotViewerState_ : network_.viewerStats().state;
+    return state == ViewerConnectionState::Disconnected || state == ViewerConnectionState::Error;
+}
+
 bool AppUi::askTyping() const {
-    return askOpen() && (focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote);
+    return askOpen() && !askLocked() && !askEnded() && (focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote);
 }
 
 void AppUi::toggleAsk() {
@@ -144,15 +157,17 @@ std::vector<std::string> AppUi::askNotes(const AskTalk& t) const {
     return lines;
 }
 
-void AppUi::sendAsk(uint32_t key) {
+void AppUi::sendAsk(uint32_t key, bool again) {
     AskTalk& t = askTalk(key);
     shell_->invalidate();
     if (t.running || !aiReady()) return;
     const bool a = takeKeysOut(t.question), b = takeKeysOut(t.message);
     if (a || b) t.keyOut = true;
-    if (blank(t.question)) return;
+    if (again ? t.turns.empty() || !t.turns.back().unfinished
+              : blank(t.question) || (t.details && t.detailsText.empty()) || askMakingTalk_ == t.number) return;   // what is still to come would be missing
     if (!askNotes(t).empty()) {
         t.notes = true;
+        t.again = again;
         return;
     }
     t.notes = false;
@@ -160,14 +175,26 @@ void AppUi::sendAsk(uint32_t key) {
     t.toSettings = false;
 
     AskTurn turn;
-    turn.question = std::exchange(t.question, {});
-    if (t.shot.what == AskWhat::Text) turn.message = std::exchange(t.message, {});   // beside a picture its box is not shown
-    if (t.details) turn.details = t.detailsText;
-    if (!t.shot.pic.png.empty()) {
-        for (AskTurn& old : t.turns) old.shot = {};   // only the newest picture goes again
-        turn.picW = t.shot.pic.w;
-        turn.picH = t.shot.pic.h;
+    if (again) {
+        turn = std::move(t.turns.back());
+        t.turns.pop_back();
+        turn.answer.clear();
+        turn.unfinished = false;
+    } else {
+        turn.question = std::exchange(t.question, {});
+        if (t.shot.what == AskWhat::Text) turn.message = std::exchange(t.message, {});   // beside a picture its box is not shown
+        if (t.details) turn.details = t.detailsText;
         turn.shot = std::exchange(t.shot, {});
+        turn.picW = turn.shot.pic.w;
+        turn.picH = turn.shot.pic.h;
+        t.details = false;   // they are in the talk now
+        t.keyOut = a || b;
+        t.cut = t.noDetails = false;
+    }
+    turn.no = ++t.asked;
+    for (AskTurn& old : t.turns) {
+        if (!turn.shot.pic.png.empty()) old.shot = {};   // only the newest picture goes again
+        old.shot.shown = {};
     }
     t.turns.push_back(std::move(turn));
     if (t.turns.size() > kMaxAskTurns) t.turns.erase(t.turns.begin());
@@ -177,6 +204,7 @@ void AppUi::sendAsk(uint32_t key) {
     if (key == kHelpTalk) ask.appFacts = askFacts();
     else ask.subject = ai::Subject::OtherComputer;
     for (const AskTurn& from : t.turns) {
+        if (from.answer.empty() && &from != &t.turns.back()) continue;   // it got none, so it is not part of the talk
         ai::AiTurn to;
         to.question = from.question;
         to.answer = from.answer;
@@ -192,31 +220,27 @@ void AppUi::sendAsk(uint32_t key) {
     }
     t.running = true;
     t.stopping = false;
-    t.details = false;   // they are in the talk now
-    t.keyOut = a || b;
+    t.sentMs = shell_->nowMs();
     t.follow = true;
 }
 
-// The question that got no answer goes back into its box, but over nothing that was written since
+// The question that got no answer goes back into its box. When something was written there since, it stays in the talk with "Try again".
 void AppUi::takeBack(AskTalk& t) {
     if (t.turns.empty()) return;
+    if (!blank(t.question) || !blank(t.message) || t.shot.what != AskWhat::Text || t.details) {
+        t.turns.back().answer.clear();
+        t.turns.back().unfinished = true;
+        return;
+    }
     AskTurn last = std::move(t.turns.back());
     t.turns.pop_back();
-    if (blank(t.question)) t.question = std::move(last.question);
-    if (blank(t.message)) t.message = std::move(last.message);
-    if (t.shot.pic.png.empty()) t.shot = std::move(last.shot);
+    t.question = std::move(last.question);
+    t.message = std::move(last.message);
+    t.shot = std::move(last.shot);
     if (!last.details.empty()) {
         t.details = true;
         t.detailsText = std::move(last.details);
     }
-}
-
-void AppUi::askAgain(uint32_t key) {
-    AskTalk& t = askTalk(key);
-    if (t.running || t.turns.empty() || !aiReady()) return;
-    t.question.clear();
-    takeBack(t);
-    sendAsk(key);
 }
 
 void AppUi::stopAsk(uint32_t key) {
@@ -229,6 +253,7 @@ void AppUi::stopAsk(uint32_t key) {
 void AppUi::dropTalk(uint32_t key) {
     stopAsk(key);
     askTalks_.erase(key);
+    releaseImage(askImage_);
 }
 
 void AppUi::onAiUpdate(const ai::AiUpdate& u) {
@@ -241,14 +266,15 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     if (!u.done) return;
     t.running = t.stopping = false;
     if (u.fail == ai::AiFail::None || u.unfinished) {
-        last.shot.shown = {};
+        if (u.fail == ai::AiFail::None) last.shot.shown = {};   // asked again, it has to be seen again
         last.unfinished = u.unfinished;
     } else {
         takeBack(t);
-        if (at->first == kHelpTalk && blank(helpQuery_)) helpQuery_ = t.question;
+        if (at->first == kHelpTalk) askHelpBack_ = true;
     }
     if (u.fail == ai::AiFail::None || (u.fail == ai::AiFail::Stopped && !u.unfinished)) return;
     t.say = u.say;
+    if (u.fail == ai::AiFail::Stopped) return;   // it was read up to here
     t.toSettings = u.fail == ai::AiFail::KeyWrong || u.fail == ai::AiFail::KeyNoRight || u.fail == ai::AiFail::SignInAgain ||
                    u.fail == ai::AiFail::ModelGone || u.fail == ai::AiFail::NotAvailable;
     t.follow = false;
@@ -257,10 +283,16 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
 
 void AppUi::askTick() {
     if (!ai_) return;
-    if (askChoosing_ && (activeTab_ != ActiveTab::RemoteSession || !sessionTabs_.activeTab() || anyModalActive())) endChoosing();
-
-    const ViewerConnectionState state = snapshotViewerState_ ? *snapshotViewerState_ : network_.viewerStats().state;
-    const bool ended = state == ViewerConnectionState::Disconnected || state == ViewerConnectionState::Error;
+    const bool ended = askEnded();
+    if (askChoosing_ && (activeTab_ != ActiveTab::RemoteSession || !sessionTabs_.activeTab() || anyModalActive() || ended || askLocked())) endChoosing();
+    askPictureMade();
+    if (askHelpBack_ && !askLocked()) {
+        askHelpBack_ = false;
+        if (AskTalk& t = askTalk(kHelpTalk); showHelp_ && blank(helpQuery_) && !blank(t.question)) {
+            helpQuery_ = t.question;
+            helpSel_ = 1;   // "Ask AI", to try again
+        }
+    }
     const uint32_t active = sessionTabs_.activeTabId();
     std::vector<uint32_t> gone;
     for (const auto& [key, t] : askTalks_) {
@@ -270,7 +302,13 @@ void AppUi::askTick() {
     }
     for (uint32_t key : gone) dropTalk(key);
 
-    AskTalk* t = askOpen() ? sessionTalk() : nullptr;
+    AskTalk* t = askOpen() && !ended ? sessionTalk() : nullptr;
+    if (const ViewerSessionStats stats = network_.viewerStats(); t && t->details && t->detailsText.empty() &&
+        stats.state == ViewerConnectionState::Connected && (stats.grantedPermissions & PERM_INPUT) == 0) {   // it would never answer
+        t->details = false;
+        t->noDetails = true;
+        shell_->invalidate();
+    }
     const bool want = t && t->details && t->detailsText.empty();
     if (want != askDiag_) {
         askDiag_ = want;
@@ -295,8 +333,27 @@ void AppUi::askTick() {
     }
 }
 
-void AppUi::askPasted() {
-    if (std::string* text = activeFocusedTextBuffer(); text && takeKeysOut(*text)) askTalk(sessionTabs_.activeTabId()).keyOut = true;
+// The keys go first: one that is cut in half may not look like a key any more
+void AppUi::askPaste(std::string& into, const std::string& clip, size_t maxLen) {
+    AskTalk& t = askTalk(showHelp_ ? kHelpTalk : sessionTabs_.activeTabId());
+    std::string text;
+    textinput::appendUtf8Text(text, clip, clip.size(), true);
+    if (takeKeysOut(text)) t.keyOut = true;
+    t.cut = into.size() + text.size() > maxLen;
+    textinput::appendUtf8Text(into, text, maxLen, true);
+}
+
+bool AppUi::askScroll(AskTalk& t, uint16_t vk) {
+    const float page = std::max(40.0f, t.viewH - 40.0f);
+    if (vk == VK_PRIOR) t.scroll -= page;
+    else if (vk == VK_NEXT) t.scroll += page;
+    else if (vk == VK_HOME) t.scroll = 0.0f;
+    else if (vk == VK_END) t.scroll = t.maxScroll;
+    else return false;
+    t.scroll = std::clamp(t.scroll, 0.0f, t.maxScroll);
+    t.follow = false;
+    shell_->invalidate();
+    return true;
 }
 
 // Tab goes through the page as it stands on the screen, Enter presses. True: the key is used up.
@@ -311,6 +368,8 @@ bool AppUi::askKey(uint16_t vk) {
         shell_->invalidate();
         return true;
     }
+    AskTalk& t = askTalk(sessionTabs_.activeTabId());
+    if (!t.noteOpen && !t.notes && !askLocked() && askScroll(t, vk)) return true;
     if (vk != VK_TAB) return false;
     std::vector<const ClickRegion*> stops;
     for (const ClickRegion& c : clickRegions_) if (c.id.starts_with("ask_") || c.id.starts_with("field_ask_")) stops.push_back(&c);
@@ -328,6 +387,11 @@ bool AppUi::askKey(uint16_t vk) {
     } else {
         askTab_ = next->id;
         focusedField_ = FocusedField::None;
+        if (next->rect.right < 0.0f) {   // out of view
+            t.scroll += next->rect.top < t.viewTop ? next->rect.top - t.viewTop - 8.0f : next->rect.bottom - t.viewTop - t.viewH + 8.0f;
+            t.scroll = std::clamp(t.scroll, 0.0f, t.maxScroll);
+            t.follow = false;
+        }
     }
     shell_->invalidate();
     return true;
@@ -368,21 +432,54 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
     const bool old = showRewindScrubber_ && rewindFrozen_;   // the picture that is on the screen
     const std::vector<uint8_t>& px = old ? rewindCachedFrameBgra_ : frameBufferBgra_;
     const int w = old ? rewindCachedW_ : frameBufferW_, h = old ? rewindCachedH_ : frameBufferH_;
+    if (w <= 0 || h <= 0 || px.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) {
+        showToast("Couldn't take a picture of the screen", true);
+        return;
+    }
     AskShot shot;
-    if (w > 0 && h > 0 && px.size() >= static_cast<size_t>(w) * static_cast<size_t>(h) * 4)
-        shot.pic = ai::makePicture(px.data(), w, h, part, ai::kPictureLongSide, &shot.shown);
+    shot.what = what;
+    shot.part = part;
+    t->shot = shot;
+    shot.sample = askSample(part);
+    shot.no = ++askShots_;
+    askMakingTalk_ = t->number;
+    // A 4K screen takes 100 to 250 ms. shortcut: a second picture before the first is done waits here for it, when anybody notices.
+    askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot)]() mutable {
+        shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shot.shown);
+        shot.black = ai::isBlack(shot.shown);
+        return std::move(shot);
+    });
+    if (snapshotFrozen_) {
+        askMaking_.wait();
+        askPictureMade();
+    }
+    shell_->invalidate();
+}
+
+void AppUi::askPictureMade() {
+    if (!askMaking_.valid() || askMaking_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    AskShot shot = askMaking_.get();
+    const uint64_t number = std::exchange(askMakingTalk_, 0);
+    const auto at = std::find_if(askTalks_.begin(), askTalks_.end(), [&](const auto& k) { return k.second.number == number; });
+    if (at == askTalks_.end()) return;
+    shell_->invalidate();
+    at->second.shot = {};
+    if (at->first != sessionTabs_.activeTabId()) return;   // left in the meantime, as with an answer
     if (shot.pic.png.empty()) {
         showToast("Couldn't take a picture of the screen", true);
         return;
     }
-    shot.what = what;
-    shot.part = part;
-    shot.sample = askSample(part);
-    shot.no = ++askShots_;
-    shot.black = ai::isBlack(shot.shown);
-    t->shot = std::move(shot);
+    at->second.shot = std::move(shot);
     askLookMs_ = shell_->nowMs();
-    shell_->invalidate();
+}
+
+// No picture at all, also not the one of an earlier question
+void AppUi::askTextOnly() {
+    AskTalk* t = sessionTalk();
+    if (!t) return;
+    if (askMakingTalk_ == t->number) askMakingTalk_ = 0;
+    t->shot = {};
+    for (AskTurn& a : t->turns) a.shot = {};
 }
 
 void AppUi::startChoosing() {
@@ -555,10 +652,11 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
     const auto button = [&](const std::string& id, float x, float y, const std::string& label, std::function<void()> act) {
         const UiRect r = { x, y, x + std::ceil(canvas_->measureTextWidth(label, ui::FontRole::Small)) + 20.0f, y + 26.0f };
         const bool seen = r.top >= view.top && r.bottom <= view.bottom;   // not over what is above or below the talk
-        drawButton(id, r, label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, seen ? std::move(act) : std::function<void()>(), ui::FontRole::Small);
+        drawButton(id, r, label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, seen ? act : std::function<void()>(), ui::FontRole::Small);
+        if (!seen) clickRegions_.push_back({ { -1.0e4f, r.top, -1.0e4f, r.bottom }, id, act, false });   // for Tab, which brings it into view
         return r.right + 6.0f;
     };
-    const float start = view.top - t.scroll;
+    const float at = std::min(t.scroll, t.maxScroll), start = view.top - at;
     float y = start, lastTop = start;
     for (size_t i = 0; i < t.turns.size(); ++i) {
         const AskTurn& a = t.turns[i];
@@ -580,9 +678,10 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             y += h + 8.0f;
         }
         if (writing) {
-            if (a.answer.empty()) drawText("Waiting for the answer\xE2\x80\xA6", { view.left, y, view.right - 60.0f, y + 26.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
-            button("ask_stop", view.right - 20.0f - std::ceil(canvas_->measureTextWidth("Stop", ui::FontRole::Small)), y, "Stop", [this, key]() { stopAsk(key); });
-            y += 34.0f;
+            if (a.answer.empty()) {
+                drawText("Waiting for the answer\xE2\x80\xA6", { view.left, y, view.right, y + 20.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+                y += 24.0f;
+            }
         } else {
             if (a.unfinished) {
                 const std::string s = "Unfinished." + (last && !t.say.empty() ? " " + t.say : "");
@@ -591,18 +690,20 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
                 y += h + 8.0f;
             }
             const std::string n = std::to_string(i);
-            float x = button("ask_copy_" + n, view.left, y, "Copy answer", [this, text = a.answer]() { copyText(text, "Answer copied"); });
-            x = button("ask_note_" + n, x, y, "Draft a session note", [this, words = "\nQuestion: " + a.question + "\nAnswer: " + a.answer]() {
+            float x = view.left;
+            if (!a.answer.empty()) x = button("ask_copy_" + n, x, y, "Copy answer", [this, text = a.answer]() { copyText(text, "Answer copied"); });
+            if (!a.answer.empty()) x = button("ask_note_" + n, x, y, "Draft a session note", [this, no = a.no, words = "\nQuestion: " + a.question + "\nAnswer: " + a.answer]() {
                 AskTalk* t = sessionTalk();
                 if (!t) return;
-                t->note = sessionTabTitle(*sessionTabs_.activeTab()) + ", " + fileTimeStamp().substr(0, 10) + words;
+                if (std::string& note = t->drafts[no]; note.empty()) note = sessionTabTitle(*sessionTabs_.activeTab()) + ", " + fileTimeStamp().substr(0, 10) + words;
+                t->noteOf = no;
                 t->noteOpen = true;
                 focusedField_ = FocusedField::AiNote;
                 askTab_.clear();
             });
-            if (a.unfinished && last) button("ask_again", x, y, "Try again", [this, key]() { askAgain(key); });
+            if (a.unfinished && last) button("ask_again", x, y, "Try again", [this, key]() { sendAsk(key, true); });
             y += 32.0f;
-            if (last) {
+            if (last && !a.answer.empty()) {
                 drawText("Clipboard sync also sends it to the other computer", { view.left, y - 2.0f, view.right, y + 14.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
                 y += 18.0f;
             }
@@ -621,17 +722,23 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
     t.maxScroll = std::max(0.0f, y - start - view.height());
     if (t.follow) t.scroll = lastTop - start;   // from the question on, so the answer is read from its beginning
     t.scroll = std::clamp(t.scroll, 0.0f, t.maxScroll);
+    t.viewTop = view.top;
+    t.viewH = view.height();
+    if (std::abs(t.scroll - at) > 0.5f) shell_->invalidate();   // this frame did not know the new height yet
     return y - start;
 }
 
 void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
-    AskTalk* talk = activeTab_ == ActiveTab::RemoteSession ? sessionTalk() : nullptr;
-    if (!talk || !ai_ || !ai_->ready()) {
-        const bool set = ai_ && ai_->ready();
-        const std::string s = set ? "Connect to a computer to ask about it. For questions about CppDesk, open Help." : "Set up an AI in Settings first.";
+    const bool set = ai_ && ai_->ready(), ended = askEnded();
+    AskTalk* talk = activeTab_ == ActiveTab::RemoteSession && !askLocked() && !ended ? sessionTalk() : nullptr;
+    if (!talk || !set) {
+        releaseImage(askImage_);
+        const std::string s = askLocked() ? kGuestLine : !set ? "Set up an AI in Settings first."
+                            : ended && activeTab_ == ActiveTab::RemoteSession ? "The session has ended."
+                            : "Connect to a computer to ask about it. For questions about CppDesk, open Help.";
         const float h = canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y;
         drawText(s, { x, y, rx, y + h + 2.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
-        if (!set) drawButton("ask_settings", { x, y + h + 12.0f, x + 116.0f, y + h + 42.0f }, "Open Settings", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
+        if (!set && !askLocked()) drawButton("ask_settings", { x, y + h + 12.0f, x + 116.0f, y + h + 42.0f }, "Open Settings", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
                              [this]() { openAiSettings(); }, ui::FontRole::Small);
         return;
     }
@@ -649,33 +756,36 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
     if (t.noteOpen) {
         drawText("Session note", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
         drawText("Yours to change. It is kept nowhere: copy it when it is done.", { x, y + 20.0f, rx, y + 38.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
-        drawAskBox("field_ask_note", FocusedField::AiNote, { x, y + 48.0f, rx, bottom - 66.0f }, t.note, "");
+        drawAskBox("field_ask_note", FocusedField::AiNote, { x, y + 48.0f, rx, bottom - 66.0f }, t.drafts[t.noteOf], "");
         drawText("Clipboard sync also sends it to the other computer", { x, bottom - 58.0f, rx, bottom - 40.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         drawButton("ask_note_back", { x, bottom - 32.0f, x + 70.0f, bottom }, "Back", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
             if (AskTalk* t = sessionTalk()) t->noteOpen = false;
             focusedField_ = FocusedField::AiQuestion;
         }, ui::FontRole::Small);
         drawButton("ask_note_copy", { rx - 78.0f, bottom - 32.0f, rx, bottom }, "Copy", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
-                   [this]() { if (AskTalk* t = sessionTalk()) copyText(t->note, "Note copied"); }, ui::FontRole::Small);
+                   [this]() { if (AskTalk* t = sessionTalk()) copyText(t->drafts[t->noteOf], "Note copied"); }, ui::FontRole::Small);
     } else {
         // From the bottom up
-        const bool canSend = !t.running && !t.notes && aiReady() && !blank(t.question);
+        const bool making = askMakingTalk_ == t.number, waiting = t.details && t.detailsText.empty();
+        const bool canSend = !t.notes && aiReady() && !blank(t.question) && !making && !waiting;
         drawText(kCheckLine, { x, bottom - 16.0f, rx, bottom + 2.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         const UiRect box = { x, bottom - 86.0f, rx - 74.0f, bottom - 24.0f };
 
         std::vector<std::pair<std::string, ui::Color>> hints;
-        if (someoneOnThisDesk()) hints.push_back({ kGuestLine, COL_DANGER_TEXT });
+        if (t.noDetails) hints.push_back({ "That computer tells its details only to somebody who may control it.", COL_TEXT_PRIMARY });
         if (t.keyOut) hints.push_back({ "A key was taken out of the text.", COL_TEXT_PRIMARY });
+        if (t.cut) hints.push_back({ "The pasted text was too long. Only its beginning is there.", COL_TEXT_PRIMARY });
         if (t.shot.black) hints.push_back({ "This picture is black. That screen may be off, locked or hidden.", COL_TEXT_PRIMARY });
         if (t.shot.changed) hints.push_back({ "The screen has changed since.", COL_TEXT_PRIMARY });
-        if (t.shot.pic.png.empty() && std::any_of(t.turns.begin(), t.turns.end(), [](const AskTurn& a) { return !a.shot.pic.png.empty(); }))
-            hints.push_back({ "The last picture goes along again.", COL_TEXT_SECONDARY });
+        const bool picture = making || !t.shot.pic.png.empty(), old = !picture && goesAgain(t.turns);
+        if (old) hints.push_back({ "The last picture goes along again.", COL_TEXT_SECONDARY });
+        else if (!picture && !t.running && std::any_of(t.turns.begin(), t.turns.end(), [](const AskTurn& a) { return a.picW > 0; }))
+            hints.push_back({ "No picture goes along.", COL_TEXT_SECONDARY });
         const auto high = [&](const std::string& s) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y; };
         float hintsH = 0.0f;
         for (const auto& [s, c] : hints) hintsH += high(s) + 4.0f;
-        const std::string details = !t.details ? "" : t.detailsText.empty() ? "Waiting for the other computer\xE2\x80\xA6" : t.detailsText;
+        const std::string details = !t.details ? "" : waiting ? "Waiting for the other computer\xE2\x80\xA6" : t.detailsText;
         const float detailsH = details.empty() ? 0.0f : high(details) + 6.0f;
-        const bool picture = !t.shot.pic.png.empty();
 
         if (t.notes) {   // in place of everything but the question
             const std::vector<std::string> lines = askNotes(t);
@@ -684,7 +794,7 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
             drawButton("ask_ok", { rx - 92.0f, by, rx, by + 32.0f }, "OK, send", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this, key, picture = std::find(lines.begin(), lines.end(), kPictureLine) != lines.end()]() {
                 setAiNoteSeen(ai_->maker(), ai_->way());
                 if (picture) changeSettings([](AppSettings& s) { s.aiPictureNoteSeen = true; });
-                sendAsk(key);
+                sendAsk(key, askTalk(key).again);
                 focusedField_ = FocusedField::AiQuestion;
             }, ui::FontRole::Small);
             drawButton("ask_later", { rx - 178.0f, by, rx - 98.0f, by + 32.0f }, "Not now", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
@@ -715,20 +825,20 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
             drawSegmented({ x, cy, rx, cy + 30.0f }, {
                 { "ask_what_part", "Choose part", false, [this]() { startChoosing(); } },
                 { "ask_what_screen", "Whole screen", false, [this]() { takeAskPicture(AskWhat::Screen, { 0.0f, 0.0f, 1.0f, 1.0f }); } },
-                { "ask_what_text", "Text only", false, [this]() { if (AskTalk* t = sessionTalk()) t->shot = {}; } } }, static_cast<int>(t.shot.what));
+                { "ask_what_text", "Text only", false, [this]() { askTextOnly(); } } }, old ? -1 : static_cast<int>(t.shot.what));
             cy += 38.0f;
             if (picture) {
                 const UiRect frame = { x, cy, x + std::min(172.0f, (rx - x) * 0.5f), cy + midH };
                 fillRoundRect(frame, 8.0f, COL_BG_SUBTLE);
-                const float iw = static_cast<float>(t.shot.pic.w), ih = static_cast<float>(t.shot.pic.h);
+                const float iw = std::max(1.0f, static_cast<float>(t.shot.pic.w)), ih = std::max(1.0f, static_cast<float>(t.shot.pic.h));
                 const float s = std::min({ (frame.width() - 8.0f) / iw, (frame.height() - 8.0f) / ih, 1.0f });
                 const UiRect at = { frame.centerX() - iw * s * 0.5f, frame.centerY() - ih * s * 0.5f, frame.centerX() + iw * s * 0.5f, frame.centerY() + ih * s * 0.5f };
                 if (askImage_.valid()) canvas_->drawImage(askImage_, { at.left, at.top, at.right, at.bottom }, 1.0f);
                 strokeRoundRect(frame, 8.0f, COL_BORDER, 1.0f);
                 const float tx = frame.right + 12.0f;
                 if (midH >= 80.0f) {
-                    drawText("This picture is sent", { tx, cy + 2.0f, rx, cy + 20.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY);
-                    drawText(std::to_string(t.shot.pic.w) + " x " + std::to_string(t.shot.pic.h), { tx, cy + 20.0f, rx, cy + 38.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+                    drawText(making ? "Taking the picture\xE2\x80\xA6" : "This picture is sent", { tx, cy + 2.0f, rx, cy + 20.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY);
+                    if (!making) drawText(std::to_string(t.shot.pic.w) + " x " + std::to_string(t.shot.pic.h), { tx, cy + 20.0f, rx, cy + 38.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
                 }
                 drawButton("ask_new_picture", { tx, frame.bottom - 30.0f, rx, frame.bottom }, "Take a new picture", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
                            [this, what = t.shot.what, part = t.shot.part]() { takeAskPicture(what, part); }, ui::FontRole::Small);
@@ -741,6 +851,7 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
                 if (!t) return;
                 t->details = !t->details;
                 t->detailsText.clear();
+                t->noDetails = false;
             });
             cy += 26.0f;
             if (!details.empty()) {
@@ -755,7 +866,11 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
             }
         }
         drawAskBox("field_ask_question", FocusedField::AiQuestion, box, t.question, t.turns.empty() ? "Your question" : "Ask something else");
-        drawButton("ask_send", { rx - 64.0f, box.bottom - 34.0f, rx, box.bottom }, "Send", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
+        const UiRect go = { rx - 64.0f, box.bottom - 34.0f, rx, box.bottom };
+        if (t.running) drawButton("ask_stop", go, "Stop", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this, key]() {
+            if (shell_->nowMs() - askTalk(key).sentMs >= 500) stopAsk(key);   // not the second half of a double click on Send
+        }, ui::FontRole::Small);
+        else drawButton("ask_send", go, "Send", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
                    canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 8.0f, [this, key]() { sendAsk(key); }, ui::FontRole::Small);
     }
 
@@ -803,7 +918,7 @@ void AppUi::askFromHelp() {
 
 bool AppUi::helpAnswerUp() const {
     const auto at = askTalks_.find(kHelpTalk);
-    if (!ai_ || at == askTalks_.end()) return false;
+    if (!ai_ || at == askTalks_.end() || askLocked()) return false;
     const AskTalk& t = at->second;
     return t.notes || (blank(helpQuery_) && !t.turns.empty()) || (!t.say.empty() && helpQuery_ == t.question);
 }
@@ -877,6 +992,8 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
     t.maxScroll = std::max(0.0f, th + 6.0f + eh - view.height());
     if (t.follow) t.scroll = 0.0f;
     t.scroll = std::clamp(t.scroll, 0.0f, t.maxScroll);
+    t.viewTop = view.top;
+    t.viewH = view.height();
     canvas_->pushClip({ view.left, view.top, view.right + 16.0f, view.bottom });
     words(text, y - t.scroll, th, failed ? COL_DANGER_TEXT : COL_TEXT_PRIMARY);
     if (!end.empty()) words(end, y - t.scroll + th + 6.0f, eh, COL_TEXT_SECONDARY);
@@ -894,6 +1011,7 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
 // ---- Pictures of the states
 
 void AppUi::applyAskSnapshot(const std::string& name) {
+    if (!name.starts_with("help_")) applySnapshotState("session_view");   // it takes the last one's AI away
     ai_ = std::make_unique<SnapshotAi>();
     const std::string question = "The printer does not print. What does this message mean?";
     const std::string answer = "The spooler, the Windows service that passes documents to the printer, has stopped. That is quite sure: the message names it.\n\n"
@@ -909,14 +1027,14 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                                 "To send one the other way, drop it on the window. [send_file]";
         return;
     }
-    applySnapshotState("session_view");
     showFileDrawer_ = true;
     drawerTab_ = DrawerTab::AskAi;
     focusedField_ = FocusedField::AiQuestion;
     AskTalk& t = askTalk(sessionTabs_.activeTabId());
     if (name == "ask_answer") {
         t.turns.emplace_back();
-        t.turns.back() = { question, "", "", answer, {}, 912, 340, false };
+        t.turns.back() = { question, "", "", answer, {}, 912, 340, false, 1 };
+        t.turns.back().shot.pic.png = { 0 };   // it goes along again
     } else if (name == "ask_error") {
         t.question = question;
         t.say = ai::failText(ai::AiFail::KeyWrong, ai::Maker::OpenAI);
