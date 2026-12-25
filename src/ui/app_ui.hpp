@@ -236,6 +236,7 @@ public:
 
     // Tests.
     const SessionTabManager& sessionTabsForTest() const { return sessionTabs_; }
+    const std::string& terminalTextForTest() const { return terminalInputText_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }

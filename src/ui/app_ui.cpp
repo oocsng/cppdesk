@@ -8368,7 +8368,10 @@ void AppUi::onCharInput(char16_t ch) {
 }
 
 void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended) {
-    if (!isDown && vk == shortcutHeld_) shortcutHeld_ = 0;
+    if (shortcutHeld_ != 0 && vk == shortcutHeld_) {
+        if (isDown) return;   // the key repeats while it is down, also once Ctrl and Alt are up
+        shortcutHeld_ = 0;
+    }
     if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
         if (!isDown) guideKeyHeld_ = 0;
         return;
@@ -8647,7 +8650,6 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         // Remote Hotkeys: Ctrl+Alt+[1-9], Ctrl+Alt+0, Ctrl+Alt+G, Ctrl+Alt+L, Ctrl+Alt+D, Ctrl+Alt+Del
         if (activeTab_ == ActiveTab::RemoteSession && ctrlAlt) {
             if (vk == 'S' || (vk == 'C' && !anyModalActive())) {
-                if (shortcutHeld_ == vk) return;   // the key repeats while it is down
                 shortcutHeld_ = vk;
                 if (vk == 'S') saveRemoteScreenshot();
                 else toggleChat();
@@ -8793,7 +8795,16 @@ void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
         network_.disconnectViewer();
     }
     // What the PC of the session being left proved stays with its tab, for going back to it
-    if (SessionTab* left = sessionTabs_.getTab(dialedTabId_)) left->hostKey = network_.viewerHostKey();
+    SessionTab* left = sessionTabs_.getTab(dialedTabId_);
+    if (left) left->hostKey = network_.viewerHostKey();
+    if (dialedTabId_ != newTab->id) {   // a command in the terminal box never goes along to another desk
+        terminalInputText_.clear();
+        for (SessionTab* tab : { left, newTab }) {
+            if (!tab) continue;
+            tab->termAt = tab->termHistory.size();
+            tab->termDraft.clear();
+        }
+    }
     dialedTabId_ = newTab->id;
     if (!isSameDesk) {
         hardResetViewerUiState();
@@ -8855,6 +8866,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         prevViewerState_ = ViewerConnectionState::Disconnected;
         network_.disconnectViewer();
         hardResetViewerUiState();
+        terminalInputText_.clear();
     }
 
     sessionTabs_.closeTab(tabId);
@@ -9016,7 +9028,7 @@ void AppUi::saveRemoteScreenshot() {
     std::string fileName;
     if (saveBgraSnapshotToBmp(frameBufferBgra_.data(), frameBufferBgra_.size(), frameBufferW_, frameBufferH_, "Screenshot", fileName)) {
         showToast("Saved " + fileName, false, 6000);
-        toastAction_ = { "Open folder", [this, dir = std::filesystem::path(network_.fileTransferManager().receiveDirectory())]() { shell_->openFolder(dir); } };
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(network_.fileTransferManager().receiveDirectory())]() { shell_->openFolder(dir); } };
     } else {
         showToast("Couldn't save the screenshot", true);
     }
@@ -9053,7 +9065,7 @@ void AppUi::toggleScreenRecording() {
         } else {
             showToast("Recording saved: " + fname + "", false, 6000);
         }
-        toastAction_ = { "Open folder", [this, dir = std::filesystem::path(path).parent_path()]() { shell_->openFolder(dir); } };
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(path).parent_path()]() { shell_->openFolder(dir); } };
         shell_->invalidate();
     } else {
         if (frameBufferBgra_.empty() || frameBufferW_ <= 0 || frameBufferH_ <= 0) {
@@ -9906,6 +9918,7 @@ void AppUi::onTick() {
             }
         }
     } else if (vStats.state == ViewerConnectionState::Disconnected || vStats.state == ViewerConnectionState::Error) {
+        if (prevViewerState_ != vStats.state) terminalInputText_.clear();
         if (SessionTab* ended = sessionTabs_.activeTab()) {   // what was typed goes with the session
             ended->termHistory.clear();
             ended->termAt = 0;
