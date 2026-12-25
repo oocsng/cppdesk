@@ -1,0 +1,133 @@
+// Small conveniences on Home and in general: keys, copying the ID, the desk dialog, word delete and toasts.
+namespace {
+
+void qolKey(UiBench& b, uint16_t vk, std::set<uint16_t> with = {}) {
+    b.shell.held = std::move(with);
+    b.app->onKey(KeyEvent{ vk, 0, true, false });
+    b.app->onKey(KeyEvent{ vk, 0, false, false });
+    b.shell.held.clear();
+}
+
+size_t qolDesks(UiBench& b) { return b.id.recentSessions().size(); }
+
+std::string qolAlias(UiBench& b, uint64_t desk) {
+    for (const auto& e : b.id.recentSessions()) if (e.deskId == desk) return e.alias;
+    return "(none)";
+}
+
+void testQolHomeKeys() {
+    UiBench b(5502, "home_desks");
+    const uint64_t first = b.id.recentSessions().front().deskId;
+    const size_t all = qolDesks(b);
+    // Nothing selected: neither key does anything
+    qolKey(b, VK_DELETE);
+    qolKey(b, 0x71);
+    b.settle();
+    TEST_ASSERT(qolDesks(b) == all && !b.has("field_edit_alias"));
+
+    TEST_ASSERT(b.click("home_row_0"));
+    b.settle();
+    b.app->onText("o");   // text in the search box: Delete is not about the desk
+    b.settle();
+    qolKey(b, VK_DELETE);
+    TEST_ASSERT(qolDesks(b) == all);
+    b.app->onText("\b");
+    b.settle();
+    TEST_ASSERT(b.click("home_more"));
+    b.settle();
+    qolKey(b, VK_DELETE);   // a menu is open
+    TEST_ASSERT(qolDesks(b) == all);
+    qolKey(b, VK_ESCAPE);
+    b.settle();
+    qolKey(b, 0x71);
+    qolKey(b, VK_DELETE);   // the dialog is open, though not drawn yet
+    TEST_ASSERT(qolDesks(b) == all);
+    b.settle();
+    TEST_ASSERT(b.has("field_edit_alias"));
+    qolKey(b, VK_ESCAPE);
+    b.settle();
+
+    b.shell.clock += 1000;   // a second click, not a double one
+    TEST_ASSERT(b.click("home_row_0"));
+    b.settle();
+    qolKey(b, VK_DELETE);
+    qolKey(b, VK_DELETE);   // held: only the one desk
+    b.settle();
+    TEST_ASSERT(qolDesks(b) == all - 1 && qolAlias(b, first) == "(none)");
+    TEST_ASSERT(b.click("toast_undo") && qolDesks(b) == all && qolAlias(b, first) == "Office");
+    b.settle();
+
+    qolKey(b, 0x74);
+    TEST_ASSERT(drawsText(b.settle(), "Looking for desks on this network\xE2\x80\xA6"));
+
+    qolKey(b, VK_ESCAPE);   // leaves the box
+    b.app->onText("55");
+    TEST_ASSERT(b.settle().find("|55\n") == std::string::npos);
+    qolKey(b, 'F', { VK_CONTROL });
+    b.app->onText("\x06" "55");   // Windows types character 6 for Ctrl+F
+    TEST_ASSERT(b.settle().find("|55\n") != std::string::npos);
+
+    UiBench s(5503, "settings_network");   // not on Home
+    qolKey(s, 0x74);
+    TEST_ASSERT(!drawsText(s.settle(), "Looking for desks on this network\xE2\x80\xA6"));
+}
+
+void testQolDeskDialog() {
+    UiBench b(5504, "home_desks");
+    const uint64_t first = b.id.recentSessions().front().deskId;
+    auto entry = [&] {
+        for (const auto& e : b.id.recentSessions()) if (e.deskId == first) return e;
+        return RecentSessionEntry{};
+    };
+    TEST_ASSERT(b.click("home_row_0", MouseButtonId::Right));
+    b.settle();
+    TEST_ASSERT(b.click("home_menu_edit"));
+    b.settle();
+    b.app->onText(" 2");
+    qolKey(b, VK_TAB);
+    b.app->onText("\tX");
+    qolKey(b, VK_TAB);
+    b.app->onText("\tnote");
+    qolKey(b, VK_TAB);
+    b.app->onText("\t!");
+    qolKey(b, VK_TAB, { VK_SHIFT });
+    b.app->onText("\ts");
+    b.settle();
+    // Enter saves; while it stays down it does not connect to the selected desk
+    b.shell.held = { VK_RETURN };
+    for (int i = 0; i < 3; ++i) {
+        b.app->onKey(KeyEvent{ VK_RETURN, 0, true, false });
+        b.app->onText("\r");
+        b.settle();
+    }
+    b.shell.held.clear();
+    b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
+    TEST_ASSERT(entry().alias == "Office 2!" && entry().tag == "WorkX" && entry().notes == "notes");
+    TEST_ASSERT(!b.has("field_edit_alias") && b.app->activeTabForTest() == ActiveTab::Dashboard && b.app->sessionTabsForTest().tabCount() == 0);
+    b.app->onText("77");   // typing goes to the search box again
+    TEST_ASSERT(b.settle().find("|77\n") != std::string::npos);
+
+    // A desk only seen on this network is kept once it has a name
+    UiBench n(5505, "dashboard_light");
+    DiscoveredPeer peer;
+    peer.deskId = 555000111;
+    peer.hostname = "NEW-PC";
+    peer.ip = "192.0.2.7";
+    peer.port = 50990;
+    n.net->injectDiscoveredPeerForTest(peer);
+    n.settle();
+    TEST_ASSERT(n.click("home_row_0"));
+    n.settle();
+    qolKey(n, 0x71);
+    n.settle();
+    n.app->onText("Den\r");
+    TEST_ASSERT(qolAlias(n, 555000111) == "Den");
+}
+
+} // namespace
+
+void testQolHome() {
+    std::cout << "[QOL] Home keys, copying the ID, the desk dialog, word delete, toasts, shortcuts window..." << std::endl;
+    testQolHomeKeys();
+    testQolDeskDialog();
+}

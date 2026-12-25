@@ -341,6 +341,10 @@ private:
     void removeHomeDesk(const HomeRow& row);
     void undoHomeRemove();
     void openHomeMenu(const HomeRow& row, float x, float y);
+    void openDeskEdit(const HomeRow& row);   // "Rename & tags"
+    void closeDeskEdit();
+    void saveDeskEdit();
+    void refreshNearby();
     void drawHomeMenu(float winW, float winH);
     struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
     void drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, int active);
@@ -417,6 +421,7 @@ private:
     bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
     bool sessionRunning() const;                    // in either direction
     bool guideMustWait() const;                     // a session, or something that needs an answer
+    bool homeFree() const;   // Home, with no dialog, menu or panel open
     bool homeIdle() const;
     void drawAudioVolumePopup(float anchorX, float anchorY);
     void drawRecordingPlayerModal(float width, float height, float modalProgress);

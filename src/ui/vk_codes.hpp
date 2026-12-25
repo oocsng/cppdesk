@@ -57,6 +57,12 @@
 #ifndef VK_F1
 #define VK_F1 0x70
 #endif
+#ifndef VK_F2
+#define VK_F2 0x71
+#endif
+#ifndef VK_F5
+#define VK_F5 0x74
+#endif
 #ifndef VK_F8
 #define VK_F8 0x77
 #endif

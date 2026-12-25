@@ -1832,13 +1832,7 @@ void AppUi::drawHomeMenu(float winW, float winH) {
             if (!row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, row.endpoint);
             identity_.toggleFavoriteSession(row.deskId);
         } });
-        items.push_back({ "home_menu_edit", "Rename & tags\xE2\x80\xA6", false, [this, row]() {
-            editingDeskId_ = row.deskId;
-            editAliasInput_ = row.alias;
-            editTagInput_ = row.tag;
-            editNotesInput_ = row.notes;
-            showAddressBookEditModal_ = true;
-        } });
+        items.push_back({ "home_menu_edit", "Rename & tags\xE2\x80\xA6", false, [this, row]() { openDeskEdit(row); } });
         if (shell_->has(ui::Capability::DesktopShortcut)) {
             items.push_back({ "home_menu_lnk", "Create desktop shortcut", false, [this, row]() {
                 if (ShortcutManager::createDesktopShortcut(std::to_string(row.deskId), row.alias)) {
@@ -1852,6 +1846,35 @@ void AppUi::drawHomeMenu(float winW, float winH) {
     }
 
     drawPopoverMenu(items, homeMenuX_, homeMenuY_, false, homeMenu_, homeMenuAnimT_, winW, winH, "home_menu");
+}
+
+void AppUi::openDeskEdit(const HomeRow& row) {
+    editingDeskId_ = row.deskId;
+    editAliasInput_ = row.alias;
+    editTagInput_ = row.tag;
+    editNotesInput_ = row.notes;
+    showAddressBookEditModal_ = true;
+    focusedField_ = FocusedField::EditAlias;
+}
+
+// The boxes go, so typing must not stay in them
+void AppUi::closeDeskEdit() {
+    showAddressBookEditModal_ = false;
+    focusedField_ = activeTab_ == ActiveTab::Dashboard ? FocusedField::RemoteId : FocusedField::None;
+}
+
+void AppUi::saveDeskEdit() {
+    for (const HomeRow& row : homeRows_) {   // only seen on this network so far: keep it, or the name is lost
+        if (row.deskId == editingDeskId_ && !row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, row.endpoint);
+    }
+    identity_.updateRecentSessionMetadata(editingDeskId_, editAliasInput_, editTagInput_, editNotesInput_);
+    closeDeskEdit();
+    showToast("Desk saved");
+}
+
+void AppUi::refreshNearby() {
+    network_.sendDiscoveryQuery(0);
+    showToast("Looking for desks on this network\xE2\x80\xA6");
 }
 
 // Every context menu looks and moves the same: a card at the anchor (left edge, or right edge when alignRight) that flips
@@ -2250,10 +2273,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
     if (homeMore_ || homeMoreAnimT_ > 0.004f) {
         std::vector<MenuEntry> items;
         if (fleet_.size() == 0) items.push_back({ "dash_fleet", "Group control\xE2\x80\xA6", false, [this]() { pickGroup(); } });
-        items.push_back({ "btn_refresh_lan", "Refresh", false, [this]() {
-            network_.sendDiscoveryQuery(0);
-            showToast("Looking for desks on this network\xE2\x80\xA6");
-        } });
+        items.push_back({ "btn_refresh_lan", "Refresh", false, [this]() { refreshNearby(); } });
         drawPopoverMenu(items, homeMoreRect_.right, homeMoreRect_.bottom + 4.0f, true, homeMore_, homeMoreAnimT_, bounds.right, bounds.bottom, "home_more_menu");
     }
     if (alpha < 0.995f) canvas_->popOpacity();
@@ -5539,7 +5559,7 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
 
     // Clicking scrim closes modal
     clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "modal_ab_scrim", [this]() {
-        showAddressBookEditModal_ = false;
+        closeDeskEdit();
     }, false });
 
     float mw = 480.0f;
@@ -5563,7 +5583,7 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
     UiRect closeBtn = { mrx - 28.0f, my, mrx, my + 28.0f };
     drawButton("modal_ab_close", closeBtn, kCross,
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
-               [this]() { showAddressBookEditModal_ = false; }, ui::FontRole::Heading);
+               [this]() { closeDeskEdit(); }, ui::FontRole::Heading);
     my += 34.0f;
 
     std::string idText = "Desk " + CryptoUtils::formatDeskId(editingDeskId_);
@@ -5599,15 +5619,13 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
     UiRect cancelBtn = { mrx - btnW * 2.0f - 10.0f, my, mrx - btnW - 10.0f, my + 36.0f };
     drawButton("modal_ab_cancel", cancelBtn, "Cancel",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                   showAddressBookEditModal_ = false;
+                   closeDeskEdit();
                }, ui::FontRole::Small);
 
     UiRect saveBtn = { mrx - btnW, my, mrx, my + 36.0f };
     drawButton("modal_ab_save", saveBtn, "Save",
                COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                   identity_.updateRecentSessionMetadata(editingDeskId_, editAliasInput_, editTagInput_, editNotesInput_);
-                   showAddressBookEditModal_ = false;
-                   showToast("Desk saved");
+                   saveDeskEdit();
                }, ui::FontRole::Small);
 
     canvas_->popOpacity();
@@ -6625,10 +6643,12 @@ bool AppUi::guideMustWait() const {
            network_.pendingIncomingRequest().active;
 }
 
-bool AppUi::homeIdle() const {
-    return activeTab_ == ActiveTab::Dashboard && !guideMustWait() && !anyModalActive() && !showFileDrawer_ && !homeGridSelect_ &&
+bool AppUi::homeFree() const {
+    return activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !showFileDrawer_ && !homeGridSelect_ &&
            !homeMenu_ && !homeMore_ && !userMenu_ && !deskPopover_;
 }
+
+bool AppUi::homeIdle() const { return homeFree() && !guideMustWait(); }
 
 void AppUi::showWelcome() {
     showWelcome_ = true;
@@ -7670,7 +7690,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
 
 bool AppUi::anyModalActive() const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
-           addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
+           showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
            recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
@@ -8303,6 +8323,10 @@ void AppUi::onCharInput(char16_t ch) {
             } else {
                 totpModalError_ = "Enter all 6 digits.";
             }
+        } else if (showAddressBookEditModal_) {
+            saveDeskEdit();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to connect to the selected desk
+            return;
         }
     } else if (ch == L'\t') {
         if (showTotpModal_) {
@@ -8436,6 +8460,39 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
 
+        if (homeFree()) {
+            const bool ctrl = shell_->isKeyDown(VK_CONTROL), other = shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU);
+            const HomeRow* sel = homeSel_ >= 0 && homeSel_ < static_cast<int>(homeRows_.size()) ? &homeRows_[static_cast<size_t>(homeSel_)] : nullptr;
+            if (!ctrl && !other && sel && sel->deskId > 0) {
+                if (vk == VK_F2) {
+                    openDeskEdit(*sel);
+                    shell_->invalidate();
+                    return;
+                }
+                if (vk == VK_DELETE && sel->saved && remoteIdInput_.empty() && remotePasswordInput_.empty()) {   // with text in a box, Delete is about the text
+                    removeHomeDesk(*sel);
+                    return;
+                }
+            }
+            if (vk == VK_F5) {
+                refreshNearby();
+                return;
+            }
+            if (vk == 'F' && ctrl && !other) {
+                focusedField_ = FocusedField::RemoteId;
+                shell_->invalidate();
+                return;
+            }
+        }
+        if (showAddressBookEditModal_ && vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL)) {   // here, not as text: X11 types nothing for Shift+Tab
+            const bool back = shell_->isKeyDown(VK_SHIFT);
+            if (focusedField_ == FocusedField::EditAlias) focusedField_ = back ? FocusedField::EditNotes : FocusedField::EditTag;
+            else if (focusedField_ == FocusedField::EditTag) focusedField_ = back ? FocusedField::EditAlias : FocusedField::EditNotes;
+            else focusedField_ = back ? FocusedField::EditTag : FocusedField::EditAlias;
+            shell_->invalidate();
+            return;
+        }
+
         if (showOmnibarModal_) {
             if (vk == VK_UP) {
                 if (omnibarSelectedIndex_ > 0) omnibarSelectedIndex_--;
@@ -8516,7 +8573,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
             if (showAddressBookEditModal_) {
-                showAddressBookEditModal_ = false;
+                closeDeskEdit();
                 shell_->invalidate();
                 return;
             }
