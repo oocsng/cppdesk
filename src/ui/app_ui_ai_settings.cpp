@@ -38,6 +38,4 @@ void AppUi::tickAi() {
     for (const ai::AiUpdate& u : ai_->takeUpdates()) onAiUpdate(u);
 }
 
-void AppUi::onAiUpdate(const ai::AiUpdate&) {}   // the panel's
-
 } // namespace cppdesk

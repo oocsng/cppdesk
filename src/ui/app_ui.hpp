@@ -100,7 +100,10 @@ enum class FocusedField : uint8_t {
     FileBrowserNewDir  = 32,
     FileBrowserRename  = 33,
     DisplayName        = 34,
-    HelpSearch         = 35
+    HelpSearch         = 35,
+    AiQuestion         = 37,
+    AiMessage          = 38,
+    AiNote             = 39
 };
 
 enum class DrawerTab : uint8_t {
@@ -111,7 +114,8 @@ enum class DrawerTab : uint8_t {
     ClipboardHistory = 4,
     Sync             = 5,
     Notes            = 6,
-    FileManager      = 7
+    FileManager      = 7,
+    AskAi            = 8
 };
 
 struct HelpPlace;   // help_places.hpp
@@ -139,7 +143,7 @@ enum class UiIcon {
     Grid, Star, Nearby, Tag, Monitor, Folder, Gear, Sidebar, Plus, Back, Pointer, Sound, SoundOff, Chat, Fullscreen,
     Dots, Person, Lock, Globe, Glide, Mic, Check,
     Power, Pin, Play, Pause, StepBack, StepForward,
-    Sun, Moon, UpDown, Recordings, Quality
+    Sun, Moon, UpDown, Recordings, Quality, Ask
 };
 
 struct WidgetAnimState {
@@ -232,6 +236,9 @@ public:
     void openAiSettings();
     bool aiNoteSeen(ai::Maker maker, ai::Way way) const;   // the line that says who gets a question
     void setAiNoteSeen(ai::Maker maker, ai::Way way);
+
+    const std::string& askFocusForTest() const { return askTab_; }
+    void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
 
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
@@ -978,6 +985,88 @@ private:
     std::unique_ptr<ai::AiService> ai_;
     void tickAi();                                       // from onTick
     void onAiUpdate(const ai::AiUpdate& u);              // a piece of an answer, for the talk it names
+
+    // Asking (app_ui_ask.cpp): a talk for each session tab, and one for Help. A talk is only ever found by its tab, so an
+    // answer cannot show up in another session.
+    enum class AskWhat : uint8_t { Part, Screen, Text };
+    struct AskShot {                                     // a picture that goes, or went, with a question
+        AskWhat              what = AskWhat::Text;       // Text: there is none
+        UiRect               part{};                     // of the whole picture, 0..1
+        ai::AiPicture        pic;
+        std::vector<uint8_t> shown;                      // the pixels in pic, for the preview
+        std::vector<uint8_t> sample;                     // what the screen looked like there
+        uint32_t             no = 0;
+        bool                 black = false, changed = false;
+    };
+    struct AskTurn {
+        std::string question, message, details, answer;
+        AskShot     shot;                                // the picture itself only of the newest one
+        int         picW = 0, picH = 0;
+        bool        unfinished = false;
+    };
+    struct AskTalk {
+        uint64_t             number = 0;                 // for the service; never used twice
+        std::vector<AskTurn> turns;
+        bool                 running = false, stopping = false;
+        std::string          question, message;          // in the boxes
+        AskShot              shot;
+        bool                 details = false;
+        std::string          detailsText;
+        bool                 notes = false;              // what has to be said before the first question is showing
+        bool                 keyOut = false;             // a key was taken out of the text
+        std::string          say;                        // what went wrong last
+        bool                 toSettings = false;         // and Settings is where to put it right
+        bool                 noteOpen = false;
+        std::string          note;                       // the session note being written
+        float                scroll = 0.0f, maxScroll = 0.0f;
+        bool                 follow = true;              // keep the newest question at the top
+    };
+    static constexpr uint32_t kHelpTalk = UINT32_MAX;
+    std::map<uint32_t, AskTalk> askTalks_;               // by session tab
+    uint64_t                askNumbers_ = 0;
+    uint32_t                askShots_ = 0;
+    ui::ImageId             askImage_{};                 // the preview
+    uint32_t                askImageNo_ = 0;
+    std::string             askTab_;                     // the control of the page that Tab has reached, when it is not a text box
+    bool                    askDiag_ = false;            // the other computer was asked for its details
+    uint64_t                askLookMs_ = 0;
+    bool                    askChoosing_ = false;        // a part of the picture is being chosen: no input leaves this PC
+    bool                    askDrag_ = false;
+    bool                    askSwallowUp_ = false;       // the button was still down when choosing ended
+    ui::Point               askFrom_{}, askTo_{};        // 0..1 on the picture
+    AskTalk& askTalk(uint32_t key);
+    AskTalk* sessionTalk();                              // of the tab in use; null without one
+    bool askOpen() const;                                // the page is up
+    bool askTyping() const;
+    void toggleAsk();
+    void sendAsk(uint32_t key);
+    void askAgain(uint32_t key);
+    void stopAsk(uint32_t key);
+    void dropTalk(uint32_t key);
+    void takeBack(AskTalk& t);
+    void askTick();
+    void askPasted();
+    bool askKey(uint16_t vk);
+    void askWheel(int delta);
+    void takeAskPicture(AskWhat what, const UiRect& part);
+    std::vector<uint8_t> askSample(const UiRect& part) const;
+    void startChoosing();
+    void endChoosing();
+    bool askMouse(MouseButtonId btn, bool down, float x, float y);   // true: taken
+    void askMove(float x, float y);
+    std::vector<std::string> askNotes(const AskTalk& t) const;       // what was not said yet
+    void drawAskPage(float x, float rx, float y, float bottom);
+    float drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view);
+    float drawAskNotes(const std::vector<std::string>& lines, const UiRect& area);   // returns the top of its buttons
+    void drawAskBox(const std::string& id, FocusedField field, const UiRect& r, const std::string& value, const std::string& placeholder);
+    void drawAskChoosing();
+    void applyAskSnapshot(const std::string& name);
+    // In Help
+    std::string askFacts() const;
+    void askFromHelp();
+    bool helpAnswerUp() const;                           // the panel shows the talk, not the search
+    std::vector<const HelpPlace*> helpRows() const;
+    float drawHelpAnswer(const UiRect& area, bool measure);
 
     // The Help panel, and the place it shows: a tour of one step
     bool                    showHelp_ = false;
