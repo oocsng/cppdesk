@@ -8867,6 +8867,11 @@ void testXdndDrop() {
     std::error_code ec;
     std::filesystem::remove(id.configFilePath(), ec);
     id.loadOrCreate();
+    {   // the welcome card of a first start takes no drops
+        AppSettings s = id.settings();
+        s.welcomeSeen = true;
+        id.updateSettings(s);
+    }
     NetworkEngine net(id);
     {
         CppDeskWindow w(id, net);
