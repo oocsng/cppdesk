@@ -947,7 +947,10 @@ private:
     std::mutex                                              scratchpadSendMutex_;   // from the check of the desk until its packet is out
     std::atomic<uint64_t>                                   viewerNotesDesk_{0};    // the desk let in on that connection; 0 = nobody yet
     std::atomic<uint64_t>                                   hostNotesDesk_{0};
-    void setNotesDesk(SessionTarget side, uint64_t deskId);   // 0 as a login starts, the desk once it is let in: that sends it its notes
+    // 0 as a login starts, the desk once it is let in: that sends it its notes. key: what it has proven to have. A host without
+    // the key the notes were written with does not get them; a viewer was let in by this desk's user.
+    void setNotesDesk(SessionTarget side, uint64_t deskId, const ScratchpadManager::DeskKey& key = {});
+    void notesChanged(const ScratchpadUpdatePayload& pad);
     void handleScratchpadPacket(uint64_t deskId, const std::vector<uint8_t>& payload);
     mutable std::mutex                                      scratchpadCbMutex_;
     std::function<void(const ScratchpadUpdatePayload&)>     onScratchpadUpdate_;

@@ -771,7 +771,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             writeWirePicture(w, ownPicture());
             sendHostEncryptedPacket(PacketType::PROFILE_PICTURE, 0, w.buffer().data(), w.buffer().size());
         }
-        setNotesDesk(SessionTarget::Host, viewerId);
+        const auto pairedViewer = pairedLogin ? identity_.findPairedViewer(viewerId) : std::nullopt;
+        setNotesDesk(SessionTarget::Host, viewerId, pairedViewer ? ScratchpadManager::DeskKey(pairedViewer->publicKey) : std::nullopt);
 
         // Auto-provision virtual display if host is headless
         if (identity_.settings().autoVirtualDisplay && VirtualDisplayManager::isHostHeadless()) {

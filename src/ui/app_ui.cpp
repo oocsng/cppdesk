@@ -4871,10 +4871,15 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             if (!scratchpadTextEdit_.empty()) copyText(scratchpadTextEdit_, "Notes copied");
         }, ui::FontRole::Small);
 
-        if (const std::string before = network_.scratchpadManager(0).getText(); notesDesk_ != 0 && !before.empty()) {
+        // Written with nobody connected, or for this desk but not sent to it: shared only when asked to
+        if (notesDesk_ != 0 && !(pad.earlier().empty() && network_.scratchpadManager(0).getText().empty())) {
             drawButton("btn_scratch_before", { x, r.bottom - 40.0f, x + 130.0f, r.bottom - 12.0f }, "Add earlier notes", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
-                       COL_TEXT_SECONDARY, 6.0f, [this, before]() {   // written with nobody connected: shared only when asked to
-                setNotes(scratchpadTextEdit_.empty() ? before : scratchpadTextEdit_ + "\n" + before);
+                       COL_TEXT_SECONDARY, 6.0f, [this]() {
+                std::string text = scratchpadTextEdit_;
+                for (const std::string& add : { network_.scratchpadManager(notesDesk_).takeEarlier(), network_.scratchpadManager(0).getText() }) {
+                    if (!add.empty()) text += (text.empty() ? "" : "\n") + add;
+                }
+                setNotes(text);
                 network_.scratchpadManager(0).clear();
             }, ui::FontRole::Small);
         }

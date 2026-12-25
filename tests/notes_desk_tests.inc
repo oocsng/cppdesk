@@ -41,6 +41,7 @@ struct NotesBench {
         b.settle();
     }
     bool control(FixHHost& h) {   // connects from here
+        fixHWait([&] { return !h.net->hostSessionStatus().active; });   // a session that just ended there would make it busy
         b.app->connectTo("127.0.0.1:" + std::to_string(h.net->hostListenPort()));
         const bool ok = until([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected && b.net->viewerStats().remoteDeskId == h.id.deskId(); });
         ready();
@@ -170,7 +171,10 @@ void testNotesOlderVersion() {
         NotesBench n(5569);
         TEST_ASSERT(n.b.net->startViewerOnly());
         FixHListener l;
+        PairingKey key;
+        TEST_ASSERT(key.generate());
         NotesOldDesk old;
+        old.wire.hostKey = &key;
         TEST_ASSERT(fixL_ConnectToFake(*n.b.net, l, old.wire));
         n.type("hi");
         TEST_ASSERT(old.gets("hi") && n.shows(hint));
@@ -216,6 +220,111 @@ void testNotesFromBefore() {
     TEST_ASSERT(!n.b.has("btn_scratch_before"));
 }
 
+// A desk's notes stay away from a host that does not prove the key they were written with
+void testNotesOtherKey() {
+    PairingKey real, other;
+    TEST_ASSERT(real.generate() && other.generate());
+    NotesBench n(5573);
+    TEST_ASSERT(n.b.net->startViewerOnly());
+    auto connect = [&](NotesOldDesk& desk, const PairingKey* key) {
+        n.b.net->disconnectViewer();
+        FixHListener l;
+        desk.wire.hostKey = key;
+        const bool ok = fixL_ConnectToFake(*n.b.net, l, desk.wire);
+        n.ready();
+        return ok;
+    };
+    auto sentAtLogin = [](NotesOldDesk& desk) {
+        ScratchpadUpdatePayload u;
+        TEST_ASSERT(desk.wire.waitFor(PacketType::SCRATCHPAD_UPDATE, 6000, [&](const std::vector<uint8_t>& p) { return deserializeScratchpadUpdate(p.data(), p.size(), u); }));
+        return u.text;
+    };
+    {
+        NotesOldDesk desk;
+        TEST_ASSERT(connect(desk, &real));
+        n.type("for one");
+        TEST_ASSERT(desk.gets("for one"));
+    }
+    {
+        NotesOldDesk desk;   // the same key again, as after a password or a pairing
+        TEST_ASSERT(connect(desk, &real));
+        TEST_ASSERT(sentAtLogin(desk) == "for one" && n.shows("for one") && !n.b.has("btn_scratch_before"));
+    }
+    {
+        NotesOldDesk desk;
+        TEST_ASSERT(connect(desk, &other));
+        TEST_ASSERT(sentAtLogin(desk).empty() && !n.shows("for one") && n.b.has("btn_scratch_before"));
+        n.type("x");
+        TEST_ASSERT(desk.gets("x"));
+    }
+    {
+        NotesOldDesk desk;   // says the same desk ID, proves nothing
+        TEST_ASSERT(connect(desk, nullptr));
+        TEST_ASSERT(sentAtLogin(desk).empty() && !n.shows("for one"));
+    }
+    NotesOldDesk desk;
+    TEST_ASSERT(connect(desk, &real));
+    TEST_ASSERT(sentAtLogin(desk).empty());
+    TEST_ASSERT(n.b.click("btn_scratch_before") && desk.gets("for one\nx") && n.shows("for one"));
+    n.b.settle();
+    TEST_ASSERT(!n.b.has("btn_scratch_before"));
+}
+
+// Written on both sides while the line was down: one text wins, the other one is kept for that desk only
+void testNotesBothWrote() {
+    NotesBench n(5574);
+    FixHHost a(5575), c(5576);
+    TEST_ASSERT(n.b.net->startViewerOnly() && a.net->start() && c.net->start());
+    TEST_ASSERT(n.control(a));
+    n.type("start");
+    TEST_ASSERT(n.until([&] { return n.at(a) == "start"; }));
+    n.b.net->disconnectViewer();
+    TEST_ASSERT(fixHWait([&] { return !a.net->hostSessionStatus().active; }));
+    n.type(" mine");
+    for (int i = 0; i < 20; ++i) a.net->sendScratchpadText(n.id(), "start theirs");   // more edits, so theirs wins
+    TEST_ASSERT(n.control(a) && n.until([&] { return n.shows("start theirs"); }));
+    TEST_ASSERT(n.at(a) == "start theirs" && n.b.has("btn_scratch_before"));
+    TEST_ASSERT(n.control(c) && !n.b.has("btn_scratch_before"));
+    TEST_ASSERT(n.control(a) && n.b.click("btn_scratch_before"));
+    TEST_ASSERT(n.until([&] { return n.at(a) == "start theirs\nstart mine"; }));
+    n.b.settle();
+    TEST_ASSERT(!n.b.has("btn_scratch_before"));
+
+    // An older version there says nothing at the login: its first letter replaces ours
+    PairingKey key;
+    TEST_ASSERT(key.generate());
+    auto connect = [&](NotesOldDesk& old) {
+        FixHListener l;
+        old.wire.hostKey = &key;
+        const bool ok = fixL_ConnectToFake(*n.b.net, l, old.wire);
+        n.ready();
+        return ok;
+    };
+    n.b.net->disconnectViewer();
+    {
+        NotesOldDesk old;
+        TEST_ASSERT(connect(old));
+        n.type("mine");
+        TEST_ASSERT(old.gets("mine"));
+        n.b.net->disconnectViewer();
+    }
+    NotesOldDesk old;
+    old.revision = static_cast<uint32_t>(n.b.net->scratchpadManager(500000022ULL).getRevision()) + 100;
+    TEST_ASSERT(connect(old));
+    old.types("other");
+    TEST_ASSERT(n.until([&] { return n.shows("other"); }) && n.b.has("btn_scratch_before"));
+}
+
+void testNotesTooLong() {
+    ScratchpadManager pad;
+    ScratchpadUpdatePayload u;
+    u.revision = 1;
+    u.text.assign(256 * 1024 + 1, 'a');
+    TEST_ASSERT(!pad.handleRemoteUpdate(u) && pad.getText().empty());
+    u.text.pop_back();
+    TEST_ASSERT(pad.handleRemoteUpdate(u));
+}
+
 // Both type at the same moment: both end with the same text
 void testNotesSameRevision() {
     ScratchpadManager one, two;
@@ -234,5 +343,8 @@ void testNotesPerDesk() {
     testNotesBothDirections();
     testNotesOlderVersion();
     testNotesFromBefore();
+    testNotesOtherKey();
+    testNotesBothWrote();
+    testNotesTooLong();
     testNotesSameRevision();
 }

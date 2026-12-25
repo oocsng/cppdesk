@@ -904,6 +904,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     setSocketTimeoutMs(toWinSock(vSock), 0);
                     setSocketSendTimeoutMs(toWinSock(vSock), 10000);
 
+                    // Before "Connected" shows: what is typed from then on is for this host
+                    setNotesDesk(SessionTarget::Viewer, remoteId,
+                                 viewerHostKeyVerified_ ? ScratchpadManager::DeskKey(viewerHostPairingKey_) : std::nullopt);
                     cancelAutoReconnection();   // before "Connected" shows, so it cannot wipe a reboot asked for right after
                     int activeMonIdx = 0;
                     {
@@ -933,7 +936,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         initViewerAudioPlayback();
                     }
                     syncAudioControl();   // the host learns this viewer's mute and volume now, and again after a reconnect
-                    setNotesDesk(SessionTarget::Viewer, remoteId);
                     startViewerTunnelMultiplexer();
 
                     requestVideoSettings(

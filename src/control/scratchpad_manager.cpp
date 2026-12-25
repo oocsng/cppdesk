@@ -10,6 +10,7 @@ namespace cppdesk {
 
 namespace {
 constexpr uint32_t kMaxScratchpadRevisionJump = 1000000u;
+constexpr size_t   kMaxScratchpadText = 256 * 1024;   // kept for every desk and sent again at each login; the box itself stops at 16384
 }
 
 ScratchpadUpdatePayload ScratchpadManager::updateLocalText(const std::string& newText, uint32_t localDeskId, uint32_t cursorPos) {
@@ -20,6 +21,7 @@ ScratchpadUpdatePayload ScratchpadManager::updateLocalText(const std::string& ne
     }
     text_ = newText;
     lastEditorDeskId_ = localDeskId;
+    mine_ = true;
     cursorPos_ = cursorPos;
 
     ScratchpadUpdatePayload payload;
@@ -31,7 +33,9 @@ ScratchpadUpdatePayload ScratchpadManager::updateLocalText(const std::string& ne
 }
 
 bool ScratchpadManager::handleRemoteUpdate(const ScratchpadUpdatePayload& payload) {
+    if (payload.text.size() > kMaxScratchpadText) return false;
     std::lock_guard<std::mutex> lock(mutex_);
+    const bool first = !heard_;
     heard_ = true;
     // Reject older revisions and suspicious jumps (e.g. UINT32_MAX poisoning)
     if (payload.revision < revision_) {
@@ -44,10 +48,13 @@ bool ScratchpadManager::handleRemoteUpdate(const ScratchpadUpdatePayload& payloa
     if (payload.revision == revision_ && payload.text < text_) {
         return false;
     }
+    // Written on both sides while there was no session: theirs wins, ours can be added again
+    if (first && mine_ && payload.text.find(text_) == std::string::npos) keepEarlier();
     // Accept equal or newer revision
     revision_ = payload.revision;
     text_ = payload.text;
     lastEditorDeskId_ = static_cast<uint32_t>(payload.authorDeskId);
+    mine_ = false;
     cursorPos_ = payload.cursorPosition;
     return true;
 }
@@ -56,6 +63,46 @@ void ScratchpadManager::startSession(uint32_t floor) {
     std::lock_guard<std::mutex> lock(mutex_);
     floor_ = floor;
     heard_ = false;
+}
+
+void ScratchpadManager::keepEarlier() {
+    if (earlier_.find(text_) != std::string::npos) return;
+    if (!earlier_.empty() && text_.find(earlier_) == std::string::npos) earlier_ += "\n" + text_;
+    else earlier_ = text_;
+}
+
+bool ScratchpadManager::checkKey(const DeskKey& key, bool withhold) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool aside = withhold && !text_.empty() && !(key && key == key_);
+    if (aside) {
+        keepEarlier();
+        text_.clear();
+        lastEditorDeskId_ = 0;
+        cursorPos_ = 0;
+        mine_ = false;
+        unread_ = true;
+    }
+    // As a new set, so that this host's own text is taken whatever its revision
+    if (withhold && !(key && key == key_)) revision_ = 0;
+    key_ = key;
+    return aside;
+}
+
+bool ScratchpadManager::unread() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return unread_;
+}
+
+std::string ScratchpadManager::earlier() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return text_.find(earlier_) == std::string::npos ? earlier_ : std::string();
+}
+
+std::string ScratchpadManager::takeEarlier() {
+    std::string out = earlier();
+    std::lock_guard<std::mutex> lock(mutex_);
+    earlier_.clear();
+    return out;
 }
 
 ScratchpadUpdatePayload ScratchpadManager::current() const {
@@ -75,6 +122,7 @@ bool ScratchpadManager::heard() const {
 
 std::string ScratchpadManager::getText() const {
     std::lock_guard<std::mutex> lock(mutex_);
+    unread_ = false;
     return text_;
 }
 
