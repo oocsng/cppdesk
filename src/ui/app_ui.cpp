@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 namespace cppdesk {
 
@@ -217,7 +218,15 @@ bool AppUi::stepAnimations(float dt) {
 
     // 3. Smooth Light <-> Dark Mode Transition
     float wantTheme = identity_.settings().darkTheme ? 1.0f : 0.0f;
-    if (UiPlatform::stepMotion(themeAnimT_, themeAnimVel_, wantTheme, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.0012f, false)) active = true;
+    if (themeSpread_) {   // back to the control when the theme outside is wanted again
+        const float to = wantTheme != themeAnimT_ ? 1.0f : 0.0f;
+        stepSpring(themeSpreadT_, themeSpreadVel_, to, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.005f);
+        if (themeSpreadT_ == to && themeSpreadVel_ == 0.0f) {
+            themeSpread_ = false;
+            themeAnimT_ = wantTheme;
+        }
+        active = true;
+    } else if (UiPlatform::stepMotion(themeAnimT_, themeAnimVel_, wantTheme, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.0012f, false)) active = true;
 
     // 4. Floating Side Sheet Drawer Spring
     float targetDrawer = showFileDrawer_ ? 1.0f : 0.0f;
@@ -641,7 +650,14 @@ void AppUi::drawBadge(const UiRect& button, ui::Color ground) {
     canvas_->fillEllipse(button.centerX() + 9.0f, button.centerY() - 8.0f, 3.5f, 3.5f, COL_PRIMARY_ACCENT);
 }
 
-void AppUi::setDarkTheme(bool dark) {
+void AppUi::setDarkTheme(bool dark, const std::string& control) {
+    const auto from = regionRect(control);
+    if (from && !themeSpread_ && !reduceMotionActive() && themeAnimT_ == (dark ? 0.0f : 1.0f)) {
+        themeSpread_ = true;
+        themeSpreadT_ = 0.0f;
+        themeSpreadVel_ = 0.5f * theme::motion::themeBlend.omega;   // fastest at the start, then only slower
+        themeSpreadFrom_ = { from->centerX(), from->centerY() };
+    }
     changeSettings([&](AppSettings& s) { s.darkTheme = dark; });
     applyWindowThemeAttribute();
 }
@@ -651,7 +667,7 @@ void AppUi::drawThemeButton(float width) {
     const float own = windowButtonsWidth(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
     const UiRect r = { right - 32.0f, 6.0f, right, theme::barHeight - 6.0f };
     const bool dark = identity_.settings().darkTheme;
-    drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark); });
+    drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark, "btn_theme"); });
     const UiRect ar = getWidgetAnimRect("btn_theme", r);
     const float t = std::clamp(themeAnimT_, 0.0f, 1.0f), s = ar.height() / r.height();
     const ui::Color c = lerpColor(COL_TEXT_SECONDARY, COL_TEXT_PRIMARY, std::clamp(widgetAnims_["btn_theme"].hoverT, 0.0f, 1.0f));
@@ -833,7 +849,6 @@ void AppUi::drawFrame(float width, float height) {
         if (focusedField_ == FocusedField::DisplayName) focusedField_ = FocusedField::None;
     }
     displayNameWasFocused_ = nameFocused;
-    canvas_->beginFrame(width, height, COL_BG_MAIN);
 
     // A session takes the whole window: the sidebar slides away, and comes back over the picture when asked
     const bool hasSession = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
@@ -1075,8 +1090,6 @@ void AppUi::drawFrame(float width, float height) {
         canvas_->popOpacity();
         canvas_->setTransform(ui::Transform2D::identity());
     }
-
-    canvas_->endFrame();
 }
 
 void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s) {
@@ -2682,7 +2695,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
     }
 
     RECT dirtyBounds{};
-    if (network_.copyLatestViewerFrame(displayedFrameSeq_, frameBufferBgra_, frameBufferW_, frameBufferH_, remoteCursor_, &dirtyBounds)) {
+    if (!drawingAgain_ && network_.copyLatestViewerFrame(displayedFrameSeq_, frameBufferBgra_, frameBufferW_, frameBufferH_, remoteCursor_, &dirtyBounds)) {
         if (frameBufferW_ > 0 && frameBufferH_ > 0 && canvas_) {
             if (sessionRecorder_.isRecording()) {
                 if (sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_)) {
@@ -2721,7 +2734,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
     }
 
-    if (showRewindScrubber_ && rewindFrozen_ && !rewindCachedFrameBgra_.empty() && rewindCachedW_ > 0 && rewindCachedH_ > 0 && canvas_) {
+    if (!drawingAgain_ && showRewindScrubber_ && rewindFrozen_ && !rewindCachedFrameBgra_.empty() && rewindCachedW_ > 0 && rewindCachedH_ > 0 && canvas_) {
         if (!remoteBitmap_.valid() || bitmapW_ != rewindCachedW_ || bitmapH_ != rewindCachedH_) {
             releaseImage(remoteBitmap_);
             remoteBitmap_ = canvas_->createImage(rewindCachedW_, rewindCachedH_, true);
@@ -3266,7 +3279,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         }),
     }, x, rx, y);
 
-    auto setTheme = [this](bool dark) { setDarkTheme(dark); };
+    auto setTheme = [this](bool dark) { setDarkTheme(dark, dark ? "sett_theme_dark" : "sett_theme_light"); };
     auto setText = [this](uint8_t size) {
         changeSettings([&](AppSettings& ns) { ns.textSize = size; });
         shell_->applyTextSize();
@@ -5831,7 +5844,7 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
         fillRoundRect(fa, 9.0f, COL_BG_SUBTLE);
         UiRect fr = fa;
         FleetTileImage& img = fleetImages_[t.deskId];
-        if (canvas_ && fleet_.copyFrame(t.deskId, img.seq, img.bgra, img.w, img.h, img.cursor) && img.w > 0 && img.h > 0) {
+        if (canvas_ && !drawingAgain_ && fleet_.copyFrame(t.deskId, img.seq, img.bgra, img.w, img.h, img.cursor) && img.w > 0 && img.h > 0) {
             if (!img.image.valid() || img.imageW != img.w || img.imageH != img.h) {
                 releaseImage(img.image);
                 img.image = canvas_->createImage(img.w, img.h, true);
@@ -6977,7 +6990,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
 
     // Frame presentation
     if (recordingPlayer_ && recordingPlayer_->isOpen()) {
-        if (recordingPlayer_->hasNewFrame()) {
+        if (!drawingAgain_ && recordingPlayer_->hasNewFrame()) {
             std::vector<uint8_t> frameBgra;
             int fw = 0, fh = 0;
             recordingPlayer_->copyCurrentFrameBgra(frameBgra, fw, fh);
@@ -10373,7 +10386,24 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     if (snapshotFrozen_) animTimeSec_ = 10.0f;
     activeTooltips_.clear();
     updateActivePalette(smoothStepEase(themeAnimT_));
+    canvas.beginFrame(widthDip, heightDip, COL_BG_MAIN);
     drawFrame(widthDip, heightDip);
+    if (themeSpread_) {   // the same frame again in the other theme, inside the circle; nothing moves in between
+        const float outside = std::exchange(themeAnimT_, 1.0f - themeAnimT_), dt = std::exchange(lastDt_, 0.0f);
+        const ui::Point c = themeSpreadFrom_;
+        const float corner = std::hypot(std::max(c.x, widthDip - c.x), std::max(c.y, heightDip - c.y));
+        drawingAgain_ = true;
+        activeTooltips_.clear();
+        updateActivePalette(themeAnimT_);
+        canvas.pushClipCircle(c.x, c.y, corner * std::clamp(themeSpreadT_, 0.0f, 1.0f));
+        canvas.fillRect({ 0.0f, 0.0f, widthDip, heightDip }, COL_BG_MAIN);
+        drawFrame(widthDip, heightDip);
+        canvas.popClip();
+        drawingAgain_ = false;
+        themeAnimT_ = outside;
+        lastDt_ = dt;
+    }
+    canvas.endFrame();
 }
 
 void AppUi::ensureAppIconImage() {
@@ -10388,7 +10418,7 @@ void AppUi::ensureAppIconImage() {
 // ---------------- Snapshot states (offscreen regression checks and headless tests) ----------------
 
 std::vector<std::string> AppUi::snapshotStateNames() {
-    return { "dashboard_light", "dashboard_dark", "theme_mid_blend", "settings_appearance", "settings_display",
+    return { "dashboard_light", "dashboard_dark", "theme_mid_blend", "theme_circle", "settings_appearance", "settings_display",
              "settings_audio", "settings_permissions", "settings_2fa", "settings_network", "settings_privacy",
              "settings_system", "settings_about", "settings_glide", "settings_profile", "session_view", "session_more_menu", "session_tabs_3", "session_busy", "session_waiting", "session_error", "session_reconnecting", "session_fullscreen", "session_tools", "drawer_file_transfer", "drawer_terminal", "drawer_notes",
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
@@ -10413,6 +10443,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotFrozen_ = true;
     startupCheckTriggered_ = true;   // no update check: a snapshot must not touch the network
     snapshotPerFrame_ = nullptr;
+    themeSpread_ = false;
     snapshotHostPerms_.reset();
     snapshotHostPermsReturned_ = false;
     snapshotShareNotice_.reset();
@@ -10542,6 +10573,15 @@ void AppUi::applySnapshotState(const std::string& name) {
         setDark(true);
         activeTab_ = ActiveTab::Dashboard;
         snapshotPerFrame_ = [](AppUi& a) { a.themeAnimT_ = 0.5f; a.themeAnimVel_ = 0.0f; };
+    } else if (name == "theme_circle") {   // dark, halfway across the light window
+        setDark(true);
+        activeTab_ = ActiveTab::Dashboard;
+        snapshotPerFrame_ = [](AppUi& a) {
+            if (const auto r = a.regionRect("btn_theme")) a.themeSpreadFrom_ = { r->centerX(), r->centerY() };
+            a.themeSpread_ = true;
+            a.themeSpreadT_ = 0.5f;
+            a.themeAnimT_ = a.themeSpreadVel_ = 0.0f;
+        };
     } else if (name == "session_view" || name == "session_more_menu") {
         if (name == "session_more_menu") { sessMore_ = true; sessMoreAnimT_ = 1.0f; }
         sessionTabs_.createTab(111222333, "111222333", "Office");   // a live session, else Sessions shows its empty state

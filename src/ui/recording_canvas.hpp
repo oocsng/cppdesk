@@ -36,6 +36,7 @@ public:
     void destroyImage(ImageId id) override;
 
     void pushClip(Rect r) override;
+    void pushClipCircle(float cx, float cy, float r) override;
     void popClip() override;
     void pushOpacity(float opacity) override;
     void popOpacity() override;

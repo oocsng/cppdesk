@@ -239,6 +239,8 @@ public:
     const SessionTabManager& sessionTabsForTest() const { return sessionTabs_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
+    const std::vector<ClickRegion>& regionsForTest() const { return clickRegions_; }
+    size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
     void showGuestForTest(const std::string& name) {
@@ -251,7 +253,7 @@ private:
     // WinShell implements services that need the UI state (update download, service actions).
     friend class WinShell;
 
-    void drawFrame(float width, float height);
+    void drawFrame(float width, float height);   // twice while a theme spreads: see render
     struct DipSize { float width; float height; };
     // Size of the frame being drawn, in DIPs.
     DipSize clientSizeDips() const { return { frameWidth_, frameHeight_ }; }
@@ -331,7 +333,7 @@ private:
     float windowButtonsWidth() const { return shell_->has(ui::Capability::OwnFrame) && !isFullscreen_ ? 3.0f * 46.0f : 0.0f; }
     void drawBadge(const UiRect& button, ui::Color ground);   // something new or live behind this button
     bool someoneOnThisDesk() const { return snapshotHostStatus_ ? snapshotHostStatus_->active : network_.hostSessionStatus().active; }
-    void setDarkTheme(bool dark);
+    void setDarkTheme(bool dark, const std::string& control);   // the new theme spreads from the control that was clicked
     void closeDeskPopover();
     void endPasswordEdit();
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
@@ -653,6 +655,12 @@ private:
 
     float                   themeAnimT_ = 0.0f;
     float                   themeAnimVel_ = 0.0f;
+    // While the other theme spreads, themeAnimT_ rests at the theme outside the circle
+    bool                    themeSpread_ = false;
+    float                   themeSpreadT_ = 0.0f;      // the radius: 0 at the control, 1 at the farthest corner
+    float                   themeSpreadVel_ = 0.0f;
+    ui::Point               themeSpreadFrom_{};
+    bool                    drawingAgain_ = false;     // the second drawing of a frame, inside the circle: takes no new pictures
     float                   drawerAnimT_ = 0.0f;
     float                   drawerAnimVel_ = 0.0f;
     float                   drawerWidth_ = 395.0f;

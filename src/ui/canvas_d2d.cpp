@@ -163,6 +163,7 @@ void D2DCanvas::unwindState() {
         const Pushed kind = stack_.back();
         stack_.pop_back();
         if (kind == Pushed::Clip) rt_->PopAxisAlignedClip();
+        else if (kind == Pushed::Circle) closeCircle();
         else if (kind == Pushed::Opacity) rt_->PopLayer();
     }
 }
@@ -373,9 +374,47 @@ void D2DCanvas::pushClip(Rect r) {
     stack_.push_back(Pushed::Clip);
 }
 
+// A layer cut to a circle would lose the ClearType of the text in it. So what is there now is kept, the drawing goes
+// straight to the target, and popClip puts the kept picture back around the circle.
+void D2DCanvas::pushClipCircle(float cx, float cy, float r) {
+    if (!rt_) return;
+    D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(rt_->GetPixelFormat());
+    rt_->GetDpi(&props.dpiX, &props.dpiY);
+    if (SUCCEEDED(rt_->CreateBitmap(rt_->GetPixelSize(), props, &around_)) && SUCCEEDED(around_->CopyFromRenderTarget(nullptr, rt_, nullptr))) {
+        circle_ = D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r);
+        stack_.push_back(Pushed::Circle);
+    } else {
+        release(around_);
+        pushClip({ 0.0f, 0.0f, 0.0f, 0.0f });   // rather nothing than everything
+    }
+}
+
+void D2DCanvas::closeCircle() {
+    const D2D1_SIZE_F size = rt_->GetSize();
+    ID2D1RectangleGeometry* all = nullptr;
+    ID2D1EllipseGeometry* circle = nullptr;
+    ID2D1GeometryGroup* outside = nullptr;
+    ID2D1BitmapBrush* kept = nullptr;
+    d2d_->CreateRectangleGeometry(D2D1::RectF(0.0f, 0.0f, size.width, size.height), &all);
+    d2d_->CreateEllipseGeometry(circle_, &circle);
+    ID2D1Geometry* parts[2] = { all, circle };
+    if (all && circle && SUCCEEDED(d2d_->CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, parts, 2, &outside)) &&
+        SUCCEEDED(rt_->CreateBitmapBrush(around_, &kept))) {
+        rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+        rt_->FillGeometry(outside, kept);
+        rt_->SetTransform(d2dMatrix(transform_));
+    }
+    release(kept);
+    release(outside);
+    release(circle);
+    release(all);
+    release(around_);
+}
+
 void D2DCanvas::popClip() {
-    if (!rt_ || stack_.empty() || stack_.back() != Pushed::Clip) return;
-    rt_->PopAxisAlignedClip();
+    if (!rt_ || stack_.empty() || (stack_.back() != Pushed::Clip && stack_.back() != Pushed::Circle)) return;
+    if (stack_.back() == Pushed::Clip) rt_->PopAxisAlignedClip();
+    else closeCircle();
     stack_.pop_back();
 }
 

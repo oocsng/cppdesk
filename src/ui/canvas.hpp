@@ -162,6 +162,7 @@ public:
 
     // State
     virtual void pushClip(Rect r) = 0;
+    virtual void pushClipCircle(float cx, float cy, float r) = 0;   // also closed by popClip; not inside another clip or opacity
     virtual void popClip() = 0;
     virtual void pushOpacity(float opacity) = 0;
     virtual void popOpacity() = 0;

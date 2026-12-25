@@ -437,6 +437,15 @@ void CGCanvas::pushClip(Rect r) {
     stack_.push_back(Pushed::Clip);
 }
 
+void CGCanvas::pushClipCircle(float cx, float cy, float r) {
+    if (!inFrame_) return;
+    CGContextSaveGState(ctx_);
+    CGContextBeginPath(ctx_);
+    CGContextAddEllipseInRect(ctx_, singularTransform_ ? CGRectZero : CGRectMake(cx - r, cy - r, 2 * r, 2 * r));
+    CGContextClip(ctx_);
+    stack_.push_back(Pushed::Clip);
+}
+
 void CGCanvas::popClip() {
     if (!inFrame_ || stack_.empty() || stack_.back() != Pushed::Clip) return;
     pop(Pushed::Clip);

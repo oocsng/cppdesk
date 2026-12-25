@@ -7794,6 +7794,26 @@ struct WicTarget {
     }
 };
 
+#endif
+
+// A circular clip, closed by popClip, for every Canvas backend. target is 64x64.
+template <class CanvasT, class TargetT>
+void checkClipCircle(CanvasT& canvas, const TargetT& target) {
+    canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
+    canvas.pushClipCircle(32, 32, 20);
+    canvas.fillRect({0, 0, 64, 64}, ui::rgba(255, 255, 255));
+    canvas.popClip();
+    canvas.fillRect({0, 0, 4, 4}, ui::rgba(255, 255, 255));   // not clipped any more
+    TEST_ASSERT(canvas.frameBalanced());
+    canvas.endFrame();
+    TEST_ASSERT(target.pixel(32, 32)[2] > 250 && target.pixel(32, 14)[2] > 250 && target.pixel(2, 2)[2] > 250);
+    TEST_ASSERT(target.pixel(15, 15)[2] < 5 && target.pixel(32, 9)[2] < 5);
+    int soft = 0;
+    for (int x = 12; x < 52; ++x) if (const int v = target.pixel(x, 20)[2]; v > 20 && v < 235) ++soft;
+    TEST_ASSERT(soft >= 1 && soft <= 6);   // a sharp edge, but not a jagged one
+}
+
+#if defined(_WIN32)
 void testD2DCanvas() {
     std::cout << "[TEST 68] Direct2D canvas backend (scene, image resize, recreate)..." << std::endl;
     ID2D1Factory* d2d = nullptr;
@@ -7850,6 +7870,18 @@ void testD2DCanvas() {
         canvas.drawImage(id, {0, 0, 32, 8}, 1.0f);
         canvas.endFrame();
         TEST_ASSERT(target.pixel(4, 4)[0] > 200 && target.pixel(20, 4)[1] > 200);
+        canvas.detach();
+    }
+
+    {
+        WicTarget target(d2d, 64, 64);
+        ui::D2DCanvas canvas(d2d, dw);
+        canvas.attach(target.rt, 1.0f);
+        checkClipCircle(canvas, target);
+        canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
+        canvas.pushClipCircle(32, 32, 20);
+        canvas.endFrame();   // left open: the frame still ends well
+        TEST_ASSERT(canvas.frameBalanced() && !canvas.consumeRecreateNeeded());
         canvas.detach();
     }
 
@@ -7940,6 +7972,14 @@ void checkCanvasBackend() {
         canvas.drawImage(id, {0, 0, 32, 8}, 1.0f);
         canvas.endFrame();
         TEST_ASSERT(target.pixel(4, 4)[0] > 200 && target.pixel(20, 4)[1] > 200);
+        canvas.detach();
+    }
+
+    {
+        TargetT target(64, 64);
+        CanvasT canvas;
+        canvas.attach(target.handle(), 1.0f);
+        checkClipCircle(canvas, target);
         canvas.detach();
     }
 
@@ -13178,6 +13218,7 @@ void testOsAssignedPorts() {
 #include "tour_tests.inc"
 #include "qol_home_tests.inc"
 #include "qol_session_tests.inc"
+#include "theme_circle_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
 
@@ -14065,6 +14106,7 @@ int main(int argc, char** argv) {
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
+        testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
