@@ -9,7 +9,8 @@
 
 namespace cppdesk::ai {
 
-enum class Kept : uint8_t { Sealed, Keyring, UntilClose };
+// OldKeyLeft: until close too, but an older one could not be taken out of its place and is back after a restart
+enum class Kept : uint8_t { Sealed, Keyring, UntilClose, OldKeyLeft };
 
 // Where keys and logins stay: "openai-key", "claude-key", "chatgpt-login". Never written unsealed. Without a safe place
 // (macOS, or Linux without a keyring) a secret is kept in memory until CppDesk closes, for every SecretStore in it.
