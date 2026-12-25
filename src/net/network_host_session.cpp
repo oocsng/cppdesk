@@ -797,11 +797,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             wayland::ShareHub& hub;
             ~ShareNoticeReset() { if (!wayland::isShareEnd(hub.notice().state)) hub.setNotice({}); }
         } shareNoticeReset{shareHub_};
-        auto monitors = capturer.enumerateMonitors();
+        capturer.enumerateMonitors();
         capturer.selectMonitor(0);
 
         auto videoConfig = [&]() -> std::vector<uint8_t> {
             MonitorDesc cur = capturer.currentMonitor();
+            const auto& monitors = capturer.monitors();
             ByteWriter w;
             w.writeI32(cur.index);
             w.writeI32(cur.width);
@@ -828,9 +829,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         };
 
         auto broadcastMonitorList = [&]() -> bool {
-            monitors = capturer.enumerateMonitors();
             std::vector<uint8_t> monPayload;
-            serializeMonitorList(monitors, monPayload);
+            serializeMonitorList(capturer.enumerateMonitors(), monPayload);
             return sendHostEncryptedPacket(PacketType::MONITOR_LIST, 0, monPayload.data(), monPayload.size());
         };
 
@@ -1974,7 +1974,11 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 appliedCloakGen = curCloakGen;
                 applyPrivacyCloakConfig(capturer.privacyCloak());
             }
+            int sharedMon = capturer.currentMonitorIndex();
             const bool gotFrame = !pictureWaiting && capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
+            // The shared monitor got another number (one before it was unplugged): that is no wish for a different one
+            if (const int now = capturer.currentMonitorIndex(); now != sharedMon) requestedMonitor.compare_exchange_strong(sharedMon, now);
+            if (capturer.takeMonitorsChange()) monitorListRequested.store(true);
             if (wantKf && !gotFrame) forceKeyframeFlag.store(true);   // still owed: moves count on the viewer having it
             shareHub_.setNotice(capturer.shareNotice());
             if (std::string shareToken; capturer.takeRestoreTokenChange(shareToken)) shareHub_.pushToken(shareToken);
@@ -1988,12 +1992,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
             if (gotFrame) {
                 // Detect dynamic desktop resolution change mid-session
-                bool resized;
+                bool tellViewer;
                 {
                     std::lock_guard<std::mutex> ml(monDescMutex);
-                    resized = updateSharedMonitor(currentMonDesc, capturer.currentMonitor(), capturer.frameWidth(), capturer.frameHeight());
+                    tellViewer = updateSharedMonitor(currentMonDesc, capturer.currentMonitor(), capturer.frameWidth(), capturer.frameHeight());
                 }
-                if (resized) enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
+                if (tellViewer) enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
 
                 if (!dirtyTiles.empty()) {
                     size_t estCap = 6;

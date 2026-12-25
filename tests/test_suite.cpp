@@ -14043,6 +14043,7 @@ int main(int argc, char** argv) {
         testFps(); std::cout << "FPS tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
+        testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

@@ -556,6 +556,8 @@ struct MonitorDesc {
     std::string name;
     bool        isVirtual = false;
     uint32_t    virtualId = 0;
+
+    bool operator==(const MonitorDesc&) const = default;
 };
 
 struct EncodedTile {
