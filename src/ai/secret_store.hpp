@@ -25,7 +25,8 @@ public:
 
     Kept save(const std::string& name, const Secret& value);
     std::optional<Secret> load(const std::string& name);   // nothing: not there, damaged, or sealed by another account
-    bool remove(const std::string& name);                  // true: nothing is left; false also when that is not known
+    // True: nothing is left. False: something is, or that is not known; unknown says which.
+    bool remove(const std::string& name, bool* unknown = nullptr);
 
     // From any thread, for good: a call that waits for the keyring or for its password ends at once, later ones fail
     void cancel();

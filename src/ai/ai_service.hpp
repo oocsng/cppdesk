@@ -13,7 +13,7 @@ namespace cppdesk::ai {
 
 // How it stands with one maker's key
 struct AiSetup {
-    bool saved = false;             // there is a key to ask with
+    bool saved = false;             // a key is kept, and Remove has something to do; ready() says if it can be asked with
     bool working = false;           // a test or a removal is going on
     Kept kept = Kept::Sealed;       // with saved
     std::string keyEnd;             // with saved: its last 4 characters
@@ -35,8 +35,10 @@ public:
     // Only lists models. A key that is accepted is kept, and its maker chosen; a refused one is forgotten and the key from
     // before stays. False: one is being tested, or blocked.
     virtual bool testKey(Maker maker, Secret key, bool europe) = 0;
-    virtual bool listModels() = 0;   // the same with the key that is kept, for models() after a start; false: as above, or no key
+    // The same with the key that is kept; false: as above, or no key. The first question after a start does it by itself.
+    virtual bool listModels() = 0;
     virtual AiSetup setup(Maker maker) const = 0;
+    // The key is not used from now on. When it could not be taken out of its place, setup() still has it as saved.
     virtual void removeAccount(Maker maker) = 0;
 
     virtual std::vector<AiModel> models() const = 0;   // of the chosen maker, the default first; only the default until it was asked

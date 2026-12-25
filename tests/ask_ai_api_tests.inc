@@ -159,7 +159,7 @@ void testAiRequests() {
         const auto r = api.askRequest(a, "a-\"model", false);
         const auto body = ai::readJson(r.body);
         TEST_ASSERT(ai::detail::wellFormed(r) && r.method == "POST" && !r.bearer && body && body->at("stream").yes && body->at("model").text == "a-\"model");
-        TEST_ASSERT(aiWrongWith(r).empty());
+        TEST_ASSERT(aiWrongWith(r).empty() && (m == AiMaker::Claude || body->at("max_output_tokens").count() == 25000));
         {   // and the fake client notices when it is not so
             AiFakeClient fake(std::make_shared<AiFakeNet>());
             const std::atomic<bool> go{ false };
@@ -376,6 +376,7 @@ void testAiFails() {
         { ai::NetError::NoLibrary, AiFail::NoLibrary }, { ai::NetError::BadRequest, AiFail::KeyWrong }, { ai::NetError::Proxy, AiFail::Proxy },
     };
     for (const auto& [net, fail] : nets) TEST_ASSERT(aiRead(AiMaker::Claude, "", 1, 0, net).last.fail == fail);
+    for (const AiMaker m : { AiMaker::OpenAI, AiMaker::Claude }) TEST_ASSERT(aiRead(m, "", 1, 407, ai::NetError::Proxy).last.say == ai::failText(AiFail::Proxy, m));
 
     // Each kind has its own words, and none of them is the maker's
     std::set<std::string> words;
@@ -489,6 +490,7 @@ void testAiServiceKeys() {
 #if defined(_WIN32)
     d.start(both);             // the file is gone or belongs to another account
     TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->ready() && !d.ai->setup(AiMaker::Claude).say.empty());
+    TEST_ASSERT(d.ai->setup(AiMaker::Claude).saved && d.ai->choice().claudeKey);   // so that Remove can end it
 #endif
 }
 
@@ -515,6 +517,68 @@ void testAiServiceOrder() {
         d.start(d.ai->choice());
         d.ai->removeAccount(AiMaker::Claude);
         TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->ready() && !d.ai->choice().claudeKey && aiLoads(d.keys.path, "claude-key", ""));
+    }
+#endif
+#if defined(_WIN32)
+    {   // The file cannot be deleted: that is not forgotten, also not after a restart
+        AiDesk d;
+        const auto sealed = d.keys.path / "claude-key.sealed";
+        const auto stillThere = [&] {
+            const auto s = d.ai->setup(AiMaker::Claude);
+            return d.ai->choice().claudeKey && s.saved && s.keyEnd == kAiKey.substr(kAiKey.size() - 4);
+        };
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && SetFileAttributesW(sealed.c_str(), FILE_ATTRIBUTE_READONLY));
+        for (int i = 0; i < 2; ++i) {
+            d.ai->removeAccount(AiMaker::Claude);
+            TEST_ASSERT(d.settled(AiMaker::Claude) && stillThere() && !d.ai->ready() && !d.ai->ask(aiQuestion("?")));
+            TEST_ASSERT(d.ai->setup(AiMaker::Claude).say.find("could not be removed") != std::string::npos && d.ai->setup(AiMaker::Claude).say.find("Remove") != std::string::npos);
+        }
+        d.start(d.ai->choice());
+        TEST_ASSERT(d.settled(AiMaker::Claude) && stillThere() && d.ai->ready());
+        // A new key that cannot take its place: the old one is not forgotten either
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey + "9999") && d.ai->setup(AiMaker::Claude).kept == ai::Kept::OldKeyLeft && d.ai->choice().claudeKey);
+        SetFileAttributesW(sealed.c_str(), FILE_ATTRIBUTE_NORMAL);
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->choice().claudeKey && !d.ai->setup(AiMaker::Claude).saved && d.ai->setup(AiMaker::Claude).keyEnd.empty());
+    }
+    {   // After a start the list of models is asked for once, with the first question
+        AiDesk d;
+        const std::string list = "{\"data\":[{\"id\":\"gpt-6-terra\"}]}";
+        const auto asked = [&](size_t i) {
+            std::lock_guard<std::mutex> lk(d.net->mu);
+            const auto& r = d.net->requests[i];
+            return r.method == "GET" ? std::string("list") : ai::readJson(r.body)->at("model").text;
+        };
+        const AiFakeNet::Answer yes{ 200, { aiPiece(AiMaker::OpenAI, "Yes."), aiEnd(AiMaker::OpenAI) }, {}, {}, false };
+        TEST_ASSERT(d.addKey(AiMaker::OpenAI, kAiOtherKey));
+        d.start(d.ai->choice());
+        TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.net->count() == 1);   // nothing leaves this PC before a question
+        d.answer({ 200, { list }, {}, {}, false });
+        d.answer(yes);
+        d.answer(yes);
+        TEST_ASSERT(d.ai->ask(aiQuestion("?")) && d.done() && d.text() == "Yes." && d.net->count() == 3 && asked(1) == "list" && asked(2) == "gpt-6-terra");
+        TEST_ASSERT(d.ai->models().size() == 1 && d.ai->models()[0].id == "gpt-6-terra" && d.ai->usage().questions == 1);
+        d.got.clear();
+        TEST_ASSERT(d.ai->ask(aiQuestion("?")) && d.done() && d.net->count() == 4 && asked(3) == "gpt-6-terra");
+
+        d.start(d.ai->choice());                                          // no answer to it: the default
+        d.got.clear();
+        d.answer({ 0, {}, ai::NetError::TimedOut, {}, false });
+        d.answer(yes);
+        TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.ai->ask(aiQuestion("?")) && d.done() && d.text() == "Yes." && d.net->count() == 6 && asked(5) == "gpt-6-luna");
+        {
+            std::lock_guard<std::mutex> lk(d.net->mu);
+            TEST_ASSERT(d.net->requests.size() == 6 && d.net->requests[4].maxSeconds <= 10);
+        }
+
+        d.start(d.ai->choice());                                          // stopped while it waits for the list
+        d.got.clear();
+        d.answer({ 200, {}, {}, {}, true });
+        TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.ai->ask(aiQuestion("?")) && aiWait([&] { return d.net->count() == 7; }));
+        d.ai->stop(7);
+        TEST_ASSERT(d.done() && d.got.size() == 1 && d.got[0].fail == AiFail::Stopped);
+        d.ai->removeAccount(AiMaker::OpenAI);
+        TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.net->count() == 7 && d.ai->usage().questions == 0);
     }
 #endif
     {   // Remove during the test of a key: it is not kept
@@ -555,14 +619,16 @@ void testAiServiceOrder() {
 
         // Too long to go in full: said, and nothing is sent
         const size_t sent = d.net->count();
-        for (const bool shown : { false, true }) {
+        const std::string broken(20000, '\xFF');   // longer once each byte has become a sign for "unknown"
+        for (const std::string& text : { std::string(ai::detail::kMaxText + 1, 'q'), broken }) for (const bool shown : { false, true }) {
             d.got.clear();
-            ai::AiAsk a = aiQuestion(shown ? "?" : std::string(ai::detail::kMaxText + 1, 'q'), ai::Subject::OtherComputer);
-            if (shown) a.turns[0].untrusted = std::string(ai::detail::kMaxText + 1, 'u');
+            ai::AiAsk a = aiQuestion(shown ? "?" : text, ai::Subject::OtherComputer);
+            if (shown) a.turns[0].untrusted = text;
             TEST_ASSERT(d.ai->ask(a) && d.done() && d.got.size() == 1 && d.got[0].fail == AiFail::TooLong && !d.got[0].unfinished && d.got[0].talk == 7);
             TEST_ASSERT(d.got[0].say == ai::failText(AiFail::TooLong, AiMaker::OpenAI));
         }
         TEST_ASSERT(d.net->count() == sent && d.ai->usage().questions == 1);
+        TEST_ASSERT(ai::failText(AiFail::TooLong, AiMaker::OpenAI).find_first_of("0123456789") == std::string::npos);   // it counts bytes, people do not
         d.got.clear();
         d.answer({ 200, { aiPiece(AiMaker::OpenAI, "Ok."), aiEnd(AiMaker::OpenAI) }, {}, {}, false });
         TEST_ASSERT(d.ai->ask(aiQuestion(std::string(ai::detail::kMaxText, 'q'))) && d.done() && d.text() == "Ok.");
@@ -658,7 +724,31 @@ void testAiServiceKeyring() {
 
     // There was a key in it, and now it cannot be reached: the old key may come back
     AiDesk d(c);   // a folder of the test's own: no keyring
-    TEST_ASSERT(d.settled(AiMaker::Claude) && d.addKey(AiMaker::Claude, kAiKey) && d.ai->setup(AiMaker::Claude).kept == ai::Kept::OldKeyLeft);
+    TEST_ASSERT(d.settled(AiMaker::Claude) && d.addKey(AiMaker::Claude, kAiKey) && d.ai->setup(AiMaker::Claude).kept == ai::Kept::OldKeyLeft && d.ai->choice().claudeKey);
+
+    // A removal that the person refuses at the keyring's window, one that works, and one with no keyring to ask
+    ring.silent = false;
+    ring.refuses = false;
+    const auto start = [&] { service = ai::detail::makeAiService(std::make_unique<AiFakeClient>(std::make_shared<AiFakeNet>()), c, {}); };
+    const auto settled = [&] { return aiWait([&] { return !service->setup(AiMaker::Claude).working; }); };
+    const auto removal = [&](const char* words) {
+        service->removeAccount(AiMaker::Claude);
+        return settled() && !service->ready() && service->setup(AiMaker::Claude).say.find(words) != std::string::npos;
+    };
+    start();
+    TEST_ASSERT(settled() && service->ready());
+    ring.locked = ring.refuses = true;
+    TEST_ASSERT(removal("could not be removed") && service->choice().claudeKey && service->setup(AiMaker::Claude).saved);
+    ring.locked = ring.refuses = false;
+    start();
+    TEST_ASSERT(settled() && service->ready() && service->setup(AiMaker::Claude).saved);
+    TEST_ASSERT(removal("Key removed") && !service->choice().claudeKey && !service->setup(AiMaker::Claude).saved);
+    service.reset();
+    PrivateBus empty;
+    start();
+    TEST_ASSERT(settled() && !service->ready());
+    TEST_ASSERT(removal("could not be checked") && service->choice().claudeKey && service->setup(AiMaker::Claude).saved);
+    service.reset();
 }
 #endif
 

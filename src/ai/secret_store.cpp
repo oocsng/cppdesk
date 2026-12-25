@@ -477,7 +477,7 @@ std::optional<Secret> SecretStore::load(const std::string& name) {
 #endif
 }
 
-bool SecretStore::remove(const std::string& name) {
+bool SecretStore::remove(const std::string& name, [[maybe_unused]] bool* unknown) {
     {
         std::lock_guard<std::mutex> lk(g_memoryMutex);
         g_memory.erase({ folder_, name });
@@ -487,7 +487,9 @@ bool SecretStore::remove(const std::string& name) {
 #elif defined(__linux__)
     if (!system_) return true;
     Keyring ring(G_CANCELLABLE(cancel_.get()));
-    return ring.open() && ring.remove(name);   // when it cannot be reached there is no telling what is in it
+    if (ring.open()) return ring.remove(name);
+    if (unknown) *unknown = true;
+    return false;
 #else
     return true;
 #endif

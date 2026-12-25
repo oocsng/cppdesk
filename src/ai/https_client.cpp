@@ -394,6 +394,7 @@ private:
             detail::wipeText(fresh);
             if (added) api.removeHandle(multi, easy);
             if (easy) api.easyCleanup(easy);
+            detail::wipeText(body);   // a sign-in has its codes in there
             if (multi) api.multiCleanup(multi);
             for (curl::List* l = headers; l; l = l->next) crypto_secure_zero(l->data, std::char_traits<char>::length(l->data));   // the key is in one of them
             api.freeList(headers);
