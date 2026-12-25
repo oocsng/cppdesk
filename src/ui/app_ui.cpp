@@ -3845,6 +3845,17 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
     }, x, rx, y);
 }
 
+void AppUi::saveNetworkSettings() {
+    changeSettings([this](AppSettings& ns) {
+        ns.relayServer = relayServerEdit_;
+        ns.relayAuthKey = relayAuthKeyEdit_;
+        ns.stunServer = stunServerEdit_;
+        ns.relayMode = relayModeEdit_;
+    });
+    network_.setRelayAddressAndReconnect(relayServerEdit_);
+    showToast("Network settings saved. Reconnecting.");
+}
+
 void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
     const bool testing = network_.isNetworkDiagnosticRunning();
     RelayProbeResult relay;
@@ -3865,6 +3876,18 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
             relayModeEdit_ = mode;
         };
     };
+    const AppSettings s = identity_.settings();
+    SettingRow connection = actionRow("Connection", result, {
+            { "sett_ping_btn", testing ? "Testing..." : "Test connection", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
+            { "sett_apply_relay", "Save and apply", false, [this]() { saveNetworkSettings(); }, {}, true } }, dot);
+    if (relayServerEdit_ != (s.relayServer.empty() ? identity_.relayServerAddress() : s.relayServer) || relayAuthKeyEdit_ != s.relayAuthKey ||
+        stunServerEdit_ != s.stunServer || relayModeEdit_ != s.relayMode) {
+        connection.draw = [this, draw = connection.draw](const UiRect& r) {
+            draw(r);
+            const float tx = r.left + canvas_->measureTextWidth("Connection", ui::FontRole::Body) + 12.0f;
+            drawText("Not saved yet", { tx, r.top + 11.0f, tx + 110.0f, r.top + 31.0f }, ui::FontRole::Small, COL_WARNING);
+        };
+    }
     drawText("How this desk connects to desks outside your local network.", { x, y, rx, y + 20.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY);
     y += 40.0f;
     drawGroup("", {
@@ -3881,18 +3904,7 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
         controlRow("STUN server", 340.0f, [this](const UiRect& c) {
             drawTextField("field_stun_srv_sett", FocusedField::StunServer, c, stunServerEdit_, "stun.l.google.com:19302", false);
         }, "Finds this desk's public address."),
-        actionRow("Connection", result, {
-            { "sett_ping_btn", testing ? "Testing..." : "Test connection", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
-            { "sett_apply_relay", "Save and apply", false, [this]() {
-                changeSettings([this](AppSettings& ns) {
-                    ns.relayServer = relayServerEdit_;
-                    ns.relayAuthKey = relayAuthKeyEdit_;
-                    ns.stunServer = stunServerEdit_;
-                    ns.relayMode = relayModeEdit_;
-                });
-                network_.setRelayAddressAndReconnect(relayServerEdit_);
-                showToast("Network settings saved. Reconnecting.");
-            }, {}, true } }, dot),
+        connection,
     }, x, rx, y);
 
     const bool running = network_.isLocalRelayRunning();
@@ -8386,9 +8398,8 @@ void AppUi::onCharInput(char16_t ch) {
             showToast("Password saved");
             endPasswordEdit();
             return;   // the edited text is gone
-        } else if (focusedField_ == FocusedField::RelayServer && !relayServerEdit_.empty()) {
-            identity_.setRelayServerAddress(relayServerEdit_);
-            showToast("Relay server saved");
+        } else if (focusedField_ == FocusedField::RelayServer || focusedField_ == FocusedField::RelayAuthKey || focusedField_ == FocusedField::StunServer) {
+            saveNetworkSettings();
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {

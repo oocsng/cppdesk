@@ -273,6 +273,32 @@ void testSetTwoFactorAsks() {
     }
 }
 
+void testSetNetworkPage() {
+    UiBench b(5611, "settings_network");
+    auto unsaved = [&] { return drawsText(b.settle(), "Not saved yet"); };
+    TEST_ASSERT(!unsaved());
+    TEST_ASSERT(b.click("field_stun_srv_sett"));
+    b.app->onText("x");
+    TEST_ASSERT(unsaved());
+    b.app->onText("\b");
+    TEST_ASSERT(!unsaved());
+    TEST_ASSERT(b.click("sett_pre_lan") && unsaved());
+
+    // Enter in any of the boxes saves the whole page, as the button does
+    TEST_ASSERT(b.click("field_stun_srv_sett"));
+    b.app->onText("\x01stun.test:1\r");
+    TEST_ASSERT(b.id.settings().stunServer == "stun.test:1" && b.id.settings().relayMode == 2 && !unsaved());
+    TEST_ASSERT(b.click("field_relay_key_sett"));
+    b.app->onText("\x01" "key-1\r");
+    TEST_ASSERT(b.id.settings().relayAuthKey == "key-1" && !unsaved());
+    b.app->onText("2");
+    TEST_ASSERT(b.click("field_relay_srv_sett"));
+    b.app->onText("\x01" "10.0.0.9:50999\r");
+    TEST_ASSERT(b.id.settings().relayServer == "10.0.0.9:50999" && b.id.settings().relayAuthKey == "key-12" && !unsaved());
+    b.app->onText("\x01\r");
+    TEST_ASSERT(b.id.settings().relayServer.empty() && !unsaved());
+}
+
 } // namespace
 
 void testQolSettings() {
@@ -282,4 +308,5 @@ void testQolSettings() {
     testSetTryAgain();
     testSetForgetAsks();
     testSetTwoFactorAsks();
+    testSetNetworkPage();
 }
