@@ -158,6 +158,40 @@ void testQolTransferList() {
     TEST_ASSERT(!b.has("xfer_show_25"));   // refused, so there is nothing to show
 }
 
+void testQolNotes() {
+    UiBench b(5545, "drawer_notes");
+    auto& pad = b.net->scratchpadManager();
+    auto theyType = [&](const std::string& text) {
+        ScratchpadUpdatePayload p;
+        p.revision = static_cast<uint32_t>(pad.getRevision() + 1);
+        p.text = text;
+        TEST_ASSERT(pad.handleRemoteUpdate(p));
+        b.app->onScratchpadUpdate(p);
+        b.settle();
+    };
+    TEST_ASSERT(b.click("field_scratchpad_text"));
+    b.app->onText("our notes");
+    b.settle();
+    {
+        const QolClipboard clipboard;
+        TEST_ASSERT(b.click("btn_scratch_copy"));
+        if (clipboard.ready) TEST_ASSERT(drawsText(b.settle(), "Notes copied") && ClipboardManager::getClipboardUtf8() == "our notes");
+    }
+    TEST_ASSERT(b.click("btn_scratch_clear") && pad.getText().empty());
+    TEST_ASSERT(drawsText(b.settle(), "Notes cleared"));
+    TEST_ASSERT(b.click("toast_action") && pad.getText() == "our notes" && drawsText(b.settle(), "our notes"));
+
+    b.click("btn_scratch_clear");
+    b.settle();
+    theyType("theirs");
+    TEST_ASSERT(b.click("toast_action") && pad.getText() == "our notes\ntheirs");
+    b.settle();
+    b.click("btn_scratch_clear");
+    b.settle();
+    theyType("our notes\ntheirs and more");   // typed before the Clear arrived there
+    TEST_ASSERT(b.click("toast_action") && pad.getText() == "our notes\ntheirs and more");
+}
+
 } // namespace
 
 void testQolFiles() {
@@ -165,4 +199,5 @@ void testQolFiles() {
     testQolExplorerKeys();
     testQolFilesInSession();
     testQolTransferList();
+    testQolNotes();
 }

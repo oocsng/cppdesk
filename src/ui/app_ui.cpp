@@ -4747,11 +4747,25 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         drawText(displayText, { textBox.left + 8.0f, textBox.top + 8.0f, textBox.right - 8.0f, textBox.bottom - 8.0f },
                  ui::FontRole::Small, textCol, ui::HAlign::Leading, ui::VAlign::Top);
 
+        drawButton("btn_scratch_copy", { rx - 146.0f, r.bottom - 40.0f, rx - 76.0f, r.bottom - 12.0f }, "Copy", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
+                   COL_TEXT_SECONDARY, 6.0f, [this]() {
+            if (!scratchpadTextEdit_.empty()) copyText(scratchpadTextEdit_, "Notes copied");
+        }, ui::FontRole::Small);
+
         // Clear button
         UiRect clrBtn = { rx - 70.0f, r.bottom - 40.0f, rx, r.bottom - 12.0f };
         drawButton("btn_scratch_clear", clrBtn, "Clear", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this]() {
+            const std::string was = network_.scratchpadManager().getText();   // with what the other desk typed last
             scratchpadTextEdit_.clear();
             network_.sendScratchpadText("");
+            if (was.empty()) return;
+            showToast("Notes cleared", false, 6000);
+            toastAction_ = { "Undo", [this, was]() {
+                std::string now = network_.scratchpadManager().getText();   // typed since, here or on the other desk: it stays, below
+                if (now.find(was) == std::string::npos) now = now.empty() ? was : was + "\n" + now;
+                scratchpadTextEdit_ = now;
+                network_.sendScratchpadText(now);
+            } };
         }, ui::FontRole::Small, COL_DANGER_TEXT);
     }
 }

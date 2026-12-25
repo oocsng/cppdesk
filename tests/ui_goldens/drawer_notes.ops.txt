@@ -102,5 +102,6 @@ drawText 891.00 194.00 1246.00 210.00 Small LC c0.39,0.39,0.41,1.00 |Revision 0
 fillRoundRect 891.00 214.00 1246.00 738.00 r8.00 c0.95,0.95,0.95,1.00
 strokeRoundRect 891.00 214.00 1246.00 738.00 r8.00 c0.91,0.91,0.92,1.00 w1.00
 drawText 899.00 222.00 1238.00 730.00 Small LT c0.39,0.39,0.41,1.00 |Shared notes. Edits appear on both desks as you type.
+drawText 1100.00 746.00 1170.00 774.00 Small CC c0.35,0.35,0.36,1.00 |Copy
 drawText 1176.00 746.00 1246.00 774.00 Small CC c0.35,0.35,0.36,1.00 |Clear
 endFrame
