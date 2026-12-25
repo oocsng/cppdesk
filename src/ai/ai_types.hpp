@@ -36,7 +36,7 @@ struct AiTurn {
 };
 
 enum class AiFail : uint8_t { None, KeyWrong, KeyNoRight, NoCredit, SpendLimit, TooFast, PlanLimit, SignInAgain, NotAvailable, ModelGone,
-                              Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy };
+                              Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy, Proxy };
 
 enum class Subject : uint8_t { CppDesk, OtherComputer };
 

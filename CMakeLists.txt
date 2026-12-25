@@ -198,6 +198,9 @@ elseif(UNIX AND NOT APPLE)
     pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
     # The desktop portals are reached over D-Bus with GDBus; gio-unix carries the file descriptor of the video connection.
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+    # Static and not exported: the AppImage would carry an old libcrypto.so.3, and the system's libcurl (loaded at run time, see
+    # src/ai/https_client.cpp) does not load beside one that is older than its own.
+    set(OPENSSL_USE_STATIC_LIBS ON)
     find_package(OpenSSL REQUIRED)
     find_library(LIB_ZSTD zstd REQUIRED)
     find_library(LIB_XTST Xtst)
@@ -234,6 +237,7 @@ elseif(UNIX AND NOT APPLE)
     set(PLATFORM_LIBS
         ${LIB_ZSTD}
         OpenSSL::Crypto
+        -Wl,--exclude-libs,libcrypto.a
         PkgConfig::CAIRO
         PkgConfig::PANGOCAIRO
         PkgConfig::FONTCONFIG

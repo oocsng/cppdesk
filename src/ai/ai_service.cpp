@@ -27,7 +27,8 @@ std::string failText(AiFail fail, Maker maker, int waitSeconds) {
                                          "security program or the network looks into connections.";
         case AiFail::Stopped: return "Stopped.";
         case AiFail::Broken: return who + " sent an answer that CppDesk cannot use. Try again later.";
-        case AiFail::NoLibrary: return "CppDesk needs the system's libcurl for this. Install the package libcurl4 (on Fedora: libcurl).";
+        case AiFail::NoLibrary: return "CppDesk needs the system's libcurl for this, 7.66 or newer. Install or update the package libcurl4 (on Fedora: libcurl).";
+        case AiFail::Proxy: return "The proxy of this network wants a password, and CppDesk cannot give it one. Ask the people who run the network.";
         case AiFail::Busy: return who + " is busy." + wait;
     }
     return "";

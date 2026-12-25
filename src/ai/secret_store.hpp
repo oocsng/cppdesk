@@ -4,12 +4,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
 namespace cppdesk::ai {
 
-enum class Kept : uint8_t { Sealed, Keyring, UntilClose };
+// OldKeyLeft: until close too, but an older one could not be taken out of its place and is back after a restart
+enum class Kept : uint8_t { Sealed, Keyring, UntilClose, OldKeyLeft };
 
 // Where keys and logins stay: "openai-key", "claude-key", "chatgpt-login". Never written unsealed. Without a safe place
 // (macOS, or Linux without a keyring) a secret is kept in memory until CppDesk closes, for every SecretStore in it.
@@ -22,11 +24,15 @@ public:
 
     Kept save(const std::string& name, const Secret& value);
     std::optional<Secret> load(const std::string& name);   // nothing: not there, damaged, or sealed by another account
-    bool remove(const std::string& name);                  // true: nothing is left
+    bool remove(const std::string& name);                  // true: nothing is left; false also when that is not known
+
+    // From any thread, for good: a call that waits for the keyring or for its password ends at once, later ones fail
+    void cancel();
 
 private:
     std::filesystem::path folder_;
     bool system_;   // the user's own place, not a test's folder
+    std::shared_ptr<void> cancel_;   // Linux: a GCancellable
 };
 
 } // namespace cppdesk::ai

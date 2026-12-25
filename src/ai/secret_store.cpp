@@ -162,7 +162,7 @@ bool removeFiles(const std::filesystem::path& folder, const std::string& name) {
     std::vector<std::filesystem::path> ours;   // with what a crash in the middle of writing left behind
     for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
         if (it->path().filename().wstring().rfind(fileOf({}, name).wstring(), 0) == 0) ours.push_back(it->path());
-    bool gone = true;
+    bool gone = !ec || ec == std::errc::no_such_file_or_directory;   // no folder, no files; anything else is not known
     for (const auto& f : ours) {
         std::filesystem::remove(f, ec);
         gone = gone && !ec;
@@ -178,10 +178,11 @@ using Var = std::unique_ptr<GVariant, Unref>;
 constexpr const char* kNoPrompt = "/";
 
 // The desktop's keyring (GNOME Keyring, KWallet, KeePassXC) through org.freedesktop.secrets, for one operation.
-// The secret is encrypted on its way over the bus when the keyring offers that.
+// The secret is encrypted on its way over the bus when the keyring offers that. When it does not, GLib's copies of the
+// messages hold it as text and cannot be wiped.
 class Keyring {
 public:
-    Keyring() : ctx_(g_main_context_new()) { g_main_context_push_thread_default(ctx_); }
+    explicit Keyring(GCancellable* cancel) : ctx_(g_main_context_new()), cancel_(cancel) { g_main_context_push_thread_default(ctx_); }
     ~Keyring() {
         if (bus_) {
             g_dbus_connection_close_sync(bus_, nullptr, nullptr);
@@ -195,10 +196,10 @@ public:
     Keyring& operator=(const Keyring&) = delete;
 
     bool open() {
-        gchar* address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+        gchar* address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, cancel_, nullptr);
         if (!address) return false;
         bus_ = g_dbus_connection_new_for_address_sync(address, static_cast<GDBusConnectionFlags>(
-            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION), nullptr, nullptr, nullptr);
+            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION), nullptr, cancel_, nullptr);
         g_free(address);
         return bus_ && (openEncrypted() || openPlain());
     }
@@ -239,7 +240,17 @@ public:
 
     bool remove(const std::string& name) {
         std::vector<std::string> items;
-        if (!find(name, items)) return false;
+        return find(name, items) && removeItems(items);
+    }
+
+    // Without asking the person for anything (again)
+    bool removeOpen(const std::string& name) {
+        std::vector<std::string> items;
+        return find(name, items, false) && removeItems(items);
+    }
+
+private:
+    bool removeItems(const std::vector<std::string>& items) {
         for (const std::string& item : items) {
             Var reply = call(item.c_str(), "org.freedesktop.Secret.Item", "Delete", nullptr, "(o)");
             if (!reply) return false;
@@ -250,7 +261,6 @@ public:
         return true;
     }
 
-private:
     static constexpr const char* kName = "org.freedesktop.secrets";
     static constexpr const char* kService = "/org/freedesktop/secrets";
     static constexpr int kPrimeBytes = 128;
@@ -270,7 +280,7 @@ private:
     }
 
     Var call(const char* path, const char* iface, const char* method, GVariant* args, const char* replyType) {
-        return Var(g_dbus_connection_call_sync(bus_, kName, path, iface, method, args, G_VARIANT_TYPE(replyType), G_DBUS_CALL_FLAGS_NONE, 10000, nullptr, nullptr));
+        return Var(g_dbus_connection_call_sync(bus_, kName, path, iface, method, args, G_VARIANT_TYPE(replyType), G_DBUS_CALL_FLAGS_NONE, 10000, cancel_, nullptr));
     }
 
     bool openPlain() {
@@ -354,8 +364,8 @@ private:
         return value;
     }
 
-    // False: could not look, or they are locked and the person said no
-    bool find(const std::string& name, std::vector<std::string>& items) {
+    // False: could not look, or they are locked and the person said no or is not to be asked
+    bool find(const std::string& name, std::vector<std::string>& items, bool mayAsk = true) {
         Var reply = call(kService, "org.freedesktop.Secret.Service", "SearchItems", g_variant_new("(@a{ss})", attributes(name)), "(aoao)");
         if (!reply) return false;
         for (const gsize list : { gsize(0), gsize(1) }) {   // the open ones, then the locked ones
@@ -363,7 +373,7 @@ private:
             for (gsize i = 0; i < g_variant_n_children(paths.get()); ++i) {
                 const char* path = nullptr;
                 g_variant_get_child(paths.get(), i, "&o", &path);
-                if (list == 1 && !unlock(path)) return false;
+                if (list == 1 && (!mayAsk || !unlock(path))) return false;
                 items.push_back(path);
             }
         }
@@ -394,16 +404,25 @@ private:
         GSource* timer = g_timeout_source_new_seconds(120);
         g_source_set_callback(timer, [](gpointer data) -> gboolean { static_cast<Answer*>(data)->late = true; return G_SOURCE_REMOVE; }, &answer, nullptr);
         g_source_attach(timer, ctx_);
+        GSource* cancelled = g_cancellable_source_new(cancel_);
+        g_source_set_callback(cancelled, G_SOURCE_FUNC(+[](GCancellable*, gpointer data) -> gboolean { static_cast<Answer*>(data)->late = true; return G_SOURCE_REMOVE; }), &answer, nullptr);
+        g_source_attach(cancelled, ctx_);
         const Var shown = call(path.c_str(), "org.freedesktop.Secret.Prompt", "Prompt", g_variant_new("(s)", ""), "()");
         while (shown && !answer.done && !answer.late) g_main_context_iteration(ctx_, TRUE);
-        g_source_destroy(timer);
-        g_source_unref(timer);
+        for (GSource* s : { timer, cancelled }) {
+            g_source_destroy(s);
+            g_source_unref(s);
+        }
         g_dbus_connection_signal_unsubscribe(bus_, sub);
-        if (shown && !answer.done) call(path.c_str(), "org.freedesktop.Secret.Prompt", "Dismiss", nullptr, "()");
+        if (shown && !answer.done) {   // without waiting for a reply: CppDesk may be closing
+            g_dbus_connection_call(bus_, kName, path.c_str(), "org.freedesktop.Secret.Prompt", "Dismiss", nullptr, nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
+            g_dbus_connection_flush_sync(bus_, nullptr, nullptr);
+        }
         return answer.done && !answer.dismissed;
     }
 
     GMainContext* ctx_;
+    GCancellable* cancel_;
     GDBusConnection* bus_ = nullptr;
     std::string session_;
     std::array<uint8_t, 16> key_{};
@@ -417,21 +436,25 @@ private:
 SecretStore::SecretStore(std::filesystem::path folder) : folder_(std::move(folder)), system_(folder_.empty()) {
 #if defined(_WIN32)
     if (system_) folder_ = systemFolder();
+#elif defined(__linux__)
+    cancel_ = { g_cancellable_new(), g_object_unref };
 #endif
 }
 
 Kept SecretStore::save(const std::string& name, const Secret& value) {
     Kept kept = Kept::UntilClose;
+    // What cannot take the old one's place must not leave it to come back after a restart
 #if defined(_WIN32)
     if (sealToFile(folder_, name, value)) kept = Kept::Sealed;
+    else if (!removeFiles(folder_, name)) kept = Kept::OldKeyLeft;
 #elif defined(__linux__)
     if (system_) {
-        Keyring ring;
-        if (ring.open() && ring.save(name, value)) kept = Kept::Keyring;
+        Keyring ring(G_CANCELLABLE(cancel_.get()));
+        if (ring.open()) kept = ring.save(name, value) ? Kept::Keyring : ring.removeOpen(name) ? Kept::UntilClose : Kept::OldKeyLeft;
     }
 #endif
     std::lock_guard<std::mutex> lk(g_memoryMutex);
-    if (kept == Kept::UntilClose) g_memory.insert_or_assign({ folder_, name }, Secret{ value.view() });
+    if (kept == Kept::UntilClose || kept == Kept::OldKeyLeft) g_memory.insert_or_assign({ folder_, name }, Secret{ value.view() });
     else g_memory.erase({ folder_, name });
     return kept;
 }
@@ -445,7 +468,7 @@ std::optional<Secret> SecretStore::load(const std::string& name) {
     return openFile(folder_, name);
 #elif defined(__linux__)
     if (system_) {
-        Keyring ring;
+        Keyring ring(G_CANCELLABLE(cancel_.get()));
         if (ring.open()) return ring.load(name);
     }
     return std::nullopt;
@@ -455,17 +478,24 @@ std::optional<Secret> SecretStore::load(const std::string& name) {
 }
 
 bool SecretStore::remove(const std::string& name) {
-    std::unique_lock<std::mutex> lk(g_memoryMutex);
-    [[maybe_unused]] const bool inMemory = g_memory.erase({ folder_, name }) > 0;
-    lk.unlock();
+    {
+        std::lock_guard<std::mutex> lk(g_memoryMutex);
+        g_memory.erase({ folder_, name });
+    }
 #if defined(_WIN32)
     return removeFiles(folder_, name);
 #elif defined(__linux__)
     if (!system_) return true;
-    Keyring ring;
-    return ring.open() ? ring.remove(name) : inMemory;   // without a keyring there is no telling what is in it
+    Keyring ring(G_CANCELLABLE(cancel_.get()));
+    return ring.open() && ring.remove(name);   // when it cannot be reached there is no telling what is in it
 #else
     return true;
+#endif
+}
+
+void SecretStore::cancel() {
+#if defined(__linux__)
+    g_cancellable_cancel(G_CANCELLABLE(cancel_.get()));
 #endif
 }
 
