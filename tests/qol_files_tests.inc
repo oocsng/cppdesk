@@ -215,7 +215,7 @@ void testQolNotesOtherDesk() {
     other.net->connectToRemote("127.0.0.1:" + std::to_string(b.net->hostListenPort()), "");
     TEST_ASSERT(fixHWait([&] { return b.net->hostSessionStatus().active; }, 8000));
     TEST_ASSERT(b.click("toast_action") && b.net->scratchpadManager().getText().empty());
-    TEST_ASSERT(drawsText(b.settle(), "Notes not restored: another desk is connected"));
+    TEST_ASSERT(drawsText(b.settle(), "Notes not restored: the connection changed"));
     other.net->disconnectViewer();
     b.net->stop();
 }
@@ -267,8 +267,19 @@ void testQolOtherDesk() {
     TEST_ASSERT(!b.has("fm_r_row_31") && !drawsText(b.settle(), "Permanently delete \"f01.txt\" from the remote desk?"));
     TEST_ASSERT(b.has("fm_l_row_2") && b.settle().find("|f00.txt\n") != std::string::npos);   // this desk's side stays
     if (drawsText(b.settle(), "Not now")) { qolPress(b, VK_ESCAPE); b.settle(); }
-    b.click("fm_r_area");
-    b.app->onText("");
+
+    // Closed during the change of desk, the panel asks for its page once it opens again
+    b.click("drawer_close");
+    b.settle();
+    TEST_ASSERT(connected(s.host));
+    if (drawsText(b.settle(), "Not now")) { qolPress(b, VK_ESCAPE); b.settle(); }
+    TEST_ASSERT(b.click("sess_sidebar"));
+    b.settle();
+    TEST_ASSERT(b.click("side_files"));
+    TEST_ASSERT(tickUntil([&] { return b.has("fm_r_row_0"); }));
+    b.click("side_scrim");
+    b.settle();
+    TEST_ASSERT(connected(other) && tickUntil([&] { return b.has("fm_r_row_0"); }));
     other.net->stop();   // it ends by itself
     TEST_ASSERT(tickUntil([&] { return !b.has("fm_r_row_0"); }));
 }

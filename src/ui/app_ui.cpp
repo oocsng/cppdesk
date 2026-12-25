@@ -1298,6 +1298,8 @@ void AppUi::selectRailItem(int index) {
             network_.markChatRead();
         }
         showFileDrawer_ = !showFileDrawer_;
+        if (network_.viewerStats().state == ViewerConnectionState::Connected &&
+            (drawerTab_ == DrawerTab::Diagnostics || remoteFilePane_.entries.empty())) loadOpenPage();
     } else if (index == 3) {
         switchTab(ActiveTab::Settings);
     }
@@ -4863,7 +4865,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             showToast("Notes cleared", false, 6000);
             toastAction_ = { "Undo", [this, was, desks = connectedDesks()]() {
                 if (connectedDesks() != desks) {
-                    showToast("Notes not restored: another desk is connected", true);
+                    showToast("Notes not restored: the connection changed", true);
                     return;
                 }
                 std::string now = network_.scratchpadManager().getText();   // typed since, here or on the other desk: it stays, below
@@ -6166,6 +6168,12 @@ void AppUi::focusFilePane(int pane) {
 void AppUi::refreshFilePane(int pane) {
     const std::string cur = ((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath;
     navigateFilePane(pane, cur.empty() ? "$DRIVES$" : cur);
+}
+
+void AppUi::loadOpenPage() {
+    if (!showFileDrawer_) return;
+    if (drawerTab_ == DrawerTab::FileManager) refreshFilePane(1);
+    if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(true);
 }
 
 void AppUi::filePaneUp(int pane) {
@@ -10263,8 +10271,7 @@ void AppUi::onTick() {
         if (!glideHome) switchTab(ActiveTab::RemoteSession);
         // A new connection gets its own pairing offer, even when no tick saw the old one end
         pairOfferShown_ = showPairOfferModal_ = false;
-        if (showFileDrawer_ && drawerTab_ == DrawerTab::FileManager) refreshFilePane(1);
-        if (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(true);
+        loadOpenPage();
         scaleMode_ = static_cast<ScaleMode>(std::clamp<int>(identity_.settings().defaultScaleMode, 0, 3));
         if (vStats.remoteAddress.find("127.0.0.1") != std::string::npos ||
             vStats.remoteDeskId == identity_.deskId()) {
