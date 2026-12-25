@@ -213,6 +213,40 @@ void testQolClipboardCards() {
     TEST_ASSERT(drawsText(b.settle(), "Text you copy during a session appears here."));
 }
 
+void testQolEndAsks() {
+    UiBench b(5547, "drawer_file_transfer");
+    auto running = [&](std::vector<ProcessTelemetryItem> list) {
+        SystemDiagnosticsPayload d;
+        d.processes = std::move(list);
+        b.net->injectDiagnosticsForTest(d);
+        return b.settle();
+    };
+    running({ { 100, 9000000, "alpha.exe" }, { 200, 5000000, "beta.exe" } });
+    TEST_ASSERT(b.click("drawer_group_tools"));
+    b.settle();
+    TEST_ASSERT(b.click("drawer_tab_diag"));
+    b.settle();
+    const auto end = b.app->regionRect("proc_kill_100");
+    TEST_ASSERT(b.click("proc_kill_100"));
+    const std::string asked = b.settle();
+    TEST_ASSERT(drawsText(asked, "End alpha.exe?") && !drawsText(asked, "Ending alpha.exe (PID 100)..."));
+    const auto no = b.app->regionRect("proc_end_no");
+    TEST_ASSERT(end && no && no->contains(end->centerX(), end->centerY()));   // a double click on End ends nothing
+    TEST_ASSERT(b.click("proc_end_no"));
+    TEST_ASSERT(!drawsText(b.settle(), "End alpha.exe?") && b.has("proc_kill_100"));
+
+    b.click("proc_kill_100");
+    TEST_ASSERT(!drawsText(running({ { 100, 9000000, "other.exe" } }), "End other.exe?") && !b.has("proc_end_yes"));   // the number went to another program
+    TEST_ASSERT(drawsText(running({ { 100, 1000000, "alpha.exe" }, { 200, 5000000, "beta.exe" } }), "End alpha.exe?"));   // now the second row
+    TEST_ASSERT(b.click("proc_end_yes"));
+    TEST_ASSERT(drawsText(b.settle(), "Ending alpha.exe (PID 100)...") && !b.has("proc_end_yes"));
+    b.click("proc_kill_200");
+    b.settle();
+    qolKey(b, VK_ESCAPE);   // answers the question, the panel stays
+    b.settle();
+    TEST_ASSERT(b.has("proc_kill_200") && !b.has("proc_end_yes"));
+}
+
 } // namespace
 
 void testQolFiles() {
@@ -222,4 +256,5 @@ void testQolFiles() {
     testQolTransferList();
     testQolNotes();
     testQolClipboardCards();
+    testQolEndAsks();
 }

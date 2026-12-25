@@ -116,6 +116,7 @@ void AppUi::hardResetViewerUiState() {
     showRewindScrubber_ = false;
     remoteCanvasPressedMask_ = 0;
     whiteboardStrokeActive_ = false;
+    endAsk_ = {};
 
     // Drain any stale remote file/process responses so they never bleed into the next session
     if (network_.hasNewRemoteFileList()) (void)network_.latestRemoteFileList();
@@ -4068,6 +4069,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         return [this, tab = t.tab, act = t.onClick]() {
             if (drawerTab_ == DrawerTab::Diagnostics && tab != DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
             focusedField_ = FocusedField::None;   // a box on the page before this one is out of sight
+            endAsk_ = {};
             act();
         };
     };
@@ -4591,6 +4593,21 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     selectedProcessPid_ = pid;
                 }, false });
 
+                if (endAsk_ == std::pair(proc.pid, proc.name)) {   // Cancel is where End was, so a double click ends nothing
+                    drawText("End " + proc.name + "?", { rowRect.left + 8.0f, rowRect.top + 2.0f, rowRect.right - 134.0f, rowRect.bottom },
+                             ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+                    drawButton("proc_end_yes", { rowRect.right - 126.0f, rowRect.top + 2.0f, rowRect.right - 68.0f, rowRect.bottom - 2.0f }, "End",
+                               COL_DANGER, COL_DANGER_HV, COL_TEXT_ON_ACCENT, 5.0f, [this]() {
+                                   const auto [pid, name] = std::exchange(endAsk_, {});
+                                   network_.sendProcessKill(pid);
+                                   showToast("Ending " + name + " (PID " + std::to_string(pid) + ")...");
+                               }, ui::FontRole::Small);
+                    drawButton("proc_end_no", { rowRect.right - 62.0f, rowRect.top + 2.0f, rowRect.right - 4.0f, rowRect.bottom - 2.0f }, "Cancel",
+                               COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this]() { endAsk_ = {}; }, ui::FontRole::Small);
+                    py += rowH;
+                    continue;
+                }
+
                 // Process Name
                 drawText(proc.name, { rowRect.left + 8.0f, rowRect.top + 2.0f, rowRect.right - 200.0f, rowRect.bottom },
                          ui::FontRole::BodyBold, COL_TEXT_PRIMARY, ui::HAlign::Leading);
@@ -4613,10 +4630,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 std::string targetName = proc.name;
 
                 drawButton(kBtnId, killBtn, "End", COL_SEC_BTN_BG, COL_DANGER, COL_TEXT_PRIMARY, 5.0f,
-                           [this, targetPid, targetName]() {
-                               network_.sendProcessKill(targetPid);
-                               showToast("Ending " + targetName + " (PID " + std::to_string(targetPid) + ")...");
-                           }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
+                           [this, targetPid, targetName]() { endAsk_ = { targetPid, targetName }; }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
 
                 py += rowH;
             }
@@ -8705,6 +8719,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             }
             if (!settingsAsk_.empty()) {
                 settingsAsk_.clear();
+                shell_->invalidate();
+                return;
+            }
+            if (endAsk_.first != 0 && showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics && !anyModalActive()) {
+                endAsk_ = {};
                 shell_->invalidate();
                 return;
             }

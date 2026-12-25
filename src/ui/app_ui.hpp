@@ -580,6 +580,7 @@ private:
     ProcessSortColumn       processSortColumn_ = ProcessSortColumn::Memory;
     bool                    processSortAsc_ = false;
     uint32_t                selectedProcessPid_ = 0;
+    std::pair<uint32_t, std::string> endAsk_;   // the program whose "End ...?" is showing; its name too, as a PID is used again
     bool                    showRunTaskModal_ = false;
     float                   runTaskModalAnimT_ = 0.0f;
     float                   runTaskModalAnimVel_ = 0.0f;
