@@ -54,10 +54,32 @@ void AppUi::helpKey(uint16_t vk) {
     shell_->invalidate();
 }
 
+ActiveTab AppUi::tabOf(const HelpPlace& p) const {
+    if (p.group == "Files" || p.group == "Chat" || p.group == "Tools") return activeTab_;   // the panel opens over any page
+    if (!p.inSession) return p.tab;
+    if (liveSession()) return ActiveTab::RemoteSession;
+    return activeTab_ == ActiveTab::RemoteSession ? ActiveTab::Dashboard : activeTab_;   // the sample, as in the tour: nothing can be sent
+}
+
+// Leaving a session or the grid ends these (switchTab)
+const char* AppUi::wouldEnd(const HelpPlace& p) const {
+    if (tabOf(p) == activeTab_) return nullptr;
+    if (activeTab_ == ActiveTab::Fleet && fleet_.size() > 0) return "Showing it would close the group.";
+    if (activeTab_ != ActiveTab::RemoteSession) return nullptr;
+    if (snapshotSessionBusy_ || sessionRecorder_.isRecording()) return "Showing it would end your recording.";
+    return network_.isVoiceIntercomActive() ? "Showing it would end the intercom." : nullptr;
+}
+
+// At once: while the box fades it still counts as a dialog, and the click or the drop would be lost
+void AppUi::leavePlace() {
+    endTour();
+    tourAnimT_ = tourAnimVel_ = 0.0f;
+}
+
 void AppUi::showPlace(const std::string& id) {
     const auto& places = helpPlaces();
     const auto at = std::find_if(places.begin(), places.end(), [&](const HelpPlace& p) { return p.id == id; });
-    if (at == places.end() || answerNeeded()) return;
+    if (at == places.end() || answerNeeded() || wouldEnd(*at)) return;
     const HelpPlace& p = *at;
     endTour();
     closeHelp();
@@ -65,16 +87,10 @@ void AppUi::showPlace(const std::string& id) {
     homeGridSelect_ = homeMenu_ = homeMore_ = userMenu_ = sideOpen_ = false;
 
     const bool panel = p.group == "Files" || p.group == "Chat" || p.group == "Tools";
-    const bool live = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
+    const bool live = liveSession();
+    if (p.inSession && live && isFullscreen_) toggleFullscreen();   // the bar is not there in full screen
+    switchTab(tabOf(p));
     tourSample_ = p.inSession && !live;
-    if (p.inSession && live) {
-        if (isFullscreen_) toggleFullscreen();   // the bar is not there in full screen
-        switchTab(ActiveTab::RemoteSession);
-    } else if (tourSample_) {
-        if (activeTab_ == ActiveTab::RemoteSession) switchTab(ActiveTab::Dashboard);   // as in the tour: nothing can be sent
-    } else if (!panel) {
-        switchTab(p.tab);
-    }
     const bool inSession = tourSample_ || (live && activeTab_ == ActiveTab::RemoteSession);
 
     if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
@@ -154,6 +170,10 @@ void AppUi::drawHelp(float width, float height, float progress) {
         if (on) fillRoundRect(row, 10.0f, COL_BG_SELECTED);
         drawText(p.title, { row.left + 12.0f, y + 5.0f, show.left - 12.0f, y + 26.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
         drawText(p.how, { row.left + 12.0f, y + 25.0f, show.left - 12.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        if (const char* why = wouldEnd(p)) {   // in place of the button
+            drawText(why, { show.right - 250.0f, y + 5.0f, show.right, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Trailing);
+            continue;
+        }
         drawButton("help_show_" + p.id, show, "Show me", on ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, on ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
                    on ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY, 7.0f, [this, id = p.id]() { showPlace(id); }, ui::FontRole::Small);
     }

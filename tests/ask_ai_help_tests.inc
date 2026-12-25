@@ -20,7 +20,13 @@ void testHelpSearch() {
         { "send a file", "send_file" }, { "sned file", "send_file" }, { "transfer", "send_file" }, { "SEND FILES", "send_file" },
         { "password", "password" }, { "passwrod", "password" }, { "dark", "theme" }, { "slow picture", "quality" },
         { "two factor", "two_factor" }, { "2fa", "two_factor" }, { "sound", "volume" }, { "how do I connect to my laptop?", "connect" },
-        { "text is too small", "text_size" }, { "sen", "send_file" }, { "other screen", "monitors" }, { "chat", "chat" } };
+        { "text is too small", "text_size" }, { "sen", "send_file" }, { "other screen", "monitors" }, { "chat", "chat" },
+        // Trouble, in the words people have for it
+        { "no sound", "volume" }, { "audio not working", "volume" }, { "black screen", "graphics" }, { "screen is black", "graphics" },
+        { "delete a computer", "rename" }, { "remove a computer", "rename" }, { "delete history", "clear_history" }, { "cant connect", "connect" }, { "can't connect", "connect" },
+        { "where is my id", "my_id" }, { "share a file", "send_file" }, { "change my name", "profile" }, { "not working", "test_connection" },
+        { "help", "tutorial" }, { "bigger", "text_size" }, { "laggy", "quality" }, { "lagging", "quality" },
+        { "exit", "end" }, { "logout", "end" }, { "log out", "end" }, { "sync", "sync" }, { "shared folder", "sync_folder" }, { "tray", "tray" } };
     for (const auto& c : cases) {
         const auto found = findPlaces(c.typed);
         const bool right = !found.empty() && found.front()->id == c.first;
@@ -29,6 +35,12 @@ void testHelpSearch() {
     }
     for (const char* nonsense : { "", "   ", "?!", "qwxzv", "blorptastic", "\xE6\x97\xA5\xE6\x9C\xAC" }) TEST_ASSERT(findPlaces(nonsense).empty());
 
+    auto finds = [](const char* typed, const char* id) {
+        const auto found = findPlaces(typed);
+        return std::any_of(found.begin(), found.end(), [&](const HelpPlace* p) { return p->id == id; });
+    };
+    for (const char* trouble : { "no sound", "mouse not working", "audio not working" }) TEST_ASSERT(!finds(trouble, "notes"));
+    TEST_ASSERT(!finds("mouse not working", "notifications") && finds("mouse not working", "view_only") && finds("cant connect", "test_connection"));
     TEST_ASSERT(findPlaces("send a file").size() >= 3);
     for (const HelpPlace* p : findPlaces("send a file")) TEST_ASSERT(p->id != "record");   // "film" is only nearly "file"
 
@@ -151,7 +163,7 @@ void testHelpPlacesFound() {
                 ui::RecordingCanvas& canvas = text == 3 ? wide : b.rc;
                 for (int f = 0; f < 90; ++f) b.app->render(canvas, w, h, 1.0 / 60.0);
                 const std::string ops = canvas.serialize();
-                bool ok = drawsText(ops, p.title) && drawsText(ops, p.how) && drawsText(ops, "Done") && !b.has("tour_back") && !b.has("tour_skip") && !tourShown(ops);
+                bool ok = drawsText(ops, p.title) && drawsText(ops, (p.inSession ? "Connect first. " : "") + p.how) && drawsText(ops, "Done") && !b.has("tour_back") && !b.has("tour_skip") && !tourShown(ops);
                 for (const std::string& id : p.regions) {
                     if (id == "home_list") continue;
                     const auto& all = b.app->regionsForTest();
@@ -257,6 +269,88 @@ void testHelpWaits() {
     TEST_ASSERT(placeShown(b));
 }
 
+// What the box asks for works at the first try, with the box still there
+void testHelpDoesWhatItSays() {
+    {
+        UiBench b(5509, "home_desks");
+        b.app->showPlace("rename");
+        b.settle();
+        const UiRect list = b.app->tourTarget();
+        b.app->onMouseButton(MouseButtonId::Right, true, list.centerX(), list.top + 34.0f);
+        b.app->onMouseButton(MouseButtonId::Right, false, list.centerX(), list.top + 34.0f);
+        b.settle();
+        TEST_ASSERT(b.has("home_menu_edit") && !placeShown(b));
+    }
+    UiBench b(5509, "dashboard_light");
+    b.app->showPlace("send_file");
+    b.settle();
+    b.app->onFilesDropped({ "C:/nothing.txt" }, 900.0f, 300.0f);
+    TEST_ASSERT(drawsText(b.settle(), "Connect to a remote desk first") && !placeShown(b) && b.has("drawer_send_file"));
+    UiBench sample(5510, "dashboard_light");   // nobody to send it to
+    sample.app->showPlace("chat");
+    sample.settle();
+    sample.app->onFilesDropped({ "C:/nothing.txt" }, 600.0f, 300.0f);
+    TEST_ASSERT(!drawsText(sample.settle(), "Connect to a remote desk first") && placeShown(sample));
+}
+
+// Somebody who only asked for help never loses a recording or a group by it
+void testHelpEndsNothing() {
+    const struct { const char* state; const char* why; ActiveTab tab; const char* here; } cases[] = {
+        { "session_busy", "Showing it would end your recording.", ActiveTab::RemoteSession, "screenshot" },
+        { "fleet_grid", "Showing it would close the group.", ActiveTab::Fleet, "send_file" } };
+    for (const auto& c : cases) {
+        UiBench b(5511, c.state);
+        for (const char* away : { "theme", "connect" }) {
+            helpOpen(b, findPlaces(away).front()->title);
+            const std::string ops = b.settle();
+            TEST_ASSERT(drawsText(ops, c.why) && !b.has(std::string("help_show_") + away));
+            tourKey(b, VK_RETURN);
+            b.app->showPlace(away);
+            TEST_ASSERT(drawsText(b.settle(), kHelpPrompt) || drawsText(b.settle(), "Read the guide"));
+            TEST_ASSERT(!placeShown(b) && b.app->activeTabForTest() == c.tab);
+            tourKey(b, VK_ESCAPE);
+            b.settle();
+        }
+        helpOpen(b, findPlaces(c.here).front()->title);
+        TEST_ASSERT(b.click("help_show_" + std::string(c.here)));
+        b.settle();
+        TEST_ASSERT(placeShown(b) && b.app->activeTabForTest() == c.tab && b.click("tour_next"));
+        b.settle();
+        helpOpen(b, "dark");
+        TEST_ASSERT(drawsText(b.settle(), c.why));   // it is still there
+    }
+}
+
+// In a real session, whose other computer has one screen and cannot be covered: every place is lit, or says why not
+void testHelpInRealSession() {
+    UiSession s(5512, false);
+    for (const HelpPlace& p : helpPlaces()) {
+        if (!p.inSession && p.id != "tutorial") continue;
+        s.b.app->showPlace(p.id);
+        const std::string ops = s.b.settle();
+        const bool missing = p.id == "monitors" || p.id == "hide_screen" || p.id == "tutorial";
+        const bool ok = placeShown(s.b) != missing && drawsText(ops, missing ? p.how + " Not available right now." : p.how) && !drawsText(ops, "Sample computer");
+        if (!ok) std::cout << "  in a session: " << p.id << std::endl;
+        TEST_ASSERT(ok);
+        TEST_ASSERT(s.b.click("tour_next"));
+        TEST_ASSERT(drawsText(s.b.frame(), missing ? p.how + " Not available right now." : p.how));   // the words stay while it fades
+        s.b.settle();
+    }
+}
+
+// The window still moves by its top edge, and Ctrl+Alt+F1 is not for this app
+void testHelpWindowAndKeys() {
+    UiBench b(5513, "dashboard_light");
+    b.app->showPlace("theme");
+    b.settle();
+    TEST_ASSERT(b.app->windowAreaAt(600.0f, 10.0f) == ui::WindowArea::Caption);
+    tourKey(b, VK_ESCAPE);
+    b.settle();
+    b.shell.held = { VK_CONTROL, VK_MENU };
+    tourKey(b, VK_F1);
+    TEST_ASSERT(!drawsText(b.settle(), "Read the guide"));
+}
+
 // With Reduce motion the panel and the box are simply there
 void testHelpReducedMotion() {
     UiBench b(5508, "dashboard_light");
@@ -285,5 +379,9 @@ void testAskAiHelp() {
     testHelpStaysThere();
     testHelpClickThrough();
     testHelpWaits();
+    testHelpDoesWhatItSays();
+    testHelpEndsNothing();
+    testHelpInRealSession();
+    testHelpWindowAndKeys();
     testHelpReducedMotion();
 }

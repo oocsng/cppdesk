@@ -453,6 +453,11 @@ private:
     void openGuide();
     void helpKey(uint16_t vk);
     void drawHelp(float width, float height, float progress);
+    bool liveSession() const { return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0; }
+    ActiveTab tabOf(const HelpPlace& p) const;            // the page "Show me" goes to
+    const char* wouldEnd(const HelpPlace& p) const;       // what going there would cost, or null
+    bool placeOpen() const { return tourStep_ >= 0 && helpPlace_ && !tourSample_; }   // a place whose control can be used
+    void leavePlace();
     bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
     bool sessionRunning() const;                    // in either direction
     bool answerNeeded() const;
@@ -966,6 +971,7 @@ private:
     std::string             helpQuery_;
     int                     helpSel_ = -1;             // the result Enter shows; one past the last is the guide, -1 nothing
     FocusedField            helpFocus_ = FocusedField::None;   // where the keyboard was
+    std::string             helpHow_;                  // the words in its box
     const HelpPlace*        helpPlace_ = nullptr;      // null: the box belongs to the tour; kept while it fades away
 
     // Mandatory Auto-Updater state (v3.0.0)

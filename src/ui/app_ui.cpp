@@ -798,7 +798,7 @@ ui::WindowArea AppUi::windowAreaAt(float x, float y) const {
         if (it->id == "win_max") return ui::WindowArea::Maximize;
         if (it->id == "win_close") return ui::WindowArea::Close;
         // The shade behind a dialog still drags the window; behind a menu it is there to close the menu
-        const bool shade = anyModalActive() && it->rect.width() >= frameWidth_ && it->rect.height() >= frameHeight_;
+        const bool shade = it->id == "tour_scrim" || (anyModalActive() && it->rect.width() >= frameWidth_ && it->rect.height() >= frameHeight_);
         return shade ? ui::WindowArea::Caption : ui::WindowArea::Client;
     }
     return ui::WindowArea::Caption;
@@ -7138,10 +7138,11 @@ void AppUi::drawTourSample(const UiRect& bounds) {
 void AppUi::drawTour(float width, float height) {
     const bool live = tourStep_ >= 0;
     if (live) {
-        const float boxH = 104.0f + canvas_->measureTextBlock(helpPlace_ ? helpPlace_->how : tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
-        const float gap = 12.0f, edge = 12.0f;
         const UiRect lit = tourTarget();
         const bool none = lit.width() < 1.0f;
+        if (helpPlace_) helpHow_ = (tourSample_ ? "Connect first. " : "") + helpPlace_->how + (none ? " Not available right now." : "");
+        const float boxH = 104.0f + canvas_->measureTextBlock(helpPlace_ ? helpHow_ : tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
+        const float gap = 12.0f, edge = 12.0f;
         float x = (width - kTourBoxW) * 0.5f, y = (height - boxH) * 0.5f;
         if (!none) {
             // Beside a tall thing, under or over a wide one; inside only what fills the window
@@ -7221,7 +7222,7 @@ void AppUi::drawTourBox(const UiRect& box, int step, float alpha, float wordsAlp
     const float x = box.left + 18.0f, rx = box.right - 18.0f, by = box.bottom - 46.0f;
     canvas_->pushOpacity(wordsAlpha);
     drawText(helpPlace_ ? helpPlace_->title : s.title, { x, box.top + 14.0f, rx, box.top + 36.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
-    drawText(helpPlace_ ? helpPlace_->how : s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    drawText(helpPlace_ ? helpHow_ : s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     canvas_->popOpacity();
     if (!helpPlace_) drawText(std::to_string(step + 1) + " of " + std::to_string(count), { x, by, x + 70.0f, by + 30.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
     const bool last = helpPlace_ || step + 1 == count;
@@ -8418,7 +8419,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
             shell_->invalidate();
             return;
         }
-        endTour();   // the control a place lights up, clicked without "Done" first
+        leavePlace();   // the control a place lights up, clicked without "Done" first
     }
 
     // Release active whiteboard stroke or remote canvas button even if released outside the canvas
@@ -9048,7 +9049,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             }
         }
 
-        if (vk == VK_F1) {
+        if (vk == VK_F1 && !ctrlAlt) {
             if (!anyModalActive()) openHelp();
             guideKeyHeld_ = VK_F1;   // held, it must not close it again
             return;
@@ -11307,9 +11308,10 @@ void AppUi::applySnapshotState(const std::string& name) {
 }
 
 void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, float dropY) {
-    if (showUpdateRequiredModal_ || guiding()) {
+    if (showUpdateRequiredModal_ || (guiding() && !placeOpen())) {
         return;
     }
+    if (placeOpen()) leavePlace();
     if (activeTab_ == ActiveTab::Fleet) {   // onto a tile: that PC only; anywhere else in the grid: every PC
         const int i = fleetTileAt(fleetTileRects_, dropX, dropY);
         size_t sent = 0;
