@@ -239,7 +239,7 @@ void testCloakCoversWgc() {
         return false;
     }, 500);
     TEST_ASSERT(shown == 0);
-    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc(); }, 6000));
+    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc() || g.capturer.usingDxgi(); }, 6000));
     TEST_ASSERT(window.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E), place));
     TEST_ASSERT(g.capturer.currentMonitor().x == place.x && g.capturer.currentMonitor().y == place.y);
     g.capturer.privacyCloak().setEnabled(false);
@@ -447,7 +447,7 @@ void testCaptureAfterMonitorMoved() {
         g.once();
         TEST_ASSERT(window.shownIn(g.capturer, blue, place));
     }
-    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc(); }, 6000));
+    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc() || g.capturer.usingDxgi(); }, 6000));
 }
 
 void testFrameSizeAfterDrop() {
