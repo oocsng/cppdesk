@@ -5450,6 +5450,25 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     canvas_->setTransform(ui::Transform2D::identity());
 }
 
+void AppUi::addForwardRule() {
+    try {
+        int lp = std::stoi(forwardLocalPortEdit_);
+        int tp = std::stoi(forwardTargetPortEdit_);
+        if (lp > 0 && lp <= 65535 && tp > 0 && tp <= 65535) {
+            network_.addPortForwardRule(static_cast<uint16_t>(lp), static_cast<uint16_t>(tp), forwardDescEdit_, true);
+            showToast("Rule added: " + std::to_string(lp) + " -> " + std::to_string(tp));
+            forwardLocalPortEdit_.clear();
+            forwardTargetPortEdit_.clear();
+            forwardDescEdit_.clear();
+            focusedField_ = FocusedField::ForwardLocal;
+        } else {
+            showToast("Ports must be between 1 and 65535", true);
+        }
+    } catch (...) {
+        showToast("Enter a valid port number", true);
+    }
+}
+
 void AppUi::drawPortForwardModal(float width, float height, float modalProgress) {
     if (!showPortForwardModal_ && modalProgress <= 0.01f) return;
 
@@ -5544,20 +5563,8 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
     drawTextField("field_fwd_desc", FocusedField::ForwardDesc, rDesc, forwardDescEdit_, "Description (optional)", false);
 
     UiRect rAdd = { rDesc.right + 8.0f, my, mrx, my + 32.0f };
-    drawButton("btn_add_fwd_rule", rAdd, "Add", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f, [this]() {
-        try {
-            int lp = std::stoi(forwardLocalPortEdit_);
-            int tp = std::stoi(forwardTargetPortEdit_);
-            if (lp > 0 && lp <= 65535 && tp > 0 && tp <= 65535) {
-                network_.addPortForwardRule(static_cast<uint16_t>(lp), static_cast<uint16_t>(tp), forwardDescEdit_, true);
-                showToast("Rule added: " + std::to_string(lp) + " -> " + std::to_string(tp));
-            } else {
-                showToast("Ports must be between 1 and 65535", true);
-            }
-        } catch (...) {
-            showToast("Enter a valid port number", true);
-        }
-    }, ui::FontRole::Small);
+    drawButton("btn_add_fwd_rule", rAdd, "Add", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f,
+               [this]() { addForwardRule(); }, ui::FontRole::Small);
 
     my += 44.0f;
 
@@ -5583,10 +5590,12 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
             UiRect cardR = { tableBox.left + 8.0f, rTop, tableBox.right - 8.0f, rTop + itemH - 4.0f };
             fillRoundRect(cardR, 8.0f, COL_BG_CARD);
             strokeRoundRect(cardR, 8.0f, COL_BORDER);
+            const std::string localAddr = "127.0.0.1:" + std::to_string(r.localPort);
+            clickRegions_.push_back({ cardR, "rule_copy_" + std::to_string(r.ruleId), [this, localAddr]() { copyText(localAddr, "Address copied"); }, false });
 
             drawPulseDot(cardR.left + 14.0f, cardR.centerY(), 3.5f, r.active ? COL_SUCCESS : COL_TEXT_MUTED);
 
-            std::string routeStr = "127.0.0.1:" + std::to_string(r.localPort) + "  ➔  Remote :" + std::to_string(r.targetPort);
+            std::string routeStr = localAddr + "  ➔  Remote :" + std::to_string(r.targetPort);
             drawText(routeStr, { cardR.left + 26.0f, cardR.top + 4.0f, cardR.right - 140.0f, cardR.top + 22.0f },
                      ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
 
@@ -8498,6 +8507,10 @@ void AppUi::onCharInput(char16_t ch) {
             } else {
                 totpModalError_ = "Enter all 6 digits.";
             }
+        } else if (showPortForwardModal_) {
+            addForwardRule();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it adds one rule
+            return;
         } else if (showAddressBookEditModal_) {
             saveDeskEdit();
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to connect to the selected desk
@@ -8674,6 +8687,15 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             if (focusedField_ == FocusedField::EditAlias) focusedField_ = back ? FocusedField::EditNotes : FocusedField::EditTag;
             else if (focusedField_ == FocusedField::EditTag) focusedField_ = back ? FocusedField::EditAlias : FocusedField::EditNotes;
             else focusedField_ = back ? FocusedField::EditTag : FocusedField::EditAlias;
+            shell_->invalidate();
+            return;
+        }
+
+        if (showPortForwardModal_ && vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL)) {
+            const bool back = shell_->isKeyDown(VK_SHIFT);
+            if (focusedField_ == FocusedField::ForwardLocal) focusedField_ = back ? FocusedField::ForwardDesc : FocusedField::ForwardTarget;
+            else if (focusedField_ == FocusedField::ForwardTarget) focusedField_ = back ? FocusedField::ForwardLocal : FocusedField::ForwardDesc;
+            else focusedField_ = back ? FocusedField::ForwardTarget : FocusedField::ForwardLocal;
             shell_->invalidate();
             return;
         }

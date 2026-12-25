@@ -247,6 +247,38 @@ void testQolEndAsks() {
     TEST_ASSERT(b.has("proc_kill_200") && !b.has("proc_end_yes"));
 }
 
+void testQolPortForwarding() {
+    UiBench b(5548, "session_tabs_3");
+    TEST_ASSERT(b.click("sess_more"));
+    b.settle();
+    TEST_ASSERT(b.click("sess_tunnels_btn"));
+    b.settle();
+    TEST_ASSERT(b.click("field_fwd_local"));
+    b.app->onText("\x01" "8080");
+    qolKey(b, VK_TAB);
+    b.app->onText("\t\x01" "80");
+    qolKey(b, VK_TAB);
+    b.app->onText("\t\x01" "Web");
+    qolKey(b, VK_TAB, { VK_SHIFT });
+    b.app->onText("\t" "81");   // 8081: back in the second box
+    b.shell.held = { VK_RETURN };
+    for (int i = 0; i < 3; ++i) {   // held
+        b.app->onKey(KeyEvent{ VK_RETURN, 0, true, false });
+        b.app->onText("\r");
+    }
+    b.shell.held.clear();
+    b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
+    const auto rules = b.net->portForwardRules();
+    TEST_ASSERT(rules.size() == 1 && rules[0].localPort == 8080 && rules[0].targetPort == 8081 && rules[0].description == "Web");
+    const std::string ops = b.settle();
+    TEST_ASSERT(drawsText(ops, "Rule added: 8080 -> 8081") && drawsText(ops, "Remote port") && drawsText(ops, "Description (optional)"));
+    b.app->onText("9090");   // the cursor is in the first box again
+    TEST_ASSERT(b.settle().find("|9090") != std::string::npos);
+    const QolClipboard clipboard;
+    TEST_ASSERT(!rules.empty() && b.click("rule_copy_" + std::to_string(rules[0].ruleId)));
+    if (clipboard.ready) TEST_ASSERT(drawsText(b.settle(), "Address copied") && ClipboardManager::getClipboardUtf8() == "127.0.0.1:8080");
+}
+
 } // namespace
 
 void testQolFiles() {
@@ -257,4 +289,5 @@ void testQolFiles() {
     testQolNotes();
     testQolClipboardCards();
     testQolEndAsks();
+    testQolPortForwarding();
 }

@@ -409,6 +409,7 @@ private:
     void drawClipboardTransferPill(float width, float height);
     void drawShortcutsModal(float width, float height, float modalProgress);
     void drawPortForwardModal(float width, float height, float modalProgress);
+    void addForwardRule();
     void drawAddressBookModal(float width, float height, float modalProgress);
     void drawPairOfferModal(float width, float height, float modalProgress);
     void drawLinkConnectModal(float width, float height, float modalProgress);
