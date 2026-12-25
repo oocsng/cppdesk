@@ -1,0 +1,32 @@
+#pragma once
+
+#include "secret.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+
+namespace cppdesk::ai {
+
+enum class Kept : uint8_t { Sealed, Keyring, UntilClose };
+
+// Where keys and logins stay: "openai-key", "claude-key", "chatgpt-login". Never written unsealed. Without a safe place
+// (macOS, or Linux without a keyring) a secret is kept in memory until CppDesk closes, for every SecretStore in it.
+// On Linux a locked keyring asks for its password and the call waits for that, so do not call from the UI thread.
+class SecretStore {
+public:
+    // Empty: %LOCALAPPDATA%\CppDesk\ai on Windows, the keyring on Linux. A folder of one's own is for tests: outside
+    // Windows it means memory only, so a test cannot touch the user's keyring.
+    explicit SecretStore(std::filesystem::path folder = {});
+
+    Kept save(const std::string& name, const Secret& value);
+    std::optional<Secret> load(const std::string& name);   // nothing: not there, damaged, or sealed by another account
+    bool remove(const std::string& name);                  // true: nothing is left
+
+private:
+    std::filesystem::path folder_;
+    bool system_;   // the user's own place, not a test's folder
+};
+
+} // namespace cppdesk::ai
