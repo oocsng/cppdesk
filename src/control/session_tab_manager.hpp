@@ -35,6 +35,11 @@ struct SessionTab {
     QualityPreset           qualityPreset = QualityPreset::Ultra;
     bool                    privacyModeEngaged = false;
 
+    // What was typed in the terminal box: memory only, gone when the session ends
+    std::vector<std::string> termHistory;
+    size_t                  termAt = 0;      // the entry in the box; termHistory.size() = the user's own text
+    std::string             termDraft;       // that text, while an entry is in the box
+
     // Per-session frame buffer cache
     std::vector<uint8_t>    cachedFrameBgra;
     int                     cachedW = 0;

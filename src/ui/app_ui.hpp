@@ -503,6 +503,8 @@ private:
     void sendChatFromInput();
     void showChatNotSent();
     void sendTerminalFromInput();
+    void runTerminalCommand(const std::string& cmd);
+    void stepTerminalHistory(bool older);
     void toggleChat();
     void toggleFullscreen();
     void toggleShortcutsModal();

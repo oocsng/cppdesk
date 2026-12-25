@@ -230,6 +230,71 @@ void testQolMiddleClickClosesTab() {
     TEST_ASSERT(!b.click("tab_chip_" + std::to_string(last), MouseButtonId::Middle) && tabs.tabCount() == 1);
 }
 
+void openTerminal(UiBench& b) {
+    TEST_ASSERT(b.click("sess_chat"));
+    b.settle();
+    TEST_ASSERT(b.click("drawer_group_tools"));
+    b.settle();
+    TEST_ASSERT(b.click("drawer_tab_term"));
+    b.settle();
+    TEST_ASSERT(b.click("field_term_input"));
+}
+
+void testQolTerminalHistory() {
+    UiBench b(5508, "session_tabs_3");
+    openTerminal(b);
+    auto shows = [&](const std::string& text) { return drawsText(b.settle(), text); };
+    qolKey(b, VK_UP);   // nothing yet
+    TEST_ASSERT(shows("Command..."));
+    for (const char* c : { "dir one", "dir two", "dir two" }) b.app->onText(std::string(c) + "\r");
+    b.app->onText("half ty");
+    qolKey(b, VK_UP);
+    TEST_ASSERT(shows("dir two") && !shows("half ty"));
+    qolKey(b, VK_UP);
+    TEST_ASSERT(shows("dir one"));   // the same command twice is one step
+    qolKey(b, VK_UP);
+    TEST_ASSERT(shows("dir one"));
+    qolKey(b, VK_DOWN);
+    qolKey(b, VK_DOWN);
+    TEST_ASSERT(shows("half ty"));
+    qolKey(b, VK_DOWN);
+    TEST_ASSERT(shows("half ty"));
+
+    // Another tab has its own
+    const auto& tabs = b.app->sessionTabsForTest();
+    const uint32_t first = tabs.activeTabId();
+    TEST_ASSERT(tabs.getTab(first)->termHistory.size() == 2);
+    for (const auto& t : tabs.tabs()) TEST_ASSERT(t.id == first || t.termHistory.empty());
+}
+
+void testQolTerminalHistoryEnds() {
+    QolSession s(5509, 5510);
+    UiBench& b = s.b;
+    const auto& tabs = b.app->sessionTabsForTest();
+    openTerminal(b);
+    b.app->onText("echo qol-secret\r");
+    TEST_ASSERT(tabs.activeTab() && tabs.activeTab()->termHistory.size() == 1);
+    TEST_ASSERT(b.id.save() && savedConfig(b.id).find("qol-secret") == std::string::npos);
+    s.host.net->stop();   // the other PC ends it
+    TEST_ASSERT(fixHWait([&] {
+        b.app->onTick();
+        return !tabs.activeTab() || tabs.activeTab()->termHistory.empty();
+    }, 30000));
+}
+
+void testQolCopyMessage() {
+    QolSession s(5511, 5512);
+    UiBench& b = s.b;
+    TEST_ASSERT(b.net->sendChatMessage("copy this"));
+    TEST_ASSERT(b.click("sess_chat"));
+    b.settle();
+    const std::string was = ClipboardManager::getClipboardUtf8();
+    TEST_ASSERT(b.click("chat_msg_0"));
+    TEST_ASSERT(drawsText(b.settle(), "Message copied"));
+    TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "copy this");
+    ClipboardManager::setClipboardUtf8(was);
+}
+
 } // namespace
 
 void testQolSession() {
@@ -239,4 +304,7 @@ void testQolSession() {
     testQolScreenshots();
     testQolKeysWhileControlling();
     testQolMiddleClickClosesTab();
+    testQolTerminalHistory();
+    testQolTerminalHistoryEnds();
+    testQolCopyMessage();
 }

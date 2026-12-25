@@ -4202,6 +4202,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     drawText(m.text, { bubble.left + 10.0f, bubble.top + 20.0f, bubble.right - 10.0f, bubble.bottom - 4.0f },
                              ui::FontRole::Body, COL_TEXT_PRIMARY);
                 }
+                if (!m.text.empty() && showFileDrawer_) {   // of a picture only the words under it
+                    clickRegions_.push_back({ { bubble.left, bubble.top + (m.hasImage ? 58.0f : 0.0f), bubble.right, std::min(bubble.bottom, chatBox.bottom) },
+                                              "chat_msg_" + std::to_string(i), [this, text = m.text]() { copyText(text, "Message copied"); }, false });
+                }
                 my += msgH + 6.0f;
             }
             canvas_->popClip();
@@ -4244,7 +4248,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         for (const auto& q : kQuick) {
             const float cw = canvas_->measureTextWidth(q.label, ui::FontRole::Small) + 22.0f;
             drawButton(q.id, { chipX, y, chipX + cw, y + 28.0f }, q.label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
-                       [this, cmd = q.cmd]() { network_.sendTerminalCommand(cmd); }, ui::FontRole::Small);
+                       [this, cmd = q.cmd]() { runTerminalCommand(cmd); }, ui::FontRole::Small);
             chipX += cw + 6.0f;
         }
         drawButton("term_clear", { rx - 54.0f, y, rx, y + 28.0f }, "Clear", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 6.0f,
@@ -8410,6 +8414,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
         }
+        if (focusedField_ == FocusedField::TerminalInput && (vk == VK_UP || vk == VK_DOWN)) {
+            stepTerminalHistory(vk == VK_UP);
+            return;
+        }
         if ((vk == 'P' || vk == 'p') && shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_SHIFT)) {
             showOmnibarModal_ = !showOmnibarModal_;
             if (showOmnibarModal_) {
@@ -9101,8 +9109,26 @@ void AppUi::toggleChat() {
 
 void AppUi::sendTerminalFromInput() {
     if (terminalInputText_.empty()) return;
-    network_.sendTerminalCommand(terminalInputText_);
+    runTerminalCommand(terminalInputText_);
     terminalInputText_.clear();
+    shell_->invalidate();
+}
+
+void AppUi::runTerminalCommand(const std::string& cmd) {
+    network_.sendTerminalCommand(cmd);
+    SessionTab* tab = sessionTabs_.activeTab();
+    if (!tab) return;
+    if (tab->termHistory.empty() || tab->termHistory.back() != cmd) tab->termHistory.push_back(cmd);
+    if (tab->termHistory.size() > 100) tab->termHistory.erase(tab->termHistory.begin());
+    tab->termAt = tab->termHistory.size();
+}
+
+void AppUi::stepTerminalHistory(bool older) {
+    SessionTab* tab = sessionTabs_.activeTab();
+    if (!tab || (older ? tab->termAt == 0 : tab->termAt >= tab->termHistory.size())) return;
+    if (tab->termAt == tab->termHistory.size()) tab->termDraft = terminalInputText_;
+    tab->termAt += older ? -1 : 1;
+    terminalInputText_ = tab->termAt == tab->termHistory.size() ? tab->termDraft : tab->termHistory[tab->termAt];
     shell_->invalidate();
 }
 
@@ -9878,6 +9904,12 @@ void AppUi::onTick() {
                 curTab->remoteHostname = vStats.remoteHostname;
                 curTab->title = profile::splitWireName(vStats.remoteHostname).name;
             }
+        }
+    } else if (vStats.state == ViewerConnectionState::Disconnected || vStats.state == ViewerConnectionState::Error) {
+        if (SessionTab* ended = sessionTabs_.activeTab()) {   // what was typed goes with the session
+            ended->termHistory.clear();
+            ended->termAt = 0;
+            ended->termDraft.clear();
         }
     }
     prevViewerState_ = vStats.state;
