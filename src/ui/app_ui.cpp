@@ -4875,11 +4875,15 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         if (notesDesk_ != 0 && !(pad.earlier().empty() && network_.scratchpadManager(0).getText().empty())) {
             drawButton("btn_scratch_before", { x, r.bottom - 40.0f, x + 130.0f, r.bottom - 12.0f }, "Add earlier notes", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
                        COL_TEXT_SECONDARY, 6.0f, [this]() {
+                ScratchpadManager& pad = network_.scratchpadManager(notesDesk_);
+                const std::string kept = pad.earlier();
                 std::string text = scratchpadTextEdit_;
-                for (const std::string& add : { network_.scratchpadManager(notesDesk_).takeEarlier(), network_.scratchpadManager(0).getText() }) {
+                for (const std::string& add : { kept, network_.scratchpadManager(0).getText() }) {
                     if (!add.empty()) text += (text.empty() ? "" : "\n") + add;
                 }
                 setNotes(text);
+                if (pad.current().text != text) return;   // refused: another host has just logged in under that desk's ID
+                pad.dropEarlier(kept);
                 network_.scratchpadManager(0).clear();
             }, ui::FontRole::Small);
         }
@@ -4887,16 +4891,17 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         // Clear button
         UiRect clrBtn = { rx - 70.0f, r.bottom - 40.0f, rx, r.bottom - 12.0f };
         drawButton("btn_scratch_clear", clrBtn, "Clear", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this]() {
+            const uint32_t hosts = network_.scratchpadManager(notesDesk_).otherHosts();
             const std::string was = network_.scratchpadManager(notesDesk_).getText();   // with what the other desk typed last
             setNotes("");
             if (was.empty()) return;
             showToast("Notes cleared", false, 6000);
-            toastAction_ = { "Undo", [this, was, desk = notesDesk_]() {
-                if (notesDesk_ != desk) {
+            toastAction_ = { "Undo", [this, was, hosts, desk = notesDesk_]() {
+                std::string now = network_.scratchpadManager(desk).getText();   // typed since, here or on the other desk: it stays, below
+                if (notesDesk_ != desk || network_.scratchpadManager(desk).otherHosts() != hosts) {   // or another host with that desk's ID
                     showToast("Notes not restored: the connection changed", true);
                     return;
                 }
-                std::string now = network_.scratchpadManager(desk).getText();   // typed since, here or on the other desk: it stays, below
                 if (!now.starts_with(was)) now = now.empty() ? was : was + "\n" + now;
                 setNotes(now);
             } };

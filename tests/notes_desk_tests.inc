@@ -315,6 +315,68 @@ void testNotesBothWrote() {
     TEST_ASSERT(n.until([&] { return n.shows("other"); }) && n.b.has("btn_scratch_before"));
 }
 
+// Another host logs in under the shown desk's ID, and the panel has not heard of it yet: neither button there may share or lose a text
+void testNotesClickAtLogin() {
+    PairingKey real, other;
+    TEST_ASSERT(real.generate() && other.generate());
+    NotesBench n(5577);
+    TEST_ASSERT(n.b.net->startViewerOnly());
+    n.type("private");
+    auto connect = [&](NotesOldDesk& desk, const PairingKey& key) {   // without a tick
+        n.b.net->disconnectViewer();
+        FixHListener l;
+        desk.wire.hostKey = &key;
+        return fixL_ConnectToFake(*n.b.net, l, desk.wire);
+    };
+    {
+        NotesOldDesk desk;
+        TEST_ASSERT(connect(desk, real));
+        n.type("for one");
+        TEST_ASSERT(desk.gets("for one") && n.b.has("btn_scratch_before"));
+    }
+    {
+        NotesOldDesk desk;
+        TEST_ASSERT(connect(desk, other));
+        TEST_ASSERT(n.b.click("btn_scratch_before"));
+        n.ready();
+        TEST_ASSERT(!n.shows("for one") && n.b.has("btn_scratch_before"));
+        TEST_ASSERT(n.b.click("btn_scratch_before") && desk.gets("for one\nprivate"));
+        n.b.settle();
+        TEST_ASSERT(!n.b.has("btn_scratch_before"));
+        TEST_ASSERT(n.b.click("btn_scratch_clear") && desk.gets(""));
+        n.b.settle();
+    }
+    NotesOldDesk desk;
+    TEST_ASSERT(connect(desk, real));
+    TEST_ASSERT(n.b.click("toast_action"));   // Undo
+    TEST_ASSERT(!desk.gets("for one\nprivate", 1500) && n.shows("Notes not restored: the connection changed"));
+}
+
+// Typed here while the login packets cross: the other side has refused ours already, and its own text is still kept
+void testNotesCrossing() {
+    ScratchpadManager pad;
+    for (int i = 0; i < 3; ++i) pad.updateLocalText("theirs", 1);
+    pad.startSession(100000);
+    ScratchpadUpdatePayload u;
+    u.revision = 1;
+    u.text = "ours";
+    TEST_ASSERT(!pad.handleRemoteUpdate(u));
+    u.revision = 100001;
+    TEST_ASSERT(pad.handleRemoteUpdate(u) && pad.earlier() == "theirs");
+}
+
+void testNotesKeptTooLong() {
+    ScratchpadManager pad;
+    for (char c : { 'a', 'b' }) {
+        const uint32_t mine = pad.updateLocalText(std::string(200 * 1024, c), 1).revision;
+        pad.startSession(0);
+        ScratchpadUpdatePayload u;
+        u.revision = mine + 1;
+        u.text = "x";
+        TEST_ASSERT(pad.handleRemoteUpdate(u) && pad.earlier() == std::string(200 * 1024, c));   // the newest only
+    }
+}
+
 void testNotesTooLong() {
     ScratchpadManager pad;
     ScratchpadUpdatePayload u;
@@ -345,6 +407,9 @@ void testNotesPerDesk() {
     testNotesFromBefore();
     testNotesOtherKey();
     testNotesBothWrote();
+    testNotesClickAtLogin();
+    testNotesCrossing();
+    testNotesKeptTooLong();
     testNotesTooLong();
     testNotesSameRevision();
 }
