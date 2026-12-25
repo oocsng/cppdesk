@@ -119,6 +119,11 @@ std::vector<UiRect> fleetGridLayout(size_t count, const UiRect& area, float gap)
 // The index of the tile under (x, y), or -1.
 int fleetTileAt(const std::vector<UiRect>& tiles, float x, float y);
 
+// Well under the chosen rate: below 25 of 30, 50 of 60
+bool frameRateLow(float fps, uint8_t chosen);
+// 0:42, 12:05, 1:03:20
+std::string formatElapsed(uint64_t ms);
+
 struct ClickRegion {
     UiRect                rect;
     std::string           id;
@@ -130,7 +135,7 @@ enum class UiIcon {
     Grid, Star, Nearby, Tag, Monitor, Folder, Gear, Sidebar, Plus, Back, Pointer, Sound, SoundOff, Chat, Fullscreen,
     Dots, Person, Lock, Globe, Glide, Mic, Check,
     Power, Pin, Play, Pause, StepBack, StepForward,
-    Sun, Moon, UpDown
+    Sun, Moon, UpDown, Recordings, Quality
 };
 
 struct WidgetAnimState {
@@ -204,12 +209,22 @@ public:
     // A link or shortcut opened while the app runs. The ID can come from any program or web page: check it, then ask.
     void askToConnect(const std::string& deskId);
 
+    // The welcome card of the first launch, which offers the guided tour.
+    void showWelcome();
+    void startTour();
+    void goToTourStep(int step);   // past the last one ends the tour
+    void endTour();
+    UiRect tourTarget() const;     // what the step lights up, as drawn in this frame; empty when it is not there
+    UiRect tourOpeningForTest() const { return tourOpening(tourPos_); }
+    UiRect tourBoxForTest() const { return tourBox(tourPos_); }
+
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
     NotificationManager* notifications() const { return notificationMgr_.get(); }
     void restoreFromTray(NotificationType contextType = NotificationType::GeneralInfo);
     void toggleNotificationsMuted();
     std::string trayStatusText() const;
+    void copyDeskId() { copyText(identity_.formattedDeskId(), "Desk ID copied"); }
 
     // Results from background work, delivered on the UI thread.
     void onUpdateCheckDone(const UpdateInfo& info, bool manual);
@@ -222,8 +237,11 @@ public:
 
     // Tests.
     const SessionTabManager& sessionTabsForTest() const { return sessionTabs_; }
+    const std::string& terminalTextForTest() const { return terminalInputText_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
+    const std::vector<ClickRegion>& regionsForTest() const { return clickRegions_; }
+    size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
     void showGuestForTest(const std::string& name) {
@@ -236,7 +254,7 @@ private:
     // WinShell implements services that need the UI state (update download, service actions).
     friend class WinShell;
 
-    void drawFrame(float width, float height);
+    void drawFrame(float width, float height);   // twice while a theme spreads: see render
     struct DipSize { float width; float height; };
     // Size of the frame being drawn, in DIPs.
     DipSize clientSizeDips() const { return { frameWidth_, frameHeight_ }; }
@@ -316,7 +334,7 @@ private:
     float windowButtonsWidth() const { return shell_->has(ui::Capability::OwnFrame) && !isFullscreen_ ? 3.0f * 46.0f : 0.0f; }
     void drawBadge(const UiRect& button, ui::Color ground);   // something new or live behind this button
     bool someoneOnThisDesk() const { return snapshotHostStatus_ ? snapshotHostStatus_->active : network_.hostSessionStatus().active; }
-    void setDarkTheme(bool dark);
+    void setDarkTheme(bool dark, const std::string& control);   // the new theme spreads from the control that was clicked
     void closeDeskPopover();
     void endPasswordEdit();
     void selectRailItem(int index);                                        // 0 Home, 1 Sessions, 2 Files, 3 Settings
@@ -330,8 +348,12 @@ private:
     void connectHomeRow(const HomeRow& row, bool keepPassword);
     void connectFromHomeBar();
     void removeHomeDesk(const HomeRow& row);
-    void undoHomeRemove();
+    void undoHomeRemove(const RecentSessionEntry& e);
     void openHomeMenu(const HomeRow& row, float x, float y);
+    void openDeskEdit(const HomeRow& row);   // "Rename & tags"
+    void closeDeskEdit();
+    void saveDeskEdit();
+    void refreshNearby();
     void drawHomeMenu(float winW, float winH);
     struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
     void drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, int active);
@@ -355,6 +377,7 @@ private:
     SettingRow pickRow(std::string label, std::string detail, std::string id, std::vector<MenuEntry> values);
     void drawMenuButton(const std::string& id, const UiRect& r, const std::string& name, std::function<void()> act);
     SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
+    SettingRow askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes);
     template <class F> void changeSettings(F change) {
         AppSettings s = identity_.settings();
         change(s);
@@ -365,6 +388,8 @@ private:
     void drawSettingsPictureSound(float x, float rx, float& y);
     void drawSettingsAccess(float x, float rx, float& y);
     void drawSettingsNetwork(float x, float rx, float& y);
+    void saveNetworkSettings();
+    void saveWindowTitles();
     void commitDisplayName();                       // normalises displayNameEdit_ and saves it when it changed
     void setOwnPicture(const std::string& path);    // picks, normalises and stores the own picture, then tells peers
     std::string ownAvatarName() const;              // the username, else the computer name
@@ -376,6 +401,17 @@ private:
     void drawFileBrowserActionModal(float width, float height, float modalProgress);
     void navigateFilePane(int pane, const std::string& path);
     void activateFilePaneEntry(int pane, int index);
+    void openFilePaneEntry(int pane, int index);       // a folder opens, a file goes to the other desk
+    void sendPaneFile(int pane);                       // 0 = upload, 1 = download: the selected file
+    void refreshFilePane(int pane);
+    void loadOpenPage();                               // asks the other desk for what the open panel page shows
+    void focusFilePane(int pane);
+    void forgetRemoteSide();                           // what the Explorer and the Task Manager show of the other desk
+    uint64_t connectedDesk() const;                    // the one controlled from here, else the one controlling this one; 0 = none
+    void followNotesDesk();
+    void setNotes(const std::string& text);            // on screen, kept, and sent if that desk is connected
+    void filePaneUp(int pane);
+    bool explorerKey(uint16_t vk);                     // true: it was for the Explorer
     void openFileBrowserModal(int pane, int action);   // action: 0 = new folder, 1 = rename, 2 = delete
     void submitFileBrowserModal();
     void closeFileBrowserModal();
@@ -384,6 +420,7 @@ private:
     void drawClipboardTransferPill(float width, float height);
     void drawShortcutsModal(float width, float height, float modalProgress);
     void drawPortForwardModal(float width, float height, float modalProgress);
+    void addForwardRule();
     void drawAddressBookModal(float width, float height, float modalProgress);
     void drawPairOfferModal(float width, float height, float modalProgress);
     void drawLinkConnectModal(float width, float height, float modalProgress);
@@ -394,7 +431,26 @@ private:
     void drawUpdateRequiredModal(float width, float height, float modalProgress);
     void drawRebootConfirmModal(float width, float height, float modalProgress);
     void drawHwAccelRestartModal(float width, float height, float modalProgress);
+    void drawAppIcon(const UiRect& r);
+    void drawWelcomeCard(float width, float height, float progress);
+    void answerWelcome(bool tour);
+    // The lit opening and the box beside it: left, top, right and bottom of the one, left, top and height of the other
+    using TourPlace = std::array<float, 7>;
+    static UiRect tourOpening(const TourPlace& p) { return { p[0], p[1], p[2], p[3] }; }
+    static UiRect tourBox(const TourPlace& p) { return { p[4], p[5], p[4] + kTourBoxW, p[5] + p[6] }; }
+    static constexpr float kTourBoxW = 312.0f;
+    void drawTour(float width, float height);
+    void drawTourSample(const UiRect& bounds);
+    void drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live);
+    bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
+    bool sessionRunning() const;                    // in either direction
+    bool guideMustWait() const;                     // a session, or something that needs an answer
+    bool homeFree() const;   // Home, with no dialog, menu or panel open
+    bool homeIdle() const;
     void drawAudioVolumePopup(float anchorX, float anchorY);
+    int sliderPercent(const UiRect& track) const;
+    void startVolumeDrag(std::function<void()> follow);
+    void endVolumeDrag();
     void drawRecordingPlayerModal(float width, float height, float modalProgress);
     void drawToastBanner(float width, float height, float toastProgress);
     void drawRewindScrubberBar(const UiRect& stage);
@@ -406,7 +462,7 @@ private:
     void drawCardSurface(const UiRect& r, float radius, float alpha);
     void drawPulseDot(float cx, float cy, float baseRadius, ui::Color color, float alpha = 1.0f);
     void drawSparkline(const UiRect& r, const float* values, size_t count, float maxVal, ui::Color color, float alpha = 1.0f);
-    void drawIconStar(float cx, float cy, float radius, bool filled, ui::Color color);
+    void drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color, float strokeWidth = 1.5f);
     void drawIconClose(float cx, float cy, float halfSize, ui::Color color, float strokeWidth = 1.6f);
     void fillRoundRect(const UiRect& r, float radius, ui::Color color);
     void strokeRoundRect(const UiRect& r, float radius, ui::Color color, float strokeWidth = 1.0f);
@@ -417,8 +473,8 @@ private:
                     ui::Color bgColor, ui::Color hoverColor, ui::Color textColor,
                     float radius, std::function<void()> onClick, ui::FontRole font = ui::FontRole::BodyBold,
                     ui::Color hoverTextColor = ui::Color{0, 0, 0, -1.0f});
-    // One line-drawn icon, 18 DIPs across at scale 1
-    void drawIcon(UiIcon icon, float cx, float cy, ui::Color color, float scale = 1.0f);
+    // One icon, 16 DIPs across at scale 1, in two layers: a soft tint of the colour, and a thin line with round ends on it. strong: more tint, for what is chosen.
+    void drawIcon(UiIcon icon, float cx, float cy, ui::Color color, float scale = 1.0f, bool strong = false);
     // A button that is only an icon; its name shows when the pointer rests on it. on = the feature is switched on
     void drawIconButton(const std::string& id, const UiRect& r, UiIcon icon, const std::string& name, bool on,
                         std::function<void()> onClick);
@@ -454,6 +510,7 @@ private:
         float alpha = 1.0f);
     void updateTotpQrMatrix();
     void drawTotpChallengeModal(float clientW, float clientH);
+    void submitTotpCode();
 
     // Input & interaction handlers
     void onMouseWheel(int delta);
@@ -467,22 +524,29 @@ private:
     std::string keepTail(std::string path, float maxW);
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
+    std::string fileTimeStamp() const;
+    std::filesystem::path newReceivedFile(const std::string& prefix, const std::string& ext) const;
+    float toastActionWidth() const;
     void refreshSystemServiceCache();
     void toggleScreenRecording();
     void sendChatFromInput();
     void showChatNotSent();
     void sendTerminalFromInput();
+    void runTerminalCommand(const std::string& cmd);
+    void stepTerminalHistory(bool older);
+    void toggleChat();
     void toggleFullscreen();
     void toggleShortcutsModal();
     void openRecordingPlayer(const std::string& filePath = "");
     void closeRecordingPlayer();
     void switchToSessionTab(uint32_t tabId, bool force = false, bool silent = false);
+    void retryTab(uint32_t tabId);
     void stepSessionTab(bool back);
     bool controllingRemote() const;
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
     void hardResetViewerUiState();
-    void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 3000);
-    bool anyModalActive() const;
+    void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 0);   // 0: 3 s, an error 5 s
+    bool anyModalActive(bool besidesPlayer = false) const;
     bool mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const;
     std::string* activeFocusedTextBuffer();
 
@@ -534,6 +598,7 @@ private:
     ProcessSortColumn       processSortColumn_ = ProcessSortColumn::Memory;
     bool                    processSortAsc_ = false;
     uint32_t                selectedProcessPid_ = 0;
+    std::pair<uint32_t, std::string> endAsk_;   // the program whose "End ...?" is showing; its name too, as a PID is used again
     bool                    showRunTaskModal_ = false;
     float                   runTaskModalAnimT_ = 0.0f;
     float                   runTaskModalAnimVel_ = 0.0f;
@@ -558,6 +623,7 @@ private:
     int                     fileBrowserModalKind_ = 0;        // 0 = new folder, 1 = rename, 2 = delete; kept while the modal fades out
     std::string             fileBrowserModalTargetPath_;      // item being renamed or deleted
     std::string             fileBrowserModalTargetName_;
+    int                     filePaneRows_ = 1;                // rows a pane has room for, as last drawn
     float                   filePaneSplitX_ = 0.0f;           // x between the two panes; routes the mouse wheel
 
     // Pending incoming request local permission checkboxes
@@ -613,6 +679,12 @@ private:
 
     float                   themeAnimT_ = 0.0f;
     float                   themeAnimVel_ = 0.0f;
+    // While light spreads or is sucked in, themeAnimT_ rests at dark, the theme outside the circle
+    bool                    themeSpread_ = false;
+    float                   themeSpreadT_ = 0.0f;      // the radius: 0 at the control, 1 at the farthest corner
+    float                   themeSpreadVel_ = 0.0f;
+    ui::Point               themeSpreadFrom_{};
+    bool                    drawingAgain_ = false;     // the second drawing of a frame, inside the circle: takes no new pictures
     float                   drawerAnimT_ = 0.0f;
     float                   drawerAnimVel_ = 0.0f;
     float                   drawerWidth_ = 395.0f;
@@ -623,12 +695,15 @@ private:
     float                   toastAnimVel_ = 0.0f;
     float                   toastWidth_ = 280.0f;
     float                   toastWidthVel_ = 0.0f;
-    float                   transferProgSmooth_[16]{};
+    std::vector<float>      transferProgSmooth_;      // one per row of the list
+    int                     transferScroll_ = 0;      // rows above the first one shown
 
     // Toast notification
     std::string             toastText_;
     bool                    toastIsError_ = false;
     uint64_t                toastExpireTick_ = 0;
+    struct ToastAction { std::string label; std::function<void()> run; };
+    std::optional<ToastAction> toastAction_;          // the toast's button; set after showToast, which drops the last one
 
     // Fullscreen Dynamic Island Toolbar state
     float                   floatingToolbarY_ = -64.0f;
@@ -766,11 +841,10 @@ private:
     float                   homeMoreAnimT_ = 0.0f;
     float                   homeMoreAnimVel_ = 0.0f;
     bool                    editingLocalPass_ = false;
-    std::optional<RecentSessionEntry> undoRemoved_;    // the desk the toast's Undo puts back
     bool                    showAddressBookEditModal_ = false;
     float                   addressBookModalAnimT_ = 0.0f;
     float                   addressBookModalAnimVel_ = 0.0f;
-    uint64_t                editingDeskId_ = 0;
+    HomeRow                 editingDesk_;              // as it was when the dialog opened
     std::string             editAliasInput_;
     std::string             editTagInput_;
     std::string             editNotesInput_;
@@ -846,6 +920,32 @@ private:
     std::string             prevHostClientName_;
     std::unordered_set<uint32_t> notifiedCompletedTransferIds_;
     bool                    prevHasPendingIncoming_ = false;
+
+    // The welcome card
+    bool                    showWelcome_ = false;
+    float                   welcomeAnimT_ = 0.0f;
+    float                   welcomeAnimVel_ = 0.0f;
+    uint16_t                shortcutHeld_ = 0;         // Ctrl+Alt+S or C, until the letter goes up
+    uint16_t                guideKeyHeld_ = 0;         // the Enter or Esc that answered it must not reach the page under it
+
+    // The tour
+    int                     tourStep_ = -1;            // -1: not running
+    bool                    tourSample_ = false;       // a made-up session is drawn; activeTab_ stays off RemoteSession, so nothing is sent
+    int                     tourDrawn_ = 0;            // the step on screen, also while the tour fades away
+    int                     tourBefore_ = 0;           // the step it came from, fading out with reduced motion
+    float                   tourAnimT_ = 0.0f;
+    float                   tourAnimVel_ = 0.0f;
+    float                   tourStepT_ = 1.0f;         // the words of the new step fading in
+    float                   tourStepVel_ = 0.0f;
+    TourPlace               tourPos_{}, tourVel_{}, tourPosBefore_{};
+    float                   tourW_ = 0.0f, tourH_ = 0.0f;   // the window it was placed in; 0: not placed yet
+    struct {                                           // where the user was
+        ActiveTab tab = ActiveTab::Dashboard, settingsBack = ActiveTab::Dashboard;
+        SettingsPage page = SettingsPage::General;
+        FocusedField focus = FocusedField::None;
+        float settingsScroll = 0.0f, sideScroll = 0.0f;
+        bool drawer = false, gridSelect = false;
+    } tourReturn_;
 
     // Mandatory Auto-Updater state (v3.0.0)
     bool                    showUpdateRequiredModal_ = false;
@@ -928,6 +1028,7 @@ private:
     float                   totpModalAnimVel_ = 0.0f;
     std::string             totpModalInput_;
     std::string             totpModalError_;
+    bool                    totpSent_ = false;         // the code in the box is on its way
 
     // Remote File Synchronization UI State
     std::string             syncLocalPathEdit_;
@@ -944,6 +1045,10 @@ private:
     int64_t                 rewindOffsetMs_ = 0;
     bool                    rewindFrozen_ = false;
     bool                    draggingRewindScrubber_ = false;
+    std::function<void()>   volumeDrag_;               // sets the volume to where the pointer is, while a slider is held
+    std::optional<int>      defaultVolumeEdit_;        // the default volume while its slider is held
+    uint64_t                retryClickUntilMs_ = 0;    // until then a click on Cancel is the second half of a double click on Try again
+    int                     volumeWheel_ = 0;          // wheel travel that is not a whole step yet
     UiRect                  rewindScrubberTrackRect_{};
     std::vector<uint8_t>    rewindCachedFrameBgra_;
     int                     rewindCachedW_ = 0;
@@ -954,6 +1059,7 @@ private:
 
     // Dual-Peer Collaborative Scratchpad UI
     std::string             scratchpadTextEdit_;
+    uint64_t                notesDesk_ = 0;            // whose notes the panel shows: the desk connected now, else the last one
 
     // Spotlight Omnibar Command Palette UI
     bool                    showOmnibarModal_ = false;

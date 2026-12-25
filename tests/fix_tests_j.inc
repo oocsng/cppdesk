@@ -88,6 +88,7 @@ struct Pair {
         s.syncFolder = shareFolder ? shared.string() : "";
         hostId.updateSettings(s);
         viewerId.loadOrCreate();
+        leaveClipboardAlone(viewer);
         TEST_ASSERT(host.start());
         TEST_ASSERT(viewer.start());
         connect();

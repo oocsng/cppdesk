@@ -49,7 +49,9 @@ public:
     void destroyImage(ImageId id) override;
 
     void pushClip(Rect r) override;
+    void pushClipCircle(float cx, float cy, float r) override;
     void popClip() override;
+    bool circleIsSlow() const override;
     void pushOpacity(float opacity) override;
     void popOpacity() override;
     void setTransform(const Transform2D& t) override;
@@ -63,16 +65,19 @@ private:
         int width = 0;
         int height = 0;
     };
-    enum class Pushed { Clip, Opacity };
+    enum class Pushed { Clip, Circle, Opacity };
 
     void setColor(Color c);
     void roundRectPath(Rect r, float radius);
     void buildPath(const Path& p);
     void pop(Pushed kind, float opacity);
+    void closeCircle();
     PangoLayout* layout(cairo_t* cr, std::string_view utf8, FontRole font) const;
 
     cairo_surface_t* target_ = nullptr;
     cairo_t* cr_ = nullptr;
+    std::vector<uint8_t> around_;   // while a circle is pushed: the picture outside it
+    float circleX_ = 0.0f, circleY_ = 0.0f, circleR_ = 0.0f;
     cairo_surface_t* measureSurface_ = nullptr;   // 1x1, so text can be measured outside a frame
     cairo_t* measureCr_ = nullptr;
     float scale_ = 1.0f;

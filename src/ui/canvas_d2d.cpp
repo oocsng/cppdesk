@@ -90,6 +90,10 @@ const BuiltInFont& builtInFont(IDWriteFactory* dwrite) {
 } // namespace
 
 D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwrite_(dwrite) {
+    if (d2d_) {
+        constexpr D2D1_CAP_STYLE cap = D2D1_CAP_STYLE_ROUND;
+        d2d_->CreateStrokeStyle(D2D1::StrokeStyleProperties(cap, cap, cap, D2D1_LINE_JOIN_ROUND), nullptr, 0, &round_);
+    }
     if (!dwrite_) return;
     const BuiltInFont& inter = builtInFont(dwrite_);
     const wchar_t* const ui = inter.fonts ? inter.family.c_str() : L"Segoe UI";
@@ -125,6 +129,7 @@ D2DCanvas::~D2DCanvas() {
     for (auto& kv : texts_) release(kv.second.text);
     for (auto*& f : formats_) release(f);
     release(digits_);
+    release(round_);
 }
 
 void D2DCanvas::attach(ID2D1RenderTarget* rt, float /*dpiScale*/) {
@@ -163,6 +168,7 @@ void D2DCanvas::unwindState() {
         const Pushed kind = stack_.back();
         stack_.pop_back();
         if (kind == Pushed::Clip) rt_->PopAxisAlignedClip();
+        else if (kind == Pushed::Circle) closeCircle();
         else if (kind == Pushed::Opacity) rt_->PopLayer();
     }
 }
@@ -270,7 +276,7 @@ void D2DCanvas::fillPath(const Path& p, Color c) {
 void D2DCanvas::strokePath(const Path& p, Color c, float width) {
     if (!rt_ || !brush_) return;
     if (ID2D1PathGeometry* geo = buildGeometry(p, false)) {
-        rt_->DrawGeometry(geo, brush(c), width);
+        rt_->DrawGeometry(geo, brush(c), width, round_);
         geo->Release();
     }
 }
@@ -373,9 +379,53 @@ void D2DCanvas::pushClip(Rect r) {
     stack_.push_back(Pushed::Clip);
 }
 
+// A layer cut to a circle would lose the ClearType of the text in it. So what is there now is kept, the drawing goes
+// straight to the target, and popClip puts the kept picture back around the circle.
+void D2DCanvas::pushClipCircle(float cx, float cy, float r) {
+    if (!rt_) return;
+    D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(rt_->GetPixelFormat());
+    rt_->GetDpi(&props.dpiX, &props.dpiY);
+    if (SUCCEEDED(rt_->CreateBitmap(rt_->GetPixelSize(), props, &around_)) && SUCCEEDED(around_->CopyFromRenderTarget(nullptr, rt_, nullptr))) {
+        circle_ = D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r);
+        stack_.push_back(Pushed::Circle);
+    } else {
+        release(around_);
+        pushClip({ 0.0f, 0.0f, 0.0f, 0.0f });   // rather nothing than everything
+    }
+}
+
+void D2DCanvas::closeCircle() {
+    const D2D1_SIZE_F size = rt_->GetSize();
+    ID2D1RectangleGeometry* all = nullptr;
+    ID2D1EllipseGeometry* circle = nullptr;
+    ID2D1GeometryGroup* outside = nullptr;
+    ID2D1BitmapBrush* kept = nullptr;
+    d2d_->CreateRectangleGeometry(D2D1::RectF(0.0f, 0.0f, size.width, size.height), &all);
+    d2d_->CreateEllipseGeometry(circle_, &circle);
+    ID2D1Geometry* parts[2] = { all, circle };
+    if (all && circle && SUCCEEDED(d2d_->CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, parts, 2, &outside)) &&
+        SUCCEEDED(rt_->CreateBitmapBrush(around_, &kept))) {
+        rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+        rt_->FillGeometry(outside, kept);
+        rt_->SetTransform(d2dMatrix(transform_));
+    }
+    release(kept);
+    release(outside);
+    release(circle);
+    release(all);
+    release(around_);
+}
+
+bool D2DCanvas::circleIsSlow() const {
+    if (!rt_) return false;
+    const D2D1_SIZE_U px = rt_->GetPixelSize();
+    return static_cast<size_t>(px.width) * px.height > kSlowCirclePixels && !rt_->IsSupported(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_HARDWARE));
+}
+
 void D2DCanvas::popClip() {
-    if (!rt_ || stack_.empty() || stack_.back() != Pushed::Clip) return;
-    rt_->PopAxisAlignedClip();
+    if (!rt_ || stack_.empty() || (stack_.back() != Pushed::Clip && stack_.back() != Pushed::Circle)) return;
+    if (stack_.back() == Pushed::Clip) rt_->PopAxisAlignedClip();
+    else closeCircle();
     stack_.pop_back();
 }
 

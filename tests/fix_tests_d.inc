@@ -428,6 +428,7 @@ void testFixesD() {
 
         // #74 & #244: Unsolicited huge offset chunk is ignored and creates no .part files;
         // #218: UTF-16 -> UTF-8 display name preserved
+        const PrivateClipboard clipboard;
         ClipboardFileTransferManager cfm;
         std::vector<VirtualFileEntry> vfiles;
         vfiles.push_back({ 0, L"caf\u00e9.txt", 16, 0x80 });

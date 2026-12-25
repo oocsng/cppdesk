@@ -445,6 +445,7 @@ struct CppDeskWindowLinuxImpl {
         const X11Tray::Action action = tray->handleEvent(ev, info, consumed, lost);
         if (lost && hiddenInTray) restoreFromTray();   // the panel went away: never leave the window unreachable
         switch (action) {
+            case X11Tray::Action::CopyId: if (app) app->copyDeskId(); break;
             case X11Tray::Action::Restore: restoreFromTray(); break;
             case X11Tray::Action::ToggleMute: if (app) app->toggleNotificationsMuted(); break;
             case X11Tray::Action::Quit: requestClose(); break;
@@ -560,6 +561,7 @@ public:
         if (!UiPlatform::isSafeExternalUrl(url)) return;
         spawn::detached({ "xdg-open", url });
     }
+    void openFolder(const std::filesystem::path& folder) override { spawn::detached({ "xdg-open", folder.string() }); }
     // Starting a second copy now would hit the single-instance lock; main re-executes after the loop instead.
     void relaunchApp() override {
         if (!w_) return;
@@ -858,7 +860,8 @@ void CppDeskWindowLinuxImpl::handleEvent(XEvent& ev) {
                 app->onKey(KeyEvent{ vk, 0, down, InputInjector::isExtendedVk(vk) });
             }
             if (down) {
-                const std::string text = lookupText(ev.xkey);
+                std::string text = lookupText(ev.xkey);
+                if (text == "\b" && (ev.xkey.state & ControlMask)) text = "\x7f";   // as Windows sends Ctrl+Backspace
                 if (!text.empty()) app->onText(text);
             }
             break;

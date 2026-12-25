@@ -63,7 +63,9 @@ public:
     void destroyImage(ImageId id) override;
 
     void pushClip(Rect r) override;
+    void pushClipCircle(float cx, float cy, float r) override;
     void popClip() override;
+    bool circleIsSlow() const override;
     void pushOpacity(float opacity) override;
     void popOpacity() override;
     void setTransform(const Transform2D& t) override;
@@ -77,16 +79,18 @@ private:
         int width = 0;
         int height = 0;
     };
-    enum class Pushed { Clip, Opacity, OpacityNoop };
+    enum class Pushed { Clip, Circle, Opacity, OpacityNoop };
 
     ID2D1SolidColorBrush* brush(Color c);
     ID2D1PathGeometry* buildGeometry(const Path& p, bool filled) const;
     void unwindState();
+    void closeCircle();
 
     ID2D1Factory* d2d_ = nullptr;
     IDWriteFactory* dwrite_ = nullptr;
     ID2D1RenderTarget* rt_ = nullptr;
     ID2D1SolidColorBrush* brush_ = nullptr;
+    ID2D1StrokeStyle* round_ = nullptr;   // round ends and corners
     std::array<IDWriteTextFormat*, 9> formats_{};
     IDWriteTypography* digits_ = nullptr;
     // Shaping words is most of what a frame costs, and nearly all of them were there in the last one
@@ -100,6 +104,8 @@ private:
     uint32_t nextImage_ = 1;
     Transform2D transform_{};
     std::vector<Pushed> stack_;
+    ID2D1Bitmap* around_ = nullptr;   // while a circle is pushed: the picture outside it
+    D2D1_ELLIPSE circle_{};
     bool inFrame_ = false;
     bool recreateNeeded_ = false;
 };

@@ -615,6 +615,7 @@ bool IdentityManager::loadOrCreate() {
             pairedViewers_.clear();
             pairedHosts_.clear();
             settings_.localRelay = true;   // a config from before the switch: its relay was on, and others may use it
+            settings_.welcomeSeen = true;  // ... and from before the welcome card: this person knows the app
             while (std::getline(in, line)) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 if (line.empty() || line[0] == '#') continue;
@@ -664,6 +665,8 @@ bool IdentityManager::loadOrCreate() {
                 try { settings_.relayMode = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 2)); } catch (...) {}
             } else if (key == "dark_theme") {
                 settings_.darkTheme = (val == "1" || val == "true");
+            } else if (key == "welcome_seen") {
+                settings_.welcomeSeen = (val == "1" || val == "true");
             } else if (key == "sidebar_collapsed") {
                 settings_.sidebarCollapsed = (val == "1" || val == "true");
             } else if (key == "reduce_motion") {
@@ -921,6 +924,7 @@ bool IdentityManager::save() const {
         out << "relay_mode=" << static_cast<int>(settings_.relayMode) << "\n";
         out << "dark_theme=" << (settings_.darkTheme ? "1" : "0") << "\n";
         out << "sidebar_collapsed=" << (settings_.sidebarCollapsed ? 1 : 0) << "\n";
+        out << "welcome_seen=" << (settings_.welcomeSeen ? 1 : 0) << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";
         out << "text_size=" << static_cast<int>(settings_.textSize) << "\n";
         out << "target_fps=" << static_cast<int>(clampTargetFps(settings_.targetFps)) << "\n";
@@ -1321,9 +1325,10 @@ void IdentityManager::updateSettings(const AppSettings& newSettings) {
 void IdentityManager::resetSettingsToDefault() {
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
-        const bool localRelay = settings_.localRelay;
+        const bool localRelay = settings_.localRelay, welcomeSeen = settings_.welcomeSeen;
         settings_ = AppSettings{};
         settings_.localRelay = localRelay;   // a reset must not open a port the user closed
+        settings_.welcomeSeen = welcomeSeen;
         relayServerAddr_ = settings_.relayServer;
     }
     totpManager_.clear();

@@ -918,10 +918,118 @@ struct ScreenCapturer::DxgiImpl {
 };
 
 static std::atomic<int> g_x11CaptureCalls{0};
+static std::atomic<int> g_x11Connections{0};
+
+#if defined(__linux__) || defined(__unix__)
+// The connection to the display and the memory shared with it, kept between pictures.
+struct ScreenCapturer::X11State {
+#if __has_include(<X11/Xlib.h>)
+    Display*        dpy = nullptr;
+    XImage*         img = nullptr;    // its pixels are the shared memory; null until the first picture
+    XShmSegmentInfo shm{};
+    bool            noShm = false;    // this display does not share memory with us: read pictures over the connection
+    bool            layoutChanged = false;   // monitors may have another place or size than when they were last listed
+    int             randrEvents = 0;         // the number of RandR's first event; 0 when the display has no RandR
+
+    Display* open() {
+        if (!dpy) {
+            ensureXlibThreads();
+            dpy = XOpenDisplay(nullptr);
+            if (dpy) {
+                ++g_x11Connections;
+                layoutChanged = true;   // changes from before this connection are not announced to it
+#if __has_include(<X11/extensions/Xrandr.h>)
+                int errors = 0;
+                if (XRRQueryExtension(dpy, &randrEvents, &errors)) {
+                    XRRSelectInput(dpy, DefaultRootWindow(dpy), RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask);
+                    XSync(dpy, False);
+                } else {
+                    randrEvents = 0;
+                }
+#endif
+            }
+        }
+        return dpy;
+    }
+
+    // Looks at what the display has announced, without asking it anything.
+    bool takeLayoutChange() {
+        while (XEventsQueued(dpy, QueuedAfterReading) > 0) {
+            XEvent e;
+            XNextEvent(dpy, &e);
+#if __has_include(<X11/extensions/Xrandr.h>)
+            if (randrEvents && (e.type == randrEvents + RRScreenChangeNotify || e.type == randrEvents + RRNotify)) layoutChanged = true;
+#endif
+        }
+        const bool changed = layoutChanged;
+        layoutChanged = false;
+        return changed;
+    }
+
+    bool prepareShm(int w, int h) {
+        if (img && (img->width != w || img->height != h)) releaseShm();
+        if (img || noShm) return img != nullptr;
+        noShm = true;   // until everything below has worked
+        if (!XShmQueryExtension(dpy)) return false;
+        const int screen = DefaultScreen(dpy);
+        XImage* made = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen), ZPixmap, nullptr, &shm, w, h);
+        if (!made) return false;
+        const size_t bytes = (made->bytes_per_line > 0 && made->height > 0)
+            ? static_cast<size_t>(made->bytes_per_line) * static_cast<size_t>(made->height)
+            : 0;
+        shm.shmid = (bytes > 0) ? shmget(IPC_PRIVATE, bytes, IPC_CREAT | 0600) : -1;
+        if (shm.shmid >= 0) {
+            shm.shmaddr = made->data = static_cast<char*>(shmat(shm.shmid, nullptr, 0));
+            shm.readOnly = False;
+            const bool mapped = shm.shmaddr != reinterpret_cast<char*>(-1);
+            const bool attached = mapped && XShmAttach(dpy, &shm);
+            if (attached) XSync(dpy, False);
+            // Mark for destruction immediately after X server attaches so crashes cannot leak SHM.
+            shmctl(shm.shmid, IPC_RMID, nullptr);
+            if (attached) {
+                img = made;
+                noShm = false;
+                return true;
+            }
+            if (mapped) shmdt(shm.shmaddr);
+        }
+        made->data = nullptr;
+        XDestroyImage(made);
+        return false;
+    }
+
+    void releaseShm() {
+        if (!img) return;
+        XShmDetach(dpy, &shm);
+        shmdt(shm.shmaddr);
+        img->data = nullptr;
+        XDestroyImage(img);
+        img = nullptr;
+    }
+
+    void giveUpShm() {
+        releaseShm();
+        noShm = true;
+    }
+
+    void release() {
+        releaseShm();
+        if (dpy) XCloseDisplay(dpy);
+        dpy = nullptr;
+        noShm = false;
+    }
+
+    ~X11State() { release(); }
+#endif
+};
+#endif
 
 ScreenCapturer::ScreenCapturer()
     : dxgi_(std::make_unique<DxgiImpl>())
 {
+#if defined(__linux__) || defined(__unix__)
+    x11_ = std::make_unique<X11State>();
+#endif
     TileCodec::initGdiPlus();
 #if defined(__linux__)
     waylandMode_ = wayland::isWaylandSession([](const char* name) { return std::getenv(name); });
@@ -1109,6 +1217,11 @@ std::vector<MonitorDesc> ScreenCapturer::enumerateMonitors() {
 
 bool ScreenCapturer::selectMonitor(int monitorIndex) {
     if (monitors_.empty()) enumerateMonitors();
+#if defined(_WIN32)
+    wgc_.stop();
+    duplicationRefused_ = false;
+    lastWgcAttemptTick_ = 0;
+#endif
 
     if (monitorIndex == -1) {
         activeMonitorIdx_ = -1;
@@ -1154,6 +1267,7 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
     }
     activeMonitorIdx_ = monitorIndex;
     activeMonitor_ = monitors_[monitorIndex];
+    pickedMonitor_ = activeMonitor_.name;
 #if defined(__APPLE__)
     macLogicalW_ = activeMonitor_.width;
     macLogicalH_ = activeMonitor_.height;
@@ -1166,6 +1280,9 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
 
     if (activeMonitor_.isVirtual) {
         releaseDxgi();
+#if defined(__linux__) || defined(__unix__)
+        x11_->release();
+#endif
         dxgiRecoveryState_ = DxgiRecoveryState::Disabled;
         lastDxgiAttemptTick_ = 0;
         return true;
@@ -1178,18 +1295,95 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
     return true;
 }
 
+int ScreenCapturer::findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was, const std::string& picked) {
+    int found = 0;
+    long long best = -1;
+    for (int i = 0; i < static_cast<int>(monitors.size()); ++i) {
+        const MonitorDesc& m = monitors[i];
+        if (m.isVirtual) continue;
+        if (m.name == picked) return i;
+        const long long away = m.name == was.name ? 0 : 1 + std::llabs(static_cast<long long>(m.x) - was.x) + std::llabs(static_cast<long long>(m.y) - was.y);
+        if (best < 0 || away < best) {
+            best = away;
+            found = i;
+        }
+    }
+    return found;
+}
+
+void ScreenCapturer::followMonitorLayout() {
+    const MonitorDesc was = activeMonitor_;
+    const std::vector<MonitorDesc> listed = monitors_;
+    const std::string picked = pickedMonitor_;
+    enumerateMonitors();
+    if (monitors_ != listed) monitorsChanged_ = true;
+    const int index = activeMonitorIdx_ < 0 ? -1 : findMonitorAgain(monitors_, was, picked);
+    if (index >= 0) {
+        const MonitorDesc& now = monitors_[index];
+        if (index == activeMonitorIdx_ && now.x == was.x && now.y == was.y && now.width == was.width && now.height == was.height) return;
+    }
+    selectMonitor(index);
+    pickedMonitor_ = picked;   // this one only stands in for it
+}
+
 void ScreenCapturer::releaseDxgi() {
     if (dxgi_) dxgi_->release();
     dxgiInitialized_ = false;
 }
 
 void ScreenCapturer::triggerDxgiAccessLostForTest() {
+#if defined(_WIN32)
+    wgc_.stop();
+    duplicationRefused_ = false;
+#endif
     dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;
     lastDxgiAttemptTick_ = GetTickCount64();
     releaseDxgi();
 }
 
 #if defined(_WIN32)
+void ScreenCapturer::refuseDuplicationForTest(bool wgcStarts) {
+    triggerDxgiAccessLostForTest();
+    duplicationRefused_ = true;
+    lastWgcAttemptTick_ = wgcStarts ? 0 : GetTickCount64();
+}
+
+bool ScreenCapturer::usingWgc() const { return wgc_.running(); }
+
+// Where the monitor is now. False when it is gone.
+static bool readPlace(HMONITOR monitor, MonitorDesc& desc) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    desc.x = info.rcMonitor.left;
+    desc.y = info.rcMonitor.top;
+    return true;
+}
+
+bool ScreenCapturer::captureViaWgc() {
+    if (!duplicationRefused_) return false;
+    if (!wgc_.running()) {
+        const uint64_t now = GetTickCount64();
+        if (now - lastWgcAttemptTick_ < 2000) return false;
+        lastWgcAttemptTick_ = now;
+        // The attached monitor at (or nearest) the cached place, as for duplication
+        if (!wgc_.start(MonitorFromPoint({ activeMonitor_.x, activeMonitor_.y }, MONITOR_DEFAULTTONEAREST))) return false;
+    }
+    const HMONITOR monitor = wgc_.monitor();
+    int w = frameW_, h = frameH_;
+    const bool copied = wgc_.copyLatest(currentFrame_, w, h, frameWritten_);
+    // The picture follows the monitor when the layout changes, so the cover and the pointer must too. GDI copies from there.
+    if (!readPlace(monitor, activeMonitor_)) wgc_.stop();
+    if (!copied || !wgc_.running()) return false;
+    if (w != frameW_ || h != frameH_) {
+        frameW_ = activeMonitor_.width = w;
+        frameH_ = activeMonitor_.height = h;
+        prevTileHashes_.clear();
+    }
+    hasValidFrame_ = true;
+    return true;
+}
+
 bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     releaseDxgi();
 
@@ -1278,6 +1472,7 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
 
     hr = dxgiOutput1->DuplicateOutput(dxgi_->device, &dxgi_->duplication);
     dxgiOutput1->Release();
+    duplicationRefused_ = hr == DXGI_ERROR_UNSUPPORTED;
     if (FAILED(hr) || !dxgi_->duplication) {
         releaseDxgi();
         return false;
@@ -1295,7 +1490,8 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     if (srcFmt == DXGI_FORMAT_B8G8R8A8_UNORM || srcFmt == DXGI_FORMAT_R8G8B8A8_UNORM) {
         texDesc.Format = srcFmt;
     } else {
-        dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;   // let GDI handle HDR desktops
+        dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;   // let WGC or GDI handle HDR desktops
+        duplicationRefused_ = true;
         releaseDxgi();
         return false;
     }
@@ -1318,6 +1514,8 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     return true;
 }
 #else
+bool ScreenCapturer::usingWgc() const { return false; }
+bool ScreenCapturer::captureViaWgc() { return false; }
 bool ScreenCapturer::initDxgiForMonitor(int) { return false; }
 #endif
 
@@ -1702,12 +1900,14 @@ bool copyXImageToBgra(XImage* img, int capW, int capH, uint8_t* dst) {
 bool ScreenCapturer::captureViaX11() {
 #if (defined(__linux__) || defined(__unix__)) && __has_include(<X11/Xlib.h>)
     ++g_x11CaptureCalls;
-    ensureXlibThreads();
-    Display* dpy = XOpenDisplay(nullptr);
+    Display* dpy = x11_->open();
     if (!dpy) return false;
+    if (x11_->takeLayoutChange()) {
+        followMonitorLayout();
+        if (activeMonitor_.isVirtual) return false;   // not read from X11: picking it has closed the connection
+    }
 
-    int screen = DefaultScreen(dpy);
-    Window root = RootWindow(dpy, screen);
+    Window root = DefaultRootWindow(dpy);
 
     int capX = activeMonitor_.x;
     int capY = activeMonitor_.y;
@@ -1715,8 +1915,10 @@ bool ScreenCapturer::captureViaX11() {
     int capH = activeMonitor_.height;
 
     if (capW <= 0 || capH <= 0) {
-        capW = DisplayWidth(dpy, screen);
-        capH = DisplayHeight(dpy, screen);
+        XWindowAttributes now{};   // DisplayWidth would be the size when the connection was opened
+        XGetWindowAttributes(dpy, root, &now);
+        capW = now.width;
+        capH = now.height;
     }
 
     frameW_ = capW;
@@ -1724,41 +1926,11 @@ bool ScreenCapturer::captureViaX11() {
     currentFrame_.resize(static_cast<size_t>(frameW_) * frameH_ * 4);
 
     bool captured = false;
-
-#if __has_include(<X11/extensions/XShm.h>)
-    if (XShmQueryExtension(dpy)) {
-        XShmSegmentInfo shminfo{};
-        XImage* img = XShmCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
-                                      ZPixmap, nullptr, &shminfo, capW, capH);
-        if (img) {
-            size_t shmBytes = (img->bytes_per_line > 0 && img->height > 0)
-                ? static_cast<size_t>(img->bytes_per_line) * static_cast<size_t>(img->height)
-                : 0;
-            shminfo.shmid = (shmBytes > 0) ? shmget(IPC_PRIVATE, shmBytes, IPC_CREAT | 0600) : -1;
-            if (shminfo.shmid >= 0) {
-                shminfo.shmaddr = img->data = static_cast<char*>(shmat(shminfo.shmid, nullptr, 0));
-                shminfo.readOnly = False;
-                bool attached = (shminfo.shmaddr != reinterpret_cast<char*>(-1) && XShmAttach(dpy, &shminfo));
-                if (attached) {
-                    XSync(dpy, False);
-                }
-                // Mark for destruction immediately after X server attaches so crashes cannot leak SHM.
-                shmctl(shminfo.shmid, IPC_RMID, nullptr);
-                if (attached) {
-                    if (XShmGetImage(dpy, root, img, capX, capY, AllPlanes)) {
-                        captured = copyXImageToBgra(img, capW, capH, currentFrame_.data());
-                    }
-                    XShmDetach(dpy, &shminfo);
-                }
-                if (shminfo.shmaddr != reinterpret_cast<char*>(-1)) {
-                    shmdt(shminfo.shmaddr);
-                }
-            }
-            img->data = nullptr;
-            XDestroyImage(img);
-        }
+    if (x11_->prepareShm(capW, capH)) {
+        captured = XShmGetImage(dpy, root, x11_->img, capX, capY, AllPlanes) &&
+                   copyXImageToBgra(x11_->img, capW, capH, currentFrame_.data());
+        if (!captured) x11_->giveUpShm();
     }
-#endif
 
     if (!captured) {
         XImage* img = XGetImage(dpy, root, capX, capY, capW, capH, AllPlanes, ZPixmap);
@@ -1768,7 +1940,7 @@ bool ScreenCapturer::captureViaX11() {
         }
     }
 
-    XCloseDisplay(dpy);
+    if (!captured) x11_->release();   // the next picture starts afresh
     hasValidFrame_ = captured;
     return captured;
 #else
@@ -1825,6 +1997,7 @@ bool ScreenCapturer::takeRestoreTokenChange(std::string& token) {
 }
 
 int ScreenCapturer::x11CaptureCallsForTest() { return g_x11CaptureCalls.load(); }
+int ScreenCapturer::x11ConnectionsForTest() { return g_x11Connections.load(); }
 
 CursorState ScreenCapturer::captureCursorState() const {
     CursorState cs;
@@ -1874,9 +2047,7 @@ CursorState ScreenCapturer::captureCursorState() const {
     }
 #endif
 #if __has_include(<X11/Xlib.h>)
-    ensureXlibThreads();
-    Display* dpy = XOpenDisplay(nullptr);
-    if (dpy) {
+    if (Display* dpy = x11_->open()) {
         Window root = DefaultRootWindow(dpy);
         Window rootRet, childRet;
         int rootX = 0, rootY = 0, winX = 0, winY = 0;
@@ -1888,7 +2059,6 @@ CursorState ScreenCapturer::captureCursorState() const {
             cs.normX = std::clamp(static_cast<float>(relX) / std::max(1, frameW_), 0.0f, 1.0f);
             cs.normY = std::clamp(static_cast<float>(relY) / std::max(1, frameH_), 0.0f, 1.0f);
         }
-        XCloseDisplay(dpy);
     }
 #endif
 #endif
@@ -2042,7 +2212,7 @@ bool ScreenCapturer::captureDirtyTiles(
         auto steadyNow = std::chrono::steady_clock::now();
         uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(steadyNow.time_since_epoch()).count());
 #endif
-        if (now - lastDxgiAttemptTick_ >= 500) {
+        if (!usingWgc() && now - lastDxgiAttemptTick_ >= 500) {
             lastDxgiAttemptTick_ = now;
             if (initDxgiForMonitor(activeMonitorIdx_)) {
                 dxgiRecoveryState_ = DxgiRecoveryState::Active;
@@ -2079,6 +2249,9 @@ bool ScreenCapturer::captureDirtyTiles(
         if (dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active) {
             captured = captureViaDxgi(dxgiUpdated, dxgiDirtyRects, hasExplicitDirtyRects);
             frameWritten_ = dxgiUpdated;
+        } else if (captureViaWgc()) {
+            captured = true;
+            hasExplicitDirtyRects = !frameWritten_;   // nothing new: no tile to look at
         }
         if (!captured || !hasValidFrame_) {
             if (!captureViaGdi()) {

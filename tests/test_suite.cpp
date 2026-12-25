@@ -19,6 +19,7 @@
 #include "../src/net/network_engine.hpp"
 #include "../src/net/updater.hpp"
 #include "../src/net/connection_limiter.hpp"
+#include "../src/net/frame_pacer.hpp"
 #include "../src/net/relay_owner.hpp"
 #include "../src/net/fleet_manager.hpp"
 #include "../src/core/win_compat.hpp"
@@ -53,6 +54,8 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/extensions/Xrandr.h>
+#include <X11/extensions/XShm.h>
 #include <X11/keysym.h>
 #undef CursorShape   // X.h's query-shape constant collides with ui::CursorShape
 #undef Success       // ...and its status code with VirtualDisplayStatusCode::Success
@@ -96,6 +99,7 @@
 
 #include <iostream>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <filesystem>
 #include <chrono>
@@ -138,6 +142,31 @@ namespace {
 
 int g_passed = 0;
 int g_failed = 0;
+
+// Windows: while it lives, this program has a clipboard of its own (every window station has one), so a test that copies
+// does not touch what the user has copied. GDI screen capture gets no picture meanwhile. Elsewhere it does nothing.
+struct PrivateClipboard {
+#if defined(_WIN32)
+    HWINSTA was = GetProcessWindowStation(), own = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+    PrivateClipboard() {
+        if (!own || !SetProcessWindowStation(own)) throw std::runtime_error("no window station for the clipboard tests");
+    }
+    ~PrivateClipboard() {
+        SetProcessWindowStation(was);
+        CloseWindowStation(own);
+    }
+#else
+    PrivateClipboard() {}
+#endif
+};
+
+// Two engines in this program share the user's clipboard: what the user copies during the test would come back over the
+// session and be written again as plain text. For tests of other things, on Windows.
+void leaveClipboardAlone([[maybe_unused]] NetworkEngine& viewer) {
+#if defined(_WIN32)
+    viewer.setClipboardSyncEnabled(false);
+#endif
+}
 
 void check(bool cond, const char* expr, const char* file, int line) {
     if (cond) {
@@ -316,6 +345,7 @@ void testEndToEndSessionAndFileTransfer() {
 
     NetworkEngine hostNet(hostIdentity);
     NetworkEngine viewerNet(viewerIdentity);
+    leaveClipboardAlone(viewerNet);
 
     // Configure isolated temp receive directory for file transfer verification
     std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "AeroDesk_Test_Xfer";
@@ -1338,8 +1368,8 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 5);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.1.2");
-    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010101);
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.2.0");
+    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010200);
 
     // 2. Semantic Version Triad Parsing
     int maj = 0, min = 0, pat = 0;
@@ -2135,6 +2165,7 @@ void testNativeClipboardFileTransfer() {
         std::filesystem::remove_all(testDir);
     }
 
+    const PrivateClipboard clipboard;   // the lists below are put on it
     // 4. On-Demand Chunk Request & SHA-256 Hash Verification in ClipboardFileTransferManager
     {
         ClipboardFileTransferManager mgr;
@@ -2618,6 +2649,7 @@ void testRichChatMediaAndClipboardHistoryHub() {
 
     // 3. ClipboardManager image extraction and history recording integration
     {
+        const PrivateClipboard clipboard;
         ClipboardManager clip;
         TEST_ASSERT(clip.history().count() == 0);
 
@@ -5241,6 +5273,7 @@ void testTwoFactorAuthTotpAndQrMatrix() {
         IdentityManager viewerId(1012);
         viewerId.loadOrCreate();
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(viewerNet.start());
 
         std::string target = "127.0.0.1:" + std::to_string(hostPort);
@@ -5667,6 +5700,7 @@ void testRemoteFileSyncAndFolderMirroring() {
         TEST_ASSERT(hostPort > 0);
 
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(viewerNet.start());
 
         std::string target = "127.0.0.1:" + std::to_string(hostPort);
@@ -6861,6 +6895,7 @@ void testLinuxPlatformSupport() {
 
     // 2. ShellClipboard text get/set interface validation
     {
+        const PrivateClipboard clipboard;
         std::string testString = "CppDesk Linux X11 Clipboard Test Text - UTF-8: \xE6\xB5\x8B\xE8\xAF\x95";
         bool setOk = ShellClipboard::setLocalClipboardText(testString);
         TEST_ASSERT(setOk);
@@ -7791,6 +7826,44 @@ struct WicTarget {
     }
 };
 
+#endif
+
+// For every Canvas backend: a stroked path has round ends and corners; a plain line, such as a divider, ends where it
+// should. target is 64x64.
+template <class CanvasT, class TargetT>
+void checkRoundStrokes(CanvasT& canvas, const TargetT& target) {
+    ui::Path p;
+    p.moveTo(20, 50);
+    p.lineTo(20, 20);
+    p.lineTo(50, 20);
+    canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
+    canvas.strokePath(p, ui::rgba(255, 0, 0), 10);
+    canvas.drawLine(40, 40, 50, 40, ui::rgba(255, 0, 0), 10);
+    canvas.endFrame();
+    TEST_ASSERT(target.pixel(53, 20)[2] > 200 && target.pixel(20, 53)[2] > 200);
+    TEST_ASSERT(target.pixel(54, 24)[2] < 60 && target.pixel(15, 15)[2] < 60);
+    TEST_ASSERT(target.pixel(52, 40)[2] < 10 && target.pixel(48, 36)[2] > 200);
+}
+
+// A circular clip, closed by popClip, for every Canvas backend. target is 64x64.
+template <class CanvasT, class TargetT>
+void checkClipCircle(CanvasT& canvas, const TargetT& target, int scale = 1) {
+    auto red = [&](int x, int y) { return target.pixel(x * scale, y * scale)[2]; };
+    canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
+    canvas.pushClipCircle(32, 32, 20);
+    canvas.fillRect({0, 0, 64, 64}, ui::rgba(255, 255, 255));
+    canvas.popClip();
+    canvas.fillRect({0, 0, 4, 4}, ui::rgba(255, 255, 255));   // not clipped any more
+    TEST_ASSERT(canvas.frameBalanced());
+    canvas.endFrame();
+    TEST_ASSERT(red(32, 32) > 250 && red(32, 14) > 250 && red(2, 2) > 250);
+    TEST_ASSERT(red(15, 15) < 5 && red(32, 9) < 5);
+    int soft = 0;
+    for (int x = 12 * scale; x < 52 * scale; ++x) if (const int v = target.pixel(x, 20 * scale)[2]; v > 20 && v < 235) ++soft;
+    TEST_ASSERT(soft >= 1 && soft <= 6);   // a sharp edge, but not a jagged one
+}
+
+#if defined(_WIN32)
 void testD2DCanvas() {
     std::cout << "[TEST 68] Direct2D canvas backend (scene, image resize, recreate)..." << std::endl;
     ID2D1Factory* d2d = nullptr;
@@ -7847,6 +7920,27 @@ void testD2DCanvas() {
         canvas.drawImage(id, {0, 0, 32, 8}, 1.0f);
         canvas.endFrame();
         TEST_ASSERT(target.pixel(4, 4)[0] > 200 && target.pixel(20, 4)[1] > 200);
+        canvas.detach();
+    }
+
+    {
+        WicTarget target(d2d, 64, 64);
+        ui::D2DCanvas canvas(d2d, dw);
+        canvas.attach(target.rt, 1.0f);
+        checkClipCircle(canvas, target);
+        checkRoundStrokes(canvas, target);
+        canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
+        canvas.pushClipCircle(32, 32, 20);
+        canvas.endFrame();   // left open: the frame still ends well
+        TEST_ASSERT(canvas.frameBalanced() && !canvas.consumeRecreateNeeded());
+        WicTarget twice(d2d, 128, 128);   // a screen at 200%
+        twice.rt->SetDpi(192.0f, 192.0f);
+        canvas.attach(twice.rt, 1.0f);
+        checkClipCircle(canvas, twice, 2);
+        TEST_ASSERT(!canvas.circleIsSlow());
+        WicTarget large(d2d, 3840, 2160);
+        canvas.attach(large.rt, 1.0f);
+        TEST_ASSERT(canvas.circleIsSlow());
         canvas.detach();
     }
 
@@ -7937,6 +8031,22 @@ void checkCanvasBackend() {
         canvas.drawImage(id, {0, 0, 32, 8}, 1.0f);
         canvas.endFrame();
         TEST_ASSERT(target.pixel(4, 4)[0] > 200 && target.pixel(20, 4)[1] > 200);
+        canvas.detach();
+    }
+
+    {
+        TargetT target(64, 64);
+        CanvasT canvas;
+        canvas.attach(target.handle(), 1.0f);
+        checkClipCircle(canvas, target);
+        checkRoundStrokes(canvas, target);
+        TargetT twice(128, 128);   // a screen at 200%
+        canvas.attach(twice.handle(), 2.0f);
+        checkClipCircle(canvas, twice, 2);
+        TEST_ASSERT(!canvas.circleIsSlow());
+        TargetT large(3840, 2160);
+        canvas.attach(large.handle(), 1.0f);
+        TEST_ASSERT(canvas.circleIsSlow());
         canvas.detach();
     }
 
@@ -8212,7 +8322,7 @@ void sendButton(Display* d, Window win, int x, int y) {
     XFlush(d);
 }
 
-void sendKey(Display* d, Window win, KeySym sym) {
+void sendKey(Display* d, Window win, KeySym sym, unsigned int state = 0) {
     const KeyCode code = XKeysymToKeycode(d, sym);
     for (int type : { KeyPress, KeyRelease }) {
         XEvent ev{};
@@ -8221,6 +8331,7 @@ void sendKey(Display* d, Window win, KeySym sym) {
         ev.xkey.window = win;
         ev.xkey.root = DefaultRootWindow(d);
         ev.xkey.keycode = code;
+        ev.xkey.state = state;
         ev.xkey.same_screen = True;
         XSendEvent(d, win, True, type == KeyPress ? KeyPressMask : KeyReleaseMask, &ev);
     }
@@ -8317,6 +8428,12 @@ void testLinuxWindow() {
 
             sendKey(peer, win, XK_BackSpace);
             TEST_ASSERT(pumpUntil(w, [&] { return textInField(w.app(), wDip, hDip, "zq", *field); }));
+            sendKey(peer, win, XK_Delete);   // X11 types 127 for it, which Windows sends for Ctrl+Backspace
+            pump(w, 100);
+            TEST_ASSERT(textInField(w.app(), wDip, hDip, "zq", *field));
+            sendKey(peer, win, XK_BackSpace, ControlMask);
+            sendKey(peer, win, XK_z);
+            TEST_ASSERT(pumpUntil(w, [&] { return textInField(w.app(), wDip, hDip, "z", *field); }));
         }
 
         // A post from another thread wakes the loop at once.
@@ -8769,6 +8886,11 @@ void testXdndDrop() {
     std::error_code ec;
     std::filesystem::remove(id.configFilePath(), ec);
     id.loadOrCreate();
+    {   // the welcome card of a first start takes no drops
+        AppSettings s = id.settings();
+        s.welcomeSeen = true;
+        id.updateSettings(s);
+    }
     NetworkEngine net(id);
     {
         CppDeskWindow w(id, net);
@@ -9025,6 +9147,15 @@ void testLinuxTray() {
         if (icon) sendClick(peer, icon, 10, 10, Button3);
         Window menu = 0;
         TEST_ASSERT(pumpUntil(w, [&] { return (menu = findPopup(peer, "CppDesk tray menu")) != 0; }));
+        if (menu) {   // the line under the status copies the desk ID
+            XWindowAttributes a{};
+            XGetWindowAttributes(peer, menu, &a);
+            sendClick(peer, menu, a.width / 2, a.height * 46 / 148, Button1);
+        }
+        TEST_ASSERT(pumpUntil(w, [&] { return ClipboardManager::getClipboardUtf8() == id.formattedDeskId(); }));
+        TEST_ASSERT(w.processEvents(0));
+        if (icon) sendClick(peer, icon, 10, 10, Button3);
+        TEST_ASSERT(pumpUntil(w, [&] { return (menu = findPopup(peer, "CppDesk tray menu")) != 0; }));
         if (menu) {
             XWindowAttributes a{};
             XGetWindowAttributes(peer, menu, &a);
@@ -9145,6 +9276,8 @@ public:
     std::vector<std::string> openedUrls, updateDownloads;
     bool autoUpdate = true;
     void openUrl(const std::string& url) override { openedUrls.push_back(url); }
+    std::vector<std::filesystem::path> openedFolders;
+    void openFolder(const std::filesystem::path& folder) override { openedFolders.push_back(folder); }
     int relaunches = 0;
     void relaunchApp() override { ++relaunches; }
     void setFrameIntervalMs(unsigned) override {}
@@ -9867,6 +10000,7 @@ void testPairedLogin() {
 
         NetworkEngine hostNet(hostId);
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(hostNet.start());
         TEST_ASSERT(viewerNet.start());
         const std::string target = "127.0.0.1:" + std::to_string(hostNet.hostListenPort());
@@ -10078,6 +10212,7 @@ void testPairingOffer() {
         TEST_ASSERT(attackerId.pairingKey().publicKey() != rig.viewerId.pairingKey().publicKey());
         {
             NetworkEngine attackerNet(attackerId);
+            leaveClipboardAlone(attackerNet);
             TEST_ASSERT(attackerNet.start());
             attackerNet.connectToRemote(rig.target, "HostPw1");
             ViewerSessionStats st;
@@ -10308,6 +10443,7 @@ void testFleetManager() {
         TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 4000));
         {
             NetworkEngine normal(viewerId);
+            leaveClipboardAlone(normal);
             TEST_ASSERT(normal.start());
             normal.connectToRemote("127.0.0.1:" + std::to_string(hostB.hostListenPort()), "");
             TEST_ASSERT(waitFor([&] { return normal.viewerStats().state == C; }, 4000));
@@ -10451,6 +10587,7 @@ void testFleetUi() {
         TEST_ASSERT(host.start());
         host.setHostKeySinkForTest([&](uint16_t vk, bool down) { std::lock_guard<std::mutex> lk(m); keys.emplace_back(vk, down); });
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         struct ShiftHeldShell : FakeShell {
             bool isKeyDown(uint16_t vk) const override { return vk == VK_SHIFT; }
         } shiftShell;
@@ -10730,6 +10867,7 @@ void testGlideOut() {
     id.addPairedHost({P, "Reception", PairingKey::PublicKey{}, 1700000000ULL});
     AppSettings s = id.settings();
     glidePlace(s, GlideEdge::Right, P);
+    s.welcomeSeen = true;
     id.updateSettings(s);
     DiscoveredPeer peer;
     peer.deskId = P;
@@ -10856,6 +10994,7 @@ void testGlideHome() {
         glidePlace(s, GlideEdge::Left, Q);
         glidePlace(s, GlideEdge::Bottom, R);
         glidePlace(s, GlideEdge::Top, F);
+        s.welcomeSeen = true;
         id.updateSettings(s);
 
         NetworkEngine hostP(pId), hostQ(qId), hostR(rId), net(id);
@@ -11108,6 +11247,7 @@ void testPairingOfferEveryConnection() {
             h->updateSettings(s);
         }
         NetworkEngine hostA(hostAId), hostB(hostBId), viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(hostA.start() && hostB.start() && viewerNet.start());
         FakeShell shell;
         AppUi app(viewerId, viewerNet, shell, "127.0.0.1:" + std::to_string(hostA.hostListenPort()));
@@ -12298,6 +12438,8 @@ void testRealPipeWire() {
         TEST_ASSERT(w == 320 && h == 240);
         TEST_ASSERT(px[c] == 255 && px[c + 1] == 0 && px[c + 2] == 0 && px[c + 3] == 255);   // a solid blue source
     }
+    std::cout << "  agreed rate: " << stream.rateForTest() << " pictures/s" << std::endl;
+    TEST_ASSERT(stream.rateForTest() == 60);   // what the source offers
     TEST_ASSERT(stream.state() == cppdesk::wayland::PwState::Streaming);
     stream.stop();
 }
@@ -12934,6 +13076,7 @@ void testMuteStateAndHostMicSign() {
     viewerId.loadOrCreate();
     NetworkEngine hostNet(hostId);
     NetworkEngine viewerNet(viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.startLocalRelayServer(DEFAULT_RELAY_PORT));
     const std::string relayAddr = "127.0.0.1:" + std::to_string(hostNet.localRelayPort());
     hostId.setRelayServerAddress(relayAddr);
@@ -13147,9 +13290,18 @@ void testOsAssignedPorts() {
 #include "fix_tests_j.inc"
 #include "fix_tests_k.inc"
 #include "fix_tests_l.inc"
+#include "linux_tests.inc"
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
+#include "tour_tests.inc"
+#include "qol_home_tests.inc"
+#include "qol_session_tests.inc"
+#include "theme_circle_tests.inc"
+#include "qol_files_tests.inc"
+#include "notes_desk_tests.inc"
+#include "qol_settings_tests.inc"
 #include "tile_tests.inc"
+#include "fps_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -13299,6 +13451,7 @@ void testWireNameOnTheWire() {
 
     NetworkEngine hostNet(hostId);
     NetworkEngine viewerNet(viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     const std::string target = "127.0.0.1:" + std::to_string(hostNet.hostListenPort());
 
@@ -13417,6 +13570,7 @@ void testPeerPictureCachedOnlyAfterAccept() {
 
     NetworkEngine hostNet(rig.hostId);
     NetworkEngine viewerNet(rig.viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     const std::string target = "127.0.0.1:" + std::to_string(hostNet.hostListenPort());
 
@@ -13467,6 +13621,7 @@ void testProfilePictureRejectsHostile() {
 
     NetworkEngine hostNet(rig.hostId);
     NetworkEngine viewerNet(rig.viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     TEST_ASSERT(viewerNet.connectToRemote("127.0.0.1:" + std::to_string(hostNet.hostListenPort()), "HostPw1"));
     TEST_ASSERT(waitFor([&] { return viewerNet.viewerStats().state == ViewerConnectionState::Connected; }));
@@ -14006,6 +14161,7 @@ int main(int argc, char** argv) {
         testHostEndsSessionWhenSharingEnds(); std::cout << "Test 96 done\n" << std::flush;
         testPulseStream(); std::cout << "Test 98 done\n" << std::flush;
         testLinuxVoiceIntercom(); std::cout << "Test 99 done\n" << std::flush;
+        testX11CaptureReuse(); std::cout << "X11 capture reuse test done\n" << std::flush;
 #endif
 #if defined(__APPLE__)
         testMacWindow(); std::cout << "Test 81 done\n" << std::flush;
@@ -14029,6 +14185,16 @@ int main(int argc, char** argv) {
         testFixesL(); std::cout << "Fix tests L done\n" << std::flush;
         testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
+        testFps(); std::cout << "FPS tests done\n" << std::flush;
+        testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
+        testTour(); std::cout << "Tour tests done\n" << std::flush;
+        testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
+        testQolSession(); std::cout << "Session view tests done\n" << std::flush;
+        testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
+        testQolFiles(); std::cout << "Files, chat and tools tests done\n" << std::flush;
+        testNotesPerDesk(); std::cout << "Notes tests done\n" << std::flush;
+        testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
+        testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

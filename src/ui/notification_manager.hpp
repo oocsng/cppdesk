@@ -31,12 +31,14 @@ static constexpr UINT IDM_TRAY_RESTORE   = 2001;
 static constexpr UINT IDM_TRAY_STATUS    = 2002;
 static constexpr UINT IDM_TRAY_MUTE      = 2003;
 static constexpr UINT IDM_TRAY_EXIT      = 2004;
+static constexpr UINT IDM_TRAY_COPY_ID   = 2005;
 #else
 static constexpr uint32_t WM_TRAYICON        = 0x0400 + 101;
 static constexpr uint32_t IDM_TRAY_RESTORE   = 2001;
 static constexpr uint32_t IDM_TRAY_STATUS    = 2002;
 static constexpr uint32_t IDM_TRAY_MUTE      = 2003;
 static constexpr uint32_t IDM_TRAY_EXIT      = 2004;
+static constexpr uint32_t IDM_TRAY_COPY_ID   = 2005;
 #endif
 
 class NotificationManager {

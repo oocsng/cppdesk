@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <assemblyIdentity
-      version="1.1.2.0"
+      version="1.2.0.0"
       processorArchitecture="*"
       name="CppDesk.RemoteDesktop"
       type="win32"/>
-  <description>CppDesk Ultra-Low-Latency Remote Desktop</description>
+  <description>CppDesk</description>
 
   <!-- UAC Execution Level: asInvoker launches unprivileged; explicit elevation is requested only when needed -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
@@ -52,6 +52,7 @@
   <file name="d3d10warp.dll" loadFrom="%SystemRoot%\System32\d3d10warp.dll"/>
   <file name="d3d11.dll" loadFrom="%SystemRoot%\System32\d3d11.dll"/>
   <file name="dataexchange.dll" loadFrom="%SystemRoot%\System32\dataexchange.dll"/>
+  <file name="dcomp.dll" loadFrom="%SystemRoot%\System32\dcomp.dll"/>
   <file name="devobj.dll" loadFrom="%SystemRoot%\System32\devobj.dll"/>
   <file name="dhcpcsvc.dll" loadFrom="%SystemRoot%\System32\dhcpcsvc.dll"/>
   <file name="dhcpcsvc6.dll" loadFrom="%SystemRoot%\System32\dhcpcsvc6.dll"/>
@@ -73,11 +74,13 @@
   <file name="fwpuclnt.dll" loadFrom="%SystemRoot%\System32\fwpuclnt.dll"/>
   <file name="gdi32full.dll" loadFrom="%SystemRoot%\System32\gdi32full.dll"/>
   <file name="globinputhost.dll" loadFrom="%SystemRoot%\System32\globinputhost.dll"/>
+  <file name="graphicscapture.dll" loadFrom="%SystemRoot%\System32\graphicscapture.dll"/>
   <file name="icu.dll" loadFrom="%SystemRoot%\System32\icu.dll"/>
   <file name="iertutil.dll" loadFrom="%SystemRoot%\System32\iertutil.dll"/>
   <file name="iphlpapi.dll" loadFrom="%SystemRoot%\System32\iphlpapi.dll"/>
   <file name="kernel.appcore.dll" loadFrom="%SystemRoot%\System32\kernel.appcore.dll"/>
   <file name="linkinfo.dll" loadFrom="%SystemRoot%\System32\linkinfo.dll"/>
+  <file name="microsoft.internal.warppal.dll" loadFrom="%SystemRoot%\System32\microsoft.internal.warppal.dll"/>
   <file name="midimap.dll" loadFrom="%SystemRoot%\System32\midimap.dll"/>
   <file name="mmdevapi.dll" loadFrom="%SystemRoot%\System32\mmdevapi.dll"/>
   <file name="msacm32.dll" loadFrom="%SystemRoot%\System32\msacm32.dll"/>

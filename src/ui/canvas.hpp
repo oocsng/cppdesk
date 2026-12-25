@@ -145,7 +145,7 @@ public:
     virtual void strokeEllipse(float cx, float cy, float rx, float ry, Color c, float width) = 0;
     virtual void drawLine(float x0, float y0, float x1, float y1, Color c, float width) = 0;
     virtual void fillPath(const Path& p, Color c) = 0;
-    virtual void strokePath(const Path& p, Color c, float width) = 0;
+    virtual void strokePath(const Path& p, Color c, float width) = 0;   // round ends and corners
 
     // Text, clipped to the rect.
     virtual void drawText(std::string_view utf8, Rect r, FontRole font, Color c, HAlign h, VAlign v) = 0;
@@ -162,7 +162,11 @@ public:
 
     // State
     virtual void pushClip(Rect r) = 0;
+    virtual void pushClipCircle(float cx, float cy, float r) = 0;   // also closed by popClip; not inside another clip or opacity
     virtual void popClip() = 0;
+    // Drawn by the processor in a window so large that a circle would stutter: 30 to 80 ms a frame at 3840x2160
+    static constexpr size_t kSlowCirclePixels = 2560 * 1600;
+    virtual bool circleIsSlow() const { return false; }
     virtual void pushOpacity(float opacity) = 0;
     virtual void popOpacity() = 0;
     virtual void setTransform(const Transform2D& t) = 0;

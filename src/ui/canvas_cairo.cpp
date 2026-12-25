@@ -98,6 +98,7 @@ void CairoCanvas::detach() {
     target_ = nullptr;
     transform_ = Transform2D::identity();
     stack_.clear();
+    around_ = std::vector<uint8_t>();   // = {} would keep the memory
 }
 
 void CairoCanvas::beginFrame(float, float, Color clear) {
@@ -252,7 +253,11 @@ void CairoCanvas::strokePath(const Path& p, Color c, float width) {
     buildPath(p);
     setColor(c);
     cairo_set_line_width(cr_, width);
+    cairo_save(cr_);   // the path is not part of what is saved
+    cairo_set_line_cap(cr_, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr_, CAIRO_LINE_JOIN_ROUND);
     cairo_stroke(cr_);
+    cairo_restore(cr_);
 }
 
 PangoLayout* CairoCanvas::layout(cairo_t* cr, std::string_view utf8, FontRole font) const {
@@ -403,9 +408,51 @@ void CairoCanvas::pushClip(Rect r) {
     stack_.push_back({ Pushed::Clip, 1.0f });
 }
 
+void CairoCanvas::pushClipCircle(float cx, float cy, float r) {
+    if (!cr_) return;
+    // Cutting every shape to a round clip is slow. So the pixels there now are kept, and popClip puts them back around the circle.
+    cairo_surface_flush(target_);
+    const uint8_t* now = cairo_image_surface_get_data(target_);
+    around_.assign(now, now + static_cast<size_t>(cairo_image_surface_get_stride(target_)) * cairo_image_surface_get_height(target_));
+    circleX_ = cx * scale_;
+    circleY_ = cy * scale_;
+    circleR_ = r * scale_;
+    stack_.push_back({ Pushed::Circle, 1.0f });
+}
+
+void CairoCanvas::closeCircle() {
+    cairo_surface_flush(target_);
+    const int w = cairo_image_surface_get_width(target_), stride = cairo_image_surface_get_stride(target_);
+    // Half the width of a circle of radius r in the pixel row dy from its middle
+    auto half = [](float r, float dy) { return std::sqrt(std::max(0.0f, r * std::fabs(r) - dy * dy)); };
+    for (int y = 0; y < cairo_image_surface_get_height(target_); ++y) {
+        uint8_t* row = cairo_image_surface_get_data(target_) + static_cast<size_t>(y) * stride;
+        const uint8_t* old = around_.data() + static_cast<size_t>(y) * stride;
+        const float dy = static_cast<float>(y) + 0.5f - circleY_, outer = half(circleR_ + 1.0f, dy), inner = half(circleR_ - 1.0f, dy);
+        auto column = [&](float x) { return std::clamp(static_cast<int>(std::floor(x)), 0, w); };
+        const int l = column(circleX_ - outer), r = std::max(l, column(circleX_ + outer + 1.0f));
+        std::memcpy(row, old, static_cast<size_t>(l) * 4);
+        std::memcpy(row + static_cast<size_t>(r) * 4, old + static_cast<size_t>(r) * 4, static_cast<size_t>(w - r) * 4);
+        for (int x = l; x < r; ++x) {
+            const float dx = static_cast<float>(x) + 0.5f - circleX_;
+            if (std::fabs(dx) < inner) {   // all new: on to the right edge
+                x = std::max(x, column(circleX_ + inner - 1.0f));
+                continue;
+            }
+            const float in = std::clamp(circleR_ - std::hypot(dx, dy) + 0.5f, 0.0f, 1.0f);
+            for (int c = x * 4; c < x * 4 + 4; ++c) row[c] = static_cast<uint8_t>(std::lround(old[c] + (row[c] - old[c]) * in));
+        }
+    }
+    cairo_surface_mark_dirty(target_);
+}
+
+bool CairoCanvas::circleIsSlow() const {
+    return target_ && static_cast<size_t>(cairo_image_surface_get_width(target_)) * cairo_image_surface_get_height(target_) > kSlowCirclePixels;
+}
+
 void CairoCanvas::popClip() {
-    if (!cr_ || stack_.empty() || stack_.back().first != Pushed::Clip) return;
-    pop(Pushed::Clip, 1.0f);
+    if (!cr_ || stack_.empty() || stack_.back().first == Pushed::Opacity) return;
+    pop(stack_.back().first, 1.0f);
 }
 
 void CairoCanvas::pushOpacity(float opacity) {
@@ -425,6 +472,8 @@ void CairoCanvas::pop(Pushed kind, float opacity) {
     cairo_get_matrix(cr_, &m);
     if (kind == Pushed::Clip) {
         cairo_restore(cr_);
+    } else if (kind == Pushed::Circle) {
+        closeCircle();
     } else {
         cairo_pop_group_to_source(cr_);
         cairo_paint_with_alpha(cr_, opacity);

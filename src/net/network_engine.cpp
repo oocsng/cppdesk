@@ -1421,12 +1421,52 @@ void NetworkEngine::setOnScratchpadUpdateCallback(std::function<void(const Scrat
     onScratchpadUpdate_ = std::move(cb);
 }
 
-bool NetworkEngine::sendScratchpadText(const std::string& text, uint32_t cursorPos, SessionTarget target) {
-    uint32_t myId = static_cast<uint32_t>(identity_.deskId());
-    ScratchpadUpdatePayload payload = scratchpadMgr_.updateLocalText(text, myId, cursorPos);
+ScratchpadManager& NetworkEngine::scratchpadManager(uint64_t deskId) {
+    std::lock_guard<std::mutex> lk(scratchpadsMutex_);
+    return scratchpads_[deskId];
+}
+
+bool NetworkEngine::sendScratchpadText(uint64_t deskId, const std::string& text) {
+    std::lock_guard<std::mutex> lk(scratchpadSendMutex_);
+    if (scratchpadManager(deskId).unread()) return false;
     std::vector<uint8_t> buf;
-    serializeScratchpadUpdate(payload, buf);
-    return sendToSessionTarget(target, PacketType::SCRATCHPAD_UPDATE, FLAG_ENCRYPTED, buf.data(), buf.size());
+    serializeScratchpadUpdate(scratchpadManager(deskId).updateLocalText(text, static_cast<uint32_t>(identity_.deskId())), buf);
+    if (deskId == 0) return false;
+    return (viewerNotesDesk_.load() == deskId && sendViewerEncryptedPacket(PacketType::SCRATCHPAD_UPDATE, FLAG_ENCRYPTED, buf.data(), buf.size())) ||
+           (hostNotesDesk_.load() == deskId && sendHostEncryptedPacket(PacketType::SCRATCHPAD_UPDATE, FLAG_ENCRYPTED, buf.data(), buf.size()));
+}
+
+void NetworkEngine::setNotesDesk(SessionTarget side, uint64_t deskId, const ScratchpadManager::DeskKey& key) {
+    std::unique_lock<std::mutex> lk(scratchpadSendMutex_);
+    (side == SessionTarget::Viewer ? viewerNotesDesk_ : hostNotesDesk_).store(deskId);
+    if (deskId == 0) return;
+    // Older versions accept a jump of up to 1000000 and add 1 per edit, so seconds stay ahead of what was typed elsewhere.
+    // shortcut: starts over every 10 days; a desk that ran an older version all through that refuses edits until it types itself.
+    const uint32_t floor = 100000u + static_cast<uint32_t>(std::time(nullptr) % 899999);
+    ScratchpadManager& pad = scratchpadManager(deskId);
+    const bool host = side == SessionTarget::Viewer;   // the desk on that connection
+    const bool aside = (host || key) && pad.checkKey(key, host);
+    pad.startSession(floor);
+    std::vector<uint8_t> buf;
+    serializeScratchpadUpdate(pad.current(), buf);
+    sendToSessionTarget(side, PacketType::SCRATCHPAD_UPDATE, FLAG_ENCRYPTED, buf.data(), buf.size());
+    lk.unlock();
+    if (aside) notesChanged(pad.current());
+}
+
+void NetworkEngine::handleScratchpadPacket(uint64_t deskId, const std::vector<uint8_t>& payload) {
+    ScratchpadUpdatePayload pad{};
+    if (deskId == 0 || !deserializeScratchpadUpdate(payload.data(), payload.size(), pad)) return;
+    if (scratchpadManager(deskId).handleRemoteUpdate(pad)) notesChanged(pad);
+}
+
+void NetworkEngine::notesChanged(const ScratchpadUpdatePayload& pad) {
+    std::function<void(const ScratchpadUpdatePayload&)> cb;
+    {
+        std::lock_guard<std::mutex> lk(scratchpadCbMutex_);
+        cb = onScratchpadUpdate_;
+    }
+    if (cb) cb(pad);
 }
 
 void NetworkEngine::setOnCommandPaletteOutputCallback(std::function<void(const CommandPaletteOutputPayload&)> cb) {

@@ -27,8 +27,10 @@
 #endif
 
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <vector>
+#include <map>
 #include <unordered_map>
 #include <deque>
 #include <mutex>
@@ -74,6 +76,7 @@ struct ChatMessageEntry {
     std::string text;
     bool        fromLocal = false;
     uint64_t    timestampMs = 0;
+    std::time_t at = std::time(nullptr);   // when it was sent or came in, by this PC's clock
     bool        hasImage = false;
     std::vector<uint8_t> imageJpegData;
     uint32_t    imgWidth = 0;
@@ -99,6 +102,7 @@ struct PortForwardRule {
 struct ViewerSessionStats {
     ViewerConnectionState state = ViewerConnectionState::Disconnected;
     std::string           statusMessage = "Ready";
+    bool                  retryHelps = true;       // false: an error that the same dial would only meet again
     uint64_t              remoteDeskId = 0;
     std::string           remoteHostname;
     std::string           remoteAddress;
@@ -424,10 +428,9 @@ public:
     const FileSyncManager& fileSyncManager() const { return fileSyncMgr_; }
 
     // Real-Time Collaborative Dual-Peer Scratchpad
-    ScratchpadManager& scratchpadManager() { return scratchpadMgr_; }
-    const ScratchpadManager& scratchpadManager() const { return scratchpadMgr_; }
+    ScratchpadManager& scratchpadManager(uint64_t deskId = 0);   // the notes shared with that desk; 0 = written with nobody connected
     void setOnScratchpadUpdateCallback(std::function<void(const ScratchpadUpdatePayload&)> cb);
-    bool sendScratchpadText(const std::string& text, uint32_t cursorPos = 0, SessionTarget target = SessionTarget::Auto);
+    bool sendScratchpadText(uint64_t deskId, const std::string& text);   // false: kept, but no session with that desk
 
     // Spotlight Omnibar Command Palette
     CommandPaletteManager& commandPaletteManager() { return commandPaletteMgr_; }
@@ -522,6 +525,8 @@ public:
     bool isDiagnosticsActive() const { return viewerDiagnosticsActive_.load(); }
     void sendProcessKill(uint32_t pid);
     SystemDiagnosticsPayload latestDiagnostics() const;
+    void clearDiagnostics() { std::lock_guard<std::mutex> lk(diagnosticsMutex_); latestDiagnostics_ = {}; }
+    void injectDiagnosticsForTest(const SystemDiagnosticsPayload& d) { std::lock_guard<std::mutex> lk(diagnosticsMutex_); latestDiagnostics_ = d; }
 
     // Interactive Remote Process Launching
     bool executeProcessLaunch(const std::string& commandLine, const std::string& workingDir, uint8_t callerPermissions, uint32_t& outPid, std::string& outError);
@@ -937,7 +942,16 @@ private:
     std::function<void(const std::string& hostVer, const std::string& viewerVer)> onVersionMismatch_;
 
     // Real-Time Collaborative Dual-Peer Scratchpad
-    ScratchpadManager                                       scratchpadMgr_;
+    std::mutex                                              scratchpadsMutex_;
+    std::map<uint64_t, ScratchpadManager>                   scratchpads_;   // by desk ID, for this run; nothing is taken out, so references stay good
+    std::mutex                                              scratchpadSendMutex_;   // from the check of the desk until its packet is out
+    std::atomic<uint64_t>                                   viewerNotesDesk_{0};    // the desk let in on that connection; 0 = nobody yet
+    std::atomic<uint64_t>                                   hostNotesDesk_{0};
+    // 0 as a login starts, the desk once it is let in: that sends it its notes. key: what it has proven to have. A host without
+    // the key the notes were written with does not get them; a viewer was let in by this desk's user.
+    void setNotesDesk(SessionTarget side, uint64_t deskId, const ScratchpadManager::DeskKey& key = {});
+    void notesChanged(const ScratchpadUpdatePayload& pad);
+    void handleScratchpadPacket(uint64_t deskId, const std::vector<uint8_t>& payload);
     mutable std::mutex                                      scratchpadCbMutex_;
     std::function<void(const ScratchpadUpdatePayload&)>     onScratchpadUpdate_;
 

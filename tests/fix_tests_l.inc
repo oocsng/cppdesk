@@ -836,7 +836,7 @@ void fixL_CallerNotLetIn() {
     auto nothingGoesOut = [&] {
         TEST_ASSERT(!host.net->sendChatMessage("private"));
         TEST_ASSERT(!host.net->sendChatImage({1, 2, 3}, 1, 1));
-        TEST_ASSERT(!host.net->sendScratchpadText("private", 0, SessionTarget::Host));
+        TEST_ASSERT(!host.net->sendScratchpadText(400000003ULL, "private"));
     };
     {
         FixHWire stranger;   // says hello and never logs in

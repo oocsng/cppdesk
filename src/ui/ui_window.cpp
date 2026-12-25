@@ -150,6 +150,9 @@ public:
         if (!UiPlatform::isSafeExternalUrl(url)) return;
         ShellExecuteW(nullptr, L"open", utf8ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+    void openFolder(const std::filesystem::path& folder) override {
+        ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);   // "explore" never runs a file
+    }
 
     // Starting a second copy now would hit the single-instance mutex; WinMain launches it after CloseHandle.
     void relaunchApp() override {
@@ -851,6 +854,9 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             WORD cmdId = LOWORD(wParam);
             if (cmdId == IDM_TRAY_RESTORE) {
                 restoreFromTray();
+                return 0;
+            } else if (cmdId == IDM_TRAY_COPY_ID) {
+                app_->copyDeskId();
                 return 0;
             } else if (cmdId == IDM_TRAY_MUTE) {
                 app_->toggleNotificationsMuted();

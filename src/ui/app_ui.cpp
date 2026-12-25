@@ -1,4 +1,5 @@
 #include "app_ui.hpp"
+#include "tour.hpp"
 #include "theme.hpp"
 #include "../core/win_compat.hpp"
 #include "vk_codes.hpp"
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 namespace cppdesk {
 
@@ -69,6 +71,18 @@ bool stepExp(float& current, float target, float speed, float dt) {
     return true;
 }
 
+// Local time as strftime writes it; empty when it cannot be told
+std::string localTime(std::time_t at, const char* format) {
+    std::tm st{};
+#if defined(_WIN32)
+    const bool tmOk = (localtime_s(&st, &at) == 0);
+#else
+    const bool tmOk = (localtime_r(&at, &st) != nullptr);
+#endif
+    char buf[96];
+    return tmOk ? std::string(buf, std::strftime(buf, sizeof(buf), format, &st)) : std::string();
+}
+
 float smoothStepEase(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
@@ -103,11 +117,42 @@ void AppUi::hardResetViewerUiState() {
     showRewindScrubber_ = false;
     remoteCanvasPressedMask_ = 0;
     whiteboardStrokeActive_ = false;
+    forgetRemoteSide();
 
     // Drain any stale remote file/process responses so they never bleed into the next session
     if (network_.hasNewRemoteFileList()) (void)network_.latestRemoteFileList();
     if (network_.hasNewRemoteFileAction()) (void)network_.latestRemoteFileAction();
     if (network_.hasNewProcessLaunchResp()) (void)network_.latestProcessLaunchResp();
+}
+
+void AppUi::forgetRemoteSide() {
+    remoteFilePane_ = {};
+    fileBrowserInputRemotePath_.clear();
+    if (fileBrowserModalPane_ == 1 && (showFileBrowserNewDirModal_ || showFileBrowserRenameModal_ || showFileBrowserDeleteModal_)) closeFileBrowserModal();
+    network_.clearDiagnostics();
+    selectedProcessPid_ = 0;
+    endAsk_ = {};
+}
+
+uint64_t AppUi::connectedDesk() const {
+    const auto viewer = network_.viewerStats();
+    if (viewer.state == ViewerConnectionState::Connected || viewer.state == ViewerConnectionState::Reconnecting) return viewer.remoteDeskId;
+    const auto host = network_.hostSessionStatus();
+    return host.active ? host.viewerDeskId : 0;
+}
+
+void AppUi::followNotesDesk() {
+    const uint64_t desk = connectedDesk();
+    if (desk == 0 || desk == notesDesk_) return;
+    notesDesk_ = desk;
+    scratchpadTextEdit_ = network_.scratchpadManager(desk).getText();
+    if (focusedField_ == FocusedField::ScratchpadText) focusedField_ = FocusedField::None;   // what is typed next was meant for the desk before
+    shell_->invalidate();
+}
+
+void AppUi::setNotes(const std::string& text) {
+    scratchpadTextEdit_ = text;
+    network_.sendScratchpadText(notesDesk_, text);
 }
 
 void AppUi::switchTab(ActiveTab newTab) {
@@ -216,7 +261,22 @@ bool AppUi::stepAnimations(float dt) {
 
     // 3. Smooth Light <-> Dark Mode Transition
     float wantTheme = identity_.settings().darkTheme ? 1.0f : 0.0f;
-    if (UiPlatform::stepMotion(themeAnimT_, themeAnimVel_, wantTheme, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.0012f, false)) active = true;
+    if (themeSpread_) {   // light spreads from the control, and is sucked back into it when dark is wanted
+        const float to = 1.0f - wantTheme;
+        if (to == 1.0f || themeSpreadVel_ > 0.0f || g_reduceMotion) {   // a circle that is still growing is first turned around
+            stepSpring(themeSpreadT_, themeSpreadVel_, to, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.005f);
+        } else {   // an even pull: starts gently, and is fastest where it ends
+            constexpr float pull = 2.0f / (0.38f * 0.38f);   // 0.38 s from the farthest corner
+            themeSpreadT_ += (themeSpreadVel_ - 0.5f * pull * dt) * dt;
+            themeSpreadVel_ -= pull * dt;
+            if (themeSpreadT_ <= 0.0f) themeSpreadT_ = themeSpreadVel_ = 0.0f;
+        }
+        if (themeSpreadT_ == to && themeSpreadVel_ == 0.0f) {
+            themeSpread_ = false;
+            themeAnimT_ = wantTheme;
+        }
+        active = true;
+    } else if (UiPlatform::stepMotion(themeAnimT_, themeAnimVel_, wantTheme, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.0012f, false)) active = true;
 
     // 4. Floating Side Sheet Drawer Spring
     float targetDrawer = showFileDrawer_ ? 1.0f : 0.0f;
@@ -236,8 +296,8 @@ bool AppUi::stepAnimations(float dt) {
     bool toastVisible = (!toastText_.empty() && shell_->nowMs() <= toastExpireTick_);
     float targetToast = toastVisible ? 1.0f : 0.0f;
     if (stepSpring(toastAnimT_, toastAnimVel_, targetToast, 28.0f, 0.72f, dt)) active = true;
-    float estTextW = static_cast<float>(toastText_.size()) * 7.6f + 64.0f + (undoRemoved_ ? 76.0f : 0.0f);
-    float hiToast = std::max(220.0f, std::min(560.0f, winW - 40.0f));
+    float estTextW = static_cast<float>(toastText_.size()) * 7.6f + 64.0f + toastActionWidth();
+    float hiToast = std::max(220.0f, std::min(640.0f + toastActionWidth(), winW - 40.0f));
     float targetToastW = std::min(std::max(estTextW, 220.0f), hiToast);
     if (stepSpring(toastWidth_, toastWidthVel_, targetToastW, 30.0f, 0.75f, dt)) active = true;
 
@@ -305,6 +365,11 @@ bool AppUi::stepAnimations(float dt) {
     float targetHwAccelModal = showHwAccelRestartModal_ ? 1.0f : 0.0f;
     if (stepSpring(hwAccelModalAnimT_, hwAccelModalAnimVel_, targetHwAccelModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
 
+    // The welcome card and the tour: with reduced motion they still fade
+    if (UiPlatform::stepMotion(tourAnimT_, tourAnimVel_, tourStep_ >= 0 ? 1.0f : 0.0f, theme::motion::panel.omega, theme::motion::panel.zeta, dt, 0.0012f, false)) active = true;
+    if (UiPlatform::stepMotion(tourStepT_, tourStepVel_, 1.0f, theme::motion::panel.omega, theme::motion::panel.zeta, dt, 0.0012f, false)) active = true;
+    if (UiPlatform::stepMotion(welcomeAnimT_, welcomeAnimVel_, showWelcome_ ? 1.0f : 0.0f, theme::motion::standard.omega, theme::motion::standard.zeta, dt, 0.0012f, false)) active = true;
+
     // 15. Session Recording Player Modal Spring
     float targetPlayerModal = showRecordingPlayer_ ? 1.0f : 0.0f;
     if (stepSpring(recordingPlayerModalAnimT_, recordingPlayerModalAnimVel_, targetPlayerModal, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
@@ -314,14 +379,18 @@ bool AppUi::stepAnimations(float dt) {
     if (waitingTotp && !showTotpModal_) {
         showTotpModal_ = true;
         totpModalInput_.clear();
-        totpModalError_.clear();
+        const std::string status = network_.viewerStats().statusMessage;
+        totpModalError_ = status.starts_with("Incorrect") ? status : "";
+        totpSent_ = false;
         focusedField_ = FocusedField::TotpModalCode;
     } else if (!waitingTotp && showTotpModal_) {
         showTotpModal_ = false;
     } else if (waitingTotp && showTotpModal_) {
         const auto& vs = network_.viewerStats();
-        if (!vs.statusMessage.empty() && vs.statusMessage.starts_with("Incorrect") && totpModalError_ != vs.statusMessage) {
-            totpModalError_ = vs.statusMessage;
+        if (totpSent_ && !vs.statusMessage.starts_with("Checking")) {   // asked again: the next try starts with an empty box
+            totpSent_ = false;
+            totpModalInput_.clear();
+            totpModalError_ = vs.statusMessage.starts_with("Incorrect") ? vs.statusMessage : "";
         }
     }
     float targetTotpModal = showTotpModal_ ? 1.0f : 0.0f;
@@ -460,25 +529,44 @@ void AppUi::drawSparkline(const UiRect& r, const float* values, size_t count, fl
     }
 }
 
-void AppUi::drawIconStar(float cx, float cy, float radius, bool filled, ui::Color color) {
+// A closed shape of straight lines between the points, with every corner rounded
+static ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
+    ui::Path p;
+    const size_t n = pts.size();
+    for (size_t i = 0; i < n; ++i) {
+        const ui::Point a = pts[(i + n - 1) % n], at = pts[i], b = pts[(i + 1) % n];
+        const float la = std::hypot(a.x - at.x, a.y - at.y), lb = std::hypot(b.x - at.x, b.y - at.y);
+        const ui::Point ua = { (a.x - at.x) / la, (a.y - at.y) / la }, ub = { (b.x - at.x) / lb, (b.y - at.y) / lb };
+        const float half = std::tan(0.5f * std::acos(std::clamp(ua.x * ub.x + ua.y * ub.y, -1.0f, 1.0f)));
+        const float d = std::min({ radius / half, la * 0.5f, lb * 0.5f });   // from the corner to where the arc begins
+        if (i == 0) p.moveTo(at.x + ua.x * d, at.y + ua.y * d);
+        else p.lineTo(at.x + ua.x * d, at.y + ua.y * d);
+        p.arcTo(at.x + ub.x * d, at.y + ub.y * d, d * half, ua.y * ub.x - ua.x * ub.y > 0.0f, false);
+    }
+    p.close();
+    return p;
+}
+
+void AppUi::drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color, float strokeWidth) {
     if (!canvas_) return;
     ui::Transform2D oldXform = canvas_->transform();
     canvas_->setTransform(ui::Transform2D::scale(radius, radius, 0.0f, 0.0f) *
                           ui::Transform2D::translation(cx, cy) *
                           oldXform);
-    if (filled) {
-        canvas_->fillPath(unitStar_, color);
-    }
-    float strokeThick = (radius > 0.001f) ? (1.3f / radius) : 1.3f;
+    canvas_->fillPath(unitStar_, fill);
+    float strokeThick = (radius > 0.001f) ? (strokeWidth / radius) : strokeWidth;
     canvas_->strokePath(unitStar_, color, strokeThick);
     canvas_->setTransform(oldXform);
 }
 
 void AppUi::drawIconClose(float cx, float cy, float halfSize, ui::Color color, float strokeWidth) {
     if (!canvas_) return;
-    brushColor_ = color;
-    canvas_->drawLine((ui::Point{cx - halfSize, cy - halfSize}).x, (ui::Point{cx - halfSize, cy - halfSize}).y, (ui::Point{cx + halfSize, cy + halfSize}).x, (ui::Point{cx + halfSize, cy + halfSize}).y, brushColor_, strokeWidth);
-    canvas_->drawLine((ui::Point{cx + halfSize, cy - halfSize}).x, (ui::Point{cx + halfSize, cy - halfSize}).y, (ui::Point{cx - halfSize, cy + halfSize}).x, (ui::Point{cx - halfSize, cy + halfSize}).y, brushColor_, strokeWidth);
+    ui::Path p;
+    p.moveTo(cx - halfSize, cy - halfSize);
+    p.lineTo(cx + halfSize, cy + halfSize);
+    p.moveTo(cx + halfSize, cy - halfSize);
+    p.lineTo(cx - halfSize, cy + halfSize);
+    canvas_->strokePath(p, color, strokeWidth);
 }
 
 void AppUi::releaseImage(ui::ImageId& id) {
@@ -626,7 +714,7 @@ void AppUi::drawIconButton(const std::string& id, const UiRect& r, UiIcon icon, 
     drawButton(id, r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, std::move(onClick));
     const UiRect ar = getWidgetAnimRect(id, r);
     drawIcon(icon, ar.centerX(), ar.centerY(), on ? COL_TEXT_ACCENT : lerpColor(COL_TEXT_SECONDARY, COL_TEXT_PRIMARY, hT),
-             ar.height() / r.height());
+             ar.height() / r.height(), on);
     activeTooltips_.push_back({ r, name, id });
 }
 
@@ -635,7 +723,15 @@ void AppUi::drawBadge(const UiRect& button, ui::Color ground) {
     canvas_->fillEllipse(button.centerX() + 9.0f, button.centerY() - 8.0f, 3.5f, 3.5f, COL_PRIMARY_ACCENT);
 }
 
-void AppUi::setDarkTheme(bool dark) {
+void AppUi::setDarkTheme(bool dark, const std::string& control) {
+    const auto from = regionRect(control);
+    if (from && !themeSpread_ && !reduceMotionActive() && !(canvas_ && canvas_->circleIsSlow()) && themeAnimT_ == (dark ? 0.0f : 1.0f)) {
+        themeSpread_ = true;
+        themeAnimT_ = 1.0f;
+        themeSpreadT_ = dark ? 1.0f : 0.0f;
+        themeSpreadVel_ = dark ? 0.0f : 0.5f * theme::motion::themeBlend.omega;   // spreading is fastest at the start, then only slower
+        themeSpreadFrom_ = { from->centerX(), from->centerY() };
+    }
     changeSettings([&](AppSettings& s) { s.darkTheme = dark; });
     applyWindowThemeAttribute();
 }
@@ -645,7 +741,7 @@ void AppUi::drawThemeButton(float width) {
     const float own = windowButtonsWidth(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
     const UiRect r = { right - 32.0f, 6.0f, right, theme::barHeight - 6.0f };
     const bool dark = identity_.settings().darkTheme;
-    drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark); });
+    drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark, "btn_theme"); });
     const UiRect ar = getWidgetAnimRect("btn_theme", r);
     const float t = std::clamp(themeAnimT_, 0.0f, 1.0f), s = ar.height() / r.height();
     const ui::Color c = lerpColor(COL_TEXT_SECONDARY, COL_TEXT_PRIMARY, std::clamp(widgetAnims_["btn_theme"].hoverT, 0.0f, 1.0f));
@@ -677,17 +773,18 @@ void AppUi::drawWindowButtons(float width) {
         if (shell_->windowMaximized()) {   // two sheets: back to a window
             strokeRoundRect({ cx - 5.0f, cy - 3.0f, cx + 3.0f, cy + 5.0f }, 1.5f, c, 1.0f);
             ui::Path back;
-            back.moveTo(cx - 2.5f, cy - 5.0f);
+            back.moveTo(cx - 2.0f, cy - 5.0f);
             back.lineTo(cx + 3.0f, cy - 5.0f);
             back.arcTo(cx + 5.0f, cy - 3.0f, 2.0f, true, false);
-            back.lineTo(cx + 5.0f, cy + 2.5f);
+            back.lineTo(cx + 5.0f, cy + 2.0f);
             canvas_->strokePath(back, c, 1.0f);
         } else {
             strokeRoundRect({ cx - 5.0f, cy - 5.0f, cx + 5.0f, cy + 5.0f }, 1.5f, c, 1.0f);
         }
     }
     const auto [cx, cy, c] = button("win_close", rgba(196, 43, 28), rgba(255, 255, 255));
-    drawIconClose(cx, cy, 5.0f, c, 1.0f);
+    canvas_->drawLine(cx - 5.0f, cy - 5.0f, cx + 5.0f, cy + 5.0f, c, 1.0f);
+    canvas_->drawLine(cx + 5.0f, cy - 5.0f, cx - 5.0f, cy + 5.0f, c, 1.0f);
 }
 
 ui::WindowArea AppUi::windowAreaAt(float x, float y) const {
@@ -814,6 +911,11 @@ void AppUi::drawToggleSwitch(
 
 void AppUi::drawFrame(float width, float height) {
     clickRegions_.clear();
+    if (guiding() && guideMustWait()) {   // off at once; the card comes back when Home is idle
+        showWelcome_ = false;
+        endTour();
+        welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
+    }
     // Blur saves the name: focus moved on, or the page was left with the field still focused
     const bool nameFocused = focusedField_ == FocusedField::DisplayName && activeTab_ == ActiveTab::Settings &&
                              settingsPage_ == SettingsPage::General;
@@ -822,11 +924,10 @@ void AppUi::drawFrame(float width, float height) {
         if (focusedField_ == FocusedField::DisplayName) focusedField_ = FocusedField::None;
     }
     displayNameWasFocused_ = nameFocused;
-    canvas_->beginFrame(width, height, COL_BG_MAIN);
 
     // A session takes the whole window: the sidebar slides away, and comes back over the picture when asked
     const bool hasSession = network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0;
-    const bool inSession = hasSession && activeTab_ == ActiveTab::RemoteSession;
+    const bool inSession = (hasSession && activeTab_ == ActiveTab::RemoteSession) || tourSample_;
     const float topOffset = inSession ? 0.0f : theme::barHeight;   // a session's own bar is the top of the window
     if (!inSession) sessMore_ = showDisplayMenu_ = showAdminMenu_ = showQualityMenu_ = showAudioVolumePopup_ = false;
     if (!inSession && sideOpen_) {   // the page under an open sidebar changed: it is simply there now
@@ -839,7 +940,7 @@ void AppUi::drawFrame(float width, float height) {
     if (guest && !guestSeen_ && identity_.settings().sidebarCollapsed) changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
     guestSeen_ = guest;
     const bool folds = activeTab_ != ActiveTab::Settings;   // the pages of Settings are listed in the sidebar
-    const bool docked = !inSession && !(folds && identity_.settings().sidebarCollapsed);
+    const bool docked = !inSession && (tourStep_ >= 0 || !(folds && identity_.settings().sidebarCollapsed));   // the tour points at it
     if (!docked && !sideOpen_) {
         if (deskPopover_) closeDeskPopover();
         userMenu_ = false;
@@ -871,7 +972,9 @@ void AppUi::drawFrame(float width, float height) {
         canvas_->setTransform(ui::Transform2D::translation(glideX, glideY));
     }
 
-    if (activeTab_ == ActiveTab::Dashboard) {
+    if (tourSample_) {
+        drawTourSample(contentBounds);
+    } else if (activeTab_ == ActiveTab::Dashboard) {
         drawDashboardView(contentBounds, enterAlpha);
     } else if (activeTab_ == ActiveTab::RemoteSession) {
         if (hasSession) drawRemoteSessionView(contentBounds, enterAlpha);
@@ -927,6 +1030,7 @@ void AppUi::drawFrame(float width, float height) {
                 if (drawerTab_ == DrawerTab::Diagnostics) {
                     network_.setDiagnosticsActive(false);
                 }
+                endAsk_ = {};
                 showFileDrawer_ = false;
             }, false });
         }
@@ -936,7 +1040,7 @@ void AppUi::drawFrame(float width, float height) {
     if (sideShown_ > 0.5f && (deskPopover_ || deskPopoverT_ > 0.004f)) drawDeskPopover(width, height);
     if (sideShown_ > 0.5f && (userMenu_ || userMenuT_ > 0.004f)) drawUserMenu(width, height);
 
-    if (activeTab_ == ActiveTab::RemoteSession && !isFullscreen_ && (sessMore_ || sessMoreAnimT_ > 0.004f)) {
+    if (((activeTab_ == ActiveTab::RemoteSession && !isFullscreen_) || tourSample_) && (sessMore_ || sessMoreAnimT_ > 0.004f)) {
         drawPopoverMenu(sessMoreItems_, sessMoreBtnRect_.right, sessMoreBtnRect_.bottom + 4.0f, true,
                         sessMore_, sessMoreAnimT_, width, height, "sess_more_menu");
     }
@@ -1024,6 +1128,9 @@ void AppUi::drawFrame(float width, float height) {
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
     }
+    if (tourAnimT_ > 0.004f) drawTour(width, height);
+    if (welcomeAnimT_ > 0.004f) drawWelcomeCard(width, height, welcomeAnimT_);
+    if (guiding()) activeTooltips_.clear();   // nothing under it says its name
     drawWindowButtons(width);
 
     // Live hover detection
@@ -1059,24 +1166,26 @@ void AppUi::drawFrame(float width, float height) {
         canvas_->popOpacity();
         canvas_->setTransform(ui::Transform2D::identity());
     }
-
-    canvas_->endFrame();
 }
 
-void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s) {
+void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s, bool strong) {
     const float w = 1.5f * s;
+    // Any more, and a line on the deep one falls under a contrast of 3:1 in a chosen row
+    const ui::Color deep = withAlpha(c, 0.27f), tint = strong ? deep : withAlpha(c, 0.17f);
     auto x = [&](float v) { return cx + v * s; };
     auto y = [&](float v) { return cy + v * s; };
-    auto line = [&](std::initializer_list<ui::Point> pts, bool closed = false) {
+    auto line = [&](std::initializer_list<ui::Point> pts) {
         ui::Path p;
-        bool first = true;
         for (const ui::Point& q : pts) {
-            if (first) p.moveTo(x(q.x), y(q.y));
+            if (p.segments().empty()) p.moveTo(x(q.x), y(q.y));
             else p.lineTo(x(q.x), y(q.y));
-            first = false;
         }
-        if (closed) p.close();
         canvas_->strokePath(p, c, w);
+    };
+    auto shape = [&](std::initializer_list<ui::Point> pts, float radius) {
+        std::vector<ui::Point> at;
+        for (const ui::Point& q : pts) at.push_back({ x(q.x), y(q.y) });
+        return softShape(at, radius * s);
     };
     auto arc = [&](ui::Point a, ui::Point b, float r, bool cw = true, bool large = false) {
         ui::Path p;
@@ -1084,131 +1193,170 @@ void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s) {
         p.arcTo(x(b.x), y(b.y), r * s, cw, large);
         canvas_->strokePath(p, c, w);
     };
-    auto box = [&](float l, float t, float r, float b, float radius) { strokeRoundRect({ x(l), y(t), x(r), y(b) }, radius * s, c, w); };
+    auto body = [&](const ui::Path& p) {
+        canvas_->fillPath(p, tint);
+        canvas_->strokePath(p, c, w);
+    };
+    auto patch = [&](float l, float t, float r, float b, float radius, ui::Color fill) { fillRoundRect({ x(l), y(t), x(r), y(b) }, radius * s, fill); };
+    auto box = [&](float l, float t, float r, float b, float radius) {
+        patch(l, t, r, b, radius, tint);
+        strokeRoundRect({ x(l), y(t), x(r), y(b) }, radius * s, c, w);
+    };
+    auto dot = [&](float dx, float dy, float r, ui::Color fill) { canvas_->fillEllipse(x(dx), y(dy), r * s, r * s, fill); };
+    auto ring = [&](float dx, float dy, float r) {
+        dot(dx, dy, r, tint);
+        canvas_->strokeEllipse(x(dx), y(dy), r * s, r * s, c, w);
+    };
     switch (icon) {
-        case UiIcon::Grid:
-            box(-7.5f, -7.5f, -1.3f, -1.3f, 1.6f); box(1.3f, -7.5f, 7.5f, -1.3f, 1.6f);
-            box(-7.5f, 1.3f, -1.3f, 7.5f, 1.6f); box(1.3f, 1.3f, 7.5f, 7.5f, 1.6f);
+        case UiIcon::Grid:   // two of the four are only colour
+            box(-7.25f, -7.25f, -1.75f, -1.75f, 1.8f);
+            box(1.75f, 1.75f, 7.25f, 7.25f, 1.8f);
+            patch(1.0f, -8.0f, 8.0f, -1.0f, 2.4f, deep);
+            patch(-8.0f, 1.0f, -1.0f, 8.0f, 2.4f, deep);
             break;
-        case UiIcon::Star: drawIconStar(cx, y(0.6f), 8.4f * s, false, c); break;
+        case UiIcon::Star: drawIconStar(cx, y(0.6f), 8.4f * s, tint, c); break;
         case UiIcon::Nearby:
-            canvas_->fillEllipse(cx, y(5.6f), 1.6f * s, 1.6f * s, c);
-            arc({ -3.5f, 2.1f }, { 3.5f, 2.1f }, 4.95f);
-            arc({ -6.7f, -1.1f }, { 6.7f, -1.1f }, 9.5f);
+            dot(0.0f, 0.0f, 4.5f, deep);
+            dot(0.0f, 0.0f, 1.75f, c);
+            for (float side : { -1.0f, 1.0f }) arc({ 4.9f * side, -5.34f }, { 4.9f * side, 5.34f }, 7.25f, side > 0.0f);
             break;
         case UiIcon::Tag:
-            line({ { -7.5f, -7.0f }, { 0.0f, -7.0f }, { 7.5f, 0.5f }, { 0.5f, 7.5f }, { -7.5f, 0.0f } }, true);
-            canvas_->fillEllipse(x(-3.9f), y(-3.5f), 1.3f * s, 1.3f * s, c);
+            body(shape({ { -6.25f, -6.25f }, { 0.4f, -6.25f }, { 7.2f, 0.55f }, { 0.55f, 7.2f }, { -6.25f, 0.4f } }, 1.8f));
+            dot(-2.8f, -2.8f, 1.25f, c);
             break;
         case UiIcon::Monitor:
-            box(-8.5f, -7.0f, 8.5f, 4.0f, 2.0f);
-            line({ { 0.0f, 4.0f }, { 0.0f, 7.5f } });
-            line({ { -4.0f, 7.5f }, { 4.0f, 7.5f } });
+            box(-7.25f, -6.25f, 7.25f, 3.25f, 2.6f);
+            line({ { -2.75f, 6.25f }, { 2.75f, 6.25f } });
             break;
         case UiIcon::Folder:
-            line({ { -8.5f, 6.5f }, { -8.5f, -6.5f }, { -3.0f, -6.5f }, { -0.8f, -3.8f }, { 8.5f, -3.8f }, { 8.5f, 6.5f } }, true);
+            body(shape({ { -7.25f, 5.25f }, { -7.25f, -6.25f }, { -1.9f, -6.25f }, { 0.1f, -3.75f }, { 7.25f, -3.75f }, { 7.25f, 5.25f } }, 2.0f));
+            break;
+        case UiIcon::Recordings:
+            box(-7.25f, -5.25f, 7.25f, 5.25f, 3.0f);
+            canvas_->fillPath(shape({ { -2.0f, -3.3f }, { 3.6f, 0.0f }, { -2.0f, 3.3f } }, 0.9f), c);
             break;
         case UiIcon::Gear:
             for (float side : { -1.0f, 1.0f }) {   // two sliders
-                const float ly = 4.2f * side, kx = 2.8f * side;
-                line({ { -8.0f, ly }, { kx - 2.6f, ly } });
-                line({ { kx + 2.6f, ly }, { 8.0f, ly } });
-                canvas_->strokeEllipse(x(kx), y(ly), 2.6f * s, 2.6f * s, c, w);
+                const float ly = 3.75f * side, kx = 2.75f * side;
+                line({ { -7.25f, ly }, { kx - 2.4f, ly } });
+                line({ { kx + 2.4f, ly }, { 7.25f, ly } });
+                ring(kx, ly, 2.4f);
             }
             break;
+        case UiIcon::Quality:   // a gauge
+            {
+                ui::Path p;
+                p.moveTo(x(-5.6f), y(5.25f));
+                p.arcTo(x(5.6f), y(5.25f), 7.25f * s, true, true);
+                body(p);
+            }
+            line({ { 0.0f, 0.9f }, { 2.9f, -2.4f } });
+            dot(0.0f, 0.9f, 1.6f, c);
+            break;
         case UiIcon::Sidebar:
-            box(-8.5f, -6.5f, 8.5f, 6.5f, 2.4f);
-            line({ { -2.8f, -6.5f }, { -2.8f, 6.5f } });
+            strokeRoundRect({ x(-8.25f), y(-6.25f), x(8.25f), y(6.25f) }, 2.2f * s, c, w);
+            line({ { -2.75f, -6.25f }, { -2.75f, 6.25f } });
+            patch(-8.25f, -6.25f, -2.75f, 6.25f, 2.2f, deep);
             break;
         case UiIcon::Sun:
-            canvas_->strokeEllipse(cx, cy, 3.4f * s, 3.4f * s, c, w);
+            ring(0.0f, 0.0f, 3.25f);
             for (int i = 0; i < 8; ++i) {
                 const float a = 0.7853982f * static_cast<float>(i), dx = std::cos(a), dy = std::sin(a);
-                line({ { 5.9f * dx, 5.9f * dy }, { 7.9f * dx, 7.9f * dy } });
+                line({ { 6.1f * dx, 6.1f * dy }, { 7.25f * dx, 7.25f * dy } });
             }
             break;
         case UiIcon::Moon: {
             ui::Path p;
-            p.moveTo(x(0.0f), y(-7.4f));
-            p.arcTo(x(7.4f), y(0.0f), 4.95f * s, false, false);
-            p.arcTo(x(0.0f), y(-7.4f), 7.4f * s, true, true);
-            canvas_->strokePath(p, c, w);
+            p.moveTo(x(0.4f), y(-7.2f));
+            p.arcTo(x(7.2f), y(-0.4f), 4.9f * s, false, false);
+            p.arcTo(x(0.4f), y(-7.2f), 6.8f * s, true, true);
+            body(p);
             break;
         }
-        case UiIcon::UpDown: line({ { -3.4f, -2.4f }, { 0.0f, -5.8f }, { 3.4f, -2.4f } }); line({ { -3.4f, 2.4f }, { 0.0f, 5.8f }, { 3.4f, 2.4f } }); break;
-        case UiIcon::Plus: line({ { -6.0f, 0.0f }, { 6.0f, 0.0f } }); line({ { 0.0f, -6.0f }, { 0.0f, 6.0f } }); break;
-        case UiIcon::Back: line({ { 2.8f, -6.0f }, { -3.2f, 0.0f }, { 2.8f, 6.0f } }); break;
+        case UiIcon::UpDown: line({ { -3.25f, -2.5f }, { 0.0f, -5.75f }, { 3.25f, -2.5f } }); line({ { -3.25f, 2.5f }, { 0.0f, 5.75f }, { 3.25f, 2.5f } }); break;
+        case UiIcon::Plus: line({ { -5.75f, 0.0f }, { 5.75f, 0.0f } }); line({ { 0.0f, -5.75f }, { 0.0f, 5.75f } }); break;
+        case UiIcon::Back: line({ { 2.5f, -5.5f }, { -3.0f, 0.0f }, { 2.5f, 5.5f } }); break;
         case UiIcon::Pointer:
-            line({ { -5.0f, -7.8f }, { -5.0f, 5.6f }, { -1.7f, 2.7f }, { 0.6f, 7.7f }, { 2.9f, 6.7f }, { 0.7f, 1.8f }, { 5.2f, 1.6f } }, true);
+            body(shape({ { -7.0f, -7.0f }, { 7.6f, -1.6f }, { 1.1f, 1.1f }, { -1.6f, 7.6f } }, 1.2f));
             break;
         case UiIcon::Sound:
         case UiIcon::SoundOff:
-            line({ { -8.0f, -2.6f }, { -5.0f, -2.6f }, { -0.8f, -6.2f }, { -0.8f, 6.2f }, { -5.0f, 2.6f }, { -8.0f, 2.6f } }, true);
+            body(shape({ { -7.5f, -2.5f }, { -4.6f, -2.5f }, { -0.25f, -6.4f }, { -0.25f, 6.4f }, { -4.6f, 2.5f }, { -7.5f, 2.5f } }, 1.3f));
             if (icon == UiIcon::Sound) {
-                arc({ 2.2f, -3.1f }, { 2.2f, 3.1f }, 4.4f);
-                arc({ 4.7f, -5.6f }, { 4.7f, 5.6f }, 7.9f);
+                arc({ 2.9f, -2.6f }, { 2.9f, 2.6f }, 3.7f);
+                arc({ 5.3f, -5.1f }, { 5.3f, 5.1f }, 7.3f);
             } else {
-                line({ { 2.6f, -2.8f }, { 8.2f, 2.8f } });
-                line({ { 8.2f, -2.8f }, { 2.6f, 2.8f } });
+                line({ { 3.2f, -2.2f }, { 7.6f, 2.2f } });
+                line({ { 7.6f, -2.2f }, { 3.2f, 2.2f } });
             }
             break;
-        case UiIcon::Chat:
-            box(-8.5f, -7.0f, 8.5f, 4.6f, 3.6f);
-            line({ { -4.2f, 4.6f }, { -4.2f, 8.4f }, { 0.4f, 4.6f } });
+        case UiIcon::Chat: {   // round, with its tail at the bottom left
+            ui::Path p;
+            p.moveTo(x(-6.0f), y(2.1f));
+            p.arcTo(x(-2.1f), y(6.0f), 6.75f * s, true, true);
+            p.lineTo(x(-7.0f), y(7.0f));
+            p.close();
+            body(p);
             break;
+        }
         case UiIcon::Fullscreen:
-            line({ { 2.6f, -7.0f }, { 7.0f, -7.0f }, { 7.0f, -2.6f } });
-            line({ { 7.0f, -7.0f }, { 1.8f, -1.8f } });
-            line({ { -2.6f, 7.0f }, { -7.0f, 7.0f }, { -7.0f, 2.6f } });
-            line({ { -7.0f, 7.0f }, { -1.8f, 1.8f } });
+            patch(-6.25f, -6.25f, 6.25f, 6.25f, 3.0f, tint);
+            for (float side : { -1.0f, 1.0f }) {
+                line({ { 1.75f * side, -6.25f * side }, { 6.25f * side, -6.25f * side }, { 6.25f * side, -1.75f * side } });
+                line({ { 6.25f * side, -6.25f * side }, { 1.75f * side, -1.75f * side } });
+            }
             break;
         case UiIcon::Dots:
-            for (float dx : { -5.5f, 0.0f, 5.5f }) canvas_->fillEllipse(x(dx), cy, 1.6f * s, 1.6f * s, c);
+            for (float dx : { -5.5f, 0.0f, 5.5f }) dot(dx, 0.0f, 1.5f, c);
             break;
-        case UiIcon::Person:
-            canvas_->strokeEllipse(cx, y(-3.6f), 3.5f * s, 3.5f * s, c, w);
-            arc({ -6.8f, 7.2f }, { 6.8f, 7.2f }, 7.2f);
+        case UiIcon::Person: {
+            ring(0.0f, -3.75f, 3.25f);
+            ui::Path p;
+            p.moveTo(x(-6.5f), y(6.75f));
+            p.arcTo(x(6.5f), y(6.75f), 6.9f * s, true, false);
+            body(p);
             break;
+        }
         case UiIcon::Lock:
-            box(-6.0f, -1.2f, 6.0f, 7.6f, 2.0f);
+            box(-5.25f, -1.25f, 5.25f, 7.25f, 2.6f);
             {
                 ui::Path p;
-                p.moveTo(x(-3.6f), y(-1.2f));
-                p.lineTo(x(-3.6f), y(-4.0f));
-                p.arcTo(x(3.6f), y(-4.0f), 3.6f * s, true, false);
-                p.lineTo(x(3.6f), y(-1.2f));
+                p.moveTo(x(-3.25f), y(-1.25f));
+                p.lineTo(x(-3.25f), y(-4.0f));
+                p.arcTo(x(3.25f), y(-4.0f), 3.25f * s, true, false);
+                p.lineTo(x(3.25f), y(-1.25f));
                 canvas_->strokePath(p, c, w);
             }
             break;
         case UiIcon::Globe:
-            canvas_->strokeEllipse(cx, cy, 7.8f * s, 7.8f * s, c, w);
-            canvas_->strokeEllipse(cx, cy, 3.4f * s, 7.8f * s, c, w);
-            line({ { -7.8f, 0.0f }, { 7.8f, 0.0f } });
+            ring(0.0f, 0.0f, 7.25f);
+            canvas_->strokeEllipse(cx, cy, 3.1f * s, 7.25f * s, c, w);
+            line({ { -7.25f, 0.0f }, { 7.25f, 0.0f } });
             break;
-        case UiIcon::Glide:
-            line({ { -8.0f, 0.0f }, { 8.0f, 0.0f } });
-            line({ { -4.6f, -3.6f }, { -8.2f, 0.0f }, { -4.6f, 3.6f } });
-            line({ { 4.6f, -3.6f }, { 8.2f, 0.0f }, { 4.6f, 3.6f } });
+        case UiIcon::Glide:   // over the edge between two screens
+            for (float l : { -8.0f, 1.0f }) patch(l, -6.0f, l + 7.0f, 6.0f, 2.4f, deep);
+            line({ { -5.0f, 0.0f }, { 5.0f, 0.0f } });
+            line({ { 2.0f, -3.0f }, { 5.0f, 0.0f }, { 2.0f, 3.0f } });
             break;
         case UiIcon::Mic:
-            box(-2.9f, -8.2f, 2.9f, 2.0f, 2.9f);
-            arc({ -5.8f, -0.8f }, { 5.8f, -0.8f }, 5.8f, false);
-            line({ { 0.0f, 5.0f }, { 0.0f, 8.2f } });
+            box(-2.25f, -7.25f, 2.25f, 1.75f, 2.25f);
+            arc({ -5.25f, -0.75f }, { 5.25f, -0.75f }, 5.25f, false);
+            line({ { 0.0f, 4.5f }, { 0.0f, 7.25f } });
             break;
-        case UiIcon::Check: line({ { -5.0f, 0.2f }, { -1.6f, 3.6f }, { 5.2f, -3.8f } }); break;
+        case UiIcon::Check: line({ { -5.0f, 0.4f }, { -1.6f, 3.8f }, { 5.2f, -3.6f } }); break;
         case UiIcon::Power:
-            arc({ -4.2f, -5.0f }, { 4.2f, -5.0f }, 6.5f, false, true);
-            line({ { 0.0f, -8.0f }, { 0.0f, -0.8f } });
+            dot(0.0f, 0.9f, 6.25f, tint);
+            arc({ -3.9f, -4.0f }, { 3.9f, -4.0f }, 6.25f, false, true);
+            line({ { 0.0f, -7.0f }, { 0.0f, -0.5f } });
             break;
         case UiIcon::Pin:
-            line({ { -3.6f, -7.6f }, { 3.6f, -7.6f } });
-            line({ { -2.4f, -7.6f }, { -2.4f, -1.8f }, { -5.0f, 1.4f }, { 5.0f, 1.4f }, { 2.4f, -1.8f }, { 2.4f, -7.6f } });
-            line({ { 0.0f, 1.4f }, { 0.0f, 8.0f } });
+            body(shape({ { -3.4f, -7.25f }, { 3.4f, -7.25f }, { 2.4f, -2.0f }, { 5.4f, 1.75f }, { -5.4f, 1.75f }, { -2.4f, -2.0f } }, 1.1f));
+            line({ { 0.0f, 1.75f }, { 0.0f, 7.25f } });
             break;
-        case UiIcon::Play: line({ { -4.0f, -6.2f }, { 6.0f, 0.0f }, { -4.0f, 6.2f } }, true); break;
-        case UiIcon::Pause: line({ { -3.0f, -5.6f }, { -3.0f, 5.6f } }); line({ { 3.0f, -5.6f }, { 3.0f, 5.6f } }); break;
-        case UiIcon::StepBack: line({ { 4.6f, -5.2f }, { -2.6f, 0.0f }, { 4.6f, 5.2f } }, true); line({ { -5.0f, -5.4f }, { -5.0f, 5.4f } }); break;
-        case UiIcon::StepForward: line({ { -4.6f, -5.2f }, { 2.6f, 0.0f }, { -4.6f, 5.2f } }, true); line({ { 5.0f, -5.4f }, { 5.0f, 5.4f } }); break;
+        case UiIcon::Play: body(shape({ { -4.0f, -6.6f }, { 7.1f, 0.0f }, { -4.0f, 6.6f } }, 1.5f)); break;
+        case UiIcon::Pause: line({ { -2.75f, -5.0f }, { -2.75f, 5.0f } }); line({ { 2.75f, -5.0f }, { 2.75f, 5.0f } }); break;
+        case UiIcon::StepBack: body(shape({ { 5.75f, -5.6f }, { -2.9f, 0.0f }, { 5.75f, 5.6f } }, 1.3f)); line({ { -5.25f, -4.75f }, { -5.25f, 4.75f } }); break;
+        case UiIcon::StepForward: body(shape({ { -5.75f, -5.6f }, { 2.9f, 0.0f }, { -5.75f, 5.6f } }, 1.3f)); line({ { 5.25f, -4.75f }, { 5.25f, 4.75f } }); break;
     }
 }
 
@@ -1236,6 +1384,8 @@ void AppUi::selectRailItem(int index) {
             network_.markChatRead();
         }
         showFileDrawer_ = !showFileDrawer_;
+        if (network_.viewerStats().state == ViewerConnectionState::Connected &&
+            (drawerTab_ == DrawerTab::Diagnostics || remoteFilePane_.entries.empty())) loadOpenPage();
     } else if (index == 3) {
         switchTab(ActiveTab::Settings);
     }
@@ -1348,7 +1498,7 @@ void AppUi::drawSidebar(float height) {
     const size_t transfers = network_.fileTransferManager().snapshotTransfers().size();
     rows.push_back({ "", "Tools" });
     rows.push_back({ "side_files", "Files", UiIcon::Folder, unreadChat > 0 ? unreadChat : transfers, false, [this]() { selectRailItem(2); } });
-    rows.push_back({ "side_recordings", "Recordings", UiIcon::Play, 0, false, [this]() { openRecordingPlayer(); } });
+    rows.push_back({ "side_recordings", "Recordings", UiIcon::Recordings, 0, false, [this]() { openRecordingPlayer(); } });
     if (fleet_.size() == 0) rows.push_back({ "side_group", "Group control", UiIcon::Grid, 0, picking, [this]() { pickGroup(); } });   // an open grid has its row above
 
     // Settings brings its own list: the five pages, with the way back on top
@@ -1414,7 +1564,7 @@ void AppUi::drawSidebar(float height) {
         const bool lit = r.id == "side_files" && showFileDrawer_;   // Files opens a panel, so it lights on its own
         const UiRect ar = getWidgetAnimRect(r.id, box);
         if (lit || (!r.on && hT > 0.01f)) fillRoundRect(ar, 7.0f, withAlpha(COL_BG_SELECTED, lit ? 1.0f : 0.6f * hT));
-        drawIcon(r.icon, ar.left + 19.0f, ar.centerY(), COL_TEXT_ACCENT, 0.86f);
+        drawIcon(r.icon, ar.left + 19.0f, ar.centerY(), COL_TEXT_ACCENT, 1.0f, r.on || lit);
         const std::string count = !r.note.empty() ? r.note : r.count > 99 ? "99+" : r.count > 0 ? std::to_string(r.count) : "";
         const float countW = count.empty() ? 0.0f : canvas_->measureTextWidth(count, ui::FontRole::Small) + 8.0f;
         drawText(r.label, { ar.left + 38.0f, ar.top, ar.right - 10.0f - countW, ar.bottom }, r.on ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_PRIMARY);
@@ -1556,7 +1706,7 @@ void AppUi::endPasswordEdit() {
 void AppUi::drawDeskPopover(float winW, float winH) {
     const bool admin = !InputInjector::isElevated() && shell_->has(ui::Capability::Elevation);
     const float editT = std::clamp(glideTo("desk_popover_edit", editingLocalPass_ ? 100.0f : 0.0f) / 100.0f, 0.0f, 1.0f);
-    const float h = 16.0f + 18.0f + 40.0f + 8.0f + 18.0f + 4.0f + 32.0f + 14.0f + 1.0f + 8.0f + 32.0f + 6.0f + 34.0f + 44.0f * editT + (admin ? 42.0f : 0.0f) + 16.0f;
+    const float h = 16.0f + 18.0f + 40.0f + 8.0f + 18.0f + 4.0f + 32.0f + 6.0f + 32.0f + 14.0f + 1.0f + 8.0f + 32.0f + 6.0f + 34.0f + 44.0f * editT + (admin ? 42.0f : 0.0f) + 16.0f;
     const float left = theme::sidebarWidth + 8.0f;
     const float foot = winH - kUserRowH - 4.0f;   // level with the block it opens from
     const UiRect card = { left, foot - h, left + 304.0f, foot };
@@ -1578,7 +1728,7 @@ void AppUi::drawDeskPopover(float winW, float winH) {
     y += 18.0f;
     drawText(identity_.formattedDeskId(), { lx, y, rx - 62.0f, y + 40.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     drawButton("btn_copy_id", { rx - 56.0f, y + 6.0f, rx, y + 34.0f }, "Copy", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
-        copyText(identity_.formattedDeskId(), "Desk ID copied");
+        copyDeskId();
     }, ui::FontRole::Small);
     y += 48.0f;
     drawText("Session code", { lx, y, rx, y + 18.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
@@ -1589,6 +1739,10 @@ void AppUi::drawDeskPopover(float winW, float winH) {
     }, ui::FontRole::Small);
     drawButton("btn_regen_code", { rx - 56.0f, y + 2.0f, rx, y + 30.0f }, "New", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
         identity_.regenerateSessionCode();
+    }, ui::FontRole::Small);
+    y += 38.0f;
+    drawButton("btn_copy_both", { lx, y, rx, y + 32.0f }, "Copy both", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+        copyText("Desk ID: " + identity_.formattedDeskId() + "\nSession code: " + identity_.sessionCode(), "Desk ID and code copied");
     }, ui::FontRole::Small);
     y += 46.0f;
     fillRoundRect({ lx, y, rx, y + 1.0f }, 0.0f, COL_BORDER);
@@ -1775,18 +1929,13 @@ void AppUi::removeHomeDesk(const HomeRow& row) {
     network_.storePeerPicture(row.deskId, {});   // drops the cached file; Undo gets the row back without a picture until the next connect
     homeSel_ = -1;
     showToast("Removed " + row.name, false, 6000);
-    undoRemoved_ = removed;   // after showToast, which drops any older undo
+    if (removed) toastAction_ = { "Undo", [this, e = *removed]() { undoHomeRemove(e); } };
 }
 
-void AppUi::undoHomeRemove() {
-    if (!undoRemoved_) return;
+void AppUi::undoHomeRemove(const RecentSessionEntry& e) {
     // shortcut: the desk comes back at the top of the list, not at its old place; keep an index if people mind
-    const RecentSessionEntry e = *undoRemoved_;
-    undoRemoved_.reset();
     identity_.addOrUpdateRecentSession(e.deskId, e.hostname, e.address, e.alias, e.tag, e.notes);
     if (e.isFavorite) identity_.toggleFavoriteSession(e.deskId);
-    toastExpireTick_ = 0;
-    shell_->invalidate();
 }
 
 void AppUi::openHomeMenu(const HomeRow& row, float x, float y) {
@@ -1813,16 +1962,11 @@ void AppUi::drawHomeMenu(float winW, float winH) {
     } });
     if (row.deskId > 0) {
         items.push_back({ "home_menu_fav", row.favorite ? "Remove from favorites" : "Add to favorites", false, [this, row]() {
-            if (!row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, row.endpoint);
+            if (!row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, "");   // an address would push out the desk that had it before
             identity_.toggleFavoriteSession(row.deskId);
         } });
-        items.push_back({ "home_menu_edit", "Rename & tags\xE2\x80\xA6", false, [this, row]() {
-            editingDeskId_ = row.deskId;
-            editAliasInput_ = row.alias;
-            editTagInput_ = row.tag;
-            editNotesInput_ = row.notes;
-            showAddressBookEditModal_ = true;
-        } });
+        items.push_back({ "home_menu_edit", "Rename & tags\xE2\x80\xA6", false, [this, row]() { openDeskEdit(row); } });
+        items.push_back({ "home_menu_copy", "Copy desk ID", false, [this, row]() { copyText(CryptoUtils::formatDeskId(row.deskId), "Desk ID copied"); } });
         if (shell_->has(ui::Capability::DesktopShortcut)) {
             items.push_back({ "home_menu_lnk", "Create desktop shortcut", false, [this, row]() {
                 if (ShortcutManager::createDesktopShortcut(std::to_string(row.deskId), row.alias)) {
@@ -1836,6 +1980,39 @@ void AppUi::drawHomeMenu(float winW, float winH) {
     }
 
     drawPopoverMenu(items, homeMenuX_, homeMenuY_, false, homeMenu_, homeMenuAnimT_, winW, winH, "home_menu");
+}
+
+void AppUi::openDeskEdit(const HomeRow& row) {
+    editingDesk_ = row;
+    editAliasInput_ = row.alias;
+    editTagInput_ = row.tag;
+    editNotesInput_ = row.notes;
+    showAddressBookEditModal_ = true;
+    focusedField_ = FocusedField::EditAlias;
+}
+
+// The boxes go, so typing must not stay in them
+void AppUi::closeDeskEdit() {
+    showAddressBookEditModal_ = false;
+    focusedField_ = activeTab_ == ActiveTab::Dashboard ? FocusedField::RemoteId : FocusedField::None;
+}
+
+void AppUi::saveDeskEdit() {
+    const auto saved = identity_.recentSessions();
+    if (std::none_of(saved.begin(), saved.end(), [this](const RecentSessionEntry& e) { return e.deskId == editingDesk_.deskId; })) {
+        // Only seen on this network, or gone from the list since: keep it, or the name is lost. No address: it would push out the desk that had it before
+        identity_.addOrUpdateRecentSession(editingDesk_.deskId, editingDesk_.hostname, "");
+    }
+    identity_.updateRecentSessionMetadata(editingDesk_.deskId, editAliasInput_, editTagInput_, editNotesInput_);
+    closeDeskEdit();
+    showToast("Desk saved");
+}
+
+static constexpr const char* kLookingForDesks = "Looking for desks on this network\xE2\x80\xA6";
+
+void AppUi::refreshNearby() {
+    network_.sendDiscoveryQuery(0);
+    showToast(kLookingForDesks);
 }
 
 // Every context menu looks and moves the same: a card at the anchor (left edge, or right edge when alignRight) that flips
@@ -2110,8 +2287,18 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
         }
     } else {
         size_t nearbyStart = 0;
-        homeRows_ = buildHomeRows(nearbyStart);
-        if (homeSel_ >= static_cast<int>(homeRows_.size())) homeSel_ = -1;
+        const std::vector<HomeRow> before = std::exchange(homeRows_, buildHomeRows(nearbyStart));
+        for (int* at : { &homeSel_, &homeLastClickRow_ }) {   // both stay on their desk when the list changes, or on none
+            if (*at < 0 || *at >= static_cast<int>(before.size())) {
+                *at = -1;
+                continue;
+            }
+            const HomeRow& was = before[static_cast<size_t>(*at)];
+            const auto now = std::find_if(homeRows_.begin(), homeRows_.end(), [&](const HomeRow& r) {
+                return r.deskId == was.deskId && (was.deskId > 0 || r.endpoint == was.endpoint);
+            });
+            *at = now == homeRows_.end() ? -1 : static_cast<int>(now - homeRows_.begin());
+        }
 
         if (homeRows_.empty()) {
             const bool nothingAtAll = identity_.recentSessions().empty() && network_.discoveredPeers().empty();
@@ -2181,7 +2368,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
 
             float cx = mrx;
             if (row.favorite) {
-                drawIconStar(cx - 7.0f, rr.centerY(), 6.0f, true, COL_PRIMARY_ACCENT);
+                drawIconStar(cx - 7.0f, rr.centerY(), 7.5f, COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT, 0.8f);   // a full line would fill the notches
                 cx -= 24.0f;
             }
             if (showActions) {
@@ -2234,10 +2421,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
     if (homeMore_ || homeMoreAnimT_ > 0.004f) {
         std::vector<MenuEntry> items;
         if (fleet_.size() == 0) items.push_back({ "dash_fleet", "Group control\xE2\x80\xA6", false, [this]() { pickGroup(); } });
-        items.push_back({ "btn_refresh_lan", "Refresh", false, [this]() {
-            network_.sendDiscoveryQuery(0);
-            showToast("Looking for desks on this network\xE2\x80\xA6");
-        } });
+        items.push_back({ "btn_refresh_lan", "Refresh", false, [this]() { refreshNearby(); } });
         drawPopoverMenu(items, homeMoreRect_.right, homeMoreRect_.bottom + 4.0f, true, homeMore_, homeMoreAnimT_, bounds.right, bounds.bottom, "home_more_menu");
     }
     if (alpha < 0.995f) canvas_->popOpacity();
@@ -2293,17 +2477,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const uint32_t unreadChat = network_.unreadChatCount();
     const bool chatOpen = showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat;
     const UiRect chatRect = place(32.0f);
-    drawIconButton("sess_chat", chatRect, UiIcon::Chat, unreadChat > 0 ? "Chat (" + std::to_string(unreadChat) + " new)" : "Chat", chatOpen, [this, chatOpen]() {
-        if (chatOpen) {
-            showFileDrawer_ = false;
-        } else {
-            if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
-            showFileDrawer_ = true;
-            drawerTab_ = DrawerTab::LiveChat;
-            network_.markChatRead();
-            focusedField_ = FocusedField::ChatInput;
-        }
-    });
+    drawIconButton("sess_chat", chatRect, UiIcon::Chat, unreadChat > 0 ? "Chat (" + std::to_string(unreadChat) + " new)" : "Chat", chatOpen, [this]() { toggleChat(); });
     if (unreadChat > 0) drawBadge(chatRect, COL_BG_MAIN);
 
     const bool muted = network_.isAudioMuted();
@@ -2458,25 +2632,23 @@ void AppUi::buildSessionMenu(const ViewerSessionStats& stats) {
         sessMoreItems_.push_back({ id, std::move(label), false, std::move(act), group, on });
     };
     const ConnectionProfile curProf = stats.connectionProfile;
-    const char* profLabel = curProf == ConnectionProfile::LowBandwidth ? "Low bandwidth" : curProf == ConnectionProfile::BalancedBandwidth ? "Balanced" :
-                            curProf == ConnectionProfile::HighBandwidth ? "High" : curProf == ConnectionProfile::VeryHighBandwidth ? "Very high" : "Custom";
-    item("Picture", "sess_profile", std::string("Quality: ") + profLabel, false, [this, curProf]() {
-        ConnectionProfile nextProf;
-        if (curProf == ConnectionProfile::VeryHighBandwidth) nextProf = ConnectionProfile::HighBandwidth;
-        else if (curProf == ConnectionProfile::HighBandwidth) nextProf = ConnectionProfile::BalancedBandwidth;
-        else if (curProf == ConnectionProfile::BalancedBandwidth) nextProf = ConnectionProfile::LowBandwidth;
-        else nextProf = ConnectionProfile::VeryHighBandwidth;
-        network_.applyConnectionProfile(nextProf);
-        AppSettings ns = identity_.settings();
-        ns.connectionProfile = nextProf;
-        QualityPreset qp; uint8_t fps; bool adap;
-        getProfileSettings(nextProf, qp, fps, adap);
-        ns.defaultQuality = qp;
-        ns.targetFps = fps;
-        ns.adaptiveFps = adap;
-        identity_.updateSettings(ns);
-        showToast(std::string("Quality: ") + connectionProfileName(nextProf));
-    });
+    if (!isFullscreen_) {   // full screen has this choice in its own Quality menu, and little room here
+        for (const auto& [id, prof] : { std::pair{ "sess_q_low", ConnectionProfile::LowBandwidth }, std::pair{ "sess_q_bal", ConnectionProfile::BalancedBandwidth },
+                                        std::pair{ "sess_q_high", ConnectionProfile::HighBandwidth }, std::pair{ "sess_q_ultra", ConnectionProfile::VeryHighBandwidth } }) {
+            QualityPreset qp; uint8_t fps; bool adap;
+            getProfileSettings(prof, qp, fps, adap);
+            item("Picture", id, std::string(connectionProfileName(prof)) + ", " + std::to_string(fps) + " FPS", curProf == prof, [this, prof = prof, qp, fps, adap]() {
+                network_.applyConnectionProfile(prof);
+                AppSettings ns = identity_.settings();
+                ns.connectionProfile = prof;
+                ns.defaultQuality = qp;
+                ns.targetFps = fps;
+                ns.adaptiveFps = adap;
+                identity_.updateSettings(ns);
+                showToast(std::string("Quality: ") + connectionProfileName(prof));
+            });
+        }
+    }
     const char* scaleLabel = scaleMode_ == ScaleMode::FitAspect ? "Fit" : scaleMode_ == ScaleMode::FillAspect ? "Fill" : scaleMode_ == ScaleMode::Stretch ? "Stretch" : "1:1";
     item("Picture", "sess_scale", std::string("Scale: ") + scaleLabel, false, [this]() {
         if (scaleMode_ == ScaleMode::FitAspect) scaleMode_ = ScaleMode::FillAspect;
@@ -2629,10 +2801,27 @@ void AppUi::drawSessionState(const UiRect& stage, const ViewerSessionStats& stat
                  ui::HAlign::Center);
     }
     if (active) {
-        drawButton("sess_state_close", { cx - 52.0f, y + 164.0f, cx + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
-                   COL_TEXT_PRIMARY, 7.0f, [this]() { endSession(); });
+        const bool retry = stats.state == ViewerConnectionState::Error && stats.retryHelps && tab && !tab->targetInput.empty() && !glide_;
+        const float closeX = retry ? cx + 56.0f : cx;
+        if (retry) {
+            drawButton("sess_state_retry", { cx - 108.0f, y + 164.0f, cx - 4.0f, y + 196.0f }, "Try again", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV,
+                       COL_TEXT_ON_ACCENT, 7.0f, [this, id = tab->id]() { retryTab(id); });
+        }
+        drawButton("sess_state_close", { closeX - 52.0f, y + 164.0f, closeX + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
+                   COL_TEXT_PRIMARY, 7.0f, [this]() { if (shell_->nowMs() >= retryClickUntilMs_) endSession(); });
     }
     canvas_->popOpacity();
+}
+
+// Dials a failed tab again, with the password it has
+void AppUi::retryTab(uint32_t tabId) {
+    if (glide_ || !sessionTabs_.getTab(tabId)) return;
+    if (tabId == dialedTabId_ && network_.viewerStats().state != ViewerConnectionState::Error) {   // it is on its way already
+        switchTab(ActiveTab::RemoteSession);
+        return;
+    }
+    retryClickUntilMs_ = shell_->nowMs() + 500;   // Cancel comes partly under the button: the second half of a double click is not for it
+    switchToSessionTab(tabId, true, true);
 }
 
 void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
@@ -2658,7 +2847,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
     }
 
     RECT dirtyBounds{};
-    if (network_.copyLatestViewerFrame(displayedFrameSeq_, frameBufferBgra_, frameBufferW_, frameBufferH_, remoteCursor_, &dirtyBounds)) {
+    if (!drawingAgain_ && network_.copyLatestViewerFrame(displayedFrameSeq_, frameBufferBgra_, frameBufferW_, frameBufferH_, remoteCursor_, &dirtyBounds)) {
         if (frameBufferW_ > 0 && frameBufferH_ > 0 && canvas_) {
             if (sessionRecorder_.isRecording()) {
                 if (sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_)) {
@@ -2697,7 +2886,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
     }
 
-    if (showRewindScrubber_ && rewindFrozen_ && !rewindCachedFrameBgra_.empty() && rewindCachedW_ > 0 && rewindCachedH_ > 0 && canvas_) {
+    if (!drawingAgain_ && showRewindScrubber_ && rewindFrozen_ && !rewindCachedFrameBgra_.empty() && rewindCachedW_ > 0 && rewindCachedH_ > 0 && canvas_) {
         if (!remoteBitmap_.valid() || bitmapW_ != rewindCachedW_ || bitmapH_ != rewindCachedH_) {
             releaseImage(remoteBitmap_);
             remoteBitmap_ = canvas_->createImage(rewindCachedW_, rewindCachedH_, true);
@@ -3141,6 +3330,16 @@ void AppUi::drawGroup(const std::string& title, const std::vector<SettingRow>& r
     y = ry + 28.0f;
 }
 
+// Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
+AppUi::SettingRow AppUi::askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes) {
+    if (settingsAsk_ != button.id) {
+        button.act = [this, id = button.id]() { settingsAsk_ = id; };
+        return actionRow(std::move(label), std::move(detail), { button });
+    }
+    return actionRow(std::move(question), std::move(loss), { { "sett_ask_yes", std::move(yes), true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
+                                                             { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
+}
+
 // A switch with its help on hover, or always in view when it is about security.
 AppUi::SettingRow AppUi::switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp) {
     return { showHelp ? 62.0f : 46.0f, [=, this](const UiRect& r) {
@@ -3242,7 +3441,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         }),
     }, x, rx, y);
 
-    auto setTheme = [this](bool dark) { setDarkTheme(dark); };
+    auto setTheme = [this](bool dark) { setDarkTheme(dark, dark ? "sett_theme_dark" : "sett_theme_light"); };
     auto setText = [this](uint8_t size) {
         changeSettings([&](AppSettings& ns) { ns.textSize = size; });
         shell_->applyTextSize();
@@ -3331,15 +3530,6 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         }, x, rx, y);
     }
 
-    // Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
-    auto askFirst = [this](std::string label, std::string detail, MenuEntry button, const char* question, const char* loss, const char* yes) {
-        if (settingsAsk_ != button.id) {
-            button.act = [this, id = button.id]() { settingsAsk_ = id; };
-            return actionRow(std::move(label), std::move(detail), { button });
-        }
-        return actionRow(question, loss, { { "sett_ask_yes", yes, true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
-                                           { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
-    };
     drawGroup("Data and reset", {
         actionRow("Received files", network_.fileTransferManager().receiveDirectory(), {
             { "sett_recv_dir_change", "Change", false, [this]() {
@@ -3387,16 +3577,12 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
             } }, "Reset all settings?", "You can't undo this.", "Reset"),
     }, x, rx, y);
 
+    std::vector<MenuEntry> tutorialButton;
+    if (!sessionRunning()) tutorialButton.push_back({ "sett_show_tutorial", "Show tutorial", false, [this]() { showWelcome(); } });
     drawGroup("About", {
         { 68.0f, [this](const UiRect& r) {
             const UiRect icon = { r.left, r.centerY() - 20.0f, r.left + 40.0f, r.centerY() + 20.0f };
-            ensureAppIconImage();
-            if (appIconBitmap_.valid()) {
-                canvas_->drawImage(appIconBitmap_, { icon.left, icon.top, icon.right, icon.bottom }, 1.0f);
-            } else {
-                fillRoundRect(icon, 10.0f, COL_PRIMARY_ACCENT);
-                drawText("CD", icon, ui::FontRole::Subheading, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
-            }
+            drawAppIcon(icon);
             const float w = std::ceil(canvas_->measureTextWidth("Check for updates", ui::FontRole::Small)) + 26.0f;
             const UiRect check = { r.right - w, r.centerY() - 15.0f, r.right, r.centerY() + 15.0f };
             drawButton("sett_check_updates_top", check, isCheckingUpdates_ ? "Checking..." : "Check for updates", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
@@ -3411,6 +3597,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
             { "sett_view_release_top", "Release notes", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/releases/latest"); } },
             { "sett_about_github", "GitHub", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk"); } },
             { "sett_about_license", "License", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/blob/main/LICENSE"); } } }),
+        actionRow("Tutorial", sessionRunning() ? "End your session first" : "Takes about a minute.", tutorialButton),
     }, x, rx, y);
 }
 
@@ -3557,18 +3744,19 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
                        [this]() { shell_->playAlertSound(); }, ui::FontRole::Small);
         }),
         controlRow("Default volume", wide, [=, this](const UiRect& c) {
+            const int shown = defaultVolumeEdit_.value_or(s.defaultAudioVolume);
             const UiRect track = { c.left + 8.0f, c.centerY() - 2.0f, c.right - 52.0f, c.centerY() + 2.0f };
-            const float at = track.left + track.width() * (static_cast<float>(s.defaultAudioVolume) / 100.0f);
+            const float at = track.left + track.width() * (static_cast<float>(shown) / 100.0f);
             fillRoundRect(track, 2.0f, COL_SEC_BTN_HV);
             fillRoundRect({ track.left, track.top, at, track.bottom }, 2.0f, COL_PRIMARY_ACCENT);
             canvas_->fillEllipse(at, c.centerY() + 1.0f, 9.0f, 9.0f, rgba(0, 0, 0, 0.16f));
             canvas_->fillEllipse(at, c.centerY(), 8.5f, 8.5f, rgba(255, 255, 255));
-            drawText(std::to_string(s.defaultAudioVolume) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
+            drawText(std::to_string(shown) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
             clickRegions_.push_back(ClickRegion{ track.inflate(8.0f, 12.0f), "sett_audio_vol_slider", [this, track]() {
-                const int vol = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
-                changeSettings([&](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(vol); });
-                identity_.saveConfig();
-                network_.setAudioVolume(vol);
+                startVolumeDrag([this, track]() {
+                    defaultVolumeEdit_ = sliderPercent(track);   // saved once, when it is let go
+                    network_.setAudioVolume(*defaultVolumeEdit_);
+                });
             }, false });
         }),
         switchRow("sett_audio_mute_default", "Mute remote audio by default", s.audioMutedDefault, [this]() {
@@ -3653,11 +3841,12 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
 #endif
             char date[16] = {};
             if (when <= 0 || !tmOk || std::strftime(date, sizeof(date), "%Y-%m-%d", &tmUtc) == 0) std::snprintf(date, sizeof(date), "unknown");
-            rows.push_back(actionRow(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
-                                     { { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
-                                         if (viewers) identity_.removePairedViewer(id);
-                                         else identity_.removePairedHost(id);
-                                     } } }));
+            rows.push_back(askFirst(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
+                                    { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
+                                        if (viewers) identity_.removePairedViewer(id);
+                                        else identity_.removePairedHost(id);
+                                    } }, "Forget " + peerName(p.hostname) + "?",
+                                    viewers ? "It will need a password to connect here again." : "You will need its password to connect again.", "Forget"));
         }
         if (rows.empty()) {
             rows.push_back({ 44.0f, [this](const UiRect& r) { drawText("No paired desks", r, ui::FontRole::Body, COL_TEXT_MUTED); } });
@@ -3670,28 +3859,24 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
     // The key and the code box open when they are needed
     const float setupT = glideTo("totp_setup", s.totpEnabled || totpSetupOpen_ ? 100.0f : 0.0f) * 0.01f;
     const std::string secret = s.totpSecret.empty() ? identity_.totpManager().getSecretBase32() : s.totpSecret;
+    const bool askOff = s.totpEnabled && settingsAsk_ == "sett_totp_enable", askNewKey = s.totpEnabled && settingsAsk_ == "sett_totp_regen";
     drawGroup("Two-factor authentication", {
+        askOff ? askFirst("", "", { "sett_totp_enable", "", false, [this]() {
+            changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
+            totpEnrollSuccess_ = false;
+            totpSetupOpen_ = false;
+            totpEnrollFeedback_.clear();
+            showToast("Two-factor authentication is off");
+        } }, "Turn off two-factor authentication?", "The password alone is then enough to connect.", "Turn off") :
         switchRow("sett_totp_enable", "Require a code for unattended access", s.totpEnabled, [this, on = s.totpEnabled]() {
-            if (on) {
-                changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
-                totpEnrollSuccess_ = false;
-                totpSetupOpen_ = false;
-                totpEnrollFeedback_.clear();
-                showToast("Two-factor authentication is off");
-            } else {
-                totpSetupOpen_ = !totpSetupOpen_;
-            }
+            if (on) settingsAsk_ = "sett_totp_enable";
+            else totpSetupOpen_ = !totpSetupOpen_;
         }, "Asks for a code from an authenticator app when someone connects while you are away.", true),
-        { 142.0f * setupT, [this, secret](const UiRect& r) {
+        { 142.0f * setupT, [this, secret, askNewKey, on = s.totpEnabled](const UiRect& r) {
             const UiRect qr = { r.left, r.top + 16.0f, r.left + 110.0f, r.top + 126.0f };
             renderQrCodeDirect2D(qr, totpQrMatrix_, totpQrMatrixSize_, 1.0f);
             const float kx = qr.right + 18.0f;
-            drawText("Scan with your authenticator app, or enter the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
-            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
-            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
-                copyText(secret, "Key copied");
-            }, ui::FontRole::Small);
-            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+            auto newKey = [this]() {
                 identity_.totpManager().generateNewSecret();
                 changeSettings([this](AppSettings& ns) {
                     ns.totpSecret = identity_.totpManager().getSecretBase32();
@@ -3703,6 +3888,24 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
                 totpSetupOpen_ = true;
                 totpEnrollFeedback_ = "New key created. Enter its code to turn this on.";
                 showToast("New key created", false, 1800);
+            };
+            if (askNewKey) {   // Cancel lands where New key was
+                drawText("Create a new key?", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+                drawText("The old key stops working. Two-factor is off until you enter a new code.", { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+                drawButton("sett_ask_yes", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_DANGER_TEXT, 7.0f,
+                           [this, newKey]() { settingsAsk_.clear(); newKey(); }, ui::FontRole::Small);
+                drawButton("sett_ask_no", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                           [this]() { settingsAsk_.clear(); }, ui::FontRole::Small);
+                return;
+            }
+            drawText("Scan with your authenticator app, or enter the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
+            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
+                copyText(secret, "Key copied");
+            }, ui::FontRole::Small);
+            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, on, newKey]() {
+                if (on) settingsAsk_ = "sett_totp_regen";
+                else newKey();
             }, ui::FontRole::Small);
         }, true },
         { 64.0f * setupT, [this, on = s.totpEnabled](const UiRect& r) {
@@ -3778,13 +3981,28 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
         }),
         controlRow("Window titles", 400.0f, [=, this](const UiRect& c) {
             drawTextField("field_cloak_keywords", FocusedField::PrivacyKeywords, { c.left, c.top, c.right - 72.0f, c.bottom }, privacyKeywordsEdit_, "KeePass, Bitwarden, .env", false);
-            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [=, this]() {
-                changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
-                saveCloak();
-                showToast("Window titles saved");
-            }, ui::FontRole::Small);
+            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                       [this]() { saveWindowTitles(); }, ui::FontRole::Small);
         }, "Hides windows whose titles contain these words. Separate them with commas."),
     }, x, rx, y);
+}
+
+void AppUi::saveWindowTitles() {
+    changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
+    const AppSettings ns = identity_.settings();
+    network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
+    showToast("Window titles saved");
+}
+
+void AppUi::saveNetworkSettings() {
+    changeSettings([this](AppSettings& ns) {
+        ns.relayServer = relayServerEdit_;
+        ns.relayAuthKey = relayAuthKeyEdit_;
+        ns.stunServer = stunServerEdit_;
+        ns.relayMode = relayModeEdit_;
+    });
+    network_.setRelayAddressAndReconnect(relayServerEdit_);
+    showToast("Network settings saved. Reconnecting.");
 }
 
 void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
@@ -3807,6 +4025,18 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
             relayModeEdit_ = mode;
         };
     };
+    const AppSettings s = identity_.settings();
+    SettingRow connection = actionRow("Connection", result, {
+            { "sett_ping_btn", testing ? "Testing..." : "Test connection", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
+            { "sett_apply_relay", "Save and apply", false, [this]() { saveNetworkSettings(); }, {}, true } }, dot);
+    if (relayServerEdit_ != (s.relayServer.empty() ? identity_.relayServerAddress() : s.relayServer) || relayAuthKeyEdit_ != s.relayAuthKey ||
+        stunServerEdit_ != s.stunServer || relayModeEdit_ != s.relayMode) {
+        connection.draw = [this, draw = connection.draw](const UiRect& r) {
+            draw(r);
+            const float tx = r.left + canvas_->measureTextWidth("Connection", ui::FontRole::Body) + 12.0f;
+            drawText("Not saved yet", { tx, r.top + 11.0f, tx + 110.0f, r.top + 31.0f }, ui::FontRole::Small, COL_WARNING);
+        };
+    }
     drawText("How this desk connects to desks outside your local network.", { x, y, rx, y + 20.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY);
     y += 40.0f;
     drawGroup("", {
@@ -3823,18 +4053,7 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
         controlRow("STUN server", 340.0f, [this](const UiRect& c) {
             drawTextField("field_stun_srv_sett", FocusedField::StunServer, c, stunServerEdit_, "stun.l.google.com:19302", false);
         }, "Finds this desk's public address."),
-        actionRow("Connection", result, {
-            { "sett_ping_btn", testing ? "Testing..." : "Test connection", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
-            { "sett_apply_relay", "Save and apply", false, [this]() {
-                changeSettings([this](AppSettings& ns) {
-                    ns.relayServer = relayServerEdit_;
-                    ns.relayAuthKey = relayAuthKeyEdit_;
-                    ns.stunServer = stunServerEdit_;
-                    ns.relayMode = relayModeEdit_;
-                });
-                network_.setRelayAddressAndReconnect(relayServerEdit_);
-                showToast("Network settings saved. Reconnecting.");
-            }, {}, true } }, dot),
+        connection,
     }, x, rx, y);
 
     const bool running = network_.isLocalRelayRunning();
@@ -3919,7 +4138,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         const float top = track.top + (track.height() - thumbH) * (settingsScrollOffset_ / settingsMaxScroll_);
         settingsScrollTrackRect_ = track;
         settingsScrollThumbRect_ = { track.left, top, track.right, top + thumbH };
-        const bool hot = draggingSettingsScrollbar_ || track.inflate(4.0f, 2.0f).contains(mouseX_, mouseY_);
+        const bool hot = draggingSettingsScrollbar_ || (!guiding() && track.inflate(4.0f, 2.0f).contains(mouseX_, mouseY_));
         fillRoundRect(settingsScrollThumbRect_, 3.0f, withAlpha(COL_TEXT_MUTED, (hot ? 0.75f : 0.35f) * alpha));
     }
 
@@ -3967,6 +4186,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         if (drawerTab_ == DrawerTab::Diagnostics) {
             network_.setDiagnosticsActive(false);
         }
+        endAsk_ = {};
         showFileDrawer_ = false;
     }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
     UiRect closeAnim = getWidgetAnimRect("drawer_close", closeBtn);
@@ -4021,6 +4241,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         return [this, tab = t.tab, act = t.onClick]() {
             if (drawerTab_ == DrawerTab::Diagnostics && tab != DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
             focusedField_ = FocusedField::None;   // a box on the page before this one is out of sight
+            endAsk_ = {};
             act();
         };
     };
@@ -4102,8 +4323,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             drawText("Files you send or receive appear here.", { x, y + 12.0f, rx, y + 32.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
         } else {
-            for (size_t i = 0; i < items.size() && i < 16; ++i) {
-                if (y + 52.0f > r.bottom - 14.0f) break;
+            const float rowH = 56.0f, listTop = y;
+            const int total = static_cast<int>(items.size());
+            const int visible = std::max(1, static_cast<int>((r.bottom - 10.0f - y) / rowH));
+            const int maxScroll = std::max(0, total - visible);
+            transferScroll_ = std::clamp(transferScroll_, 0, maxScroll);
+            if (transferProgSmooth_.size() < items.size()) transferProgSmooth_.resize(items.size());
+            for (size_t i = static_cast<size_t>(transferScroll_); i < items.size() && i < static_cast<size_t>(transferScroll_ + visible); ++i) {
                 const auto& it = items[i];
 
                 if (stepExp(transferProgSmooth_[i], std::clamp(it.progressFraction(), 0.0f, 1.0f), 18.0f, lastDt_)) {
@@ -4117,11 +4343,16 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 const float bx = x + 16.0f, by = y + 20.0f;
                 canvas_->fillEllipse(bx, by, 16.0f, 16.0f, withAlpha(tone, 0.14f));
                 const float dir = it.isOutgoing ? -1.0f : 1.0f;
-                canvas_->drawLine(bx, by - 6.0f * dir, bx, by + 6.0f * dir, tone, 1.6f);
-                canvas_->drawLine(bx - 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
-                canvas_->drawLine(bx + 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
+                ui::Path arrow;
+                arrow.moveTo(bx, by - 6.0f * dir);
+                arrow.lineTo(bx, by + 6.0f * dir);
+                arrow.moveTo(bx - 4.5f, by + 1.5f * dir);
+                arrow.lineTo(bx, by + 6.0f * dir);
+                arrow.lineTo(bx + 4.5f, by + 1.5f * dir);
+                canvas_->strokePath(arrow, tone, 1.5f);
 
-                const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress ? 66.0f : 0.0f);
+                const bool show = done && !it.isOutgoing && !it.savedPath.empty();
+                const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress || show ? 66.0f : 0.0f);
                 drawText(it.fileName, { textL, y + 2.0f, textR, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
                 drawText(it.statusText, { textL, y + 20.0f, textR, y + 36.0f }, ui::FontRole::Small, failed ? COL_DANGER_TEXT : COL_TEXT_SECONDARY);
 
@@ -4133,6 +4364,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                                    network_.cancelFileTransfer(tid, from);
                                    showToast("Transfer cancelled");
                                }, ui::FontRole::Small, COL_DANGER_TEXT);
+                } else if (show) {
+                    drawButton("xfer_show_" + std::to_string(it.transferId), { rx - 60.0f, y + 4.0f, rx, y + 30.0f }, "Show",
+                               ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 6.0f,
+                               [this, path = it.savedPath]() { shell_->openFolder(std::filesystem::absolute(path).parent_path()); }, ui::FontRole::Small);
                 }
                 if (!done && !failed) {
                     const UiRect progBg = { textL, y + 40.0f, rx, y + 43.0f };
@@ -4141,7 +4376,14 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     if (fillW > 1.0f) fillRoundRect({ progBg.left, progBg.top, progBg.left + fillW, progBg.bottom }, 1.5f, tone);
                 }
                 fillRoundRect({ textL, y + 50.0f, rx, y + 51.0f }, 0.0f, COL_BORDER);
-                y += 56.0f;
+                y += rowH;
+            }
+            if (maxScroll > 0) {
+                const UiRect track = { rx + 6.0f, listTop, rx + 9.0f, listTop + rowH * static_cast<float>(visible) - 6.0f };
+                fillRoundRect(track, 1.5f, withAlpha(COL_BORDER, 0.5f));
+                const float thumbH = std::max(18.0f, track.height() * static_cast<float>(visible) / static_cast<float>(total));
+                const float thumbTop = track.top + (track.height() - thumbH) * static_cast<float>(transferScroll_) / static_cast<float>(maxScroll);
+                fillRoundRect({ track.left, thumbTop, track.right, thumbTop + thumbH }, 1.5f, COL_TEXT_MUTED);
             }
         }
     } else if (drawerTab_ == DrawerTab::LiveChat) {
@@ -4185,8 +4427,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
                 const std::string sender = profile::splitWireName(m.senderName).name;
                 drawAvatar(bubble.left + 20.0f, bubble.top + 12.0f, 10.0f, m.fromLocal ? identity_.deskId() : chatPeerDesk, sender, 1.0f);
-                drawText(sender, { bubble.left + 36.0f, bubble.top + 4.0f, bubble.right - 10.0f, bubble.top + 20.0f },
+                drawText(sender, { bubble.left + 36.0f, bubble.top + 4.0f, bubble.right - 54.0f, bubble.top + 20.0f },
                          ui::FontRole::Small, m.fromLocal ? COL_PRIMARY_ACCENT : COL_TEXT_ACCENT);
+                drawText(localTime(m.at, "%H:%M"), { bubble.right - 50.0f, bubble.top + 4.0f, bubble.right - 10.0f, bubble.top + 20.0f },
+                         ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
 
                 if (m.hasImage) {
                     UiRect imgBadge = { bubble.left + 10.0f, bubble.top + 20.0f, bubble.right - 10.0f, bubble.top + 56.0f };
@@ -4205,6 +4449,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 } else {
                     drawText(m.text, { bubble.left + 10.0f, bubble.top + 20.0f, bubble.right - 10.0f, bubble.bottom - 4.0f },
                              ui::FontRole::Body, COL_TEXT_PRIMARY);
+                }
+                if (!m.text.empty() && showFileDrawer_) {   // of a picture only the words under it
+                    clickRegions_.push_back({ { bubble.left, bubble.top + (m.hasImage ? 58.0f : 0.0f), bubble.right, std::min(bubble.bottom, chatBox.bottom) },
+                                              "chat_msg_" + std::to_string(i), [this, text = m.text]() { copyText(text, "Message copied"); }, false });
                 }
                 my += msgH + 6.0f;
             }
@@ -4248,7 +4496,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         for (const auto& q : kQuick) {
             const float cw = canvas_->measureTextWidth(q.label, ui::FontRole::Small) + 22.0f;
             drawButton(q.id, { chipX, y, chipX + cw, y + 28.0f }, q.label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
-                       [this, cmd = q.cmd]() { network_.sendTerminalCommand(cmd); }, ui::FontRole::Small);
+                       [this, cmd = q.cmd]() { runTerminalCommand(cmd); }, ui::FontRole::Small);
             chipX += cw + 6.0f;
         }
         drawButton("term_clear", { rx - 54.0f, y, rx, y + 28.0f }, "Clear", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 6.0f,
@@ -4521,6 +4769,21 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     selectedProcessPid_ = pid;
                 }, false });
 
+                if (endAsk_ == std::pair(proc.pid, proc.name)) {   // Cancel is where End was, so a double click ends nothing
+                    drawText("End " + proc.name + "?", { rowRect.left + 8.0f, rowRect.top + 2.0f, rowRect.right - 134.0f, rowRect.bottom },
+                             ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+                    drawButton("proc_end_yes", { rowRect.right - 126.0f, rowRect.top + 2.0f, rowRect.right - 68.0f, rowRect.bottom - 2.0f }, "End",
+                               COL_DANGER, COL_DANGER_HV, COL_TEXT_ON_ACCENT, 5.0f, [this]() {
+                                   const auto [pid, name] = std::exchange(endAsk_, {});
+                                   network_.sendProcessKill(pid);
+                                   showToast("Ending " + name + " (PID " + std::to_string(pid) + ")...");
+                               }, ui::FontRole::Small);
+                    drawButton("proc_end_no", { rowRect.right - 62.0f, rowRect.top + 2.0f, rowRect.right - 4.0f, rowRect.bottom - 2.0f }, "Cancel",
+                               COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this]() { endAsk_ = {}; }, ui::FontRole::Small);
+                    py += rowH;
+                    continue;
+                }
+
                 // Process Name
                 drawText(proc.name, { rowRect.left + 8.0f, rowRect.top + 2.0f, rowRect.right - 200.0f, rowRect.bottom },
                          ui::FontRole::BodyBold, COL_TEXT_PRIMARY, ui::HAlign::Leading);
@@ -4543,10 +4806,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 std::string targetName = proc.name;
 
                 drawButton(kBtnId, killBtn, "End", COL_SEC_BTN_BG, COL_DANGER, COL_TEXT_PRIMARY, 5.0f,
-                           [this, targetPid, targetName]() {
-                               network_.sendProcessKill(targetPid);
-                               showToast("Ending " + targetName + " (PID " + std::to_string(targetPid) + ")...");
-                           }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
+                           [this, targetPid, targetName]() { endAsk_ = { targetPid, targetName }; }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
 
                 py += rowH;
             }
@@ -4573,7 +4833,8 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
         auto histItems = network_.clipboardManager().history().search(clipSearchQuery_);
         if (histItems.empty()) {
-            drawText("Text you copy during a session appears here.",
+            const bool noneAtAll = network_.clipboardManager().history().items().empty();
+            drawText(noneAtAll ? "Text you copy during a session appears here." : "Nothing matches",
                      { listBox.left + 14.0f, listBox.centerY() - 14.0f, listBox.right - 14.0f, listBox.centerY() + 14.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
         } else {
@@ -4591,6 +4852,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 UiRect card = { listBox.left + 8.0f, cy, listBox.right - 8.0f, cy + cardH };
                 fillRoundRect(card, 8.0f, COL_BG_CARD);
                 strokeRoundRect(card, 8.0f, COL_BORDER);
+                const uint32_t iid = item.id;
+                const auto copyItem = [this, iid]() {
+                    if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
+                        showToast("Copied to clipboard");
+                    }
+                };
+                if (showFileDrawer_) clickRegions_.push_back({ card, "clip_card_" + std::to_string(iid), copyItem, false });   // under its buttons
 
                 // Type badge pill
                 float bx = card.left + 8.0f;
@@ -4606,14 +4874,9 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                          ui::FontRole::Small, COL_TEXT_MUTED);
 
                 // Copy button
-                uint32_t iid = item.id;
                 UiRect copyBtn = { card.right - 82.0f, card.top + 6.0f, card.right - 36.0f, card.top + 26.0f };
                 drawButton("clip_copy_" + std::to_string(iid), copyBtn, "Copy",
-                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this, iid]() {
-                               if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
-                                   showToast("Copied to clipboard");
-                               }
-                           }, ui::FontRole::Small);
+                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, copyItem, ui::FontRole::Small);
 
                 // Delete button
                 UiRect delBtn = { card.right - 30.0f, card.top + 6.0f, card.right - 6.0f, card.top + 26.0f };
@@ -4643,21 +4906,22 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             drawButton(sn.id, { snipX, y, snipX + sw, y + 28.0f }, sn.label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
                        [this, kind = std::string(sn.kind)]() {
                            const auto s = network_.viewerStats();
-                           scratchpadTextEdit_ += kind == "host"
-                               ? ScratchpadManager::generateSnippet("host", static_cast<uint32_t>(s.remoteDeskId), s.remoteHostname)
-                               : ScratchpadManager::generateSnippet(kind);
-                           network_.sendScratchpadText(scratchpadTextEdit_);
+                           const auto h = network_.hostSessionStatus();
+                           const std::string name = s.remoteDeskId == notesDesk_ ? s.remoteHostname : h.viewerDeskId == notesDesk_ ? h.viewerHostname : "";
+                           setNotes(scratchpadTextEdit_ + ScratchpadManager::generateSnippet(kind, static_cast<uint32_t>(notesDesk_), name));
                        }, ui::FontRole::Small);
             snipX += sw + 6.0f;
         }
         y += 38.0f;
 
         // Status metadata bar
-        uint64_t rev = network_.scratchpadManager().getRevision();
-        uint32_t lastEd = network_.scratchpadManager().getLastEditor();
-        std::string metaStr = "Revision " + std::to_string(rev);
-        if (lastEd > 0) {
-            metaStr += " \xC2\xB7 last edit by " + CryptoUtils::formatDeskId(lastEd);
+        ScratchpadManager& pad = network_.scratchpadManager(notesDesk_);
+        std::string metaStr = "On this desk only";
+        if (notesDesk_ != 0) {
+            metaStr = "Notes with " + CryptoUtils::formatDeskId(notesDesk_);
+            if (const uint32_t lastEd = pad.getLastEditor(); lastEd > 0) metaStr += " \xC2\xB7 last edit by " + CryptoUtils::formatDeskId(lastEd);
+            // An older version there says nothing, also not that it refused an edit
+            if (pad.getRevision() > 0 && !pad.heard() && connectedDesk() == notesDesk_) metaStr = "If this does not show there, let them type first";
         }
         drawText(metaStr, { x, y, rx, y + 16.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
         y += 20.0f;
@@ -4677,11 +4941,45 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         drawText(displayText, { textBox.left + 8.0f, textBox.top + 8.0f, textBox.right - 8.0f, textBox.bottom - 8.0f },
                  ui::FontRole::Small, textCol, ui::HAlign::Leading, ui::VAlign::Top);
 
+        drawButton("btn_scratch_copy", { rx - 146.0f, r.bottom - 40.0f, rx - 76.0f, r.bottom - 12.0f }, "Copy", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
+                   COL_TEXT_SECONDARY, 6.0f, [this]() {
+            if (!scratchpadTextEdit_.empty()) copyText(scratchpadTextEdit_, "Notes copied");
+        }, ui::FontRole::Small);
+
+        // Written with nobody connected, or for this desk but not sent to it: shared only when asked to
+        if (notesDesk_ != 0 && !(pad.earlier().empty() && network_.scratchpadManager(0).getText().empty())) {
+            drawButton("btn_scratch_before", { x, r.bottom - 40.0f, x + 130.0f, r.bottom - 12.0f }, "Add earlier notes", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
+                       COL_TEXT_SECONDARY, 6.0f, [this]() {
+                ScratchpadManager& pad = network_.scratchpadManager(notesDesk_);
+                const std::string kept = pad.earlier();
+                std::string text = scratchpadTextEdit_;
+                for (const std::string& add : { kept, network_.scratchpadManager(0).getText() }) {
+                    if (!add.empty()) text += (text.empty() ? "" : "\n") + add;
+                }
+                setNotes(text);
+                if (pad.current().text != text) return;   // refused: another host has just logged in under that desk's ID
+                pad.dropEarlier(kept);
+                network_.scratchpadManager(0).clear();
+            }, ui::FontRole::Small);
+        }
+
         // Clear button
         UiRect clrBtn = { rx - 70.0f, r.bottom - 40.0f, rx, r.bottom - 12.0f };
         drawButton("btn_scratch_clear", clrBtn, "Clear", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this]() {
-            scratchpadTextEdit_.clear();
-            network_.sendScratchpadText("");
+            const uint32_t hosts = network_.scratchpadManager(notesDesk_).otherHosts();
+            const std::string was = network_.scratchpadManager(notesDesk_).getText();   // with what the other desk typed last
+            setNotes("");
+            if (was.empty()) return;
+            showToast("Notes cleared", false, 6000);
+            toastAction_ = { "Undo", [this, was, hosts, desk = notesDesk_]() {
+                std::string now = network_.scratchpadManager(desk).getText();   // typed since, here or on the other desk: it stays, below
+                if (notesDesk_ != desk || network_.scratchpadManager(desk).otherHosts() != hosts) {   // or another host with that desk's ID
+                    showToast("Notes not restored: the connection changed", true);
+                    return;
+                }
+                if (!now.starts_with(was)) now = now.empty() ? was : was + "\n" + now;
+                setNotes(now);
+            } };
         }, ui::FontRole::Small, COL_DANGER_TEXT);
     }
 }
@@ -5082,7 +5380,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     drawIconButton("island_mon_btn", monBtn, UiIcon::Monitor, stats.activeMonitorIndex == -1 ? "Display: all" : "Display: " + std::to_string(stats.activeMonitorIndex + 1),
                    showDisplayMenu_, [this]() { showDisplayMenu_ = true; });
     const UiRect qualBtn = place();
-    drawIconButton("island_qual_btn", qualBtn, UiIcon::Gear, "Quality", showQualityMenu_, [this]() { showQualityMenu_ = true; });
+    drawIconButton("island_qual_btn", qualBtn, UiIcon::Quality, "Quality", showQualityMenu_, [this]() { showQualityMenu_ = true; });
     UiRect adminBtn{};
     if (controlsPc) {
         adminBtn = place();
@@ -5095,17 +5393,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     const uint32_t unread = network_.unreadChatCount();
     const bool chatOpen = showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat;
     const UiRect chatBtn = place();
-    drawIconButton("island_chat_btn", chatBtn, UiIcon::Chat, unread > 0 ? "Chat (" + std::to_string(unread) + " new)" : "Chat", chatOpen, [this, chatOpen]() {
-        if (chatOpen) {
-            showFileDrawer_ = false;
-        } else {
-            if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
-            showFileDrawer_ = true;
-            drawerTab_ = DrawerTab::LiveChat;
-            network_.markChatRead();
-            focusedField_ = FocusedField::ChatInput;
-        }
-    });
+    drawIconButton("island_chat_btn", chatBtn, UiIcon::Chat, unread > 0 ? "Chat (" + std::to_string(unread) + " new)" : "Chat", chatOpen, [this]() { toggleChat(); });
     if (unread > 0) canvas_->fillEllipse(chatBtn.centerX() + 9.0f, chatBtn.centerY() - 8.0f, 3.5f, 3.5f, COL_PRIMARY_ACCENT);
     sessMoreBtnRect_ = place();
     drawIconButton("island_more_btn", sessMoreBtnRect_, UiIcon::Dots, "More", sessMore_, [this]() {
@@ -5275,8 +5563,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         showShortcutsModal_ = false;
     }, false });
 
-    float mw = 560.0f;
-    float mh = 500.0f;
+    float mw = 868.0f;   // two columns: the smallest window is 900 x 600
+    float mh = 436.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
     clickRegions_.push_back({ modal, "modal_sc_absorb", []() {}, false });
@@ -5308,28 +5596,45 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         std::string desc;
     };
     std::vector<ShortcutRow> rows = {
+        { "Ctrl + F", "Search" },
+        { "F2", "Rename & tags" },
+#if defined(__APPLE__)
+        { "Fn + Delete", "Remove the selected desk" },   // a Mac's own Delete key is Backspace
+#else
+        { "Delete", "Remove the selected desk" },
+#endif
+        { "F5", "Look for desks on this network" },
+        { "Ctrl + Backspace", "Delete the last word" },
+        { "Space", "Play or pause a recording" },
         { "F11", "Full screen" },
-        { "Ctrl + Alt + Enter", "Full screen, also while you control" },
+        { "Ctrl + Alt + Enter", "Full screen, also in a session" },
         { "F1  or  ?", "Keyboard shortcuts" },
-        { "F8", "Switch between control and view only" },
+        { "Esc", "Close a menu or leave full screen" },
+        // The second column: a session
+        { "F8", "Control or view only" },
         { "Ctrl + Alt + [1-9]", "Show one remote display" },
         { "Ctrl + Alt + 0", "Show all remote displays" },
         { "Ctrl + Alt + L", "Lock the remote desk" },
         { "Ctrl + Alt + D", "Show the remote desktop" },
         { "Ctrl + Alt + Del", "Task manager or lock screen" },
+        { "Ctrl + Alt + S", "Screenshot" },
+        { "Ctrl + Alt + C", "Chat" },
         { "Ctrl + Shift + O", "Statistics" },
-        { "Ctrl + Shift + M", "Mute" },
-        { "Esc", "Close a menu, a dialog or full screen" }
+        { "Ctrl + Shift + M", "Mute" }
     };
 
     float rowH = 30.0f;
+    const size_t firstCol = 10;
+    const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
-        UiRect badgeRect = { mx, my, mx + 160.0f, my + 24.0f };
+        const float x = i < firstCol ? mx : mx + colW + 20.0f;
+        if (i == firstCol) my = top;
+        UiRect badgeRect = { x, my, x + 148.0f, my + 24.0f };
         fillRoundRect(badgeRect, 6.0f, COL_BG_SUBTLE);
         drawText(r.key, badgeRect, ui::FontRole::Mono, COL_TEXT_PRIMARY, ui::HAlign::Center);
 
-        UiRect descRect = { mx + 172.0f, my, mrx, my + 24.0f };
+        UiRect descRect = { x + 160.0f, my, x + colW, my + 24.0f };
         drawText(r.desc, descRect, ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
 
         my += rowH;
@@ -5341,6 +5646,25 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
+}
+
+void AppUi::addForwardRule() {
+    try {
+        int lp = std::stoi(forwardLocalPortEdit_);
+        int tp = std::stoi(forwardTargetPortEdit_);
+        if (lp > 0 && lp <= 65535 && tp > 0 && tp <= 65535) {
+            network_.addPortForwardRule(static_cast<uint16_t>(lp), static_cast<uint16_t>(tp), forwardDescEdit_, true);
+            showToast("Rule added: " + std::to_string(lp) + " -> " + std::to_string(tp));
+            forwardLocalPortEdit_.clear();
+            forwardTargetPortEdit_.clear();
+            forwardDescEdit_.clear();
+            focusedField_ = FocusedField::ForwardLocal;
+        } else {
+            showToast("Ports must be between 1 and 65535", true);
+        }
+    } catch (...) {
+        showToast("Enter a valid port number", true);
+    }
 }
 
 void AppUi::drawPortForwardModal(float width, float height, float modalProgress) {
@@ -5437,20 +5761,8 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
     drawTextField("field_fwd_desc", FocusedField::ForwardDesc, rDesc, forwardDescEdit_, "Description (optional)", false);
 
     UiRect rAdd = { rDesc.right + 8.0f, my, mrx, my + 32.0f };
-    drawButton("btn_add_fwd_rule", rAdd, "Add", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f, [this]() {
-        try {
-            int lp = std::stoi(forwardLocalPortEdit_);
-            int tp = std::stoi(forwardTargetPortEdit_);
-            if (lp > 0 && lp <= 65535 && tp > 0 && tp <= 65535) {
-                network_.addPortForwardRule(static_cast<uint16_t>(lp), static_cast<uint16_t>(tp), forwardDescEdit_, true);
-                showToast("Rule added: " + std::to_string(lp) + " -> " + std::to_string(tp));
-            } else {
-                showToast("Ports must be between 1 and 65535", true);
-            }
-        } catch (...) {
-            showToast("Enter a valid port number", true);
-        }
-    }, ui::FontRole::Small);
+    drawButton("btn_add_fwd_rule", rAdd, "Add", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f,
+               [this]() { addForwardRule(); }, ui::FontRole::Small);
 
     my += 44.0f;
 
@@ -5476,10 +5788,12 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
             UiRect cardR = { tableBox.left + 8.0f, rTop, tableBox.right - 8.0f, rTop + itemH - 4.0f };
             fillRoundRect(cardR, 8.0f, COL_BG_CARD);
             strokeRoundRect(cardR, 8.0f, COL_BORDER);
+            const std::string localAddr = "127.0.0.1:" + std::to_string(r.localPort);
+            clickRegions_.push_back({ cardR, "rule_copy_" + std::to_string(r.ruleId), [this, localAddr]() { copyText(localAddr, "Address copied"); }, false });
 
             drawPulseDot(cardR.left + 14.0f, cardR.centerY(), 3.5f, r.active ? COL_SUCCESS : COL_TEXT_MUTED);
 
-            std::string routeStr = "127.0.0.1:" + std::to_string(r.localPort) + "  ➔  Remote :" + std::to_string(r.targetPort);
+            std::string routeStr = localAddr + "  ➔  Remote :" + std::to_string(r.targetPort);
             drawText(routeStr, { cardR.left + 26.0f, cardR.top + 4.0f, cardR.right - 140.0f, cardR.top + 22.0f },
                      ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
 
@@ -5526,7 +5840,7 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
 
     // Clicking scrim closes modal
     clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "modal_ab_scrim", [this]() {
-        showAddressBookEditModal_ = false;
+        closeDeskEdit();
     }, false });
 
     float mw = 480.0f;
@@ -5550,10 +5864,10 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
     UiRect closeBtn = { mrx - 28.0f, my, mrx, my + 28.0f };
     drawButton("modal_ab_close", closeBtn, kCross,
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
-               [this]() { showAddressBookEditModal_ = false; }, ui::FontRole::Heading);
+               [this]() { closeDeskEdit(); }, ui::FontRole::Heading);
     my += 34.0f;
 
-    std::string idText = "Desk " + CryptoUtils::formatDeskId(editingDeskId_);
+    std::string idText = "Desk " + CryptoUtils::formatDeskId(editingDesk_.deskId);
     drawText(idText, { mx, my, mrx, my + 18.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     my += 24.0f;
 
@@ -5586,15 +5900,13 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
     UiRect cancelBtn = { mrx - btnW * 2.0f - 10.0f, my, mrx - btnW - 10.0f, my + 36.0f };
     drawButton("modal_ab_cancel", cancelBtn, "Cancel",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                   showAddressBookEditModal_ = false;
+                   closeDeskEdit();
                }, ui::FontRole::Small);
 
     UiRect saveBtn = { mrx - btnW, my, mrx, my + 36.0f };
     drawButton("modal_ab_save", saveBtn, "Save",
                COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                   identity_.updateRecentSessionMetadata(editingDeskId_, editAliasInput_, editTagInput_, editNotesInput_);
-                   showAddressBookEditModal_ = false;
-                   showToast("Desk saved");
+                   saveDeskEdit();
                }, ui::FontRole::Small);
 
     canvas_->popOpacity();
@@ -5759,11 +6071,20 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
     const float pad = 24.0f;
     const float lx = bounds.left + pad, rx = bounds.right - pad, y = bounds.top + 4.0f;
 
+    // status() also keeps each live PC on the low-bandwidth preset, so it is asked every frame.
+    auto tiles = fleet_.status();
+    if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
+
     // Toolbar
     drawText("Group control", { lx, y, rx - 460.0f, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
     const char* typing = fleetTypeAll_ ? "Typing goes to every desk." : "Typing goes to the highlighted desk. Click a desk to select it.";
     if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > rx - 460.0f - lx) typing = "Click a desk to type in it.";
-    drawText(typing, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    const auto live = std::count_if(tiles.begin(), tiles.end(), [](const FleetTileStatus& t) { return t.state == ViewerConnectionState::Connected; });
+    const std::string count = std::to_string(live) + " of " + std::to_string(tiles.size()) + " live";
+    const float countX = lx + canvas_->measureTextWidth("Group control", ui::FontRole::Heading) + 12.0f;
+    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= rx - 376.0f;   // up to "Type on all"
+    if (beside) drawText(count, { countX, y + 2.0f, rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     UiRect closeBtn = { rx - 80.0f, y + 4.0f, rx, y + 36.0f };
     drawButton("fleet_close", closeBtn, "Close",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.5f, [this]() {
@@ -5785,9 +6106,7 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
                          if (!fleetTypeAll_) fleet_.releaseModifiers(0);   // no PC keeps a held Ctrl or Shift
                      });
 
-    // Grid. status() also keeps each live PC on the low-bandwidth preset, so it is asked every frame.
-    auto tiles = fleet_.status();
-    if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
+    // Grid
     const UiRect area = { lx, y + 58.0f, rx, bounds.bottom - pad };
     fleetTileRects_ = fleetGridLayout(tiles.size(), area, 12.0f);
     if (!tiles.empty() && std::none_of(tiles.begin(), tiles.end(), [&](const FleetTileStatus& t) { return t.deskId == fleetFocused_; }))
@@ -5806,7 +6125,7 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
         fillRoundRect(fa, 9.0f, COL_BG_SUBTLE);
         UiRect fr = fa;
         FleetTileImage& img = fleetImages_[t.deskId];
-        if (canvas_ && fleet_.copyFrame(t.deskId, img.seq, img.bgra, img.w, img.h, img.cursor) && img.w > 0 && img.h > 0) {
+        if (canvas_ && !drawingAgain_ && fleet_.copyFrame(t.deskId, img.seq, img.bgra, img.w, img.h, img.cursor) && img.w > 0 && img.h > 0) {
             if (!img.image.valid() || img.imageW != img.w || img.imageH != img.h) {
                 releaseImage(img.image);
                 img.image = canvas_->createImage(img.w, img.h, true);
@@ -5904,7 +6223,7 @@ void AppUi::navigateFilePane(int pane, const std::string& path) {
 
 void AppUi::activateFilePaneEntry(int pane, int index) {
     FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
-    activeFilePane_ = pane;
+    focusFilePane(pane);
     if (index < 0 || index >= static_cast<int>(st.entries.size())) return;
 
     const uint64_t now = shell_->nowMs();
@@ -5913,13 +6232,103 @@ void AppUi::activateFilePaneEntry(int pane, int index) {
     st.lastClickTick = now;
     st.selectedIndex = index;
     if (!doubleClick) return;
+    st.lastClickIndex = -1;   // a third click does not send the file again
+    openFilePaneEntry(pane, index);
+}
 
+void AppUi::openFilePaneEntry(int pane, int index) {
+    const FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
     const FileBrowserItemEntry entry = st.entries[index];  // copy: navigating replaces the entry list
-    if (!entry.isDirectory) return;
-    const std::string target = (entry.name == "..")
-        ? RemoteFileBrowserManager::getParentDirectory(st.currentPath)
-        : RemoteFileBrowserManager::joinPath(st.currentPath, entry.name);
-    navigateFilePane(pane, target);
+    if (!entry.isDirectory) {
+        sendPaneFile(pane);
+        return;
+    }
+    if (entry.name == "..") filePaneUp(pane);
+    else navigateFilePane(pane, RemoteFileBrowserManager::joinPath(st.currentPath, entry.name));
+}
+
+void AppUi::sendPaneFile(int pane) {
+    const FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
+    const FileBrowserItemEntry* sel = st.selectedEntry();
+    if (!sel || sel->isDirectory) {
+        showToast(pane == 0 ? "Select a file on this desk to upload" : "Select a file on the remote desk to download", true);
+        return;
+    }
+    const std::string name = sel->name;
+    const std::string full = RemoteFileBrowserManager::joinPath(st.currentPath, name);
+    if (pane == 1) {
+        network_.sendRemoteFileDownload(full, name);
+        showToast("Requested " + name + ". Progress is in the Files tab.");
+    } else if (network_.sendFilePath(std::filesystem::path(std::u8string(full.begin(), full.end()))) > 0) {
+        showToast("Uploading " + name);
+    } else {
+        showToast("Couldn't send " + name, true);
+    }
+}
+
+void AppUi::focusFilePane(int pane) {
+    if (focusedField_ == FocusedField::RemoteCanvas) network_.sendReleaseAllModifiers();   // the key-ups stay here from now on
+    activeFilePane_ = pane;
+    focusedField_ = FocusedField::None;
+}
+
+void AppUi::refreshFilePane(int pane) {
+    const std::string cur = ((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath;
+    navigateFilePane(pane, cur.empty() ? "$DRIVES$" : cur);
+}
+
+void AppUi::loadOpenPage() {
+    if (!showFileDrawer_) return;
+    if (drawerTab_ == DrawerTab::FileManager) refreshFilePane(1);
+    if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(true);
+}
+
+void AppUi::filePaneUp(int pane) {
+    navigateFilePane(pane, RemoteFileBrowserManager::getParentDirectory(((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath));
+}
+
+bool AppUi::explorerKey(uint16_t vk) {
+    if (!showFileDrawer_ || drawerTab_ != DrawerTab::FileManager || activeTab_ == ActiveTab::Fleet || focusedField_ != FocusedField::None ||
+        anyModalActive() || showFileBrowserDeleteModal_ || deskPopover_ || userMenu_ || sessMore_ || sideOpen_) return false;
+    const bool ctrl = shell_->isKeyDown(VK_CONTROL);
+    if (shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU) || (ctrl && vk != 'C')) return false;
+
+    FileBrowserPaneState& st = (activeFilePane_ == 0) ? localFilePane_ : remoteFilePane_;
+    const int last = static_cast<int>(st.entries.size()) - 1;
+    int to = st.selectedIndex;
+    switch (vk) {
+    case VK_UP:   to = std::max(0, to - 1); break;
+    case VK_DOWN: to = std::min(last, to + 1); break;
+    case VK_HOME: to = 0; break;
+    case VK_END:  to = last; break;
+    case VK_RETURN:
+        guideKeyHeld_ = VK_RETURN;   // held, it opens or sends one thing
+        if (!st.isLoading && st.selectedEntry()) openFilePaneEntry(activeFilePane_, st.selectedIndex);
+        return true;
+    case VK_BACK:
+        if (!st.isLoading) filePaneUp(activeFilePane_);
+        return true;
+    case VK_F5:
+        if (!st.isLoading) refreshFilePane(activeFilePane_);
+        return true;
+    case VK_F2:
+    case VK_DELETE:
+        if (!st.isLoading) openFileBrowserModal(activeFilePane_, vk == VK_F2 ? 1 : 2);
+        return true;
+    case 'C':
+        if (!ctrl) return false;
+        if (const FileBrowserItemEntry* sel = st.selectedEntry(); sel && sel->name != "..")
+            copyText(RemoteFileBrowserManager::joinPath(st.currentPath, sel->name), "Path copied");
+        return true;
+    default:
+        return false;
+    }
+    if (st.isLoading || last < 0) return true;
+    st.selectedIndex = to;
+    if (static_cast<float>(to) < st.scrollOffset) st.scrollOffset = static_cast<float>(to);
+    else if (static_cast<float>(to) >= st.scrollOffset + static_cast<float>(filePaneRows_)) st.scrollOffset = static_cast<float>(to - filePaneRows_ + 1);
+    shell_->invalidate();
+    return true;
 }
 
 void AppUi::openFileBrowserModal(int pane, int action) {
@@ -6042,7 +6451,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         fillRoundRect(area, 10.0f, COL_BG_SUBTLE);
         strokeRoundRect(area, 10.0f, active ? COL_PRIMARY_ACCENT : COL_BORDER, active ? 1.4f : 1.0f);
         // Registered first so rows and buttons drawn after it win the hit test.
-        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() { activeFilePane_ = paneIdx; }, false });
+        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() { focusFilePane(paneIdx); }, false });
 
         const float px = area.left + 8.0f;
         const float prx = area.right - 8.0f;
@@ -6054,15 +6463,13 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         UiRect upBtn = { px, py, px + 26.0f, py + 28.0f };
         drawButton(idp + "up", upBtn, "↑", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, paneIdx]() {
             activeFilePane_ = paneIdx;
-            const FileBrowserPaneState& s = (paneIdx == 0) ? localFilePane_ : remoteFilePane_;
-            navigateFilePane(paneIdx, RemoteFileBrowserManager::getParentDirectory(s.currentPath));
+            filePaneUp(paneIdx);
         }, ui::FontRole::Small);
 
         UiRect refreshBtn = { prx - 26.0f, py, prx, py + 28.0f };
         drawButton(idp + "refresh", refreshBtn, "↺", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, paneIdx]() {
             activeFilePane_ = paneIdx;
-            const std::string cur = ((paneIdx == 0) ? localFilePane_ : remoteFilePane_).currentPath;
-            navigateFilePane(paneIdx, cur.empty() ? "$DRIVES$" : cur);
+            refreshFilePane(paneIdx);
         }, ui::FontRole::Small);
 
         UiRect pathField = { upBtn.right + 4.0f, py, refreshBtn.left - 4.0f, py + 28.0f };
@@ -6076,6 +6483,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
 
         const float rowH = 24.0f;
         const int visible = std::max(1, static_cast<int>((listBox.height() - 4.0f) / rowH));
+        filePaneRows_ = visible;
         const int total = static_cast<int>(st.entries.size());
         const int maxScroll = std::max(0, total - visible);
         st.scrollOffset = std::clamp(st.scrollOffset, 0.0f, static_cast<float>(maxScroll));
@@ -6144,28 +6552,11 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
     auto btnRect = [&](int i) { return UiRect{ contentRect.left + i * (bw + btnGap), by, contentRect.left + i * (bw + btnGap) + bw, by + actionBarH }; };
 
     const bool arrows = bw >= 88.0f;   // a narrow window has room for the word only
-    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-        const FileBrowserItemEntry* sel = localFilePane_.selectedEntry();
-        if (!sel || sel->isDirectory) {
-            showToast("Select a file on this desk to upload", true);
-            return;
-        }
-        const std::string name = sel->name;
-        const std::string full = RemoteFileBrowserManager::joinPath(localFilePane_.currentPath, name);
-        if (network_.sendFilePath(std::filesystem::path(std::u8string(full.begin(), full.end()))) > 0) showToast("Uploading " + name);
-        else showToast("Couldn't send " + name, true);
-    }, ui::FontRole::Small);
+    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { sendPaneFile(0); }, ui::FontRole::Small);
 
-    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-        const FileBrowserItemEntry* sel = remoteFilePane_.selectedEntry();
-        if (!sel || sel->isDirectory) {
-            showToast("Select a file on the remote desk to download", true);
-            return;
-        }
-        const std::string name = sel->name;
-        network_.sendRemoteFileDownload(RemoteFileBrowserManager::joinPath(remoteFilePane_.currentPath, name), name);
-        showToast("Requested " + name + ". Progress is in the Files tab.");
-    }, ui::FontRole::Small);
+    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { sendPaneFile(1); }, ui::FontRole::Small);
 
     drawButton("fm_newdir", btnRect(2), "New folder", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
                [this]() { openFileBrowserModal(activeFilePane_, 0); }, ui::FontRole::Small);
@@ -6591,6 +6982,268 @@ void AppUi::drawHwAccelRestartModal(float width, float height, float modalProgre
     canvas_->setTransform(ui::Transform2D::identity());
 }
 
+void AppUi::drawAppIcon(const UiRect& r) {
+    ensureAppIconImage();
+    if (appIconBitmap_.valid()) {
+        canvas_->drawImage(appIconBitmap_, { r.left, r.top, r.right, r.bottom }, 1.0f);
+    } else {
+        fillRoundRect(r, 10.0f, COL_PRIMARY_ACCENT);
+        drawText("CD", r, ui::FontRole::Subheading, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
+    }
+}
+
+// ---------------- The welcome card and the guided tour ----------------
+
+bool AppUi::sessionRunning() const {
+    return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0 || fleet_.size() > 0 || someoneOnThisDesk();
+}
+
+bool AppUi::guideMustWait() const {
+    return sessionRunning() || !autoConnectTarget_.empty() || showUpdateRequiredModal_ || showLinkConnectModal_ || showPairOfferModal_ ||
+           network_.pendingIncomingRequest().active;
+}
+
+bool AppUi::homeFree() const {
+    return activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !showFileDrawer_ && !homeGridSelect_ &&
+           !homeMenu_ && !homeMore_ && !userMenu_ && !deskPopover_;
+}
+
+bool AppUi::homeIdle() const { return homeFree() && !guideMustWait(); }
+
+void AppUi::showWelcome() {
+    showWelcome_ = true;
+    shell_->invalidate();
+}
+
+void AppUi::answerWelcome(bool tour) {
+    showWelcome_ = false;
+    changeSettings([](AppSettings& s) { s.welcomeSeen = true; });
+    if (tour) startTour();
+    shell_->invalidate();
+}
+
+void AppUi::startTour() {
+    if (tourStep_ >= 0 || guideMustWait()) return;
+    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_ };
+    showFileDrawer_ = homeGridSelect_ = false;
+    focusedField_ = FocusedField::None;
+    tourW_ = 0.0f;
+    goToTourStep(0);
+}
+
+void AppUi::goToTourStep(int step) {
+    if (step < 0) return;
+    if (step >= static_cast<int>(tourSteps().size())) {
+        endTour();
+        return;
+    }
+    tourBefore_ = tourStep_;
+    tourPosBefore_ = tourPos_;
+    tourStep_ = tourDrawn_ = step;
+    tourStepT_ = tourStepVel_ = 0.0f;
+    const TourStep& s = tourSteps()[static_cast<size_t>(step)];
+    tourSample_ = s.tab == ActiveTab::RemoteSession;
+    switchTab(tourSample_ ? ActiveTab::Dashboard : s.tab);
+    sessMore_ = s.regions.front() == "sess_more";   // that step explains the open menu
+    widgetAnims_["side_page"].toggleT = tourSample_ ? 0.0f : theme::sidebarWidth;   // no slide: the opening goes where things are
+    if (s.tab == ActiveTab::Settings) {
+        openSettingsPage(s.page);
+        settingsJump_ = s.page == SettingsPage::Access ? "Incoming connections" : "Picture";   // the group it explains
+    }
+    sideScroll_ = 1.0e6f;   // the tools are the last rows of the sidebar
+    shell_->invalidate();
+}
+
+void AppUi::endTour() {
+    if (tourStep_ < 0) return;
+    tourStep_ = -1;
+    tourSample_ = sessMore_ = false;
+    settingsJump_.clear();
+    switchTab(tourReturn_.tab);
+    openSettingsPage(tourReturn_.page);
+    settingsBack_ = tourReturn_.settingsBack;
+    settingsMaxScroll_ = settingsScrollOffset_ = settingsScrollTarget_ = tourReturn_.settingsScroll;   // the limit was the last step's page's
+    sideScroll_ = tourReturn_.sideScroll;
+    showFileDrawer_ = tourReturn_.drawer;
+    homeGridSelect_ = tourReturn_.gridSelect;
+    focusedField_ = tourReturn_.focus;
+    shell_->invalidate();
+}
+
+UiRect AppUi::tourTarget() const {
+    if (tourStep_ < 0) return {};
+    std::optional<UiRect> lit;
+    auto add = [&](const UiRect& r) {
+        if (r.width() < 1.0f || r.height() < 1.0f || r.right <= 0.0f || r.bottom <= 0.0f) return;   // folded away or scrolled out
+        lit = lit ? UiRect{ std::min(lit->left, r.left), std::min(lit->top, r.top), std::max(lit->right, r.right), std::max(lit->bottom, r.bottom) } : r;
+    };
+    for (const std::string& id : tourSteps()[static_cast<size_t>(tourStep_)].regions) {
+        if (id == "home_list") add(homeListRect_);
+        if (id == "stage") add(stageRect_);
+        for (const ClickRegion& c : clickRegions_) if (c.id == id) add(c.rect);
+    }
+    if (!lit) return {};
+    const UiRect r = lit->inflate(6.0f, 4.0f);
+    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, frameWidth_), std::min(r.bottom, frameHeight_) };
+}
+
+// The real session bar over a drawing of somebody's desktop
+void AppUi::drawTourSample(const UiRect& bounds) {
+    ViewerSessionStats stats;
+    stats.state = ViewerConnectionState::Connected;
+    stats.remoteHostname = "Sample computer";
+    stats.fps = 30.0f;
+    drawSessionBar({ bounds.left, bounds.top, bounds.right, bounds.top + theme::barHeight }, stats);
+    stageRect_ = { bounds.left, bounds.top + theme::barHeight, bounds.right, bounds.bottom };
+    fillRoundRect(stageRect_, 0.0f, COL_STAGE_BG);
+
+    // Drawn on a screen of 160 by 90
+    const float s = std::min(stageRect_.width() / 160.0f, stageRect_.height() / 90.0f);
+    const float ox = stageRect_.centerX() - 80.0f * s, oy = stageRect_.centerY() - 45.0f * s;
+    auto box = [&](float x, float y, float w, float h, float r, ui::Color c) { fillRoundRect({ ox + x * s, oy + y * s, ox + (x + w) * s, oy + (y + h) * s }, r * s, c); };
+    const ui::Color paper = rgba(255, 255, 255), line = rgba(214, 219, 228), frame = rgba(236, 239, 244), accent = rgba(74, 124, 201);
+    box(0, 0, 160, 90, 0, rgba(58, 92, 138));
+    for (int i = 0; i < 3; ++i) box(5, 6.0f + 12.0f * i, 7, 7, 1.2f, i == 1 ? rgba(240, 196, 92) : rgba(226, 233, 243));   // icons
+    box(24, 9, 76, 56, 1.6f, frame);   // a document
+    box(24, 14, 76, 51, 1.6f, paper);
+    box(30, 20, 30, 3, 0.6f, accent);
+    for (int i = 0; i < 7; ++i) box(30, 28.0f + 5.0f * i, i % 3 == 2 ? 42.0f : 62.0f, 1.8f, 0.6f, line);
+    box(88, 30, 56, 44, 1.6f, frame);   // a chart in front of it
+    box(88, 35, 56, 39, 1.6f, paper);
+    for (int i = 0; i < 5; ++i) box(95.0f + 9.0f * i, 66.0f - 5.0f * (i + 1), 5, 5.0f * (i + 1), 0.6f, i == 4 ? accent : line);
+    box(0, 83, 160, 7, 0, rgba(30, 41, 59));   // the taskbar
+    for (int i = 0; i < 4; ++i) box(6.0f + 7.5f * i, 84.5f, 4, 4, 0.8f, i == 0 ? accent : rgba(148, 163, 184));
+}
+
+// The app stays in view, dimmed around the part a step explains; the opening and the box glide there on one spring
+void AppUi::drawTour(float width, float height) {
+    const bool live = tourStep_ >= 0;
+    if (live) {
+        const float boxH = 104.0f + canvas_->measureTextBlock(tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
+        const float gap = 12.0f, edge = 12.0f;
+        const UiRect lit = tourTarget();
+        const bool none = lit.width() < 1.0f;
+        float x = (width - kTourBoxW) * 0.5f, y = (height - boxH) * 0.5f;
+        if (!none) {
+            // Beside a tall thing, under or over a wide one; inside only what fills the window
+            const float midX = lit.centerX() - kTourBoxW * 0.5f, midY = lit.centerY() - boxH * 0.5f;
+            const std::array<ui::Point, 4> spots = { { { lit.right + gap, midY }, { lit.left - gap - kTourBoxW, midY }, { midX, lit.bottom + gap }, { midX, lit.top - gap - boxH } } };
+            const std::array<bool, 4> fits = { spots[0].x + kTourBoxW <= width - edge, spots[1].x >= edge, spots[2].y + boxH <= height - edge, spots[3].y >= edge };
+            const bool beside = lit.width() < kTourBoxW && lit.height() > 60.0f;
+            x = midX;
+            y = lit.bottom - boxH - 2.0f * gap;
+            for (size_t i : beside ? std::array<size_t, 4>{ 0, 1, 2, 3 } : std::array<size_t, 4>{ 2, 3, 0, 1 }) {
+                if (!fits[i]) continue;
+                x = spots[i].x;
+                y = spots[i].y;
+                break;
+            }
+        }
+        x = std::max(edge, std::min(x, width - kTourBoxW - edge));
+        y = std::max(edge, std::min(y, height - boxH - edge));
+        const float cx = x + kTourBoxW * 0.5f, cy = y + boxH * 0.5f;   // nothing to light: the opening closes behind the box
+        const TourPlace to = { none ? cx : lit.left, none ? cy : lit.top, none ? cx : lit.right, none ? cy : lit.bottom, x, y, boxH };
+        const bool jump = g_reduceMotion || tourW_ != width || tourH_ != height;   // a resized window takes it along
+        tourW_ = width;
+        tourH_ = height;
+        for (size_t i = 0; i < to.size(); ++i)
+            if (UiPlatform::stepMotion(tourPos_[i], tourVel_[i], to[i], theme::motion::panel.omega, theme::motion::panel.zeta, lastDt_, 0.1f, jump)) inlineAnimActive_ = true;
+        clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "tour_scrim", []() {}, false });
+    }
+
+    const float alpha = std::clamp(tourAnimT_, 0.0f, 1.0f), t = std::clamp(tourStepT_, 0.0f, 1.0f);
+    auto dimAround = [&](const UiRect& o, float a) {
+        ui::Path p;
+        p.moveTo(0.0f, 0.0f);
+        p.lineTo(width, 0.0f);
+        p.lineTo(width, height);
+        p.lineTo(0.0f, height);
+        p.close();
+        const float r = std::min({ 12.0f, o.width() * 0.5f, o.height() * 0.5f });
+        if (r > 0.5f) {   // drawn the other way round, so it is a hole in every canvas
+            p.moveTo(o.left + r, o.top);
+            p.arcTo(o.left, o.top + r, r, false, false);
+            p.lineTo(o.left, o.bottom - r);
+            p.arcTo(o.left + r, o.bottom, r, false, false);
+            p.lineTo(o.right - r, o.bottom);
+            p.arcTo(o.right, o.bottom - r, r, false, false);
+            p.lineTo(o.right, o.top + r);
+            p.arcTo(o.right - r, o.top, r, false, false);
+            p.close();
+        }
+        canvas_->fillPath(p, rgba(0, 0, 0, 0.55f * a));
+    };
+    if (g_reduceMotion && tourBefore_ >= 0 && t < 1.0f) {   // nothing moves: the old place fades into the new one
+        dimAround(tourOpening(tourPosBefore_), alpha * (1.0f - t));
+        dimAround(tourOpening(tourPos_), alpha * t);
+        drawTourBox(tourBox(tourPosBefore_), tourBefore_, alpha * (1.0f - t), 1.0f, false);
+        drawTourBox(tourBox(tourPos_), tourDrawn_, alpha * t, 1.0f, live);
+    } else {
+        dimAround(tourOpening(tourPos_), alpha);
+        drawTourBox(tourBox(tourPos_), tourDrawn_, alpha, t, live);
+    }
+}
+
+void AppUi::drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live) {
+    const TourStep& s = tourSteps()[static_cast<size_t>(step)];
+    const int count = static_cast<int>(tourSteps().size());
+    const size_t regions = clickRegions_.size();
+    canvas_->pushOpacity(alpha);
+    drawCardSurface(box, 14.0f, 1.0f);
+    const float x = box.left + 18.0f, rx = box.right - 18.0f, by = box.bottom - 46.0f;
+    canvas_->pushOpacity(wordsAlpha);
+    drawText(s.title, { x, box.top + 14.0f, rx, box.top + 36.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
+    drawText(s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    canvas_->popOpacity();
+    drawText(std::to_string(step + 1) + " of " + std::to_string(count), { x, by, x + 70.0f, by + 30.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
+    const bool last = step + 1 == count;
+    float right = rx;
+    auto place = [&](float w) {
+        const UiRect r = { right - w, by, right, by + 30.0f };
+        right = r.left - 8.0f;
+        return r;
+    };
+    drawButton("tour_next", place(60.0f), last ? "Done" : "Next", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.0f,
+               [this]() { goToTourStep(tourStep_ + 1); }, ui::FontRole::Small);
+    if (step > 0) drawButton("tour_back", place(56.0f), "Back", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() { goToTourStep(tourStep_ - 1); }, ui::FontRole::Small);
+    if (!last) drawButton("tour_skip", place(50.0f), "Skip", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 7.0f, [this]() { endTour(); }, ui::FontRole::Small);
+    canvas_->popOpacity();
+    if (!live) clickRegions_.erase(clickRegions_.begin() + static_cast<std::ptrdiff_t>(regions), clickRegions_.end());   // fading away
+}
+
+void AppUi::drawWelcomeCard(float width, float height, float progress) {
+    const float alpha = std::clamp(progress, 0.0f, 1.0f);
+    fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(0, 0, 0, 0.30f * alpha));
+
+    const float mw = 400.0f, mh = 244.0f;
+    const UiRect card = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
+    if (showWelcome_) clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "tour_scrim", []() {}, false });
+
+    const float scale = g_reduceMotion ? 1.0f : 0.96f + 0.04f * progress;
+    canvas_->setTransform(ui::Transform2D::scale(scale, scale, card.centerX(), card.centerY()));
+    canvas_->pushOpacity(alpha);   // the card and its words fade as one
+    drawCardSurface(card, 18.0f, 1.0f);
+
+    const float mx = card.left + 28.0f, mrx = card.right - 28.0f;
+    float my = card.top + 28.0f;
+    drawAppIcon({ card.centerX() - 28.0f, my, card.centerX() + 28.0f, my + 56.0f });
+    my += 72.0f;
+    drawText("Welcome to CppDesk", { mx, my, mrx, my + 28.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY, ui::HAlign::Center);
+    my += 32.0f;
+    drawText("Want a quick tour? It takes about a minute.", { mx, my, mrx, my + 22.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY, ui::HAlign::Center);
+    my += 48.0f;
+    const float btnW = (mrx - mx - 12.0f) * 0.5f;
+    const size_t regions = clickRegions_.size();
+    drawButton("tour_welcome_skip", { mx, my, mx + btnW, my + 36.0f }, "Skip", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
+               [this]() { answerWelcome(false); }, ui::FontRole::Small);
+    drawButton("tour_welcome_start", { mrx - btnW, my, mrx, my + 36.0f }, "Take the tour", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { answerWelcome(true); }, ui::FontRole::Small);
+    if (!showWelcome_) clickRegions_.erase(clickRegions_.begin() + static_cast<std::ptrdiff_t>(regions), clickRegions_.end());   // fading away
+
+    canvas_->popOpacity();
+    canvas_->setTransform(ui::Transform2D::identity());
+}
+
 void AppUi::openRecordingPlayer(const std::string& filePath) {
     if (!recordingPlayer_) {
         recordingPlayer_ = std::make_unique<SessionRecordingPlayer>();
@@ -6609,6 +7262,7 @@ void AppUi::openRecordingPlayer(const std::string& filePath) {
     hasTrimIn_ = false;
     hasTrimOut_ = false;
     showRecordingPlayer_ = true;
+    if (focusedField_ != FocusedField::RemoteCanvas) focusedField_ = FocusedField::None;   // its keys are not for a box behind it
     shell_->invalidate();
 }
 
@@ -6690,7 +7344,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
 
     // Frame presentation
     if (recordingPlayer_ && recordingPlayer_->isOpen()) {
-        if (recordingPlayer_->hasNewFrame()) {
+        if (!drawingAgain_ && recordingPlayer_->hasNewFrame()) {
             std::vector<uint8_t> frameBgra;
             int fw = 0, fh = 0;
             recordingPlayer_->copyCurrentFrameBgra(frameBgra, fw, fh);
@@ -6819,7 +7473,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                [this]() {
                    if (recordingPlayer_) recordingPlayer_->stepFrame(-1);
                }, ui::FontRole::Small);
-    drawIcon(UiIcon::StepBack, prevBtn.centerX(), prevBtn.centerY(), COL_TEXT_PRIMARY, 0.85f);
+    drawIcon(UiIcon::StepBack, prevBtn.centerX(), prevBtn.centerY(), COL_TEXT_PRIMARY);
     cx = prevBtn.right + 6.0f;
 
     // Play/Pause Toggle
@@ -6830,7 +7484,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                [this]() {
                    if (recordingPlayer_) recordingPlayer_->togglePlayPause();
                }, ui::FontRole::Small);
-    drawIcon(playing ? UiIcon::Pause : UiIcon::Play, playBtn.centerX(), playBtn.centerY(), COL_TEXT_ON_ACCENT, 0.85f);
+    drawIcon(playing ? UiIcon::Pause : UiIcon::Play, playBtn.centerX(), playBtn.centerY(), COL_TEXT_ON_ACCENT);
     cx = playBtn.right + 6.0f;
 
     // Step Next >|
@@ -6840,7 +7494,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                [this]() {
                    if (recordingPlayer_) recordingPlayer_->stepFrame(+1);
                }, ui::FontRole::Small);
-    drawIcon(UiIcon::StepForward, nextBtn.centerX(), nextBtn.centerY(), COL_TEXT_PRIMARY, 0.85f);
+    drawIcon(UiIcon::StepForward, nextBtn.centerX(), nextBtn.centerY(), COL_TEXT_PRIMARY);
     cx = nextBtn.right + 14.0f;
 
     // Speed chips: 0.5x, 1x, 2x, 4x
@@ -6920,13 +7574,13 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                        showToast("Open a recording first", true);
                        return;
                    }
-                   std::string dir = network_.fileTransferManager().receiveDirectory();
-                   std::string outPath = (std::filesystem::path(dir) / ("Trimmed_" + std::to_string(shell_->nowMs()) + ".avi")).string();
+                   const std::string outPath = newReceivedFile("Clip", ".avi").string();
                    uint32_t sF = hasTrimIn_ ? trimInFrame_ : 0;
                    uint32_t eF = hasTrimOut_ ? trimOutFrame_ : (recordingPlayer_->totalFrames() - 1);
                    if (recordingPlayer_->trimClip(outPath, sF, eF)) {
                        std::string fname = std::filesystem::path(outPath).filename().string();
-                       showToast("Clip saved: " + fname);
+                       showToast("Clip saved: " + fname, false, 6000);
+                       toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(outPath).parent_path()]() { shell_->openFolder(dir); } };
                    } else {
                        showToast("Couldn't save the clip", true);
                    }
@@ -6941,16 +7595,16 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                        showToast("Open a recording first", true);
                        return;
                    }
-                   std::string dir = network_.fileTransferManager().receiveDirectory();
 #if defined(_WIN32)
                    const char* snapExt = ".png";
 #else
                    const char* snapExt = ".bmp";
 #endif
-                   std::string outPath = (std::filesystem::path(dir) / ("Snapshot_" + std::to_string(shell_->nowMs()) + snapExt)).string();
+                   const std::string outPath = newReceivedFile("Snapshot", snapExt).string();
                    if (recordingPlayer_->exportSnapshot(outPath)) {
                        std::string fname = std::filesystem::path(outPath).filename().string();
-                       showToast("Snapshot saved: " + fname);
+                       showToast("Snapshot saved: " + fname, false, 6000);
+                       toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(outPath).parent_path()]() { shell_->openFolder(dir); } };
                    } else {
                        showToast("Couldn't save the snapshot", true);
                    }
@@ -7018,6 +7672,17 @@ void AppUi::updateTotpQrMatrix() {
     totpQrMatrixSize_ = qr.size();
 }
 
+void AppUi::submitTotpCode() {
+    if (totpSent_) return;   // the sixth digit sent it, and Enter often follows
+    if (totpModalInput_.size() == 6) {
+        totpSent_ = true;
+        totpModalError_.clear();
+        network_.submitViewerTotpCode(totpModalInput_);
+    } else if (!totpModalInput_.empty() || totpModalError_.empty()) {   // an empty box after a wrong code: that message stays
+        totpModalError_ = "Enter all 6 digits.";
+    }
+}
+
 void AppUi::drawTotpChallengeModal(float clientW, float clientH) {
     if (!showTotpModal_ && totpModalAnimT_ <= 0.004f) return;
 
@@ -7080,14 +7745,7 @@ void AppUi::drawTotpChallengeModal(float clientW, float clientH) {
 
     UiRect verifyBtn = { cancelBtn.right + 12.0f, my, mrx, my + 36.0f };
     drawButton("modal_totp_submit", verifyBtn, "Connect",
-               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                   if (totpModalInput_.size() == 6) {
-                       network_.submitViewerTotpCode(totpModalInput_);
-                       totpModalError_.clear();
-                   } else {
-                       totpModalError_ = "Enter all 6 digits.";
-                   }
-               }, ui::FontRole::Small);
+               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() { submitTotpCode(); }, ui::FontRole::Small);
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
@@ -7270,12 +7928,22 @@ void AppUi::drawWhiteboardOverlay(const UiRect& canvasRect) {
                }, ui::FontRole::BodyBold);
 }
 
+bool frameRateLow(float fps, uint8_t chosen) { return fps < static_cast<float>(chosen) * 25.0f / 30.0f; }
+
+std::string formatElapsed(uint64_t ms) {
+    const unsigned long long sec = ms / 1000;
+    char buf[40];
+    if (sec >= 3600) std::snprintf(buf, sizeof(buf), "%llu:%02llu:%02llu", sec / 3600, sec / 60 % 60, sec % 60);
+    else std::snprintf(buf, sizeof(buf), "%llu:%02llu", sec / 60, sec % 60);
+    return buf;
+}
+
 void AppUi::drawPerformanceHud(const UiRect& stageRect, float alpha) {
     if (hudAnimT_ <= 0.01f || alpha <= 0.01f) return;
     const float t = std::clamp(hudAnimT_, 0.0f, 1.0f) * std::clamp(alpha, 0.0f, 1.0f);
     const ViewerSessionStats stats = network_.viewerStats();
 
-    const UiRect card = { stageRect.right - 264.0f, stageRect.top + 14.0f, stageRect.right - 14.0f, stageRect.top + 206.0f };
+    const UiRect card = { stageRect.right - 264.0f, stageRect.top + 14.0f, stageRect.right - 14.0f, stageRect.top + 227.0f };
     const float s = 0.96f + 0.04f * t;
     canvas_->setTransform(ui::Transform2D::scale(s, s, card.right, card.top));
     canvas_->pushOpacity(t);
@@ -7295,8 +7963,11 @@ void AppUi::drawPerformanceHud(const UiRect& stageRect, float alpha) {
         y += 21.0f;
     };
     char buf[96];
-    std::snprintf(buf, sizeof(buf), "%.0f FPS", stats.fps);
-    row("Frame rate", buf, stats.frameWidth > 0 && stats.fps < 25.0f);
+    const SessionTab* tab = sessionTabs_.activeTab();
+    row("Connected", tab && stats.state == ViewerConnectionState::Connected && tab->connectedSinceTickMs != 0
+                         ? formatElapsed(shell_->nowMs() - tab->connectedSinceTickMs) : "-");
+    std::snprintf(buf, sizeof(buf), "%.0f of %u FPS", stats.fps, static_cast<unsigned>(stats.targetFps));
+    row("Frame rate", buf, stats.frameWidth > 0 && frameRateLow(stats.fps, stats.targetFps));
     std::snprintf(buf, sizeof(buf), "%d x %d", stats.frameWidth, stats.frameHeight);
     row("Picture", buf);
     std::snprintf(buf, sizeof(buf), "%u ms", stats.rttMs);
@@ -7322,11 +7993,13 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
         return;
     }
     float alpha = std::clamp(toastProgress, 0.0f, 1.0f);
-    float hiBw = std::max(220.0f, std::min(560.0f, width - 40.0f));
+    const float actionW = toastActionWidth();
+    float hiBw = std::max(220.0f, std::min(640.0f + actionW, width - 40.0f));
     float bw = std::min(std::max(toastWidth_, 220.0f), hiBw);
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
     UiRect r = UiRect{ (width - bw) * 0.5f, height - bh - 22.0f, (width + bw) * 0.5f, height - 22.0f }.offset(0.0f, slideY);
+    if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { if (!toastAction_ || toastAction_->label != "Undo") toastExpireTick_ = 0; }, false });   // a click closes it, but an Undo is not lost
 
     canvas_->pushOpacity(alpha);
     drawCardShadow(r, bh * 0.5f, 1.2f);
@@ -7341,14 +8014,38 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     } else {
         drawIcon(UiIcon::Check, mx, my, COL_TEXT_ON_ACCENT, 0.72f);
     }
-    const float undoW = undoRemoved_ ? 76.0f : 0.0f;
-    drawText(toastText_, { r.left + 28.0f, r.top, r.right - 18.0f - undoW, r.bottom },
+    drawText(toastText_, { r.left + 28.0f, r.top, r.right - 18.0f - actionW, r.bottom },
              ui::FontRole::BodyBold, COL_TEXT_PRIMARY, ui::HAlign::Center);
-    if (undoRemoved_) {
-        drawButton("toast_undo", { r.right - 6.0f - undoW, r.top + 6.0f, r.right - 6.0f, r.bottom - 6.0f }, "Undo",
-                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 14.0f, [this]() { undoHomeRemove(); }, ui::FontRole::Small);
+    if (toastAction_) {
+        drawButton("toast_action", { r.right - 6.0f - actionW, r.top + 6.0f, r.right - 6.0f, r.bottom - 6.0f }, toastAction_->label,
+                   COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 14.0f, [this, run = toastAction_->run]() {
+                       toastAction_.reset();
+                       toastExpireTick_ = 0;
+                       run();
+                       shell_->invalidate();
+                   }, ui::FontRole::Small);
     }
     canvas_->popOpacity();
+}
+
+float AppUi::toastActionWidth() const {
+    return toastAction_ ? std::max(76.0f, static_cast<float>(toastAction_->label.size()) * 7.6f + 24.0f) : 0.0f;
+}
+
+int AppUi::sliderPercent(const UiRect& track) const {
+    return std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
+}
+
+void AppUi::startVolumeDrag(std::function<void()> follow) {
+    volumeDrag_ = std::move(follow);
+    shell_->setMouseCapture(true);
+    volumeDrag_();
+}
+
+void AppUi::endVolumeDrag() {
+    volumeDrag_ = nullptr;
+    if (defaultVolumeEdit_) changeSettings([this](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(*defaultVolumeEdit_); });
+    defaultVolumeEdit_.reset();
 }
 
 void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
@@ -7375,7 +8072,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     strokeRoundRect(pop, 12.0f, COL_BORDER, 1.0f);
 
     const float x = pop.left + 16.0f, rx = pop.right - 16.0f, cy = pop.top + 32.0f;
-    drawIcon(muted ? UiIcon::SoundOff : UiIcon::Sound, x + 8.0f, cy, COL_TEXT_SECONDARY, 0.95f);
+    drawIcon(muted ? UiIcon::SoundOff : UiIcon::Sound, x + 8.0f, cy, COL_TEXT_SECONDARY);
     const UiRect track = { x + 32.0f, cy - 2.0f, rx - 50.0f, cy + 2.0f };
     const float at = track.left + track.width() * (muted ? 0.0f : static_cast<float>(vol) / 100.0f);
     fillRoundRect(track, 2.0f, COL_SEC_BTN_HV);
@@ -7385,9 +8082,11 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     drawText(muted ? "Off" : std::to_string(vol) + "%", { rx - 44.0f, cy - 10.0f, rx, cy + 10.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
     if (showAudioVolumePopup_) {
         clickRegions_.push_back({ track.inflate(8.0f, 12.0f), "audio_pop_slider", [this, track]() {
-            const int v = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
-            network_.setAudioVolume(v);
-            if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
+            startVolumeDrag([this, track]() {
+                const int v = sliderPercent(track);
+                network_.setAudioVolume(v);
+                if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
+            });
         }, false });
     }
     drawToggleSwitch("audio_pop_mute_btn", { x, pop.top + 54.0f, rx, pop.bottom - 10.0f }, muted, "Mute", [this, muted]() { network_.setAudioMuted(!muted); });
@@ -7395,14 +8094,14 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     canvas_->setTransform(prev);
 }
 
-bool AppUi::anyModalActive() const {
+bool AppUi::anyModalActive(bool besidesPlayer) const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
-           addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
+           showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
-           recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
+           (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
            runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
-           showUpdateRequiredModal_;
+           showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
 }
 
 bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const {
@@ -7521,6 +8220,18 @@ void AppUi::onMouseMove(float x, float y) {
         }
     }
 
+    if (volumeDrag_) {
+        if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
+            endVolumeDrag();
+            shell_->setMouseCapture(false);
+            shell_->invalidate();
+        } else {
+            volumeDrag_();
+            shell_->invalidate();
+            return;
+        }
+    }
+
     if (draggingPlayerScrubber_) {
         if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
             draggingPlayerScrubber_ = false;
@@ -7615,6 +8326,15 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         return;
     }
 
+    if (btn == MouseButtonId::Left && !isDown && volumeDrag_) {
+        mouseLeftDown_ = false;
+        pressedWidgetId_.clear();
+        endVolumeDrag();
+        shell_->setMouseCapture(false);
+        shell_->invalidate();
+        return;
+    }
+
     if (btn == MouseButtonId::Left && !isDown && draggingPlayerScrubber_) {
         mouseLeftDown_ = false;
         draggingPlayerScrubber_ = false;
@@ -7651,6 +8371,21 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
             }
         }
         return; // Block all other interaction while mandatory update is pending
+    }
+
+    // The welcome card and the tour take every click: only their own buttons and the window's answer
+    if (guiding()) {
+        if (btn != MouseButtonId::Left) return;
+        mouseLeftDown_ = isDown;
+        pressedWidgetId_.clear();
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
+        if (isDown && hit != clickRegions_.rend() && (hit->id.starts_with("tour_") || hit->id.starts_with("win_"))) {
+            pressedWidgetId_ = hit->id;
+            const std::function<void()> cb = hit->onClick;
+            cb();
+        }
+        shell_->invalidate();
+        return;
     }
 
     // Release active whiteboard stroke or remote canvas button even if released outside the canvas
@@ -7691,6 +8426,14 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         fleetPressedDesk_ = 0;
         if (btn == MouseButtonId::Left) mouseLeftDown_ = false;
         return;
+    }
+
+    if (btn == MouseButtonId::Middle && isDown) {   // on a session tab: closes it
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& c) { return c.rect.contains(x, y); });
+        if (hit != clickRegions_.rend() && (hit->id.starts_with("tab_chip_") || hit->id.starts_with("tab_close_"))) {
+            closeSessionTab(static_cast<uint32_t>(std::stoul(hit->id.substr(hit->id.rfind('_') + 1))));
+            return;
+        }
     }
 
     bool insideDrawer = false;
@@ -7815,7 +8558,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
                 }
                 return;
             }
-            if (remoteInputEnabled_) {
+            if (remoteInputEnabled_ && shell_->nowMs() >= retryClickUntilMs_) {
                 if (isDown) {
                     remoteCanvasPressedMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(btn));
                     flushPendingMouseMove();
@@ -7828,6 +8571,18 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
 void AppUi::onMouseWheel(int delta) {
     if (anyModalActive()) return;
+    // Over the sound button or its open slider: the volume. The cover behind the open slider does not count.
+    const auto under = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(),
+                                    [this](const ClickRegion& c) { return c.id != "audio_pop_scrim" && c.rect.contains(mouseX_, mouseY_); });
+    if (under != clickRegions_.rend() && (under->id == "sess_audio_btn" || under->id == "island_audio_btn" || under->id.starts_with("audio_pop_"))) {
+        volumeWheel_ += delta;
+        const int steps = volumeWheel_ / 120;   // a touchpad sends parts of a step
+        volumeWheel_ %= 120;
+        if (steps != 0) network_.setAudioVolume(network_.audioVolume() + steps * 5);
+        if (steps > 0 && network_.isAudioMuted()) network_.setAudioMuted(false);
+        shell_->invalidate();
+        return;
+    }
     if (showAudioInputMenu_ || showAudioOutputMenu_ || pickOpen_) {
         showAudioInputMenu_ = false;
         showAudioOutputMenu_ = false;
@@ -7838,7 +8593,10 @@ void AppUi::onMouseWheel(int delta) {
         float w = clientSizeDips().width;
         float drawerW = std::min(drawerWidth_, w * 0.48f);
         if (mouseX_ >= (w - drawerW - 14.0f)) {
-            if (drawerTab_ == DrawerTab::LiveChat) {
+            if (drawerTab_ == DrawerTab::FilesAndClip) {   // the upper bound is clamped while drawing
+                transferScroll_ = std::max(0, transferScroll_ + (delta > 0 ? -1 : 1));
+                shell_->invalidate();
+            } else if (drawerTab_ == DrawerTab::LiveChat) {
                 chatScrollOffset_ += (delta > 0 ? 1 : -1);
                 if (chatScrollOffset_ < 0) chatScrollOffset_ = 0;
                 shell_->invalidate();
@@ -7899,7 +8657,8 @@ void AppUi::onMouseWheel(int delta) {
 }
 
 void AppUi::onCharInput(char16_t ch) {
-    if (showUpdateRequiredModal_) {
+    if (shortcutHeld_ != 0) return;   // the letter of Ctrl+Alt+C, where the layout has one, is not for the chat box
+    if (showUpdateRequiredModal_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
         return;
     }
     if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas) {
@@ -7934,18 +8693,20 @@ void AppUi::onCharInput(char16_t ch) {
         maxLen = 6;
     }
 
+    const bool secret = focusedField_ == FocusedField::RemotePassword || focusedField_ == FocusedField::LocalPassword || focusedField_ == FocusedField::RelayAuthKey;
     bool bufferModified = false;
     if (ch == L'\b') {
         textinput::popLastCodePoint(*target);
+        bufferModified = true;
+    } else if (ch == 127) {   // Ctrl+Backspace
+        if (secret || isTotp) target->clear();   // never shows where the words in a password end
+        else textinput::popLastWord(*target);
         bufferModified = true;
     } else if (ch == 1) {
         target->clear();
         bufferModified = true;
     } else if (ch == 3) {
-        if (!target->empty() &&
-            focusedField_ != FocusedField::RemotePassword &&
-            focusedField_ != FocusedField::LocalPassword &&
-            focusedField_ != FocusedField::RelayAuthKey) {
+        if (!target->empty() && !secret) {
             copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {
@@ -7957,9 +8718,9 @@ void AppUi::onCharInput(char16_t ch) {
             showToast("Password saved");
             endPasswordEdit();
             return;   // the edited text is gone
-        } else if (focusedField_ == FocusedField::RelayServer && !relayServerEdit_.empty()) {
-            identity_.setRelayServerAddress(relayServerEdit_);
-            showToast("Relay server saved");
+        } else if (focusedField_ == FocusedField::RelayServer || focusedField_ == FocusedField::RelayAuthKey || focusedField_ == FocusedField::StunServer) {
+            saveNetworkSettings();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not reconnect again and again
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {
@@ -7980,6 +8741,7 @@ void AppUi::onCharInput(char16_t ch) {
             navigateFilePane(1, fileBrowserInputRemotePath_);
         } else if (focusedField_ == FocusedField::FileBrowserNewDir || focusedField_ == FocusedField::FileBrowserRename) {
             submitFileBrowserModal();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to send the selected file
             return;
         } else if (focusedField_ == FocusedField::RunTaskCommand || focusedField_ == FocusedField::RunTaskWorkingDir) {
             submitRunTask();
@@ -7991,6 +8753,8 @@ void AppUi::onCharInput(char16_t ch) {
             identity_.updateSettings(ns);
             network_.configurePrivacyCurtain(ns.privacyCustomNotice, ns.privacyBrandName, ns.privacyShowDeskId);
             showToast("Privacy screen updated");
+        } else if (focusedField_ == FocusedField::PrivacyKeywords) {
+            saveWindowTitles();
         } else if (focusedField_ == FocusedField::TotpEnrollTestCode) {
             if (totpEnrollCodeEdit_.size() == 6) {
                 if (identity_.totpManager().verifyCode(totpEnrollCodeEdit_)) {
@@ -8009,12 +8773,15 @@ void AppUi::onCharInput(char16_t ch) {
                 totpEnrollFeedback_ = "Enter all 6 digits.";
             }
         } else if (focusedField_ == FocusedField::TotpModalCode) {
-            if (totpModalInput_.size() == 6) {
-                network_.submitViewerTotpCode(totpModalInput_);
-                totpModalError_.clear();
-            } else {
-                totpModalError_ = "Enter all 6 digits.";
-            }
+            submitTotpCode();
+        } else if (showPortForwardModal_) {
+            addForwardRule();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it adds one rule
+            return;
+        } else if (showAddressBookEditModal_) {
+            saveDeskEdit();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to connect to the selected desk
+            return;
         }
     } else if (ch == L'\t') {
         if (showTotpModal_) {
@@ -8062,16 +8829,26 @@ void AppUi::onCharInput(char16_t ch) {
     }
 
     if (focusedField_ == FocusedField::ScratchpadText && bufferModified) {
-        network_.sendScratchpadText(*target);
+        network_.sendScratchpadText(notesDesk_, *target);
     } else if (focusedField_ == FocusedField::OmnibarInput && bufferModified) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
+    } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
+        submitTotpCode();
     }
 
     shell_->invalidate();
 }
 
 void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended) {
+    if (shortcutHeld_ != 0 && vk == shortcutHeld_) {
+        if (isDown) return;   // the key repeats while it is down, also once Ctrl and Alt are up
+        shortcutHeld_ = 0;
+    }
+    if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
+        if (!isDown) guideKeyHeld_ = 0;
+        if (isDown || vk != VK_SPACE) return;   // the remote desk may have seen Space go down before the player did
+    }
     if (showUpdateRequiredModal_) {
         if (isDown && vk == VK_ESCAPE && showPeerMismatchModal_) {
             showUpdateRequiredModal_ = false;
@@ -8080,8 +8857,40 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         return;
     }
+    if (guiding()) {
+        if (!isDown) return;
+        if (vk == VK_RETURN || vk == VK_ESCAPE) guideKeyHeld_ = vk;
+        if (showWelcome_) {
+            if (vk == VK_RETURN) answerWelcome(true);
+            else if (vk == VK_ESCAPE) answerWelcome(false);
+        } else if (vk == VK_RETURN || vk == VK_RIGHT) {
+            goToTourStep(tourStep_ + 1);
+        } else if (vk == VK_LEFT) {
+            goToTourStep(tourStep_ - 1);
+        } else if (vk == VK_ESCAPE) {
+            endTour();
+        }
+        return;
+    }
     // Not the right Alt: AltGr is Ctrl+Alt to Windows, and it types letters
     const bool ctrlAlt = shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_RMENU);
+    if (isDown && showRecordingPlayer_ && recordingPlayer_ && recordingPlayer_->isOpen() && !anyModalActive(true) && !activeFocusedTextBuffer() &&
+        !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_SHIFT)) {
+        bool used = true;
+        if (vk == VK_SPACE) {
+            recordingPlayer_->togglePlayPause();
+            guideKeyHeld_ = VK_SPACE;   // held down it is one press
+        }
+        else if (vk == VK_LEFT) recordingPlayer_->stepFrame(-1);
+        else if (vk == VK_RIGHT) recordingPlayer_->stepFrame(+1);
+        else if (vk == VK_HOME) recordingPlayer_->seekToFrame(0);
+        else if (vk == VK_END && recordingPlayer_->totalFrames() > 0) recordingPlayer_->seekToFrame(recordingPlayer_->totalFrames() - 1);
+        else used = false;
+        if (used) {
+            shell_->invalidate();
+            return;
+        }
+    }
     // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
     if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || ctrlAlt || !controllingRemote())) {
         if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
@@ -8097,6 +8906,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
+        }
+        if (explorerKey(vk)) return;
+        if (focusedField_ == FocusedField::TerminalInput && (vk == VK_UP || vk == VK_DOWN)) {
+            stepTerminalHistory(vk == VK_UP);
+            return;
         }
         if ((vk == 'P' || vk == 'p') && shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_SHIFT)) {
             showOmnibarModal_ = !showOmnibarModal_;
@@ -8125,6 +8939,49 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 if (top < homeScroll_) homeScroll_ = top;
                 else if (top + 60.0f > homeScroll_ + viewH) homeScroll_ = top + 60.0f - viewH;
             }
+            shell_->invalidate();
+            return;
+        }
+
+        if (homeFree()) {
+            const bool ctrl = shell_->isKeyDown(VK_CONTROL), other = shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU);
+            const HomeRow* sel = homeSel_ >= 0 && homeSel_ < static_cast<int>(homeRows_.size()) ? &homeRows_[static_cast<size_t>(homeSel_)] : nullptr;
+            if (!ctrl && !other && sel && sel->deskId > 0) {
+                if (vk == VK_F2) {
+                    openDeskEdit(*sel);
+                    shell_->invalidate();
+                    return;
+                }
+                if (vk == VK_DELETE && sel->saved && remoteIdInput_.empty() && remotePasswordInput_.empty()) {   // with text in a box, Delete is about the text
+                    removeHomeDesk(*sel);
+                    return;
+                }
+            }
+            if (vk == VK_F5) {
+                const bool wait = shell_->nowMs() <= toastExpireTick_ && (toastText_ == kLookingForDesks || (toastAction_ && toastAction_->label == "Undo"));
+                if (!wait) refreshNearby();   // held F5 asks once, and an Undo is not lost
+                return;
+            }
+            if (vk == 'F' && ctrl && !other) {
+                focusedField_ = FocusedField::RemoteId;
+                shell_->invalidate();
+                return;
+            }
+        }
+        if (showAddressBookEditModal_ && vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL)) {   // here, not as text: X11 types nothing for Shift+Tab
+            const bool back = shell_->isKeyDown(VK_SHIFT);
+            if (focusedField_ == FocusedField::EditAlias) focusedField_ = back ? FocusedField::EditNotes : FocusedField::EditTag;
+            else if (focusedField_ == FocusedField::EditTag) focusedField_ = back ? FocusedField::EditAlias : FocusedField::EditNotes;
+            else focusedField_ = back ? FocusedField::EditTag : FocusedField::EditAlias;
+            shell_->invalidate();
+            return;
+        }
+
+        if (showPortForwardModal_ && vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL)) {
+            const bool back = shell_->isKeyDown(VK_SHIFT);
+            if (focusedField_ == FocusedField::ForwardLocal) focusedField_ = back ? FocusedField::ForwardDesc : FocusedField::ForwardTarget;
+            else if (focusedField_ == FocusedField::ForwardTarget) focusedField_ = back ? FocusedField::ForwardLocal : FocusedField::ForwardDesc;
+            else focusedField_ = back ? FocusedField::ForwardTarget : FocusedField::ForwardLocal;
             shell_->invalidate();
             return;
         }
@@ -8173,6 +9030,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
+            if (endAsk_.first != 0 && showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics && !anyModalActive()) {
+                endAsk_ = {};
+                shell_->invalidate();
+                return;
+            }
             if (showAudioInputMenu_ || showAudioOutputMenu_ || pickOpen_) {
                 showAudioInputMenu_ = false;
                 showAudioOutputMenu_ = false;
@@ -8209,7 +9071,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
             if (showAddressBookEditModal_) {
-                showAddressBookEditModal_ = false;
+                closeDeskEdit();
                 shell_->invalidate();
                 return;
             }
@@ -8295,6 +9157,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
             if (showFileDrawer_) {
+                endAsk_ = {};
                 showFileDrawer_ = false;
                 shell_->invalidate();
                 return;
@@ -8326,6 +9189,12 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         // Remote Hotkeys: Ctrl+Alt+[1-9], Ctrl+Alt+0, Ctrl+Alt+G, Ctrl+Alt+L, Ctrl+Alt+D, Ctrl+Alt+Del
         if (activeTab_ == ActiveTab::RemoteSession && ctrlAlt) {
+            if (vk == 'S' || (vk == 'C' && !anyModalActive())) {
+                shortcutHeld_ = vk;
+                if (vk == 'S') saveRemoteScreenshot();
+                else toggleChat();
+                return;
+            }
             if (vk == '0' || vk == 'G' || vk == 'g') {
                 network_.selectRemoteMonitor(-1);
                 showToast("Showing all displays");
@@ -8466,7 +9335,16 @@ void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
         network_.disconnectViewer();
     }
     // What the PC of the session being left proved stays with its tab, for going back to it
-    if (SessionTab* left = sessionTabs_.getTab(dialedTabId_)) left->hostKey = network_.viewerHostKey();
+    SessionTab* left = sessionTabs_.getTab(dialedTabId_);
+    if (left) left->hostKey = network_.viewerHostKey();
+    if (dialedTabId_ != newTab->id) {   // a command in the terminal box never goes along to another desk
+        terminalInputText_.clear();
+        for (SessionTab* tab : { left, newTab }) {
+            if (!tab) continue;
+            tab->termAt = tab->termHistory.size();
+            tab->termDraft.clear();
+        }
+    }
     dialedTabId_ = newTab->id;
     if (!isSameDesk) {
         hardResetViewerUiState();
@@ -8528,6 +9406,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         prevViewerState_ = ViewerConnectionState::Disconnected;
         network_.disconnectViewer();
         hardResetViewerUiState();
+        terminalInputText_.clear();
     }
 
     sessionTabs_.closeTab(tabId);
@@ -8619,6 +9498,23 @@ void AppUi::openPickFolderDialog(std::string& outPath) {
     });
 }
 
+// 2026-12-25_12-03-10, for file names
+std::string AppUi::fileTimeStamp() const {
+    const std::string now = localTime(std::time(nullptr), "%Y-%m-%d_%H-%M-%S");
+    return now.empty() ? std::to_string(shell_->nowMs()) : now;
+}
+
+// A name by date and time in the folder for received files that no file has yet
+std::filesystem::path AppUi::newReceivedFile(const std::string& prefix, const std::string& ext) const {
+    const std::filesystem::path dir = network_.fileTransferManager().receiveDirectory();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::string stem = prefix + "_" + fileTimeStamp();
+    std::filesystem::path path = dir / (stem + ext);
+    for (int n = 2; std::filesystem::exists(path, ec); ++n) path = dir / (stem + "_" + std::to_string(n) + ext);   // another one in the same second
+    return path;
+}
+
 bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h,
                                   const std::string& prefix, std::string& outFileName) {
     if (!bgra || w <= 0 || h <= 0) return false;
@@ -8628,12 +9524,8 @@ bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, i
     if (bgraSize < imgSize64) return false;
     const uint32_t imgSize = static_cast<uint32_t>(imgSize64);
 
-    std::string dir = network_.fileTransferManager().receiveDirectory();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-
-    outFileName = prefix + "_" + std::to_string(shell_->nowMs()) + ".bmp";
-    std::filesystem::path fullPath = std::filesystem::path(dir) / outFileName;
+    const std::filesystem::path fullPath = newReceivedFile(prefix, ".bmp");
+    outFileName = fullPath.filename().string();
 
     BmpFileHeader bfh{};
     bfh.bfType = 0x4D42;
@@ -8668,7 +9560,8 @@ void AppUi::saveRemoteScreenshot() {
 
     std::string fileName;
     if (saveBgraSnapshotToBmp(frameBufferBgra_.data(), frameBufferBgra_.size(), frameBufferW_, frameBufferH_, "Screenshot", fileName)) {
-        showToast("Saved " + fileName);
+        showToast("Saved " + fileName, false, 6000);
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(network_.fileTransferManager().receiveDirectory())]() { shell_->openFolder(dir); } };
     } else {
         showToast("Couldn't save the screenshot", true);
     }
@@ -8701,10 +9594,11 @@ void AppUi::toggleScreenRecording() {
             } else {
                 std::snprintf(szBuf, sizeof(szBuf), "%.1f KB", static_cast<double>(fsz) / 1024.0);
             }
-            showToast("Recording saved: " + fname + " (" + szBuf + ")");
+            showToast("Recording saved: " + fname + " (" + szBuf + ")", false, 6000);
         } else {
-            showToast("Recording saved: " + fname + "");
+            showToast("Recording saved: " + fname + "", false, 6000);
         }
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(path).parent_path()]() { shell_->openFolder(dir); } };
         shell_->invalidate();
     } else {
         if (frameBufferBgra_.empty() || frameBufferW_ <= 0 || frameBufferH_ <= 0) {
@@ -8717,24 +9611,7 @@ void AppUi::toggleScreenRecording() {
         std::error_code ec;
         std::filesystem::create_directories(recDir, ec);
 
-        std::time_t nowT = std::time(nullptr);
-        std::tm st{};
-        bool tmOk = false;
-#if defined(_WIN32)
-        tmOk = (localtime_s(&st, &nowT) == 0);
-#else
-        tmOk = (localtime_r(&nowT, &st) != nullptr);
-#endif
-        char nameBuf[128];
-        if (tmOk) {
-            std::snprintf(nameBuf, sizeof(nameBuf), "Recording_%04d-%02d-%02d_%02d-%02d-%02d.avi",
-                          st.tm_year + 1900, st.tm_mon + 1, st.tm_mday, st.tm_hour, st.tm_min, st.tm_sec);
-        } else {
-            std::snprintf(nameBuf, sizeof(nameBuf), "Recording_%llu.avi",
-                          static_cast<unsigned long long>(shell_->nowMs()));
-        }
-
-        std::filesystem::path fullPath = recDir / nameBuf;
+        std::filesystem::path fullPath = recDir / ("Recording_" + fileTimeStamp() + ".avi");
         if (sessionRecorder_.startRecording(fullPath.string(), frameBufferW_, frameBufferH_, 30,
                                             &SessionRecorder::steadyNowMs)) {
             sessionRecorder_.pushFrame(frameBufferBgra_.data(), frameBufferW_, frameBufferH_);
@@ -8760,10 +9637,43 @@ void AppUi::showChatNotSent() {
     showToast(network_.isCallerWaiting() ? "Not sent. Accept the connection first." : "Connect to a remote desk first", true);
 }
 
+void AppUi::toggleChat() {
+    if (showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat) {
+        showFileDrawer_ = false;
+        if (focusedField_ == FocusedField::ChatInput) focusedField_ = FocusedField::RemoteCanvas;   // not a box out of sight
+    } else {
+        if (focusedField_ == FocusedField::RemoteCanvas) network_.sendReleaseAllModifiers();   // the key-ups go to the chat box from here
+        if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
+        showFileDrawer_ = true;
+        drawerTab_ = DrawerTab::LiveChat;
+        network_.markChatRead();
+        focusedField_ = FocusedField::ChatInput;
+    }
+    shell_->invalidate();
+}
+
 void AppUi::sendTerminalFromInput() {
     if (terminalInputText_.empty()) return;
-    network_.sendTerminalCommand(terminalInputText_);
+    runTerminalCommand(terminalInputText_);
     terminalInputText_.clear();
+    shell_->invalidate();
+}
+
+void AppUi::runTerminalCommand(const std::string& cmd) {
+    network_.sendTerminalCommand(cmd);
+    SessionTab* tab = sessionTabs_.activeTab();
+    if (!tab) return;
+    if (tab->termHistory.empty() || tab->termHistory.back() != cmd) tab->termHistory.push_back(cmd);
+    if (tab->termHistory.size() > 100) tab->termHistory.erase(tab->termHistory.begin());
+    tab->termAt = tab->termHistory.size();
+}
+
+void AppUi::stepTerminalHistory(bool older) {
+    SessionTab* tab = sessionTabs_.activeTab();
+    if (!tab || (older ? tab->termAt == 0 : tab->termAt >= tab->termHistory.size())) return;
+    if (tab->termAt == tab->termHistory.size()) tab->termDraft = terminalInputText_;
+    tab->termAt += older ? -1 : 1;
+    terminalInputText_ = tab->termAt == tab->termHistory.size() ? tab->termDraft : tab->termHistory[tab->termAt];
     shell_->invalidate();
 }
 
@@ -8773,10 +9683,10 @@ void AppUi::toggleShortcutsModal() {
 }
 
 void AppUi::showToast(const std::string& message, bool isError, uint32_t durationMs) {
-    undoRemoved_.reset();
+    toastAction_.reset();
     toastText_ = message;
     toastIsError_ = isError;
-    toastExpireTick_ = shell_->nowMs() + durationMs;
+    toastExpireTick_ = shell_->nowMs() + (durationMs != 0 ? durationMs : isError ? 5000 : 3000);
     shell_->invalidate();
 }
 
@@ -9237,7 +10147,10 @@ float AppUi::drawHostPermissionCard(float x, float rx, float y, const ui::HostPe
 void AppUi::onFocusChanged(bool focused) {
     if (focused) systemReducedMotion_ = shell_->systemPrefersReducedMotion();
     if (!focused) {
+        guideKeyHeld_ = 0;
+        shortcutHeld_ = 0;
         mouseLeftDown_ = false;
+        endVolumeDrag();
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;
         draggingSettingsScrollbar_ = false;
@@ -9283,6 +10196,7 @@ void AppUi::onMouseLeave() {
 
 void AppUi::onCaptureLost() {
     mouseLeftDown_ = false;
+    endVolumeDrag();
     draggingRewindScrubber_ = false;
     draggingPlayerScrubber_ = false;
     draggingSettingsScrollbar_ = false;
@@ -9302,7 +10216,7 @@ void AppUi::onCaptureLost() {
 
 ui::CursorShape AppUi::cursorShape() const {
     if (hoveredIsTextInput_) return ui::CursorShape::IBeam;
-    if (!hoveredWidgetId_.empty()) return ui::CursorShape::Hand;
+    if (!hoveredWidgetId_.empty() && hoveredWidgetId_ != "tour_scrim") return ui::CursorShape::Hand;
     return ui::CursorShape::Arrow;
 }
 
@@ -9464,6 +10378,7 @@ void AppUi::onTick() {
         if (!glideHome) switchTab(ActiveTab::RemoteSession);
         // A new connection gets its own pairing offer, even when no tick saw the old one end
         pairOfferShown_ = showPairOfferModal_ = false;
+        loadOpenPage();
         scaleMode_ = static_cast<ScaleMode>(std::clamp<int>(identity_.settings().defaultScaleMode, 0, 3));
         if (vStats.remoteAddress.find("127.0.0.1") != std::string::npos ||
             vStats.remoteDeskId == identity_.deskId()) {
@@ -9493,6 +10408,9 @@ void AppUi::onTick() {
         }
         showToast(vStats.statusMessage, true);
         if (sessionTabs_.tabCount() <= 1) {
+            if (activeTab && vStats.retryHelps && !activeTab->targetInput.empty() && !glide_) {
+                toastAction_ = { "Try again", [this, id = activeTab->id]() { retryTab(id); } };
+            }
             switchTab(ActiveTab::Dashboard);
         }
     } else if (prevViewerState_ == ViewerConnectionState::Connected &&
@@ -9537,6 +10455,16 @@ void AppUi::onTick() {
                 curTab->remoteHostname = vStats.remoteHostname;
                 curTab->title = profile::splitWireName(vStats.remoteHostname).name;
             }
+        }
+    } else if (vStats.state == ViewerConnectionState::Disconnected || vStats.state == ViewerConnectionState::Error) {
+        if (prevViewerState_ != vStats.state) {
+            terminalInputText_.clear();
+            forgetRemoteSide();
+        }
+        if (SessionTab* ended = sessionTabs_.activeTab()) {   // what was typed goes with the session
+            ended->termHistory.clear();
+            ended->termAt = 0;
+            ended->termDraft.clear();
         }
     }
     prevViewerState_ = vStats.state;
@@ -9594,6 +10522,7 @@ void AppUi::onTick() {
         prevHostClientName_ = peerName(hostStatus.viewerHostname);
     }
     prevHostActive_ = hostStatus.active;
+    followNotesDesk();
 
     // Chat message notifications
     uint32_t unreadChat = network_.unreadChatCount();
@@ -9669,7 +10598,8 @@ void AppUi::onTick() {
         flushPendingMouseMove();
     }
 
-    glideTick(tickNow, vStats, hostStatus.active);
+    if (!guiding()) glideTick(tickNow, vStats, hostStatus.active);   // the pointer at an edge must not connect now
+    if (!guiding() && !snapshotFrozen_ && !identity_.settings().welcomeSeen && homeIdle()) showWelcome();
 
     bool micMonitoringActive = (activeTab_ == ActiveTab::Settings && network_.isVoiceMonitoring());
     const uint64_t rest = shell_->isWindowForeground() ? 125 : 1000;   // the caret and the breathing dot; behind other windows only the facts
@@ -9717,7 +10647,7 @@ void AppUi::onWindowDestroyed() {
 }
 
 void AppUi::startAutoConnect() {
-    if (!autoConnectTarget_.empty()) connectTo(autoConnectTarget_);
+    if (!autoConnectTarget_.empty()) connectTo(std::exchange(autoConnectTarget_, {}));
 }
 
 void AppUi::connectTo(const std::string& deskId) {
@@ -9740,6 +10670,10 @@ void AppUi::askToConnect(const std::string& deskId) {
 void AppUi::restoreFromTray(NotificationType contextType) {
     if (notificationMgr_) {
         notificationMgr_->stopFlash();
+    }
+    if (contextType == NotificationType::ChatMessage || contextType == NotificationType::FileTransferDone) {   // they asked for the panel
+        showWelcome_ = false;
+        endTour();
     }
     if (contextType == NotificationType::ChatMessage) {
         showFileDrawer_ = true;
@@ -9797,10 +10731,9 @@ void AppUi::onUpdateCheckDone(const UpdateInfo& info, bool manual) {
     shell_->invalidate();
 }
 
-void AppUi::onScratchpadUpdate(const ScratchpadUpdatePayload& p) {
-    if (focusedField_ != FocusedField::ScratchpadText) {
-        scratchpadTextEdit_ = p.text;
-    }
+void AppUi::onScratchpadUpdate(const ScratchpadUpdatePayload&) {
+    // Read again, not taken from the packet: it may be from the other session's desk, or older than what was typed since
+    scratchpadTextEdit_ = network_.scratchpadManager(notesDesk_).getText();
     shell_->invalidate();
 }
 
@@ -9870,15 +10803,12 @@ AppUi::AppUi(IdentityManager& identity, NetworkEngine& network, ui::PlatformShel
     systemReducedMotion_ = shell_->systemPrefersReducedMotion();
 
     // Unit star (outer radius 1), scaled and translated when drawn.
-    constexpr float PI = 3.14159265f;
-    constexpr float innerR = 0.42f;
+    std::vector<ui::Point> star;
     for (int i = 0; i < 10; ++i) {
-        float angle = -PI * 0.5f + i * (PI / 5.0f);
-        float r = (i % 2 == 0) ? 1.0f : innerR;
-        if (i == 0) unitStar_.moveTo(r * std::cos(angle), r * std::sin(angle));
-        else unitStar_.lineTo(r * std::cos(angle), r * std::sin(angle));
+        const float angle = 3.14159265f * (0.2f * static_cast<float>(i) - 0.5f), r = i % 2 == 0 ? 1.0f : 0.42f;
+        star.push_back({ r * std::cos(angle), r * std::sin(angle) });
     }
-    unitStar_.close();
+    unitStar_ = softShape(star, 0.05f);
 }
 
 AppUi::~AppUi() {
@@ -9918,7 +10848,24 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     if (snapshotFrozen_) animTimeSec_ = 10.0f;
     activeTooltips_.clear();
     updateActivePalette(smoothStepEase(themeAnimT_));
+    canvas.beginFrame(widthDip, heightDip, COL_BG_MAIN);
     drawFrame(widthDip, heightDip);
+    if (themeSpread_) {   // the same frame again in light, inside the circle; nothing moves in between
+        const float outside = std::exchange(themeAnimT_, 1.0f - themeAnimT_), dt = std::exchange(lastDt_, 0.0f);
+        const ui::Point c = themeSpreadFrom_;
+        const float corner = std::hypot(std::max(c.x, widthDip - c.x), std::max(c.y, heightDip - c.y));
+        drawingAgain_ = true;
+        activeTooltips_.clear();
+        updateActivePalette(themeAnimT_);
+        canvas.pushClipCircle(c.x, c.y, corner * std::clamp(themeSpreadT_, 0.0f, 1.0f));
+        canvas.fillRect({ 0.0f, 0.0f, widthDip, heightDip }, COL_BG_MAIN);
+        drawFrame(widthDip, heightDip);
+        canvas.popClip();
+        drawingAgain_ = false;
+        themeAnimT_ = outside;
+        lastDt_ = dt;
+    }
+    canvas.endFrame();
 }
 
 void AppUi::ensureAppIconImage() {
@@ -9933,13 +10880,13 @@ void AppUi::ensureAppIconImage() {
 // ---------------- Snapshot states (offscreen regression checks and headless tests) ----------------
 
 std::vector<std::string> AppUi::snapshotStateNames() {
-    return { "dashboard_light", "dashboard_dark", "theme_mid_blend", "settings_appearance", "settings_display",
+    return { "dashboard_light", "dashboard_dark", "theme_mid_blend", "theme_circle", "settings_appearance", "settings_display",
              "settings_audio", "settings_permissions", "settings_2fa", "settings_network", "settings_privacy",
              "settings_system", "settings_about", "settings_glide", "settings_profile", "session_view", "session_more_menu", "session_tabs_3", "session_busy", "session_waiting", "session_error", "session_reconnecting", "session_fullscreen", "session_tools", "drawer_file_transfer", "drawer_terminal", "drawer_notes",
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
              "modal_address_book", "modal_recording_player", "modal_omnibar", "toast", "tooltip",
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
-             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty",
+             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last",
              // Dark twins of the screens the redesign touched (light and dark are both first-class)
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
@@ -9958,6 +10905,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotFrozen_ = true;
     startupCheckTriggered_ = true;   // no update check: a snapshot must not touch the network
     snapshotPerFrame_ = nullptr;
+    themeSpread_ = false;
     snapshotHostPerms_.reset();
     snapshotHostPermsReturned_ = false;
     snapshotShareNotice_.reset();
@@ -9965,6 +10913,10 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotViewerState_.reset();
     snapshotSessionBusy_ = false;
     sideOpen_ = false;
+    showWelcome_ = name == "welcome";
+    tourStep_ = -1;
+    tourSample_ = false;
+    welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
     isFullscreen_ = floatingToolbarPinned_ = false;
     floatingToolbarY_ = -64.0f;
     showPerformanceHud_ = showRewindScrubber_ = showAudioVolumePopup_ = whiteboardActive_ = false;
@@ -10059,8 +11011,12 @@ void AppUi::applySnapshotState(const std::string& name) {
         displayNameEdit_ = "Jane";
     }
     network_.injectViewerFrameForTest({}, 0, 0);
-    if (name == "dashboard_light") {
+    if (name == "dashboard_light" || name == "welcome") {
         activeTab_ = ActiveTab::Dashboard;
+    } else if (name.starts_with("tour_")) {
+        activeTab_ = ActiveTab::Dashboard;
+        startTour();
+        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 4 : static_cast<int>(tourSteps().size()) - 1);
     } else if (name == "desk_popover") {
         activeTab_ = ActiveTab::Dashboard;
         deskPopover_ = true;
@@ -10079,6 +11035,15 @@ void AppUi::applySnapshotState(const std::string& name) {
         setDark(true);
         activeTab_ = ActiveTab::Dashboard;
         snapshotPerFrame_ = [](AppUi& a) { a.themeAnimT_ = 0.5f; a.themeAnimVel_ = 0.0f; };
+    } else if (name == "theme_circle") {   // the light window, half of it sucked in
+        setDark(true);
+        activeTab_ = ActiveTab::Dashboard;
+        snapshotPerFrame_ = [](AppUi& a) {
+            if (const auto r = a.regionRect("btn_theme")) a.themeSpreadFrom_ = { r->centerX(), r->centerY() };
+            a.themeSpread_ = true;
+            a.themeSpreadT_ = 0.5f;
+            a.themeSpreadVel_ = 0.0f;
+        };
     } else if (name == "session_view" || name == "session_more_menu") {
         if (name == "session_more_menu") { sessMore_ = true; sessMoreAnimT_ = 1.0f; }
         sessionTabs_.createTab(111222333, "111222333", "Office");   // a live session, else Sessions shows its empty state
@@ -10168,7 +11133,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         showRunTaskModal_ = true;
     } else if (name == "modal_address_book") {
         showAddressBookEditModal_ = true;
-        editingDeskId_ = 111222333;
+        editingDesk_.deskId = 111222333;
         editAliasInput_ = "Office Workstation";
     } else if (name == "modal_pair_offer") {
         showPairOfferModal_ = true;
@@ -10288,7 +11253,7 @@ void AppUi::applySnapshotState(const std::string& name) {
 }
 
 void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, float dropY) {
-    if (showUpdateRequiredModal_) {
+    if (showUpdateRequiredModal_ || guiding()) {
         return;
     }
     if (activeTab_ == ActiveTab::Fleet) {   // onto a tile: that PC only; anywhere else in the grid: every PC

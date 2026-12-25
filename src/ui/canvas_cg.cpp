@@ -287,7 +287,11 @@ void CGCanvas::strokePath(const Path& p, Color c, float width) {
     if (!inFrame_ || singularTransform_ || p.segments().empty()) return;
     buildPath(p);
     setStroke(c, width);
+    CGContextSaveGState(ctx_);   // the path is not part of what is saved
+    CGContextSetLineCap(ctx_, kCGLineCapRound);
+    CGContextSetLineJoin(ctx_, kCGLineJoinRound);
     CGContextStrokePath(ctx_);
+    CGContextRestoreGState(ctx_);
 }
 
 CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float wrapWidth) const {
@@ -435,6 +439,19 @@ void CGCanvas::pushClip(Rect r) {
     CGContextSaveGState(ctx_);
     CGContextClipToRect(ctx_, singularTransform_ ? CGRectZero : CGRectMake(r.left, r.top, r.right - r.left, r.bottom - r.top));
     stack_.push_back(Pushed::Clip);
+}
+
+void CGCanvas::pushClipCircle(float cx, float cy, float r) {
+    if (!inFrame_) return;
+    CGContextSaveGState(ctx_);
+    CGContextBeginPath(ctx_);
+    CGContextAddEllipseInRect(ctx_, singularTransform_ ? CGRectZero : CGRectMake(cx - r, cy - r, 2 * r, 2 * r));
+    CGContextClip(ctx_);
+    stack_.push_back(Pushed::Clip);
+}
+
+bool CGCanvas::circleIsSlow() const {
+    return ctx_ && CGBitmapContextGetWidth(ctx_) * CGBitmapContextGetHeight(ctx_) > kSlowCirclePixels;
 }
 
 void CGCanvas::popClip() {

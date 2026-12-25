@@ -321,6 +321,7 @@ struct CppDeskWindowMacImpl {
     }
     if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
         // A shortcut, not typing. Windows delivers Ctrl+letter as a control character (Ctrl+A is 1, C is 3).
+        if (event.keyCode == 0x33) { impl_->app->onText("\x7f"); return; }   // and Ctrl+Backspace as 127
         NSString* c = event.charactersIgnoringModifiers;
         unichar ch = c.length == 1 ? [c characterAtIndex:0] : 0;
         if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
@@ -578,6 +579,11 @@ public:
         @autoreleasepool {
             NSURL* u = [NSURL URLWithString:toNs(url)];
             if (u) [[NSWorkspace sharedWorkspace] openURL:u];
+        }
+    }
+    void openFolder(const std::filesystem::path& folder) override {
+        @autoreleasepool {
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:toNs(folder.string()) isDirectory:YES]];
         }
     }
     // Starting a second copy now would hit the single-instance lock; main re-executes after the loop instead.

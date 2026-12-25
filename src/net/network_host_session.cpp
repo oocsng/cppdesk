@@ -1,4 +1,5 @@
 #include "network_internal.hpp"
+#include "frame_pacer.hpp"
 #include "../core/cpace.hpp"
 #if defined(_WIN32)
 #include "../control/windows_service_manager.hpp"
@@ -294,6 +295,7 @@ void NetworkEngine::hostAcceptLoop() {
 void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
     hostSessionGen_.fetch_add(1);
     hostEncrypted_.store(false);
+    setNotesDesk(SessionTarget::Host, 0);
 
     auto cleanup = [&]() {
         stopHostAudioCapture();
@@ -769,6 +771,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             writeWirePicture(w, ownPicture());
             sendHostEncryptedPacket(PacketType::PROFILE_PICTURE, 0, w.buffer().data(), w.buffer().size());
         }
+        const auto pairedViewer = pairedLogin ? identity_.findPairedViewer(viewerId) : std::nullopt;
+        setNotesDesk(SessionTarget::Host, viewerId, pairedViewer ? ScratchpadManager::DeskKey(pairedViewer->publicKey) : std::nullopt);
 
         // Auto-provision virtual display if host is headless
         if (identity_.settings().autoVirtualDisplay && VirtualDisplayManager::isHostHeadless()) {
@@ -796,11 +800,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             wayland::ShareHub& hub;
             ~ShareNoticeReset() { if (!wayland::isShareEnd(hub.notice().state)) hub.setNotice({}); }
         } shareNoticeReset{shareHub_};
-        auto monitors = capturer.enumerateMonitors();
+        capturer.enumerateMonitors();
         capturer.selectMonitor(0);
 
         auto videoConfig = [&]() -> std::vector<uint8_t> {
             MonitorDesc cur = capturer.currentMonitor();
+            const auto& monitors = capturer.monitors();
             ByteWriter w;
             w.writeI32(cur.index);
             w.writeI32(cur.width);
@@ -827,9 +832,8 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         };
 
         auto broadcastMonitorList = [&]() -> bool {
-            monitors = capturer.enumerateMonitors();
             std::vector<uint8_t> monPayload;
-            serializeMonitorList(monitors, monPayload);
+            serializeMonitorList(capturer.enumerateMonitors(), monPayload);
             return sendHostEncryptedPacket(PacketType::MONITOR_LIST, 0, monPayload.data(), monPayload.size());
         };
 
@@ -1790,20 +1794,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             }
                             break;
                         }
-                        case PacketType::SCRATCHPAD_UPDATE: {
-                            ScratchpadUpdatePayload pad{};
-                            if (deserializeScratchpadUpdate(rpay.data(), rpay.size(), pad)) {
-                                if (scratchpadMgr_.handleRemoteUpdate(pad)) {
-                                    std::function<void(const ScratchpadUpdatePayload&)> cb;
-                                    {
-                                        std::lock_guard<std::mutex> lk(scratchpadCbMutex_);
-                                        cb = onScratchpadUpdate_;
-                                    }
-                                    if (cb) cb(pad);
-                                }
-                            }
+                        case PacketType::SCRATCHPAD_UPDATE:
+                            handleScratchpadPacket(viewerId, rpay);
                             break;
-                        }
                         case PacketType::COMMAND_PALETTE_EXEC: {
                             if (perms & PERM_INPUT) {
                                 CommandPaletteExecPayload execReq{};
@@ -1900,6 +1893,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         ScopedThreadJoiner joinReader{readerThread, endSession};
 
         // Main capture & streaming loop with 15 / 30 / 60 FPS pacing + Automatic Network Congestion FPS Drop
+        FramePacer pacer;
         uint64_t lastClipboardCheck = 0;
         ClipboardTextSender outgoingText;
         uint64_t lastDiagnosticsSend = 0;
@@ -1972,7 +1966,11 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 appliedCloakGen = curCloakGen;
                 applyPrivacyCloakConfig(capturer.privacyCloak());
             }
+            int sharedMon = capturer.currentMonitorIndex();
             const bool gotFrame = !pictureWaiting && capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
+            // The shared monitor got another number (one before it was unplugged): that is no wish for a different one
+            if (const int now = capturer.currentMonitorIndex(); now != sharedMon) requestedMonitor.compare_exchange_strong(sharedMon, now);
+            if (capturer.takeMonitorsChange()) monitorListRequested.store(true);
             if (wantKf && !gotFrame) forceKeyframeFlag.store(true);   // still owed: moves count on the viewer having it
             shareHub_.setNotice(capturer.shareNotice());
             if (std::string shareToken; capturer.takeRestoreTokenChange(shareToken)) shareHub_.pushToken(shareToken);
@@ -1986,15 +1984,12 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             }
             if (gotFrame) {
                 // Detect dynamic desktop resolution change mid-session
-                if (capturer.frameWidth() != currentMonDesc.width || capturer.frameHeight() != currentMonDesc.height) {
-                    {
-                        std::lock_guard<std::mutex> ml(monDescMutex);
-                        currentMonDesc = capturer.currentMonitor();
-                        currentMonDesc.width = capturer.frameWidth();
-                        currentMonDesc.height = capturer.frameHeight();
-                    }
-                    enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
+                bool tellViewer;
+                {
+                    std::lock_guard<std::mutex> ml(monDescMutex);
+                    tellViewer = updateSharedMonitor(currentMonDesc, capturer.currentMonitor(), capturer.frameWidth(), capturer.frameHeight());
                 }
+                if (tellViewer) enqueueHostPacketMove(PacketType::VIDEO_CONFIG, 0, videoConfig(), false);
 
                 if (!dirtyTiles.empty()) {
                     size_t estCap = 6;
@@ -2108,13 +2103,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                 }
             }
 
-            uint64_t elapsed = nowTickMs() - frameStart;
-            uint64_t targetInterval = (effectiveFps >= 60) ? 16 :
-                                      (effectiveFps >= 45) ? 22 :
-                                      (effectiveFps >= 30) ? 33 : 66;
-            if (elapsed < targetInterval) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(targetInterval - elapsed));
-            }
+            sleepUntilFrame(pacer.nextWake(std::chrono::steady_clock::now(), effectiveFps));
         }
 
         endSession();

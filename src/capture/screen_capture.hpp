@@ -14,9 +14,11 @@
 #include "virtual_display_manager.hpp"
 #include "privacy_cloak_manager.hpp"
 #include "wayland_helpers.hpp"
+#include "wgc_capture.hpp"
 
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 #include <string>
 #include <memory>
@@ -145,10 +147,16 @@ public:
     // Enumerate all connected displays
     std::vector<MonitorDesc> enumerateMonitors();
 
+    const std::vector<MonitorDesc>& monitors() const { return monitors_; }   // as last enumerated
+
+    // Which monitor to share now: the one last picked, else the one that was shared, else the nearest place, as on Windows
+    static int findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was, const std::string& picked);
+
     // Select active monitor index (0-based)
     bool selectMonitor(int monitorIndex);
     int currentMonitorIndex() const { return activeMonitorIdx_; }
     MonitorDesc currentMonitor() const { return activeMonitor_; }
+    bool takeMonitorsChange() { return std::exchange(monitorsChanged_, false); }   // X11: other monitors than last listed
 
     // Capture current screen and produce dirty tiles since previous frame
     bool captureDirtyTiles(
@@ -161,12 +169,17 @@ public:
     enum class DxgiRecoveryState { Active, FallbackGdi, Disabled };
     DxgiRecoveryState dxgiRecoveryState() const { return dxgiRecoveryState_; }
     void triggerDxgiAccessLostForTest();
+#if defined(_WIN32)
+    void refuseDuplicationForTest(bool wgcStarts);   // as on a PC that refuses duplication, or where WGC just failed too
+#endif
+    void misplaceMonitorForTest() { activeMonitor_.x -= 640; }   // as when the monitor has moved since the last picture
 
     // Raw frame access for tests
     int frameWidth() const { return frameW_; }
     int frameHeight() const { return frameH_; }
     const std::vector<uint8_t>& currentFrameBgra() const { return currentFrame_; }
     bool usingDxgi() const { return dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active; }
+    bool usingWgc() const;
 
     // Telemetry latency metrics
     float lastCaptureLatencyMs() const { return lastCaptureLatencyMs_; }
@@ -187,6 +200,7 @@ public:
     void setSoundSink(std::function<void(const int16_t* interleavedStereo, size_t frames)> sink) { soundSink_ = std::move(sink); }
     bool takeRestoreTokenChange(std::string& token);
     static int x11CaptureCallsForTest();   // how often the X11 capture path was entered (tests)
+    static int x11ConnectionsForTest();    // how many display connections capturing has opened (tests)
 
     // Privacy Cloak manager
     PrivacyCloakManager& privacyCloak() { return privacyCloak_; }
@@ -197,9 +211,11 @@ private:
     void releaseDxgi();
     void releaseGdiResources();
     bool captureViaDxgi(bool& outFrameUpdated, std::vector<RECT>& outDirtyRects, bool& outHasExplicitDirtyRects);
+    bool captureViaWgc();
     bool captureViaGdi();
     bool captureViaCoreGraphics();
     bool captureViaX11();
+    void followMonitorLayout();
     bool captureViaWayland();
     void addMovedTiles(uint8_t* dirtyMask, int cols, int rows, size_t dirtyCount, std::vector<EncodedTile>& outTiles);
     CursorState captureCursorState() const;
@@ -209,6 +225,11 @@ private:
     bool                      dxgiInitialized_ = false;
     DxgiRecoveryState         dxgiRecoveryState_ = DxgiRecoveryState::Active;
     uint64_t                  lastDxgiAttemptTick_ = 0;
+#if defined(_WIN32)
+    WgcCapture                wgc_;                         // used while duplicationRefused_
+    bool                      duplicationRefused_ = false;  // Windows never allows it here, or it cannot do the screen's format
+    uint64_t                  lastWgcAttemptTick_ = 0;
+#endif
     bool                      hasValidFrame_ = false;
 #if defined(__APPLE__)
     std::unique_ptr<MacCaptureStream> macStream_;
@@ -216,6 +237,10 @@ private:
     uint64_t                  macLastStartMs_ = 0;
     int                       macLogicalW_ = 0;
     int                       macLogicalH_ = 0;
+#endif
+#if defined(__linux__) || defined(__unix__)
+    struct X11State;
+    std::unique_ptr<X11State> x11_;   // released when a capture fails and at the end
 #endif
 
     // GDI handle recycling cache
@@ -238,6 +263,8 @@ private:
     std::vector<MonitorDesc>  monitors_;
     int                       activeMonitorIdx_ = 0;
     MonitorDesc               activeMonitor_;
+    std::string               pickedMonitor_;             // the name of the one last picked; another may stand in for it
+    bool                      monitorsChanged_ = false;
 
     int                       frameW_ = 0;
     int                       frameH_ = 0;

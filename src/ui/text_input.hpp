@@ -54,6 +54,16 @@ inline void popLastCodePoint(std::string& buf) {
     if (!buf.empty()) buf.pop_back();
 }
 
+// Ctrl+Backspace: removes the spaces at the end, then one run of letters or one run of punctuation (a path loses one part).
+inline void popLastWord(std::string& buf) {
+    auto space = [](unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    auto letter = [](unsigned char c) { return c >= 0x80 || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+    while (!buf.empty() && space(buf.back())) buf.pop_back();
+    if (buf.empty()) return;
+    const bool word = letter(buf.back());
+    while (!buf.empty() && !space(buf.back()) && letter(buf.back()) == word) buf.pop_back();
+}
+
 // Appends pasted UTF-8 text. Malformed bytes and unacceptable characters are skipped; stops at the first
 // character that does not fit in maxBytes.
 inline void appendUtf8Text(std::string& buf, const std::string& text, size_t maxBytes, bool allowNewline) {

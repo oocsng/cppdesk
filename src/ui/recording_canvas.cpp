@@ -158,6 +158,11 @@ void RecordingCanvas::pushClip(Rect r) {
     record("pushClip " + rect(r));
 }
 
+void RecordingCanvas::pushClipCircle(float cx, float cy, float r) {
+    ++clipDepth_;
+    record("pushClipCircle " + num(cx) + " " + num(cy) + " " + num(r));
+}
+
 void RecordingCanvas::popClip() {
     if (clipDepth_ > 0) --clipDepth_;
     record("popClip");
