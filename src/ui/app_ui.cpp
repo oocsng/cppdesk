@@ -3189,7 +3189,6 @@ void AppUi::drawGroup(const std::string& title, const std::vector<SettingRow>& r
     y = ry + 28.0f;
 }
 
-// A switch with its help on hover, or always in view when it is about security.
 // Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
 AppUi::SettingRow AppUi::askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes) {
     if (settingsAsk_ != button.id) {
@@ -3200,6 +3199,7 @@ AppUi::SettingRow AppUi::askFirst(std::string label, std::string detail, MenuEnt
                                                              { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
 }
 
+// A switch with its help on hover, or always in view when it is about security.
 AppUi::SettingRow AppUi::switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp) {
     return { showHelp ? 62.0f : 46.0f, [=, this](const UiRect& r) {
         if (!showHelp) {
