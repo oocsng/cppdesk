@@ -404,6 +404,9 @@ private:
     void openFilePaneEntry(int pane, int index);       // a folder opens, a file goes to the other desk
     void sendPaneFile(int pane);                       // 0 = upload, 1 = download: the selected file
     void refreshFilePane(int pane);
+    void focusFilePane(int pane);
+    void forgetRemoteSide();                           // what the Explorer and the Task Manager show of the other desk
+    std::pair<uint64_t, uint64_t> connectedDesks() const;   // the one controlled from here and the one controlling this one; 0 = none
     void filePaneUp(int pane);
     bool explorerKey(uint16_t vk);                     // true: it was for the Explorer
     void openFileBrowserModal(int pane, int action);   // action: 0 = new folder, 1 = rename, 2 = delete

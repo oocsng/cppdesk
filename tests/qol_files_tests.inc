@@ -190,6 +190,87 @@ void testQolNotes() {
     b.settle();
     theyType("our notes\ntheirs and more");   // typed before the Clear arrived there
     TEST_ASSERT(b.click("toast_action") && pad.getText() == "our notes\ntheirs and more");
+    b.settle();
+    theyType("ok");
+    b.click("btn_scratch_clear");
+    b.settle();
+    theyType("looks good");   // has "ok" in it, but not the note
+    TEST_ASSERT(b.click("toast_action") && pad.getText() == "ok\nlooks good");
+}
+
+// Someone else took control of this desk between Clear and Undo: they do not get the notes
+void testQolNotesOtherDesk() {
+    UiBench b(5549, "drawer_notes");
+    b.net->setClipboardSyncEnabled(false);
+    b.net->setAutoAcceptIncoming(true);
+    b.net->setHostKeySinkForTest([](uint16_t, bool) {});
+    TEST_ASSERT(b.net->start());
+    TEST_ASSERT(b.click("field_scratchpad_text"));
+    b.app->onText("for the first helper");
+    b.settle();
+    TEST_ASSERT(b.click("btn_scratch_clear"));
+    b.settle();
+    FixHHost other(5550);
+    TEST_ASSERT(other.net->startViewerOnly());
+    other.net->connectToRemote("127.0.0.1:" + std::to_string(b.net->hostListenPort()), "");
+    TEST_ASSERT(fixHWait([&] { return b.net->hostSessionStatus().active; }, 8000));
+    TEST_ASSERT(b.click("toast_action") && b.net->scratchpadManager().getText().empty());
+    TEST_ASSERT(drawsText(b.settle(), "Notes not restored: another desk is connected"));
+    other.net->disconnectViewer();
+    b.net->stop();
+}
+
+// Nothing of the desk before is shown, or acted on, once another one is connected
+void testQolOtherDesk() {
+    QolSession s(5552, 5553, true);
+    UiBench& b = s.b;
+    const QolTree t("cppdesk_qol_tree3");
+    auto tickUntil = [&](const std::function<bool()>& done) { return fixHWait([&] { b.app->onTick(); b.frame(); return done(); }, 10000); };
+    auto connected = [&](FixHHost& h) {
+        b.app->connectTo("127.0.0.1:" + std::to_string(h.net->hostListenPort()));
+        return tickUntil([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected && b.net->viewerStats().remoteDeskId == h.id.deskId(); });
+    };
+    TEST_ASSERT(b.click("sess_chat"));
+    b.settle();
+    TEST_ASSERT(b.click("drawer_group_files"));
+    b.settle();
+    TEST_ASSERT(b.click("drawer_tab_filemgr"));
+    b.settle();
+    qolGoTo(b, "l", t.dir);
+    qolGoTo(b, "r", t.dir);
+    TEST_ASSERT(tickUntil([&] { return b.has("fm_r_row_3"); }));
+
+    // Ctrl goes down on the picture and up after a click in the Explorer: the other PC lets go of it
+    b.app->switchTabForTest(ActiveTab::Dashboard);
+    b.app->switchTabForTest(ActiveTab::RemoteSession);
+    b.settle();
+    b.shell.held.insert(VK_CONTROL);
+    b.app->onKey({ VK_CONTROL, 0, true, false });
+    TEST_ASSERT(fixHWait([&] { return s.saw(VK_CONTROL, true); }, 3000));
+    const int before = s.releases;
+    TEST_ASSERT(b.click("fm_l_row_2"));
+    b.shell.held.clear();
+    b.app->onKey({ VK_CONTROL, 0, false, false });
+    TEST_ASSERT(fixHWait([&] { return s.releases > before; }, 3000));
+
+    TEST_ASSERT(b.click("fm_r_row_3"));
+    qolKey(b, VK_DELETE);
+    TEST_ASSERT(drawsText(b.settle(), "Permanently delete \"f01.txt\" from the remote desk?"));
+    SystemDiagnosticsPayload d;
+    d.processes = { { 4000000, 9000000, "old.exe" } };
+    b.net->injectDiagnosticsForTest(d);
+    FixHHost other(5554);
+    TEST_ASSERT(other.net->start() && connected(other));
+    b.settle();
+    TEST_ASSERT(!b.has("modal_fileaction_confirm") && b.net->latestDiagnostics().processes.empty());
+    TEST_ASSERT(tickUntil([&] { return b.has("fm_r_row_0"); }));   // asked again, from the top
+    TEST_ASSERT(!b.has("fm_r_row_31") && !drawsText(b.settle(), "Permanently delete \"f01.txt\" from the remote desk?"));
+    TEST_ASSERT(b.has("fm_l_row_2") && b.settle().find("|f00.txt\n") != std::string::npos);   // this desk's side stays
+    if (drawsText(b.settle(), "Not now")) { qolPress(b, VK_ESCAPE); b.settle(); }
+    b.click("fm_r_area");
+    b.app->onText("");
+    other.net->stop();   // it ends by itself
+    TEST_ASSERT(tickUntil([&] { return !b.has("fm_r_row_0"); }));
 }
 
 void testQolClipboardCards() {
@@ -287,6 +368,8 @@ void testQolFiles() {
     testQolFilesInSession();
     testQolTransferList();
     testQolNotes();
+    testQolNotesOtherDesk();
+    testQolOtherDesk();
     testQolClipboardCards();
     testQolEndAsks();
     testQolPortForwarding();
