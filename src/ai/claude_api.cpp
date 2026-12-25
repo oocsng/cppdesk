@@ -76,10 +76,16 @@ std::vector<AiModel> readModels(const Json& list) {
     return out;   // in the order of the maker
 }
 
-AiFail failOf(int status, const Json& error) {
+bool startsWith(std::string_view text, std::string_view lower) {   // capitals count as small letters
+    return text.size() >= lower.size() && std::equal(lower.begin(), lower.end(), text.begin(), [](char l, char c) { return l == (c >= 'A' && c <= 'Z' ? c + 32 : c); });
+}
+
+AiFail failOf(int status, const Json& error, std::string& name) {
     const std::string &type = error.at("type").text, &code = error.at("details").at("error_code").text, &message = error.at("message").text;
     const auto names = [&](std::string_view part) { return message.find(part) != std::string::npos; };
-    if (code.ends_with("spend_limit_reached") || message.starts_with("You have reached your specified")) return AiFail::SpendLimit;
+    name = code.empty() ? type : code;
+    if (code.ends_with("spend_limit_reached") || startsWith(message, "you have reached your specified")) return AiFail::SpendLimit;
+    if (startsWith(message, "your credit balance is too low")) return AiFail::NoCredit;   // comes as an invalid_request_error
     if (code == "ramp_limit_exceeded") return AiFail::TooFast;
     if (code == "linked_billing_required" || type == "billing_error") return AiFail::NoCredit;
     if (names("anthropic-workspace-id")) return AiFail::KeyNoRight;
@@ -89,10 +95,11 @@ AiFail failOf(int status, const Json& error) {
     if (type == "not_found_error") return AiFail::ModelGone;
     if (type == "rate_limit_error" || status == 429) return AiFail::TooFast;
     if (type == "overloaded_error" || type == "api_error" || type == "timeout_error" || status >= 500) return AiFail::Busy;
-    return AiFail::Broken;
+    const bool refused = status == 413 || (status == 400 && error.kind == Json::Kind::Object);
+    return refused ? AiFail::NotAccepted : AiFail::Broken;
 }
 
-AiFail readError(int status, const Json& body) { return failOf(status, body.at("error")); }
+AiFail readError(int status, const Json& body, std::string& code) { return failOf(status, body.at("error"), code); }
 
 void readEvent(const Json& event, Reply& reply) {
     const std::string& type = event.at("type").text;
@@ -108,7 +115,7 @@ void readEvent(const Json& event, Reply& reply) {
     } else if (type == "message_stop") {
         reply.end(AiFail::None);
     } else if (type == "error") {
-        reply.end(failOf(200, event.at("error")));
+        reply.end(failOf(200, event.at("error"), reply.code));
     }
 }
 

@@ -14,6 +14,7 @@
 namespace cppdesk::ai::detail {
 
 constexpr size_t kMaxText = 32 * 1024;   // a question, a text of the other computer, an answer
+constexpr size_t kMaxTalk = 200 * 1024;  // all text of the turns that are sent
 constexpr size_t kMaxTurns = 10;
 constexpr int kAnswerSeconds = 300;
 
@@ -22,6 +23,7 @@ struct Reply {
     std::string text;      // as it came; whoever takes it cleans it
     bool ended = false;    // the maker said that this is the end
     AiFail fail = AiFail::None;   // with ended
+    std::string code;      // the maker's own name for a fault, as it came
     uint32_t tokensIn = 0, tokensOut = 0;
 
     void end(AiFail why) {
@@ -37,7 +39,7 @@ struct MakerApi {
     HttpRequest (*askRequest)(const AiAsk& ask, const std::string& model, bool europe);
     std::vector<AiModel> (*readModels)(const Json& list);     // only known families that read pictures
     void (*readEvent)(const Json& event, Reply& reply);       // unknown events change nothing
-    AiFail (*readError)(int status, const Json& body);        // status 200: an error inside an answer
+    AiFail (*readError)(int status, const Json& body, std::string& code);   // code: the maker's own name for it, as it came
 };
 const MakerApi& makerApi(Maker maker);
 const MakerApi& openAiApi();
@@ -51,6 +53,7 @@ struct SentTurn {
     std::string answer;                 // empty in the last turn only
 };
 std::vector<SentTurn> sentTurns(const AiAsk& ask);
+bool tooLong(const AiTurn& turn);   // it would not be sent in full
 std::string rulesFor(Subject subject);
 
 // What the other computer shows is given as the result of this tool, because both makers teach their models to distrust such

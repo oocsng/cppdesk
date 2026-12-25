@@ -41,7 +41,8 @@ public:
 
     virtual std::vector<AiModel> models() const = 0;   // of the chosen maker, the default first; only the default until it was asked
 
-    virtual bool ask(AiAsk ask) = 0;   // false, and nothing is sent: one is running, no key, or blocked
+    // False, and nothing is sent: one is running, no key, or blocked. A question that is too long ends with TooLong.
+    virtual bool ask(AiAsk ask) = 0;
     virtual void stop(uint64_t talk) = 0;   // the update with done and Stopped still comes
     virtual void stopAll() = 0;             // the key test too
     virtual std::vector<AiUpdate> takeUpdates() = 0;   // from onTick, in one place for all talks
@@ -56,6 +57,7 @@ public:
 std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::path keys = {});
 
 // The one table of words for what went wrong. waitSeconds: from the maker, 0 when it did not say.
-std::string failText(AiFail fail, Maker maker, int waitSeconds = 0);
+// code: the maker's own name for the fault, for a report; shown only when it looks like one.
+std::string failText(AiFail fail, Maker maker, int waitSeconds = 0, const std::string& code = {});
 
 } // namespace cppdesk::ai

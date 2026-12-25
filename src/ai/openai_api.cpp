@@ -49,7 +49,8 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) 
     HttpRequest r = request("POST", "/v1/responses", europe);
     r.headers = { { "Content-Type", "application/json" }, { "Accept", "text/event-stream" } };
     r.maxSeconds = kAnswerSeconds;
-    r.body = "{\"model\":" + jsonText(model) + ",\"store\":false,\"stream\":true,\"reasoning\":{\"effort\":\"low\"},\"instructions\":" +
+    // max_output_tokens counts what the model thinks too; the length of the answer is limited by CppDesk
+    r.body = "{\"model\":" + jsonText(model) + ",\"max_output_tokens\":25000,\"store\":false,\"stream\":true,\"reasoning\":{\"effort\":\"low\"},\"instructions\":" +
              jsonText(rulesFor(ask.subject));
     if (ask.subject == Subject::OtherComputer) {
         r.body += std::string(",\"tool_choice\":\"none\",\"tools\":[{\"type\":\"function\",\"name\":\"") + kShownTool + "\",\"description\":" +
@@ -85,8 +86,9 @@ std::vector<AiModel> readModels(const Json& list) {
     return out;
 }
 
-AiFail failOf(int status, const Json& error) {
+AiFail failOf(int status, const Json& error, std::string& name) {
     const std::string &code = error.at("code").text, &type = error.at("type").text;
+    name = code.empty() ? type : code;
     const auto is = [&](std::initializer_list<std::string_view> names) {
         return std::any_of(names.begin(), names.end(), [&](std::string_view n) { return code == n || type == n; });
     };
@@ -97,17 +99,18 @@ AiFail failOf(int status, const Json& error) {
     if (is({ "model_not_found" })) return AiFail::ModelGone;
     if (is({ "cyber_policy", "invalid_prompt", "bio_policy", "misalignment_policy_violation", "image_content_policy_violation" })) return AiFail::Refused;
     if (is({ "server_is_overloaded", "server_error" })) return AiFail::Busy;
-    if (is({ "data_residency_mismatch" })) return AiFail::KeyNoRight;
+    if (is({ "data_residency_mismatch" })) return AiFail::KeyWrong;   // its words name the switch for Europe
     if (status == 401) return AiFail::KeyWrong;
     if (status == 429) return AiFail::TooFast;
     if (status >= 500) return AiFail::Busy;
     if (status == 403 && error.kind == Json::Kind::Object) {
         return (code + error.at("message").text).find("ountry") != std::string::npos ? AiFail::NotAvailable : AiFail::KeyNoRight;
     }
-    return AiFail::Broken;
+    const bool refused = status == 413 || (status == 400 && error.kind == Json::Kind::Object);
+    return refused ? AiFail::NotAccepted : AiFail::Broken;
 }
 
-AiFail readError(int status, const Json& body) { return failOf(status, body.at("error")); }
+AiFail readError(int status, const Json& body, std::string& code) { return failOf(status, body.at("error"), code); }
 
 void readEvent(const Json& event, Reply& reply) {
     const std::string& type = event.at("type").text;
@@ -118,13 +121,13 @@ void readEvent(const Json& event, Reply& reply) {
     }
     if (type.starts_with("response.refusal.")) return reply.end(AiFail::Refused);
     if (type == "error") {   // the fields are in the event itself, or one level down
-        return reply.end(failOf(200, event.at("error").kind == Json::Kind::Object ? event.at("error") : event));
+        return reply.end(failOf(200, event.at("error").kind == Json::Kind::Object ? event.at("error") : event, reply.code));
     }
     if (type != "response.completed" && type != "response.incomplete" && type != "response.failed") return;
     reply.tokensIn = response.at("usage").at("input_tokens").count();
     reply.tokensOut = response.at("usage").at("output_tokens").count();
     if (type == "response.completed") return reply.end(AiFail::None);
-    if (type == "response.failed") return reply.end(failOf(200, response.at("error")));
+    if (type == "response.failed") return reply.end(failOf(200, response.at("error"), reply.code));
     reply.end(response.at("incomplete_details").at("reason").text == "content_filter" ? AiFail::Refused : AiFail::CutOff);
 }
 

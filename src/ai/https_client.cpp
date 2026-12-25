@@ -362,8 +362,16 @@ public:
         if (!detail::wellFormed(r)) out.error = NetError::BadRequest;
         else if (stop) out.error = NetError::Stopped;
         else if (const curl::Api* api = curl::load()) {
-            Transfer t{ *api, out };
-            out.error = t.run(r, onBody, stop);
+            auto t = std::make_unique<Transfer>(*api);
+            const NetError error = t->run(r, onBody, stop);
+            out = t->out;
+            out.error = error;
+            // Before 7.87 the clean-up waits for a slow name lookup, and Stop or closing CppDesk must not. There is one only
+            // while no answer has begun. The thread owns everything that libcurl still points to, and the library stays loaded.
+            if (error != NetError::None && out.status == 0) {
+                try { std::thread([t = std::move(t)]() mutable { t.reset(); }).detach(); }
+                catch (const std::system_error&) {}   // then it is cleaned up here
+            }
         } else out.error = NetError::NoLibrary;
         return out;
     }
@@ -371,27 +379,24 @@ public:
 private:
     struct Transfer {
         const curl::Api& api;
-        HttpResult& out;
+        HttpResult out{};
+        std::string body{};
         void* easy = nullptr;
         void* multi = nullptr;
         bool added = false;
         curl::List* headers = nullptr;
         std::string fresh{};   // arrived, not handed on yet
 
+        explicit Transfer(const curl::Api& a) : api(a) {}
+        Transfer(const Transfer&) = delete;
+        Transfer& operator=(const Transfer&) = delete;
         ~Transfer() {
             detail::wipeText(fresh);
-            const auto close = [&api = api, easy = easy, multi = multi, added = added, headers = headers] {
-                if (added) api.removeHandle(multi, easy);
-                if (easy) api.easyCleanup(easy);
-                if (multi) api.multiCleanup(multi);
-                for (curl::List* l = headers; l; l = l->next) crypto_secure_zero(l->data, std::char_traits<char>::length(l->data));   // the key is in one of them
-                api.freeList(headers);
-            };
-            if (out.error == NetError::None) { close(); return; }
-            // Before 7.87 this waits for a slow name lookup, and Stop or closing CppDesk must not. It uses only what it holds
-            // itself and the library, which is never unloaded, so it may still run when the process ends.
-            try { std::thread(close).detach(); }
-            catch (const std::system_error&) { close(); }
+            if (added) api.removeHandle(multi, easy);
+            if (easy) api.easyCleanup(easy);
+            if (multi) api.multiCleanup(multi);
+            for (curl::List* l = headers; l; l = l->next) crypto_secure_zero(l->data, std::char_traits<char>::length(l->data));   // the key is in one of them
+            api.freeList(headers);
         }
 
         bool set(int option, long value) {
@@ -433,6 +438,7 @@ private:
         }
 
         bool prepare(const HttpRequest& r, const detail::Endpoint& to) {
+            body = r.body;
             easy = api.easyInit();
             multi = api.multiInit();
             if (!easy || !multi) return false;
@@ -444,7 +450,7 @@ private:
             set(curl::kQuickExit, 1L);   // 7.87 and later: Stop does not wait for a slow name lookup
             if (!to.secure && !set(curl::kNoProxy, "*")) return false;
             if (r.method != "GET") {
-                if (api.set(easy, curl::kPostFieldSize, static_cast<int64_t>(r.body.size())) != 0 || api.set(easy, curl::kPostFields, r.body.c_str()) != 0 ||
+                if (api.set(easy, curl::kPostFieldSize, static_cast<int64_t>(body.size())) != 0 || api.set(easy, curl::kPostFields, body.c_str()) != 0 ||
                     !set(curl::kCustomRequest, r.method.c_str())) return false;
             }
             for (const auto& [name, value] : r.headers) if (!addHeader(name, "", value)) return false;

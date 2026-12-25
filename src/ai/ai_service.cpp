@@ -80,12 +80,18 @@ int waitSeconds(const HttpResult& result) {
 
 } // namespace
 
+bool tooLong(const AiTurn& turn) {
+    const auto over = [](const std::string& text) { return text.size() > kMaxText && withoutKeys(cleanText(text, std::string::npos)).size() > kMaxText; };
+    return over(turn.question) || over(turn.untrusted);
+}
+
 std::vector<SentTurn> sentTurns(const AiAsk& ask) {
-    std::vector<SentTurn> out;
-    size_t i = ask.turns.size() > kMaxTurns ? ask.turns.size() - kMaxTurns : 0;
-    for (; i < ask.turns.size(); ++i) {
-        const AiTurn& turn = ask.turns[i];
-        const bool last = i + 1 == ask.turns.size();
+    std::vector<SentTurn> out;   // from the newest back, for as long as there is room
+    size_t room = kMaxTalk;
+    bool pictureSent = false;
+    for (size_t i = ask.turns.size(); i > 0 && ask.turns.size() - i < kMaxTurns; --i) {
+        const AiTurn& turn = ask.turns[i - 1];
+        const bool last = i == ask.turns.size();
         SentTurn t;
         t.question = fitToSend(turn.question);
         t.answer = last ? "" : fitToSend(turn.answer);
@@ -94,16 +100,21 @@ std::vector<SentTurn> sentTurns(const AiAsk& ask) {
             const std::string text = fitToSend(turn.untrusted);
             if (!text.empty()) t.shown = "\"text\":" + jsonText(text);
             if (turn.picture) {
-                for (SentTurn& before : out) before.picture = nullptr;
-                t.picture = &*turn.picture;
-                t.shown += std::string(t.shown.empty() ? "" : ",") + "\"picture\":\"a part of its screen at that time\"";
+                t.shown += std::string(t.shown.empty() ? "" : ",") + "\"picture\":\"" +
+                           (pictureSent ? "an earlier picture, not sent again" : "a part of its screen at that time") + "\"";
+                if (!pictureSent) t.picture = &*turn.picture;
+                pictureSent = true;
             }
             if (!t.shown.empty()) t.shown = "{\"from\":\"the other computer\"," + t.shown + "}";
         } else if (last && !ask.appFacts.empty()) {
             t.question = "Facts from CppDesk: " + jsonText(fitToSend(ask.appFacts)) + "\n\nThe question: " + t.question;
         }
+        const size_t bytes = t.question.size() + t.shown.size() + t.answer.size();
+        if (!last && bytes > room) break;
+        room -= std::min(room, bytes);
         out.push_back(std::move(t));
     }
+    std::reverse(out.begin(), out.end());
     return out;
 }
 
@@ -145,7 +156,7 @@ std::string AnswerReader::takeClean(bool last) {
     if (shownBytes_ + out.size() > kMaxText || shownBytes_ + held_.size() > kMaxText) {
         out = cleanText(out, kMaxText - shownBytes_);
         held_.clear();
-        reply_.end(AiFail::CutOff);
+        if (reply_.fail == AiFail::None) reply_.end(AiFail::CutOff);   // a refusal in the same piece stays one
     }
     shownBytes_ += out.size();
     return out;
@@ -156,7 +167,7 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
     u.done = true;
     if (result.status != 0 && result.status != 200) {
         const auto body = readJson(start_);
-        u.fail = result.error == NetError::Stopped ? AiFail::Stopped : makerApi(maker_).readError(result.status, body ? *body : Json{});
+        u.fail = result.error == NetError::Stopped ? AiFail::Stopped : makerApi(maker_).readError(result.status, body ? *body : Json{}, reply_.code);
     } else {
         if (reply_.ended && reply_.fail == AiFail::None) u.moreText = takeClean(true);
         if (reply_.ended) u.fail = reply_.fail;
@@ -165,7 +176,7 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
         if (u.fail == AiFail::None && shownBytes_ == 0) u.fail = AiFail::Broken;
         u.unfinished = u.fail != AiFail::None && u.fail != AiFail::Refused && shownBytes_ > 0;
     }
-    u.say = failText(u.fail, maker_, waitSeconds(result));
+    u.say = failText(u.fail, maker_, waitSeconds(result), reply_.code);
     u.tokensIn = reply_.tokensIn;
     u.tokensOut = reply_.tokensOut;
     return u;
@@ -243,21 +254,16 @@ public:
         if (question_.stop && question_.maker == maker) stopQuestion();
         if (one.test) one.test->now();
         one = {};
-        one.setup.working = true;
-        kept(maker) = false;
+        one.setup.working = one.removing = true;
         jobs_.push_back({ Job::Remove, maker });
         wake_.notify_all();
     }
 
     std::vector<AiModel> models() const override {
         std::lock_guard<std::mutex> lk(mu_);
-        const AiModel& first = makerApi(choice_.maker).defaultModel;
         const std::string& mine = modelOf(choice_.maker);
-        std::vector<AiModel> out = at(choice_.maker).models;
-        const auto find = [&](const std::string& id) { return std::find_if(out.begin(), out.end(), [&](const AiModel& m) { return m.id == id; }); };
-        if (out.empty()) out.push_back(first);
-        else if (const auto it = find(first.id); it != out.end()) std::rotate(out.begin(), it, it + 1);
-        if (!mine.empty() && find(mine) == out.end()) out.push_back({ mine, mine });
+        std::vector<AiModel> out = offered(choice_.maker);
+        if (!mine.empty() && std::none_of(out.begin(), out.end(), [&](const AiModel& m) { return m.id == mine; })) out.push_back({ mine, mine });
         return out;
     }
 
@@ -265,11 +271,20 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         const Maker maker = choice_.maker;
         if (blocked_ || question_.stop || !at(maker).key || ask.turns.empty() || ask.turns.back().question.empty()) return false;
+        if (tooLong(ask.turns.back())) {
+            AiUpdate u;
+            u.talk = ask.talk;
+            u.done = true;
+            u.fail = AiFail::TooLong;
+            u.say = failText(u.fail, maker);
+            updates_.push_back(std::move(u));
+            return true;
+        }
         question_ = { ask.talk, maker, false, std::make_shared<Stop>() };
         Job job{ Job::Ask, maker };
         job.key = at(maker).key;
         job.europe = choice_.europe;
-        job.model = modelOf(maker).empty() ? makerApi(maker).defaultModel.id : modelOf(maker);
+        job.model = modelOf(maker).empty() ? offered(maker).front().id : modelOf(maker);
         job.ask = std::move(ask);
         job.stop = question_.stop;
         jobs_.push_back(std::move(job));
@@ -322,6 +337,7 @@ private:
         AiSetup setup;
         std::vector<AiModel> models;
         std::shared_ptr<Stop> test;
+        bool removing = false;   // the settings say that a key is there until it is really gone: CppDesk may close before
     };
     struct Question {
         uint64_t talk = 0;
@@ -337,6 +353,14 @@ private:
     static const char* nameOf(Maker m) { return m == Maker::OpenAI ? "openai-key" : "claude-key"; }
 
     // All with mu_ held
+    std::vector<AiModel> offered(Maker m) const {   // never empty; the first one is asked when none was chosen
+        const AiModel& usual = makerApi(m).defaultModel;
+        std::vector<AiModel> out = at(m).models;
+        if (out.empty()) return { usual };
+        const auto it = std::find_if(out.begin(), out.end(), [&](const AiModel& x) { return x.id == usual.id; });
+        if (it != out.end()) std::rotate(out.begin(), it, it + 1);
+        return out;
+    }
     void list(Maker maker, std::shared_ptr<const Secret> key, bool europe, bool isNew) {
         One& one = at(maker);
         one.setup.working = true;
@@ -388,7 +412,7 @@ private:
     }
 
     void giveUp(const Job& job) {
-        if (job.kind != Job::Ask) return listed(job, AiFail::Broken, {}, 0);
+        if (job.kind != Job::Ask) return listed(job, AiFail::Broken, {}, 0, "");
         AiUpdate u;
         u.done = true;
         u.fail = AiFail::Broken;
@@ -442,14 +466,16 @@ private:
         }
         const auto json = readJson(body);
         AiFail fail = AiFail::None;
+        std::string code;
         if (job.stop->asked) fail = AiFail::Stopped;
         else if (result.error != NetError::None) fail = failOf(result.error);
-        else if (result.status != 200) fail = makerApi(job.maker).readError(result.status, json ? *json : Json{});
+        else if (result.status != 200) fail = makerApi(job.maker).readError(result.status, json ? *json : Json{}, code);
         else if (!json || json->at("data").kind != Json::Kind::List) fail = AiFail::Broken;
-        listed(job, fail, fail == AiFail::None ? makerApi(job.maker).readModels(*json) : std::vector<AiModel>{}, waitSeconds(result));
+        if (fail == AiFail::NotAccepted) fail = AiFail::Broken;   // its words are about a question
+        listed(job, fail, fail == AiFail::None ? makerApi(job.maker).readModels(*json) : std::vector<AiModel>{}, waitSeconds(result), code);
     }
 
-    void listed(const Job& job, AiFail fail, std::vector<AiModel> models, int wait) {
+    void listed(const Job& job, AiFail fail, std::vector<AiModel> models, int wait, const std::string& code) {
         // The maker knows the key, which may only not list models: a key for asking alone is a good one
         const bool accepted = fail == AiFail::None || fail == AiFail::KeyNoRight;
         const bool keep = job.isNew && accepted && !job.stop->asked;
@@ -465,7 +491,7 @@ private:
         one.setup.working = false;
         if (!models.empty()) one.models = std::move(models);
         one.setup.fail = keep ? AiFail::None : fail;
-        one.setup.say = failText(fail, job.maker, wait);
+        one.setup.say = failText(fail, job.maker, wait, code);
         if (!keep) return;
         one.key = job.key;
         one.setup.saved = true;
@@ -484,7 +510,7 @@ private:
         std::optional<Secret> key = store_.load(nameOf(maker));
         std::lock_guard<std::mutex> lk(mu_);
         One& one = at(maker);
-        if (!kept(maker)) return;   // removed in the meantime
+        if (one.removing) return;
         one.setup.working = false;
         if (!key) {
             one.setup.say = "The saved key cannot be read. Paste it again.";
@@ -502,7 +528,8 @@ private:
         const bool gone = store_.remove(nameOf(maker));
         std::lock_guard<std::mutex> lk(mu_);
         One& one = at(maker);
-        one.setup.working = false;
+        one.setup.working = one.removing = false;
+        kept(maker) = false;
         one.setup.say = gone ? "Key removed from this PC. To make sure that nobody can use it, delete it at the maker too."
                              : "CppDesk does not use the key any more, but could not make sure that it is gone from this PC. Delete it at the maker.";
     }
@@ -535,11 +562,15 @@ std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::pat
     return detail::makeAiService(systemHttpsClient(), std::move(choice), std::move(keys));
 }
 
-std::string failText(AiFail fail, Maker maker, int waitSeconds) {
+std::string failText(AiFail fail, Maker maker, int waitSeconds, const std::string& code) {
     const std::string who = maker == Maker::OpenAI ? "OpenAI" : "Anthropic";
     std::string wait = " Try again in a moment.";
     if (waitSeconds > 90) wait = " Try again in about " + std::to_string((waitSeconds + 59) / 60) + " minutes.";
     else if (waitSeconds > 0) wait = " Try again in " + std::to_string(waitSeconds) + " seconds.";
+    std::string report;
+    const bool isCode = !code.empty() && code.size() <= 40 && !looksLikeApiKey(code) &&
+                        std::all_of(code.begin(), code.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; });
+    if (isCode) report = " (" + code + ")";
     switch (fail) {
         case AiFail::None: return "";
         case AiFail::KeyWrong:
@@ -559,7 +590,9 @@ std::string failText(AiFail fail, Maker maker, int waitSeconds) {
         case AiFail::Certificate: return "The connection to " + who + " is not safe, so nothing was sent. Check the clock of this PC, and whether a "
                                          "security program or the network looks into connections.";
         case AiFail::Stopped: return "Stopped.";
-        case AiFail::Broken: return who + " sent an answer that CppDesk cannot use. Try again later.";
+        case AiFail::Broken: return who + " sent an answer that CppDesk cannot use. Try again later." + report;
+        case AiFail::NotAccepted: return who + " did not accept this question. Try a shorter question or a smaller picture." + report;
+        case AiFail::TooLong: return "This is too long, so nothing was sent. The question and the text with it may have about 32,000 characters each.";
         case AiFail::NoLibrary: return "CppDesk needs the system's libcurl for this, 7.66 or newer. Install or update the package libcurl4 (on Fedora: libcurl).";
         case AiFail::Proxy: return "The proxy of this network wants a password, and CppDesk cannot give it one. Ask the people who run the network.";
         case AiFail::Busy: return who + " is busy." + wait;

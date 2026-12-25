@@ -15,7 +15,9 @@ static void readAnswer(cppdesk::ai::Maker maker, std::string_view in) {
     in.remove_prefix(1);
     if (const auto json = readJson(in)) {
         (void)detail::makerApi(maker).readModels(*json);
-        (void)detail::makerApi(maker).readError(400, *json);
+        std::string code;
+        (void)detail::makerApi(maker).readError(400, *json, code);
+        (void)failText(AiFail::NotAccepted, maker, 0, code);
     }
     detail::AnswerReader reader(maker);
     std::string text;

@@ -9,6 +9,20 @@ using AiJson = ai::Json;
 
 const std::string kAiSmile = "\xF0\x9F\x98\x80", kAiTurn = "\xE2\x80\xAE", kAiZero = "\xE2\x80\x8B";   // U+1F600, U+202E, U+200B
 
+// What the makers refuse, and what CppDesk must never send; empty for a good request
+std::string aiWrongWith(const ai::HttpRequest& r) {
+    const bool claude = r.host == ai::Host::AnthropicApi;
+    if (claude && std::count(r.headers.begin(), r.headers.end(), std::pair<std::string, std::string>("anthropic-version", "2026-10-21")) != 1) return "version";
+    if (r.method == "GET") return r.body.empty() ? "" : "body";
+    const auto b = ai::readJson(r.body);
+    if (!b || b->at("model").text.empty() || !b->at("stream").yes || b->at(claude ? "messages" : "input").items.empty()) return "shape";
+    if (b->at(claude ? "max_tokens" : "max_output_tokens").count() == 0) return "limit";
+    if (!claude && (b->at("store").kind != ai::Json::Kind::Bool || b->at("store").yes)) return "store";
+    for (const char* never : { "previous_response_id", "conversation", "background", "temperature", "top_p", "top_k", "metadata", "user" })
+        if (b->at(never).kind != ai::Json::Kind::Null) return never;
+    return "";
+}
+
 // Refuses what the real one refuses
 struct AiFakeNet {
     struct Answer {
@@ -38,6 +52,11 @@ struct AiFakeClient : ai::HttpsClient {
             net->requests.push_back(r);
             net->keys.emplace_back(r.bearer ? r.bearer->view() : "");
             if (!ai::detail::wellFormed(r)) { out.error = ai::NetError::BadRequest; return out; }
+            if (!aiWrongWith(r).empty()) {
+                out.status = 400;
+                onBody("{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"fake_refused\"}}");
+                return out;
+            }
             if (net->answers.empty()) { out.error = ai::NetError::NoNetwork; return out; }
             a = net->answers.front();
             net->answers.pop_front();
@@ -140,8 +159,20 @@ void testAiRequests() {
         const auto r = api.askRequest(a, "a-\"model", false);
         const auto body = ai::readJson(r.body);
         TEST_ASSERT(ai::detail::wellFormed(r) && r.method == "POST" && !r.bearer && body && body->at("stream").yes && body->at("model").text == "a-\"model");
-        for (const char* never : { "previous_response_id", "conversation", "background", "temperature", "top_p", "top_k", "metadata", "user" })
-            TEST_ASSERT(body->at(never).kind == AiJson::Kind::Null);
+        TEST_ASSERT(aiWrongWith(r).empty());
+        {   // and the fake client notices when it is not so
+            AiFakeClient fake(std::make_shared<AiFakeNet>());
+            const std::atomic<bool> go{ false };
+            for (const auto& [from, to] : { std::pair<std::string, std::string>{ "\"stream\":true", "\"stream\":false" }, { "{\"model\"", "{\"top_p\":1,\"model\"" },
+                                            { "{\"model\"", "{\"background\":true,\"model\"" }, { "\"store\":false", "\"store\":true" }, { "2026-10-21", "2023-06-01" } }) {
+                ai::HttpRequest wrong = r;
+                for (auto& h : wrong.headers) if (h.second == from) h.second = to;
+                if (const size_t at = wrong.body.find(from); at != std::string::npos) wrong.body.replace(at, from.size(), to);
+                const bool same = wrong.body == r.body && wrong.headers == r.headers;   // not a field of this maker
+                TEST_ASSERT((fake.send(wrong, [](std::string_view) {}, go).status == 400) == !same);
+            }
+        }
+        TEST_ASSERT(aiCount(r.body, "a part of its screen at that time") == 1 && aiCount(r.body, "an earlier picture, not sent again") == 1);
         TEST_ASSERT(!aiHoldsKey(r.body, kAiKey) && !aiHoldsKey(r.body, kAiOtherKey) && aiCount(r.body, "[key removed]") == 3);
         TEST_ASSERT(r.body.find(kAiTurn) == std::string::npos && r.body.find(kAiZero) == std::string::npos && r.body.find("never") == r.body.find("never ", r.body.find("never")));
         TEST_ASSERT(aiCount(r.body, "never answered") == 0 && aiCount(r.body, "never for this subject") == 0);
@@ -195,6 +226,15 @@ void testAiRequests() {
         TEST_ASSERT(aiCount(limited.body, "older") == ai::detail::kMaxTurns - 1 && limited.body.size() < 3 * ai::detail::kMaxText && ai::readJson(limited.body));
         TEST_ASSERT(limited.body.find("sk-ant") == std::string::npos);   // not a part of one either
 
+        // A long talk: the oldest turns go first, the newest is whole
+        ai::AiAsk talk = aiQuestion("new " + std::string(30000, 'q'), ai::Subject::OtherComputer);
+        talk.turns[0].untrusted = std::string(30000, 'u') + " end";
+        for (int i = 8; i >= 0; --i)
+            talk.turns.insert(talk.turns.begin(), { "turn" + std::to_string(i) + " " + std::string(10000, 'a'), std::string(10000, 'b'), std::nullopt, std::string(10000, 'c') });
+        const auto long_ = api.askRequest(talk, "m", false);
+        TEST_ASSERT(long_.body.size() < 210 * 1024 && long_.body.size() > 170 * 1024 && aiCount(long_.body, "new " + std::string(30000, 'q')) == 1 && aiCount(long_.body, "u end") == 1);
+        TEST_ASSERT(aiCount(long_.body, "turn8 ") == 1 && aiCount(long_.body, "turn5 ") == 1 && aiCount(long_.body, "turn4 ") == 0 && aiCount(long_.body, "turn0 ") == 0);
+
         const auto list = api.modelsRequest(false);
         TEST_ASSERT(list.method == "GET" && list.path == "/v1/models?limit=1000" && list.body.empty() && ai::detail::wellFormed(list));
     }
@@ -243,6 +283,9 @@ void testAiAnswers() {
         TEST_ASSERT(fails(aiRead(m, some + aiEnd(m, m == AiMaker::OpenAI ? "content_filter" : "refusal")), AiFail::Refused, false));
         if (m == AiMaker::OpenAI) TEST_ASSERT(fails(aiRead(m, some + aiSse("{\"type\":\"response.refusal.delta\",\"delta\":\"I\"}")), AiFail::Refused, false));
         TEST_ASSERT(fails(aiRead(m, some + aiEnd(m, m == AiMaker::OpenAI ? "max_output_tokens" : "max_tokens")), AiFail::CutOff, true));
+        // A refusal stays one, also when the text in the same piece is too long
+        const auto both = aiRead(m, head + aiPiece(m, std::string(40000, 'a') + " ") + aiEnd(m, m == AiMaker::OpenAI ? "content_filter" : "refusal"));
+        TEST_ASSERT(fails(both, AiFail::Refused, false));
         const std::string busy = m == AiMaker::OpenAI ? "{\"type\":\"error\",\"code\":\"server_error\",\"message\":\"SECRET-RAW\"}"
                                                       : "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"SECRET-RAW\"}}";
         TEST_ASSERT(fails(aiRead(m, some + aiSse(busy)), AiFail::Busy, true));
@@ -291,7 +334,10 @@ void testAiFails() {
         { AiMaker::OpenAI, 429, open("rate_limit_exceeded"), AiFail::TooFast },
         { AiMaker::OpenAI, 404, open("model_not_found"), AiFail::ModelGone },
         { AiMaker::OpenAI, 400, open("cyber_policy"), AiFail::Refused },
-        { AiMaker::OpenAI, 400, open("something"), AiFail::Broken },
+        { AiMaker::OpenAI, 400, open("something"), AiFail::NotAccepted },
+        { AiMaker::OpenAI, 413, "<html>", AiFail::NotAccepted },
+        { AiMaker::OpenAI, 400, "<html>", AiFail::Broken },
+        { AiMaker::OpenAI, 403, open("data_residency_mismatch"), AiFail::KeyWrong },
         { AiMaker::OpenAI, 503, "", AiFail::Busy },
         { AiMaker::Claude, 401, claude("authentication_error"), AiFail::KeyWrong },
         { AiMaker::Claude, 403, claude("permission_error"), AiFail::KeyNoRight },
@@ -303,12 +349,27 @@ void testAiFails() {
         { AiMaker::Claude, 404, claude("not_found_error"), AiFail::ModelGone },
         { AiMaker::Claude, 400, claude("invalid_request_error", "", "This model must have data retention enabled"), AiFail::NotAvailable },
         { AiMaker::Claude, 529, claude("overloaded_error"), AiFail::Busy },
-        { AiMaker::Claude, 400, claude("invalid_request_error"), AiFail::Broken },
+        { AiMaker::Claude, 400, claude("invalid_request_error"), AiFail::NotAccepted },
+        { AiMaker::Claude, 413, claude("request_too_large"), AiFail::NotAccepted },
+        { AiMaker::Claude, 400, claude("invalid_request_error", "", "Your credit balance is too low to access the Anthropic API."), AiFail::NoCredit },
+        { AiMaker::Claude, 400, claude("invalid_request_error", "", "YOUR CREDIT BALANCE is too low"), AiFail::NoCredit },
+        { AiMaker::Claude, 400, claude("invalid_request_error", "", "The text says: your credit balance is too low"), AiFail::NotAccepted },
     };
     for (const auto& c : cases) {
         const auto r = aiRead(c.maker, c.body, 10, c.status);
-        TEST_ASSERT(r.last.fail == c.fail && !r.last.unfinished && r.text.empty() && r.last.say == ai::failText(c.fail, c.maker));
+        TEST_ASSERT(r.last.fail == c.fail && !r.last.unfinished && r.text.empty() && r.last.say.starts_with(ai::failText(c.fail, c.maker)));
+        TEST_ASSERT(r.last.say.find("RAW") == std::string::npos);
     }
+    // The maker's code for the fault, to report it, and only if it is one
+    const auto says = [](AiMaker m, int status, const std::string& body) { return aiRead(m, body, 10, status).last.say; };
+    TEST_ASSERT(says(AiMaker::OpenAI, 400, open("Bad_code_7")).ends_with(" (Bad_code_7)") && says(AiMaker::OpenAI, 400, open("", "its_type")).ends_with(" (its_type)"));
+    TEST_ASSERT(says(AiMaker::Claude, 400, claude("invalid_request_error")).ends_with(" (invalid_request_error)") && says(AiMaker::Claude, 400, claude("x", "closer")).ends_with(" (closer)"));
+    TEST_ASSERT(says(AiMaker::OpenAI, 200, aiSse("{\"type\":\"error\",\"code\":\"odd_one\"}")).ends_with(" (odd_one)"));
+    TEST_ASSERT(says(AiMaker::OpenAI, 400, open(std::string(40, 'x').c_str())).ends_with("xx)"));
+    const std::string noCode = ai::failText(AiFail::NotAccepted, AiMaker::OpenAI), keyLike = "AIza" + std::string(17, 'B') + std::string(18, '7');
+    for (const std::string& bad : { std::string(41, 'x'), std::string("two words"), std::string("call-555"), std::string("a.b"), kAiOtherKey, keyLike })
+        TEST_ASSERT(says(AiMaker::OpenAI, 400, open(bad.c_str())) == noCode);
+    TEST_ASSERT(noCode.find("did not accept this question. Try a shorter question or a smaller picture.") != std::string::npos);
     const std::pair<ai::NetError, AiFail> nets[] = {
         { ai::NetError::NoNetwork, AiFail::NoNetwork }, { ai::NetError::TimedOut, AiFail::NoNetwork }, { ai::NetError::Certificate, AiFail::Certificate },
         { ai::NetError::Redirect, AiFail::Broken }, { ai::NetError::TooLarge, AiFail::Broken }, { ai::NetError::Stopped, AiFail::Stopped },
@@ -318,7 +379,7 @@ void testAiFails() {
 
     // Each kind has its own words, and none of them is the maker's
     std::set<std::string> words;
-    for (int f = 1; f <= static_cast<int>(AiFail::Proxy); ++f) {
+    for (int f = 1; f <= static_cast<int>(AiFail::TooLong); ++f) {
         const std::string say = ai::failText(static_cast<AiFail>(f), AiMaker::OpenAI);
         TEST_ASSERT(!say.empty() && words.insert(say).second && say.find("ChatGPT") == std::string::npos);
     }
@@ -421,7 +482,7 @@ void testAiServiceKeys() {
     TEST_ASSERT(d.settled(AiMaker::Claude) && d.settled(AiMaker::OpenAI));
 #endif
     d.ai->removeAccount(AiMaker::Claude);
-    TEST_ASSERT(!d.ai->ready() && !d.ai->choice().claudeKey && d.settled(AiMaker::Claude) && !d.ai->setup(AiMaker::Claude).saved && !d.ai->setup(AiMaker::Claude).say.empty());
+    TEST_ASSERT(!d.ai->ready() && d.settled(AiMaker::Claude) && !d.ai->choice().claudeKey && !d.ai->setup(AiMaker::Claude).saved && !d.ai->setup(AiMaker::Claude).say.empty());
     TEST_ASSERT(d.ai->setup(AiMaker::OpenAI).saved && d.ai->maker() == AiMaker::Claude);   // never to another AI by itself
     TEST_ASSERT(aiLoads(d.keys.path, "claude-key", "") && aiLoads(d.keys.path, "openai-key", kAiOtherKey));
     ai::SecretStore(d.keys.path).remove("openai-key");
@@ -429,6 +490,85 @@ void testAiServiceKeys() {
     d.start(both);             // the file is gone or belongs to another account
     TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->ready() && !d.ai->setup(AiMaker::Claude).say.empty());
 #endif
+}
+
+void testAiServiceOrder() {
+    using ai::AiFail;
+    const auto busy = [](AiDesk& d) {   // the worker waits for a maker
+        const size_t n = d.net->count();
+        d.answer({ 200, {}, {}, {}, true });
+        return d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false) && aiWait([&] { return d.net->count() > n; });
+    };
+#if defined(_WIN32)
+    {   // Remove, and CppDesk closes before its turn: the settings must still say that a key is there
+        AiDesk d;
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && busy(d));
+        d.ai->removeAccount(AiMaker::Claude);
+        const auto c = d.ai->choice();
+        TEST_ASSERT(c.claudeKey && !d.ai->ready());
+        d.start(c);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && d.ai->setup(AiMaker::Claude).saved);
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->choice().claudeKey && aiLoads(d.keys.path, "claude-key", ""));
+        // A removal in front of the reading at the start
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey));
+        d.start(d.ai->choice());
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->ready() && !d.ai->choice().claudeKey && aiLoads(d.keys.path, "claude-key", ""));
+    }
+#endif
+    {   // Remove during the test of a key: it is not kept
+        AiDesk d;
+        TEST_ASSERT(busy(d));
+        d.ai->removeAccount(AiMaker::OpenAI);
+        TEST_ASSERT(d.settled(AiMaker::OpenAI) && !d.ai->ready() && !d.ai->setup(AiMaker::OpenAI).saved && aiLoads(d.keys.path, "openai-key", ""));
+    }
+    {   // A list that is refused is no question that is refused, and a key of another region is not kept
+        AiDesk d;
+        d.answer({ 400, { "{\"error\":{\"code\":\"odd\"}}" }, {}, {}, false });
+        TEST_ASSERT(d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false) && d.settled(AiMaker::OpenAI));
+        TEST_ASSERT(d.ai->setup(AiMaker::OpenAI).fail == AiFail::Broken && d.ai->setup(AiMaker::OpenAI).say.ends_with(" (odd)"));
+        d.answer({ 403, { "{\"error\":{\"code\":\"data_residency_mismatch\"}}" }, {}, {}, false });
+        TEST_ASSERT(d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false) && d.settled(AiMaker::OpenAI));
+        TEST_ASSERT(!d.ai->setup(AiMaker::OpenAI).saved && d.ai->setup(AiMaker::OpenAI).say.find("Europe") != std::string::npos);
+
+        // Without a choice the first model of the list is asked, not one that the key does not have
+        d.answer({ 200, { "{\"data\":[{\"id\":\"gpt-6-terra\"},{\"id\":\"gpt-6-astra\"}]}" }, {}, {}, false });
+        TEST_ASSERT(d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false) && d.settled(AiMaker::OpenAI) && d.ai->ready());
+        const std::string first = d.ai->models()[0].id;
+        const size_t n = d.net->count();
+        d.answer({ 200, { aiStart(AiMaker::OpenAI), aiPiece(AiMaker::OpenAI, "One ") }, {}, {}, true });
+        TEST_ASSERT(first == "gpt-6-terra" && d.ai->ask(aiQuestion("?")) && aiWait([&] { return d.net->count() > n; }));
+        {
+            std::lock_guard<std::mutex> lk(d.net->mu);
+            TEST_ASSERT(ai::readJson(d.net->requests.back().body)->at("model").text == first);
+        }
+        // Another maker in the middle of an answer: that answer goes on as it was
+        auto c = d.ai->choice();
+        c.maker = AiMaker::Claude;
+        d.ai->choose(c);
+        TEST_ASSERT(aiWait([&] { for (auto& u : d.ai->takeUpdates()) d.got.push_back(u); return !d.got.empty(); }) && d.text() == "One " && !d.ai->ready());
+        d.ai->stop(7);
+        TEST_ASSERT(d.done() && d.got.back().say == ai::failText(AiFail::Stopped, AiMaker::OpenAI));
+        c.maker = AiMaker::OpenAI;
+        d.ai->choose(c);
+
+        // Too long to go in full: said, and nothing is sent
+        const size_t sent = d.net->count();
+        for (const bool shown : { false, true }) {
+            d.got.clear();
+            ai::AiAsk a = aiQuestion(shown ? "?" : std::string(ai::detail::kMaxText + 1, 'q'), ai::Subject::OtherComputer);
+            if (shown) a.turns[0].untrusted = std::string(ai::detail::kMaxText + 1, 'u');
+            TEST_ASSERT(d.ai->ask(a) && d.done() && d.got.size() == 1 && d.got[0].fail == AiFail::TooLong && !d.got[0].unfinished && d.got[0].talk == 7);
+            TEST_ASSERT(d.got[0].say == ai::failText(AiFail::TooLong, AiMaker::OpenAI));
+        }
+        TEST_ASSERT(d.net->count() == sent && d.ai->usage().questions == 1);
+        d.got.clear();
+        d.answer({ 200, { aiPiece(AiMaker::OpenAI, "Ok."), aiEnd(AiMaker::OpenAI) }, {}, {}, false });
+        TEST_ASSERT(d.ai->ask(aiQuestion(std::string(ai::detail::kMaxText, 'q'))) && d.done() && d.text() == "Ok.");
+        d.ai->removeAccount(AiMaker::OpenAI);
+        TEST_ASSERT(d.settled(AiMaker::OpenAI));
+    }
 }
 
 void testAiServiceAsks() {
@@ -557,6 +697,7 @@ void testAskAiApi() {
     testAiAnswers();
     testAiFails();
     testAiServiceKeys();
+    testAiServiceOrder();
     testAiServiceAsks();
 #if defined(__linux__)
     testAiServiceKeyring();
