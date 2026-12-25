@@ -1,5 +1,6 @@
 #include "app_ui.hpp"
 #include "tour.hpp"
+#include "help_places.hpp"
 #include "theme.hpp"
 #include "../core/win_compat.hpp"
 #include "vk_codes.hpp"
@@ -334,6 +335,8 @@ bool AppUi::stepAnimations(float dt) {
     // 8. Keyboard Shortcuts Modal Spring
     float targetShortcuts = showShortcutsModal_ ? 1.0f : 0.0f;
     if (stepSpring(shortcutsModalAnimT_, shortcutsModalAnimVel_, targetShortcuts, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
+
+    if (stepSpring(helpAnimT_, helpAnimVel_, showHelp_ ? 1.0f : 0.0f, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
 
     // 9. TCP Port Forwarding Manager Modal Spring
     float targetPortModal = showPortForwardModal_ ? 1.0f : 0.0f;
@@ -795,7 +798,7 @@ ui::WindowArea AppUi::windowAreaAt(float x, float y) const {
         if (it->id == "win_max") return ui::WindowArea::Maximize;
         if (it->id == "win_close") return ui::WindowArea::Close;
         // The shade behind a dialog still drags the window; behind a menu it is there to close the menu
-        const bool shade = anyModalActive() && it->rect.width() >= frameWidth_ && it->rect.height() >= frameHeight_;
+        const bool shade = it->id == "tour_scrim" || (anyModalActive() && it->rect.width() >= frameWidth_ && it->rect.height() >= frameHeight_);
         return shade ? ui::WindowArea::Caption : ui::WindowArea::Client;
     }
     return ui::WindowArea::Caption;
@@ -911,10 +914,15 @@ void AppUi::drawToggleSwitch(
 
 void AppUi::drawFrame(float width, float height) {
     clickRegions_.clear();
-    if (guiding() && guideMustWait()) {   // off at once; the card comes back when Home is idle
+    const bool placing = tourStep_ >= 0 && helpPlace_;   // a place may be in a session
+    if (guiding() && (placing ? answerNeeded() : guideMustWait())) {   // off at once; the card comes back when Home is idle
         showWelcome_ = false;
         endTour();
         welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
+    }
+    if (showHelp_ && answerNeeded()) {
+        closeHelp();
+        helpAnimT_ = helpAnimVel_ = 0.0f;
     }
     // Blur saves the name: focus moved on, or the page was left with the field still focused
     const bool nameFocused = focusedField_ == FocusedField::DisplayName && activeTab_ == ActiveTab::Settings &&
@@ -940,7 +948,7 @@ void AppUi::drawFrame(float width, float height) {
     if (guest && !guestSeen_ && identity_.settings().sidebarCollapsed) changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
     guestSeen_ = guest;
     const bool folds = activeTab_ != ActiveTab::Settings;   // the pages of Settings are listed in the sidebar
-    const bool docked = !inSession && (tourStep_ >= 0 || !(folds && identity_.settings().sidebarCollapsed));   // the tour points at it
+    const bool docked = !inSession && ((tourStep_ >= 0 && !helpPlace_) || !(folds && identity_.settings().sidebarCollapsed));   // the tour points at it
     if (!docked && !sideOpen_) {
         if (deskPopover_) closeDeskPopover();
         userMenu_ = false;
@@ -1064,6 +1072,8 @@ void AppUi::drawFrame(float width, float height) {
     if (shortcutsModalAnimT_ > 0.004f) {
         drawShortcutsModal(width, height, shortcutsModalAnimT_);
     }
+
+    if (helpAnimT_ > 0.004f) drawHelp(width, height, helpAnimT_);
 
     // TCP Port Forwarding Manager Sheet Modal
     if (portForwardModalAnimT_ > 0.004f) {
@@ -1687,7 +1697,7 @@ void AppUi::drawUserMenu(float winW, float winH) {
             if (update) startUpdate();
             else triggerUpdateCheck(true);
         } },
-        { "user_help", "Get help", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk#readme"); } } };
+        { "user_help", "Help", false, [this]() { openHelp(); } } };
     drawPopoverMenu(items, 4.0f, winH - kUserRowH + 2.0f, false, userMenu_, userMenuT_, winW, winH, "user_menu");
 }
 
@@ -5564,7 +5574,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     }, false });
 
     float mw = 868.0f;   // two columns: the smallest window is 900 x 600
-    float mh = 436.0f;
+    float mh = 466.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
     clickRegions_.push_back({ modal, "modal_sc_absorb", []() {}, false });
@@ -5608,7 +5618,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         { "Space", "Play or pause a recording" },
         { "F11", "Full screen" },
         { "Ctrl + Alt + Enter", "Full screen, also in a session" },
-        { "F1  or  ?", "Keyboard shortcuts" },
+        { "F1", "Help" },
+        { "?", "Keyboard shortcuts" },
         { "Esc", "Close a menu or leave full screen" },
         // The second column: a session
         { "F8", "Control or view only" },
@@ -5624,7 +5635,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     };
 
     float rowH = 30.0f;
-    const size_t firstCol = 10;
+    const size_t firstCol = 11;
     const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
@@ -5640,7 +5651,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         my += rowH;
     }
 
-    my += 8.0f;
+    my = top + rowH * static_cast<float>(firstCol) + 8.0f;   // below the longer column
     drawText("In full screen, move the pointer to the top edge to show the session bar.",
              { mx, my, mrx, my + 20.0f }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
 
@@ -6998,10 +7009,12 @@ bool AppUi::sessionRunning() const {
     return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0 || fleet_.size() > 0 || someoneOnThisDesk();
 }
 
-bool AppUi::guideMustWait() const {
-    return sessionRunning() || !autoConnectTarget_.empty() || showUpdateRequiredModal_ || showLinkConnectModal_ || showPairOfferModal_ ||
+bool AppUi::answerNeeded() const {
+    return !autoConnectTarget_.empty() || showUpdateRequiredModal_ || showLinkConnectModal_ || showPairOfferModal_ || showTotpModal_ ||
            network_.pendingIncomingRequest().active;
 }
+
+bool AppUi::guideMustWait() const { return sessionRunning() || answerNeeded(); }
 
 bool AppUi::homeFree() const {
     return activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !showFileDrawer_ && !homeGridSelect_ &&
@@ -7028,12 +7041,13 @@ void AppUi::startTour() {
     showFileDrawer_ = homeGridSelect_ = false;
     focusedField_ = FocusedField::None;
     tourW_ = 0.0f;
+    helpPlace_ = nullptr;
     goToTourStep(0);
 }
 
 void AppUi::goToTourStep(int step) {
     if (step < 0) return;
-    if (step >= static_cast<int>(tourSteps().size())) {
+    if (helpPlace_ || step >= static_cast<int>(tourSteps().size())) {
         endTour();
         return;
     }
@@ -7057,6 +7071,11 @@ void AppUi::goToTourStep(int step) {
 void AppUi::endTour() {
     if (tourStep_ < 0) return;
     tourStep_ = -1;
+    shell_->invalidate();
+    if (helpPlace_) {   // the person goes on from there
+        if (tourSample_) tourSample_ = sessMore_ = false;
+        return;
+    }
     tourSample_ = sessMore_ = false;
     settingsJump_.clear();
     switchTab(tourReturn_.tab);
@@ -7067,7 +7086,6 @@ void AppUi::endTour() {
     showFileDrawer_ = tourReturn_.drawer;
     homeGridSelect_ = tourReturn_.gridSelect;
     focusedField_ = tourReturn_.focus;
-    shell_->invalidate();
 }
 
 UiRect AppUi::tourTarget() const {
@@ -7077,7 +7095,7 @@ UiRect AppUi::tourTarget() const {
         if (r.width() < 1.0f || r.height() < 1.0f || r.right <= 0.0f || r.bottom <= 0.0f) return;   // folded away or scrolled out
         lit = lit ? UiRect{ std::min(lit->left, r.left), std::min(lit->top, r.top), std::max(lit->right, r.right), std::max(lit->bottom, r.bottom) } : r;
     };
-    for (const std::string& id : tourSteps()[static_cast<size_t>(tourStep_)].regions) {
+    for (const std::string& id : helpPlace_ ? helpPlace_->regions : tourSteps()[static_cast<size_t>(tourStep_)].regions) {
         if (id == "home_list") add(homeListRect_);
         if (id == "stage") add(stageRect_);
         for (const ClickRegion& c : clickRegions_) if (c.id == id) add(c.rect);
@@ -7093,6 +7111,7 @@ void AppUi::drawTourSample(const UiRect& bounds) {
     stats.state = ViewerConnectionState::Connected;
     stats.remoteHostname = "Sample computer";
     stats.fps = 30.0f;
+    stats.monitorCount = 2;   // the menu shows its row for them
     drawSessionBar({ bounds.left, bounds.top, bounds.right, bounds.top + theme::barHeight }, stats);
     stageRect_ = { bounds.left, bounds.top + theme::barHeight, bounds.right, bounds.bottom };
     fillRoundRect(stageRect_, 0.0f, COL_STAGE_BG);
@@ -7119,10 +7138,11 @@ void AppUi::drawTourSample(const UiRect& bounds) {
 void AppUi::drawTour(float width, float height) {
     const bool live = tourStep_ >= 0;
     if (live) {
-        const float boxH = 104.0f + canvas_->measureTextBlock(tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
-        const float gap = 12.0f, edge = 12.0f;
         const UiRect lit = tourTarget();
         const bool none = lit.width() < 1.0f;
+        if (helpPlace_) helpHow_ = (tourSample_ ? "Connect first. " : "") + helpPlace_->how + (none ? " Not available right now." : "");
+        const float boxH = 104.0f + canvas_->measureTextBlock(helpPlace_ ? helpHow_ : tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
+        const float gap = 12.0f, edge = 12.0f;
         float x = (width - kTourBoxW) * 0.5f, y = (height - boxH) * 0.5f;
         if (!none) {
             // Beside a tall thing, under or over a wide one; inside only what fills the window
@@ -7148,7 +7168,16 @@ void AppUi::drawTour(float width, float height) {
         tourH_ = height;
         for (size_t i = 0; i < to.size(); ++i)
             if (UiPlatform::stepMotion(tourPos_[i], tourVel_[i], to[i], theme::motion::panel.omega, theme::motion::panel.zeta, lastDt_, 0.1f, jump)) inlineAnimActive_ = true;
-        clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "tour_scrim", []() {}, false });
+        auto cover = [this](const UiRect& r) { clickRegions_.push_back({ r, "tour_scrim", []() {}, false }); };
+        if (helpPlace_ && !tourSample_ && !none) {   // all but the lit control: the person clicks that
+            cover({ 0.0f, 0.0f, width, lit.top });
+            cover({ 0.0f, lit.bottom, width, height });
+            cover({ 0.0f, lit.top, lit.left, lit.bottom });
+            cover({ lit.right, lit.top, width, lit.bottom });
+            cover(tourBox(tourPos_));
+        } else {
+            cover({ 0.0f, 0.0f, width, height });
+        }
     }
 
     const float alpha = std::clamp(tourAnimT_, 0.0f, 1.0f), t = std::clamp(tourStepT_, 0.0f, 1.0f);
@@ -7192,11 +7221,11 @@ void AppUi::drawTourBox(const UiRect& box, int step, float alpha, float wordsAlp
     drawCardSurface(box, 14.0f, 1.0f);
     const float x = box.left + 18.0f, rx = box.right - 18.0f, by = box.bottom - 46.0f;
     canvas_->pushOpacity(wordsAlpha);
-    drawText(s.title, { x, box.top + 14.0f, rx, box.top + 36.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
-    drawText(s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    drawText(helpPlace_ ? helpPlace_->title : s.title, { x, box.top + 14.0f, rx, box.top + 36.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
+    drawText(helpPlace_ ? helpHow_ : s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     canvas_->popOpacity();
-    drawText(std::to_string(step + 1) + " of " + std::to_string(count), { x, by, x + 70.0f, by + 30.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
-    const bool last = step + 1 == count;
+    if (!helpPlace_) drawText(std::to_string(step + 1) + " of " + std::to_string(count), { x, by, x + 70.0f, by + 30.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
+    const bool last = helpPlace_ || step + 1 == count;
     float right = rx;
     auto place = [&](float w) {
         const UiRect r = { right - w, by, right, by + 30.0f };
@@ -8095,7 +8124,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
 }
 
 bool AppUi::anyModalActive(bool besidesPlayer) const {
-    return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
+    return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || showHelp_ || helpAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
            showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
            (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
@@ -8171,6 +8200,7 @@ std::string* AppUi::activeFocusedTextBuffer() {
     if (focusedField_ == FocusedField::SyncRemotePath) return &syncRemotePathEdit_;
     if (focusedField_ == FocusedField::ScratchpadText) return &scratchpadTextEdit_;
     if (focusedField_ == FocusedField::OmnibarInput) return &omnibarQuery_;
+    if (focusedField_ == FocusedField::HelpSearch) return &helpQuery_;
     if (focusedField_ == FocusedField::PrivacyKeywords) return &privacyKeywordsEdit_;
     if (focusedField_ == FocusedField::ProcessSearch) return &processSearchQuery_;
     if (focusedField_ == FocusedField::RunTaskCommand) return &runTaskCommandInput_;
@@ -8375,17 +8405,21 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
     // The welcome card and the tour take every click: only their own buttons and the window's answer
     if (guiding()) {
-        if (btn != MouseButtonId::Left) return;
-        mouseLeftDown_ = isDown;
-        pressedWidgetId_.clear();
         const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
-        if (isDown && hit != clickRegions_.rend() && (hit->id.starts_with("tour_") || hit->id.starts_with("win_"))) {
-            pressedWidgetId_ = hit->id;
-            const std::function<void()> cb = hit->onClick;
-            cb();
+        const bool own = hit != clickRegions_.rend() && (hit->id.starts_with("tour_") || hit->id.starts_with("win_"));
+        if (!isDown || own || hit == clickRegions_.rend() || !helpPlace_) {
+            if (btn != MouseButtonId::Left) return;
+            mouseLeftDown_ = isDown;
+            pressedWidgetId_.clear();
+            if (isDown && own) {
+                pressedWidgetId_ = hit->id;
+                const std::function<void()> cb = hit->onClick;
+                cb();
+            }
+            shell_->invalidate();
+            return;
         }
-        shell_->invalidate();
-        return;
+        leavePlace();   // the control a place lights up, clicked without "Done" first
     }
 
     // Release active whiteboard stroke or remote canvas button even if released outside the canvas
@@ -8833,6 +8867,8 @@ void AppUi::onCharInput(char16_t ch) {
     } else if (focusedField_ == FocusedField::OmnibarInput && bufferModified) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
+    } else if (focusedField_ == FocusedField::HelpSearch && bufferModified) {
+        helpSel_ = findPlaces(helpQuery_).empty() ? -1 : 0;
     } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
         submitTotpCode();
     }
@@ -8870,6 +8906,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         } else if (vk == VK_ESCAPE) {
             endTour();
         }
+        return;
+    }
+    if (showHelp_ && isDown) {
+        helpKey(vk);
         return;
     }
     // Not the right Alt: AltGr is Ctrl+Alt to Windows, and it types letters
@@ -9009,9 +9049,14 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             }
         }
 
-        if (vk == VK_F1 || (vk == 0xBF /* VK_OEM_2 /? */ && shell_->isKeyDown(VK_SHIFT) &&
+        if (vk == VK_F1 && !ctrlAlt) {
+            if (!anyModalActive()) openHelp();
+            guideKeyHeld_ = VK_F1;   // held, it must not close it again
+            return;
+        }
+        if (vk == 0xBF /* VK_OEM_2 /? */ && shell_->isKeyDown(VK_SHIFT) &&
             focusedField_ == FocusedField::None && !anyModalActive() &&
-            activeTab_ != ActiveTab::RemoteSession && activeTab_ != ActiveTab::Fleet)) {
+            activeTab_ != ActiveTab::RemoteSession && activeTab_ != ActiveTab::Fleet) {
             toggleShortcutsModal();
             return;
         }
@@ -10674,6 +10719,7 @@ void AppUi::restoreFromTray(NotificationType contextType) {
     if (contextType == NotificationType::ChatMessage || contextType == NotificationType::FileTransferDone) {   // they asked for the panel
         showWelcome_ = false;
         endTour();
+        closeHelp();
     }
     if (contextType == NotificationType::ChatMessage) {
         showFileDrawer_ = true;
@@ -10886,7 +10932,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
              "modal_address_book", "modal_recording_player", "modal_omnibar", "toast", "tooltip",
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
-             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last",
+             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last", "help", "help_none", "help_place", "help_dark",
              // Dark twins of the screens the redesign touched (light and dark are both first-class)
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
@@ -10914,6 +10960,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotSessionBusy_ = false;
     sideOpen_ = false;
     showWelcome_ = name == "welcome";
+    showHelp_ = false;
+    helpAnimT_ = helpAnimVel_ = 0.0f;
     tourStep_ = -1;
     tourSample_ = false;
     welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
@@ -11017,6 +11065,13 @@ void AppUi::applySnapshotState(const std::string& name) {
         activeTab_ = ActiveTab::Dashboard;
         startTour();
         goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 4 : static_cast<int>(tourSteps().size()) - 1);
+    } else if (name == "help" || name == "help_none") {
+        activeTab_ = ActiveTab::Dashboard;
+        openHelp();
+        onText(name == "help" ? "send a file" : "qwxzv");
+    } else if (name == "help_place") {
+        activeTab_ = ActiveTab::Dashboard;
+        showPlace("theme");
     } else if (name == "desk_popover") {
         activeTab_ = ActiveTab::Dashboard;
         deskPopover_ = true;
@@ -11253,9 +11308,10 @@ void AppUi::applySnapshotState(const std::string& name) {
 }
 
 void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, float dropY) {
-    if (showUpdateRequiredModal_ || guiding()) {
+    if (showUpdateRequiredModal_ || (guiding() && !placeOpen())) {
         return;
     }
+    if (placeOpen()) leavePlace();
     if (activeTab_ == ActiveTab::Fleet) {   // onto a tile: that PC only; anywhere else in the grid: every PC
         const int i = fleetTileAt(fleetTileRects_, dropX, dropY);
         size_t sent = 0;

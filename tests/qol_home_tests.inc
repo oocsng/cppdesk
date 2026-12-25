@@ -350,7 +350,9 @@ void testQolShortcutsWindow() {
     UiBench b(5508, "dashboard_light");
     b.w = 900.0f;
     b.h = 600.0f;
-    qolKey(b, VK_F1);
+    TEST_ASSERT(b.click("user_panel"));
+    b.settle();
+    TEST_ASSERT(b.click("user_shortcuts"));
     const std::string ops = b.settle();
     const auto close = b.app->regionRect("modal_sc_close");
     TEST_ASSERT(close && close->top >= 0.0f && close->right <= b.w);
@@ -372,6 +374,15 @@ void testQolShortcutsWindow() {
         if (line.find(" Body ") != std::string::npos) TEST_ASSERT(b.rc.measureTextWidth(text, ui::FontRole::Body) <= r - l);
     }
     TEST_ASSERT(seen >= 38);
+    std::string line;
+    float lastRow = 0.0f, hint = 0.0f;   // the hint is below the longer column
+    for (std::istringstream all(ops); std::getline(all, line);) {
+        float l = 0, t = 0, r = 0, bottom = 0;
+        if (std::sscanf(line.c_str(), "drawText %f %f %f %f", &l, &t, &r, &bottom) != 4) continue;
+        if (line.ends_with("|Close a menu or leave full screen")) lastRow = bottom;
+        if (line.ends_with("to show the session bar.")) hint = t;
+    }
+    TEST_ASSERT(lastRow > 0.0f && hint >= lastRow);
 }
 
 } // namespace
