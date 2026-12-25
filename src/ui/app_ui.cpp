@@ -3714,28 +3714,24 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
     // The key and the code box open when they are needed
     const float setupT = glideTo("totp_setup", s.totpEnabled || totpSetupOpen_ ? 100.0f : 0.0f) * 0.01f;
     const std::string secret = s.totpSecret.empty() ? identity_.totpManager().getSecretBase32() : s.totpSecret;
+    const bool askOff = s.totpEnabled && settingsAsk_ == "sett_totp_enable", askNewKey = s.totpEnabled && settingsAsk_ == "sett_totp_regen";
     drawGroup("Two-factor authentication", {
+        askOff ? askFirst("", "", { "sett_totp_enable", "", false, [this]() {
+            changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
+            totpEnrollSuccess_ = false;
+            totpSetupOpen_ = false;
+            totpEnrollFeedback_.clear();
+            showToast("Two-factor authentication is off");
+        } }, "Turn off two-factor authentication?", "The password alone is then enough to connect.", "Turn off") :
         switchRow("sett_totp_enable", "Require a code for unattended access", s.totpEnabled, [this, on = s.totpEnabled]() {
-            if (on) {
-                changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
-                totpEnrollSuccess_ = false;
-                totpSetupOpen_ = false;
-                totpEnrollFeedback_.clear();
-                showToast("Two-factor authentication is off");
-            } else {
-                totpSetupOpen_ = !totpSetupOpen_;
-            }
+            if (on) settingsAsk_ = "sett_totp_enable";
+            else totpSetupOpen_ = !totpSetupOpen_;
         }, "Asks for a code from an authenticator app when someone connects while you are away.", true),
-        { 142.0f * setupT, [this, secret](const UiRect& r) {
+        { 142.0f * setupT, [this, secret, askNewKey, on = s.totpEnabled](const UiRect& r) {
             const UiRect qr = { r.left, r.top + 16.0f, r.left + 110.0f, r.top + 126.0f };
             renderQrCodeDirect2D(qr, totpQrMatrix_, totpQrMatrixSize_, 1.0f);
             const float kx = qr.right + 18.0f;
-            drawText("Scan with your authenticator app, or enter the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
-            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
-            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
-                copyText(secret, "Key copied");
-            }, ui::FontRole::Small);
-            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+            auto newKey = [this]() {
                 identity_.totpManager().generateNewSecret();
                 changeSettings([this](AppSettings& ns) {
                     ns.totpSecret = identity_.totpManager().getSecretBase32();
@@ -3747,6 +3743,24 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
                 totpSetupOpen_ = true;
                 totpEnrollFeedback_ = "New key created. Enter its code to turn this on.";
                 showToast("New key created", false, 1800);
+            };
+            if (askNewKey) {   // Cancel lands where New key was
+                drawText("Create a new key?", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+                drawText("The old key stops working. Two-factor is off until you enter a new code.", { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+                drawButton("sett_ask_yes", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_DANGER_TEXT, 7.0f,
+                           [this, newKey]() { settingsAsk_.clear(); newKey(); }, ui::FontRole::Small);
+                drawButton("sett_ask_no", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                           [this]() { settingsAsk_.clear(); }, ui::FontRole::Small);
+                return;
+            }
+            drawText("Scan with your authenticator app, or enter the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
+            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
+                copyText(secret, "Key copied");
+            }, ui::FontRole::Small);
+            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, on, newKey]() {
+                if (on) settingsAsk_ = "sett_totp_regen";
+                else newKey();
             }, ui::FontRole::Small);
         }, true },
         { 64.0f * setupT, [this, on = s.totpEnabled](const UiRect& r) {

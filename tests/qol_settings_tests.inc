@@ -246,6 +246,33 @@ void testSetForgetAsks() {
     TEST_ASSERT(!b.has("sett_ask_yes"));
 }
 
+void testSetTwoFactorAsks() {
+    UiBench b(5610, "settings_2fa");
+    b.h = 2000.0f;
+    b.settle();
+    TEST_ASSERT(b.click("sett_totp_regen"));   // off: a new key takes nothing away
+    b.settle();
+    TEST_ASSERT(!b.has("sett_ask_yes"));
+    auto change = [&](auto how) { AppSettings s = b.id.settings(); how(s); b.id.updateSettings(s); };
+    auto on = [&] { return b.id.settings().totpEnabled; };
+    change([](AppSettings& s) { s.totpEnabled = true; });
+    b.settle();
+    const std::string key = b.id.settings().totpSecret;
+    for (const char* id : { "sett_totp_enable", "sett_totp_regen" }) {
+        TEST_ASSERT(b.click(id) && on() && b.id.settings().totpSecret == key);
+        b.settle();
+        TEST_ASSERT(b.click("sett_ask_no") && on());
+        b.settle();
+        TEST_ASSERT(b.click(id) && on());
+        b.settle();
+        TEST_ASSERT(b.click("sett_ask_yes") && !on());
+        TEST_ASSERT((b.id.settings().totpSecret == key) == (std::string(id) == "sett_totp_enable"));
+        change([&](AppSettings& s) { s.totpEnabled = true; s.totpSecret = key; });
+        b.settle();
+        TEST_ASSERT(!b.has("sett_ask_yes"));
+    }
+}
+
 } // namespace
 
 void testQolSettings() {
@@ -254,4 +281,5 @@ void testQolSettings() {
     testSetVolume();
     testSetTryAgain();
     testSetForgetAsks();
+    testSetTwoFactorAsks();
 }
