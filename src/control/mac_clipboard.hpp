@@ -12,6 +12,8 @@ namespace cppdesk {
 // False when the pasteboard holds no text.
 bool macClipboardGetText(std::string& utf8);
 bool macClipboardSetText(const std::string& utf8);
+// True when the app that copied marks it as a password (org.nspasteboard.ConcealedType).
+bool macClipboardHoldsPassword();
 
 // Paths of the files another app copied; false when there are none, or when they are the ones offered below.
 bool macClipboardGetFiles(std::vector<std::string>& paths);

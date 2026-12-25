@@ -26,7 +26,10 @@ public:
     bool available() const { return dpy_ != nullptr; }
     bool setText(const std::string& utf8);
     // The current clipboard text; nullopt when nobody offers text or the owner did not answer in time.
-    std::optional<std::string> getText(int timeoutMs = 500);
+    // noAnswer: set to true when it was the latter.
+    std::optional<std::string> getText(int timeoutMs = 500, bool* noAnswer = nullptr);
+    // True when another app marks what it copied as a password (KDE's hint, which password managers set).
+    bool holdsPassword(int timeoutMs = 500);
 
     // Files for other apps to paste (text/uri-list, and GNOME's list for file managers). `fetch` runs on a worker
     // thread when an app pastes and returns the files' local paths, or nullopt when they could not be fetched.
@@ -41,11 +44,12 @@ private:
     X11Clipboard();
     ~X11Clipboard();
     void run();
-    std::optional<std::string> request(unsigned long target, int timeoutMs);
+    std::optional<std::string> request(unsigned long target, int timeoutMs, bool* noAnswer = nullptr);
 
     Display* dpy_ = nullptr;
     unsigned long win_ = 0;
-    unsigned long clip_ = 0, utf8_ = 0, targets_ = 0, text_ = 0, incr_ = 0, prop_ = 0, uriList_ = 0, gnomeFiles_ = 0;
+    unsigned long clip_ = 0, utf8_ = 0, targets_ = 0, text_ = 0, incr_ = 0, prop_ = 0, uriList_ = 0, gnomeFiles_ = 0,
+                  passwordHint_ = 0;
 
     std::mutex getMutex_;   // serializes getText
     std::mutex m_;

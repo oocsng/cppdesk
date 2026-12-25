@@ -737,7 +737,8 @@ void testFixesI_LongClipboard(const std::filesystem::path& base) {
         TEST_ASSERT(copy(longText));
         TEST_ASSERT(!host.net->pushLocalClipboardNow());
         TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::PeerOutdated);
-        host.net->setClipboardSyncEnabled(true);   // the session loop finds the same text
+        host.net->setClipboardSyncEnabled(true);   // the session loop finds the next one
+        TEST_ASSERT(copy(longText + "!"));
         TEST_ASSERT(fixIWait([&] { return clip.takeTextNotSent() == TextNotSent::PeerOutdated; }, 5000));
         TEST_ASSERT(copy(shortText));
         TEST_ASSERT(onlyShortArrives(v));
@@ -784,9 +785,8 @@ void testFixesI_LongClipboardPieces() {
     auto begins = [&](char c) { return fixICopyText(longText(c)) && v.waitFor(PacketType::CLIPBOARD_TEXT, 5000); };
     auto givenUp = [&] { pieces(1500); return pieces(1500) == 0; };   // the rest would take seven seconds
 
-    TEST_ASSERT(fixICopyText(longText('p')));
     net.setClipboardSyncEnabled(true);
-    TEST_ASSERT(v.waitFor(PacketType::CLIPBOARD_TEXT, 5000));
+    TEST_ASSERT(begins('p'));
     TEST_ASSERT(fixICopyText("a newer short copy"));
     int before = 1;
     TEST_ASSERT(v.waitFor(PacketType::CLIPBOARD_TEXT, 5000, [&](const std::vector<uint8_t>& p) {

@@ -390,7 +390,10 @@ public:
     bool requestSetVirtualDisplayMode(uint32_t displayId, uint32_t width, uint32_t height, uint32_t refreshRate);
 
     bool isClipboardSyncEnabled() const { return clipboardSyncEnabled_.load(); }
-    void setClipboardSyncEnabled(bool enabled) { clipboardSyncEnabled_.store(enabled); }
+    void setClipboardSyncEnabled(bool enabled) {
+        if (enabled && !clipboardSyncEnabled_.load()) clipboardManager_.startOfSession();   // what was copied while it was off stays here
+        clipboardSyncEnabled_.store(enabled);
+    }
     ClipboardHistoryManager& clipboardHistory() { return clipboardManager_.history(); }
     const ClipboardHistoryManager& clipboardHistory() const { return clipboardManager_.history(); }
 
@@ -409,7 +412,7 @@ public:
                      float dropNx = 0.0f, float dropNy = 0.0f,
                      SessionTarget target = SessionTarget::Auto);
     bool cancelFileTransfer(uint32_t transferId, SessionTarget target);   // target: the item's session
-    bool pushLocalClipboardNow(std::string txt = ClipboardManager::getClipboardUtf8());   // false when the text is too long for some connected desk
+    bool pushLocalClipboardNow(std::string txt = ClipboardManager::getClipboardUtf8());   // false when the text is a key, or too long for some connected desk
     bool sendChatMessage(const std::string& text);
     bool sendChatImage(const std::vector<uint8_t>& jpegData, uint32_t w, uint32_t h, const std::string& caption = "");
     std::vector<ChatMessageEntry> chatMessages() const;

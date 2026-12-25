@@ -8632,9 +8632,10 @@ void testX11Clipboard() {
     // Another app copies; CppDesk reads its text.
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
     XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, password{false};
+    const Atom hint = XInternAtom(peer, "x-kde-passwordManagerHint", False);
     std::thread server([&] {
-        const std::string theirs = "from another app";
+        const std::string theirs = "from another app", secret = "secret";
         while (!stop.load()) {
             XEvent ev;
             if (!XCheckTypedWindowEvent(peer, pw, SelectionRequest, &ev)) {
@@ -8653,12 +8654,31 @@ void testX11Clipboard() {
                 XChangeProperty(peer, req.requestor, req.property, utf8, 8, PropModeReplace,
                                 reinterpret_cast<const unsigned char*>(theirs.data()), static_cast<int>(theirs.size()));
                 reply.xselection.property = req.property;
+            } else if (req.target == hint && password.load()) {
+                XChangeProperty(peer, req.requestor, req.property, hint, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(secret.data()), static_cast<int>(secret.size()));
+                reply.xselection.property = req.property;
             }
             XSendEvent(peer, req.requestor, False, NoEventMask, &reply);
             XFlush(peer);
         }
     });
     TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "from another app");
+    // Text a password manager has marked is not sent by itself and not kept; the same text without the mark is.
+    {
+        std::string got;
+        password = true;
+        ClipboardManager marked;
+        TEST_ASSERT(!marked.pollLocalChange(got) && got.empty());
+        marked.noteSentByHand("from another app");
+        TEST_ASSERT(marked.history().count() == 0);
+        password = false;
+        ClipboardManager plain;
+        TEST_ASSERT(plain.pollLocalChange(got) && got == "from another app" && plain.history().count() == 1);
+        ClipboardManager later;
+        later.startOfSession();
+        TEST_ASSERT(!later.pollLocalChange(got));
+    }
     // A UI paste and a clipboard-sync poll can read at the same time; each must get the text.
     {
         std::atomic<int> wrong{0};

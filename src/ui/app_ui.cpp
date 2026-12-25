@@ -10552,7 +10552,9 @@ void AppUi::onTick() {
     const TextNotSent fleetTextNotSent = fleet_.takeTextNotSent();
     const TextNotSent textNotSent = ownTextNotSent != TextNotSent::No ? ownTextNotSent : fleetTextNotSent;
     if (textNotSent != TextNotSent::No) {
-        showToast(textNotSent == TextNotSent::TooLong
+        showToast(textNotSent == TextNotSent::Key
+                      ? "Looks like a key, so CppDesk did not send it"
+                  : textNotSent == TextNotSent::TooLong
                       ? "The copied text is over 1 MB, so it was not sent"
                       : "The copied text is over 64 KB. Update CppDesk on the other desk to send it", true);
     }

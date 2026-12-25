@@ -1146,6 +1146,10 @@ bool NetworkEngine::cancelFileTransfer(uint32_t transferId, SessionTarget target
 
 bool NetworkEngine::pushLocalClipboardNow(std::string txt) {
     if (txt.empty()) return true;
+    if (ClipboardManager::isKey(txt)) {
+        clipboardManager_.noteTextNotSent(TextNotSent::Key);
+        return false;
+    }
     if (txt.size() > MAX_CLIPBOARD_TEXT) {
         clipboardManager_.noteTextNotSent(TextNotSent::TooLong);
         return false;
@@ -1169,7 +1173,8 @@ bool NetworkEngine::pushLocalClipboardNow(std::string txt) {
 }
 
 std::optional<std::vector<uint8_t>> NetworkEngine::nextClipboardPacket(ClipboardTextSender& waiting, uint8_t permissions) {
-    if (!clipboardSyncEnabled_.load() || !(permissions & PERM_CLIPBOARD) || waiting.copy != clipboardManager_.copies()) waiting = {};
+    if (!clipboardSyncEnabled_.load() || ClipboardManager::syncPaused() || !(permissions & PERM_CLIPBOARD) ||
+        waiting.copy != clipboardManager_.copies()) waiting = {};
     if (!waiting.pending()) return std::nullopt;
     return waiting.next();
 }

@@ -83,8 +83,8 @@ private:
     uint32_t                            nextId_ = 1;
 };
 
-// Why copied text was kept back: over MAX_CLIPBOARD_TEXT, or too long for the other desk's version
-enum class TextNotSent : uint8_t { No, TooLong, PeerOutdated };
+// Why copied text was kept back: over MAX_CLIPBOARD_TEXT, too long for the other desk's version, or an API key
+enum class TextNotSent : uint8_t { No, TooLong, PeerOutdated, Key };
 
 class ClipboardManager {
 public:
@@ -96,6 +96,17 @@ public:
 
     // Returns true if user copied new text locally (ignores changes we applied from remote)
     bool pollLocalChange(std::string& outNewText);
+
+    // What is on the clipboard now was copied for something else: the session loops send only what is copied after it
+    void startOfSession();
+    // Stops the session loops of every engine in this process, both ways, until each pause has ended; counted, any thread.
+    // What was copied meanwhile counts as seen.
+    static void pauseSync(bool pause);
+    static bool syncPaused();
+    // This exact text (lower-case hex of its SHA-256) is never sent by any engine in this process, nor kept in a history
+    void blockText(const std::string& sha256Hex);
+    // Shaped like an API key, or blocked
+    static bool isKey(const std::string& text);
 
     // Counts the texts copied here or received, so a session knows that the one it is still sending has been replaced
     uint32_t copies() const { return copies_.load(); }
@@ -112,11 +123,15 @@ public:
     const ClipboardHistoryManager& history() const { return history_; }
 
 private:
-    bool acceptLocalTextLocked(std::string& text, std::string& outNewText);
+    void noteSeenLocked();
+    bool readChangedLocked(std::string& text, bool& isPassword);   // false when there is nothing new, or to look again
+    bool acceptLocalTextLocked(std::string& text, bool isPassword, std::string& outNewText);
 
     std::mutex              mutex_;   // the session loop polls while the reader thread applies the peer's text
     uint32_t                lastSeqNumber_ = 0;
     std::string             lastAppliedHash_;
+    bool                    seenUnread_ = false;   // X11: the app that owns the clipboard did not answer when it was to count as seen
+    uint32_t                pausesSeen_;
     std::atomic<TextNotSent> textNotSent_{TextNotSent::No};
     std::atomic<uint32_t>    copies_{0};
     ClipboardHistoryManager history_;

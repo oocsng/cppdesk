@@ -1,5 +1,6 @@
 #include "clipboard_file_manager.hpp"
 #include "../core/crypto_identity.hpp"
+#include "../core/secret_text.hpp"
 #include "../capture/screen_capture.hpp"
 
 #if defined(_WIN32)
@@ -36,6 +37,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <future>
 #include <thread>
 
@@ -302,6 +304,7 @@ static std::string classifyClipboardText(const std::string& text) {
 
 void ClipboardHistoryManager::addItem(const std::string& text, bool isFromRemote) {
     if (text.empty() || text.size() > 256 * 1024) return;   // 50 huge items would pile up in memory
+    if (ClipboardManager::isKey(text)) return;
     bool allWs = std::all_of(text.begin(), text.end(), [](char c) {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     });
@@ -400,13 +403,50 @@ size_t ClipboardHistoryManager::count() const {
 
 // ---------------- ClipboardManager ----------------
 
+namespace {
+
+// There is one clipboard, so these hold for every engine in the process
+std::atomic<int>      g_pauses{0};
+std::atomic<uint32_t> g_pausesEnded{0};
+std::mutex            g_blockedMutex;
+std::set<std::string> g_blockedHashes;
+
+// Polled several times a second outside Windows, so text of any length gets the cheap hash once it is too long to send.
+std::string textHash(const std::string& text) {
+    return text.size() > MAX_CLIPBOARD_TEXT ? std::to_string(std::hash<std::string>{}(text)) : CryptoUtils::sha256Hex(text);
+}
+
+} // namespace
+
 #if defined(_WIN32)
 
-ClipboardManager::ClipboardManager() {
+ClipboardManager::ClipboardManager() : pausesSeen_(g_pausesEnded.load()) {
     lastSeqNumber_ = GetClipboardSequenceNumber();
 }
 
-std::string ClipboardManager::getClipboardUtf8() {
+// The marks password managers put beside their text. The clipboard is open.
+static bool openClipboardHoldsPassword() {
+    static const UINT exclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    static const UINT history = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    static const UINT cloud = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+    if (IsClipboardFormatAvailable(exclude)) return true;
+    for (const UINT format : { history, cloud }) {
+        const HANDLE data = IsClipboardFormatAvailable(format) ? GetClipboardData(format) : nullptr;
+        if (!data || GlobalSize(data) < sizeof(DWORD)) continue;
+        const auto* allowed = static_cast<const DWORD*>(GlobalLock(data));
+        const bool no = allowed && *allowed == 0;
+        if (allowed) GlobalUnlock(data);
+        if (no) return true;
+    }
+    return false;
+}
+
+static bool clipboardHoldsPassword() {
+    const OpenedClipboard clipboard(8);
+    return !clipboard || openClipboardHoldsPassword();
+}
+
+static std::string readClipboard(bool* isPassword) {
     if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
         return {};
     }
@@ -414,6 +454,7 @@ std::string ClipboardManager::getClipboardUtf8() {
     if (!clipboard) {
         return {};
     }
+    if (isPassword) *isPassword = openClipboardHoldsPassword();
 
     std::string result;
     HANDLE hData = GetClipboardData(CF_UNICODETEXT);
@@ -430,6 +471,8 @@ std::string ClipboardManager::getClipboardUtf8() {
     }
     return result;
 }
+
+std::string ClipboardManager::getClipboardUtf8() { return readClipboard(nullptr); }
 
 bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
     if (utf8Text.empty()) return false;
@@ -542,21 +585,25 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint
     return true;
 }
 
-bool ClipboardManager::pollLocalChange(std::string& outNewText) {
-    std::lock_guard<std::mutex> lock(mutex_);
+void ClipboardManager::noteSeenLocked() {
+    lastSeqNumber_ = GetClipboardSequenceNumber();
+    lastAppliedHash_.clear();   // the same text copied again is a new copy
+}
+
+bool ClipboardManager::readChangedLocked(std::string& text, bool& isPassword) {
     uint32_t seq = GetClipboardSequenceNumber();
     if (seq == lastSeqNumber_) {
         return false;
     }
     lastSeqNumber_ = seq;
 
-    std::string txt = getClipboardUtf8();
-    if (txt.empty() && IsClipboardFormatAvailable(CF_UNICODETEXT)) lastSeqNumber_ = 0;   // busy: look again next time
-    return acceptLocalTextLocked(txt, outNewText);
+    text = readClipboard(&isPassword);
+    if (text.empty() && IsClipboardFormatAvailable(CF_UNICODETEXT)) lastSeqNumber_ = 0;   // busy: look again next time
+    return !text.empty();
 }
 
 void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
-    if (utf8Text.empty()) return;
+    if (utf8Text.empty() || syncPaused()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     lastAppliedHash_ = CryptoUtils::sha256Hex(utf8Text);
     ++copies_;
@@ -567,7 +614,7 @@ void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
 
 #else
 
-ClipboardManager::ClipboardManager() {
+ClipboardManager::ClipboardManager() : pausesSeen_(g_pausesEnded.load()) {
     lastSeqNumber_ = 1;
 }
 
@@ -599,14 +646,43 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& /*outJpeg*/, 
     return false;
 }
 
-bool ClipboardManager::pollLocalChange(std::string& outNewText) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    std::string txt = getClipboardUtf8();
-    return acceptLocalTextLocked(txt, outNewText);
+static bool clipboardHoldsPassword() {
+#if defined(__linux__)
+    return X11Clipboard::instance().available() && X11Clipboard::instance().holdsPassword();
+#elif defined(__APPLE__)
+    return macClipboardHoldsPassword();
+#else
+    return false;
+#endif
+}
+
+void ClipboardManager::noteSeenLocked() {
+    std::string text;
+    seenUnread_ = false;
+#if defined(__linux__)
+    if (X11Clipboard::instance().available()) text = X11Clipboard::instance().getText(500, &seenUnread_).value_or("");
+    else
+#endif
+    text = getClipboardUtf8();
+    lastAppliedHash_ = text.empty() ? "" : textHash(text);
+}
+
+bool ClipboardManager::readChangedLocked(std::string& text, bool& isPassword) {
+    text = getClipboardUtf8();
+    if (text.empty()) return false;
+    std::string h = textHash(text);
+    if (h == lastAppliedHash_) return false;
+    if (seenUnread_) {
+        seenUnread_ = false;
+        lastAppliedHash_ = std::move(h);
+        return false;
+    }
+    isPassword = clipboardHoldsPassword();
+    return getClipboardUtf8() == text;   // replaced between the two looks: the mark may be the newer text's
 }
 
 void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
-    if (utf8Text.empty()) return;
+    if (utf8Text.empty() || syncPaused()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     lastAppliedHash_ = CryptoUtils::sha256Hex(utf8Text);
     ++copies_;
@@ -617,21 +693,73 @@ void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
 
 #endif
 
+void ClipboardManager::startOfSession() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    noteSeenLocked();
+}
+
+void ClipboardManager::pauseSync(bool pause) {
+    if (pause) {
+        ++g_pauses;
+    } else {
+        ++g_pausesEnded;   // first, so no engine looks at the clipboard without knowing of the pause
+        --g_pauses;
+    }
+}
+
+bool ClipboardManager::syncPaused() { return g_pauses.load() > 0; }
+
+void ClipboardManager::blockText(const std::string& sha256Hex) {
+    {
+        std::lock_guard<std::mutex> lock(g_blockedMutex);
+        g_blockedHashes.insert(sha256Hex);
+    }
+    std::lock_guard<std::mutex> lock(mutex_);   // or a look at the clipboard that began before could still keep it
+    ++copies_;   // a session that is about to send it drops it
+    for (const auto& item : history_.items()) {
+        if (CryptoUtils::sha256Hex(item.text) == sha256Hex) history_.deleteItem(item.id);
+    }
+}
+
+bool ClipboardManager::isKey(const std::string& text) {
+    if (looksLikeApiKey(text)) return true;
+    std::lock_guard<std::mutex> lock(g_blockedMutex);
+    return !g_blockedHashes.empty() && g_blockedHashes.contains(CryptoUtils::sha256Hex(text));
+}
+
+bool ClipboardManager::pollLocalChange(std::string& outNewText) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (syncPaused()) return false;
+    if (const uint32_t ended = g_pausesEnded.load(); ended != pausesSeen_) {
+        pausesSeen_ = ended;
+        noteSeenLocked();
+        return false;
+    }
+    std::string text;
+    bool isPassword = false;
+    if (!readChangedLocked(text, isPassword) || syncPaused()) return false;   // again: a pause may have begun before the read
+    return acceptLocalTextLocked(text, isPassword, outNewText);
+}
+
 void ClipboardManager::noteSentByHand(std::string text) {
     std::lock_guard<std::mutex> lock(mutex_);
     std::string unused;
-    acceptLocalTextLocked(text, unused);
+    acceptLocalTextLocked(text, clipboardHoldsPassword(), unused);
     ++copies_;
 }
 
-bool ClipboardManager::acceptLocalTextLocked(std::string& text, std::string& outNewText) {
+bool ClipboardManager::acceptLocalTextLocked(std::string& text, bool isPassword, std::string& outNewText) {
     if (text.empty()) return false;
     const bool tooLong = text.size() > MAX_CLIPBOARD_TEXT;
-    // Polled several times a second outside Windows, so text of any length gets the cheap hash once it is too long to send.
-    std::string h = tooLong ? std::to_string(std::hash<std::string>{}(text)) : CryptoUtils::sha256Hex(text);
+    std::string h = textHash(text);
     if (h == lastAppliedHash_) return false;
     lastAppliedHash_ = std::move(h);
     ++copies_;
+    if (isPassword) return false;
+    if (isKey(text)) {
+        noteTextNotSent(TextNotSent::Key);
+        return false;
+    }
     history_.addItem(text, false);
     if (tooLong) {
         noteTextNotSent(TextNotSent::TooLong);

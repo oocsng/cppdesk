@@ -64,6 +64,13 @@ bool macClipboardSetText(const std::string& utf8) {
     }
 }
 
+bool macClipboardHoldsPassword() {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
+    @autoreleasepool {
+        return [[NSPasteboard generalPasteboard].types containsObject:@"org.nspasteboard.ConcealedType"];
+    }
+}
+
 bool macClipboardGetFiles(std::vector<std::string>& paths) {
     std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {

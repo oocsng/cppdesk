@@ -129,6 +129,7 @@ X11Clipboard::X11Clipboard() {
     prop_ = XInternAtom(dpy_, "CPPDESK_CLIPBOARD", False);
     uriList_ = XInternAtom(dpy_, "text/uri-list", False);
     gnomeFiles_ = XInternAtom(dpy_, "x-special/gnome-copied-files", False);
+    passwordHint_ = XInternAtom(dpy_, "x-kde-passwordManagerHint", False);
     XSelectInput(dpy_, win_, PropertyChangeMask);   // INCR replies arrive as property changes
     fetchWorker_ = std::thread([this] { runFetchWorker(); });
     thread_ = std::thread([this] { run(); });
@@ -234,12 +235,17 @@ std::optional<std::vector<std::string>> X11Clipboard::getFiles(int timeoutMs) {
     return paths;
 }
 
-std::optional<std::string> X11Clipboard::getText(int timeoutMs) {
+std::optional<std::string> X11Clipboard::getText(int timeoutMs, bool* noAnswer) {
     if (!dpy_) return std::nullopt;
-    return request(utf8_, timeoutMs);
+    return request(utf8_, timeoutMs, noAnswer);
 }
 
-std::optional<std::string> X11Clipboard::request(unsigned long target, int timeoutMs) {
+bool X11Clipboard::holdsPassword(int timeoutMs) {
+    if (!dpy_ || XGetSelectionOwner(dpy_, clip_) == win_) return false;
+    return request(passwordHint_, timeoutMs).value_or("").starts_with("secret");
+}
+
+std::optional<std::string> X11Clipboard::request(unsigned long target, int timeoutMs, bool* noAnswer) {
     // One request at a time: replies share one property and one reply slot.
     std::lock_guard<std::mutex> one(getMutex_);
     // Ask the server: our SelectionClear may not have been handled yet when another app has just copied.
@@ -259,6 +265,7 @@ std::optional<std::string> X11Clipboard::request(unsigned long target, int timeo
     pendingTarget_ = 0;
     incoming_ = false;
     incomingText_.clear();
+    if (!got && noAnswer) *noAnswer = true;
     if (!got) return std::nullopt;
     return reply_;
 }

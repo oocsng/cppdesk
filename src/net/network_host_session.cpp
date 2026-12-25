@@ -114,6 +114,7 @@ HostSessionStatus NetworkEngine::hostSessionStatus() const {
 }
 
 void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
+    if (newPermissions & ~hostLivePermissions_.load() & PERM_CLIPBOARD) clipboardManager_.startOfSession();   // what was copied before stays here
     [[maybe_unused]] const uint8_t removed = hostLivePermissions_.exchange(newPermissions) & ~newPermissions;
 #if defined(_WIN32)
     if (removed) WindowsServiceManager::clearRebootToken();   // it would bring them back after the restart
@@ -343,6 +344,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         localIsOutdated_.store(false);
         remoteIsOutdated_.store(false);
         VirtualDisplayManager::instance().destroyAllSessionDisplays();
+        if (!viewerActive_.load()) clipboardManager_.history().clear();   // it goes with the last session
     };
 
     if (activeHostClientSock_.load() != clientSock || !running_.load()) {
@@ -726,6 +728,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         }
 
         // 4. Send AUTH_RESULT (encrypted)
+        if (accepted) clipboardManager_.startOfSession();   // before the viewer knows: what is copied from then on is for this session
         {
             ByteWriter w;
             w.writeU8(static_cast<uint8_t>(resultCode));
