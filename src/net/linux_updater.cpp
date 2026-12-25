@@ -104,8 +104,8 @@ std::string assetName(Kind kind, const std::string& version) {
     return "";
 }
 
-bool download(const std::string& url, uint64_t size, const std::string& sha256, const Progress& progress,
-              std::string& bytes, std::string& error) {
+bool download(const std::string& url, uint64_t size, const std::string& sha256, const std::string& version,
+              const Progress& progress, std::string& bytes, std::string& error, const AutoUpdater::ReleaseKeys& keys) {
     bytes.clear();
     error.clear();
     std::string expected = sha256;
@@ -116,6 +116,8 @@ bool download(const std::string& url, uint64_t size, const std::string& sha256, 
         error = "The update has no valid SHA-256 checksum, so it was blocked";
     } else if (size > kMaxAssetBytes) {
         error = "The update file is larger than allowed";
+    } else if (!AutoUpdater::releaseVerified(url, version, sha256, keys)) {
+        error = AutoUpdater::kNotVerified;
     }
     if (!error.empty()) return false;
 

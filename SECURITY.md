@@ -76,6 +76,21 @@ On Linux, `src/net/linux_updater.cpp` updates the AppImage and the installed .de
 
 On macOS, CppDesk never downloads or installs an update; the button opens the release page in your browser.
 
+### The Release Signature
+
+The checks above trust what GitHub says. A second one does not: a key that is never on GitHub signs the exact bytes of `SHA256SUMS.txt` (ECDSA P-256 over SHA-256, 64 raw bytes `r || s` in `SHA256SUMS.txt.sig`). The public half is built into the app (`kReleaseKeys` in `src/net/updater.hpp`). No setting, file or server answer can change it.
+
+- **No key is built in yet.** Until there is one, updates work as described above and this check is skipped.
+- With a key built in, CppDesk reads both files from the release before it downloads the update. It goes on only if the signature is valid, the list names this version (in the name of the .deb) and the list holds the checksum GitHub gave for the file. If anything is missing or wrong, nothing is installed and the app says "This update could not be verified. Download it from the CppDesk page."
+- There are two slots, so a new key can be built into a release before the old one is retired.
+
+For the maintainer:
+
+1. Run `scripts/new-release-key.ps1` once on your own PC. It writes a password-protected key file and prints the public key, which goes into `kReleaseKeys`. Keep a copy of the key file and its password offline: an installed copy that knows only a lost key can no longer update itself.
+2. From the release that carries the key onwards, sign every release. Create the GitHub release as a draft with its tag name before you push the tag, so nobody is offered it unsigned; the release workflow adds the files to that draft.
+3. Download the files into one folder and check them with `gh attestation verify` as shown above. Then run `scripts/sign-release.ps1`, which compares every file with the list before it signs.
+4. Upload `SHA256SUMS.txt.sig` and publish the draft. If the workflow runs again, the list changes and has to be signed again.
+
 ### Automated Security Scans
 
 The repository runs continuous static analysis and supply-chain checks in CI:
@@ -140,7 +155,7 @@ Use this table to focus a manual or automated security review on every sensitive
 | File transfer, directory sync & clipboard | `src/control/file_sync_manager.cpp`, `src/control/remote_file_browser.cpp`, `src/control/clipboard_file_manager.cpp`, `src/control/shell_clipboard.cpp`, `src/control/x11_clipboard.cpp`, `src/control/mac_clipboard.mm` |
 | Audio & voice intercom | `src/net/network_media_privacy.cpp`, `src/media/voice_intercom.cpp`, `src/media/system_audio.cpp`, `src/media/pulse_stream.cpp` |
 | Windows service persistence | `src/control/windows_service_manager.cpp` |
-| Auto-updater | `src/net/updater.cpp`, `src/net/linux_updater.cpp` |
+| Auto-updater | `src/net/updater.cpp`, `src/net/linux_updater.cpp`, `scripts/new-release-key.ps1`, `scripts/sign-release.ps1` |
 
 ## Quick Self-Audit & Build from Source
 

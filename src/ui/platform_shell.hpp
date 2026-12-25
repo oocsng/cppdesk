@@ -112,10 +112,10 @@ public:
 
     // Updates. Results come back to the UI through the shell's own message path.
     virtual void checkForUpdates(bool manual) = 0;
-    // Downloads and verifies the update, then restarts into it. `done` runs on a worker thread with
+    // Downloads and verifies the update to `version`, then restarts into it. `done` runs on a worker thread with
     // ok == false and a message on failure, or ok == true just before the app restarts.
     virtual void startUpdateDownload(const std::string& url, uint64_t sizeBytes, const std::string& sha256,
-                                     std::function<void(bool ok, const std::string& message)> done) = 0;
+                                     const std::string& version, std::function<void(bool ok, const std::string& message)> done) = 0;
 
     virtual ServiceState serviceState() const = 0;
     virtual bool runServiceAction(ServiceAction action) = 0;

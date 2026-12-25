@@ -2124,7 +2124,7 @@ void AppUi::startUpdate() {
 
     auto doneBox = downloadDoneBox_;
     shell_->startUpdateDownload(dlUrl, latestUpdateInfo_.assetSizeBytes, latestUpdateInfo_.assetSha256,
-        [doneBox](bool ok, const std::string& message) {
+        latestUpdateInfo_.latestVersion, [doneBox](bool ok, const std::string& message) {
             std::lock_guard<std::mutex> lk(doneBox->mtx);
             if (!doneBox->alive) return;
             doneBox->ok = ok;

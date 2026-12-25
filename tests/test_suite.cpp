@@ -9316,7 +9316,7 @@ public:
     bool loadAppIcon(std::vector<uint8_t>&, int&, int&) override { return false; }
     int updateChecks = 0;
     void checkForUpdates(bool) override { ++updateChecks; }
-    void startUpdateDownload(const std::string& url, uint64_t, const std::string&,
+    void startUpdateDownload(const std::string& url, uint64_t, const std::string&, const std::string&,
                              std::function<void(bool, const std::string&)>) override { updateDownloads.push_back(url); }
     ui::ServiceState serviceState() const override { return ui::ServiceState::NotInstalled; }
     bool runServiceAction(ui::ServiceAction) override { return false; }
@@ -13302,6 +13302,7 @@ void testOsAssignedPorts() {
 #include "qol_settings_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
+#include "ask_ai_net_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14194,6 +14195,7 @@ int main(int argc, char** argv) {
         testQolFiles(); std::cout << "Files, chat and tools tests done\n" << std::flush;
         testNotesPerDesk(); std::cout << "Notes tests done\n" << std::flush;
         testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
+        testUpdateSignature(); std::cout << "Update signature tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";

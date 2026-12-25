@@ -4,6 +4,8 @@
 
 #if defined(__linux__)
 
+#include "updater.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -19,9 +21,11 @@ const Install& current();                                        // detect() for
 std::string assetName(Kind kind, const std::string& version);    // "" for NoUpdate
 
 using Progress = std::function<void(uint64_t done, uint64_t total, double bytesPerSec)>;
-// Fetches url into memory; true only when it came over HTTPS and matches sha256. size is 0 when unknown.
-bool download(const std::string& url, uint64_t size, const std::string& sha256, const Progress& progress,
-              std::string& bytes, std::string& error);
+// Fetches url into memory; true only when it came over HTTPS, matches sha256 and passes AutoUpdater::releaseVerified
+// for version. size is 0 when unknown.
+bool download(const std::string& url, uint64_t size, const std::string& sha256, const std::string& version,
+              const Progress& progress, std::string& bytes, std::string& error,
+              const AutoUpdater::ReleaseKeys& keys = AutoUpdater::kReleaseKeys);
 // Puts the downloaded release in place; on failure the installed version is left as it was.
 bool install(const Install& target, const std::string& bytes, std::string& error);
 // Replaces this process with the installed program, or with the running one if that cannot be started. Returns

@@ -260,12 +260,12 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
     for (const uint64_t size : { uint64_t(release.size()), uint64_t(0) }) {   // 0: the release gave no size
         std::string bytes, error;
         uint64_t seen = 0;
-        TEST_ASSERT(lu::download(url, size, sha, [&](uint64_t done, uint64_t, double) { seen = done; }, bytes, error));
+        TEST_ASSERT(lu::download(url, size, sha, "9.9.9", [&](uint64_t done, uint64_t, double) { seen = done; }, bytes, error));
         TEST_ASSERT(bytes == release && error.empty() && seen == release.size());
     }
     const auto refused = [&](const std::string& from, uint64_t size, const std::string& digest) {
         std::string bytes, error;
-        return !lu::download(from, size, digest, nullptr, bytes, error) && !error.empty();
+        return !lu::download(from, size, digest, "9.9.9", nullptr, bytes, error) && !error.empty();
     };
     TEST_ASSERT(refused(url, release.size(), std::string(64, 'a')));
     TEST_ASSERT(refused(url, release.size(), ""));
@@ -280,6 +280,29 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
     const auto before = std::chrono::steady_clock::now();
     TEST_ASSERT(refused(url, 3, sha));
     TEST_ASSERT(std::chrono::steady_clock::now() - before < std::chrono::seconds(10));
+
+    // With a release key built in, the list beside the file must carry its signature, and nothing is fetched without it.
+    {
+        PairingKey owner;
+        PairingKey::Signature sig{};
+        const std::string list = sha + "  CppDesk-x86_64.AppImage\n" + sha + "  cppdesk_9.9.9_amd64.deb\n";
+        TEST_ASSERT(owner.generate() && owner.sign(CryptoUtils::sha256(list), sig));
+        const std::string hex = CryptoUtils::toHex(owner.publicKey().data(), owner.publicKey().size());
+        put(root / "sums", list);
+        put(root / "sig", std::string(sig.begin(), sig.end()));
+        const auto serve = [&](const std::string& sigName) {   // the address is curl's last argument
+            fs::remove(ran, ec);
+            fakeCurl("for a; do :; done\ncase \"$a\" in\n*/SHA256SUMS.txt) cat '" + (root / "sums").string() +
+                     "';;\n*/SHA256SUMS.txt.sig) cat '" + (root / sigName).string() +
+                     "';;\n*) touch '" + ran.string() + "'; printf 'new release bytes';;\nesac");
+        };
+        std::string bytes, error;
+        serve("sig");
+        TEST_ASSERT(lu::download(url, release.size(), sha, "9.9.9", nullptr, bytes, error, { hex, "" }) && bytes == release);
+        serve("no-such-file");
+        TEST_ASSERT(!lu::download(url, release.size(), sha, "9.9.9", nullptr, bytes, error, { hex, "" }));
+        TEST_ASSERT(error == AutoUpdater::kNotVerified && bytes.empty() && !fs::exists(ran));
+    }
 
     // AppImage: replaced in place, still executable, nothing left beside it.
     std::string error;

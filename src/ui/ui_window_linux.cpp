@@ -702,12 +702,12 @@ public:
         });
     }
     void startUpdateDownload([[maybe_unused]] const std::string& url, [[maybe_unused]] uint64_t size,
-                             [[maybe_unused]] const std::string& sha256,
+                             [[maybe_unused]] const std::string& sha256, [[maybe_unused]] const std::string& version,
                              std::function<void(bool, const std::string&)> done) override {
 #if defined(__linux__)
         if (!w_) return;
         std::shared_ptr<CppDeskWindowLinuxImpl::LiveToken> token = w_->liveToken;
-        std::thread([token, failed = updateFailed_, url, size, sha256, done = std::move(done)] {
+        std::thread([token, failed = updateFailed_, url, size, sha256, version, done = std::move(done)] {
             // Runs fn on the UI thread; false when the window is already gone.
             const auto post = [&token](std::function<void(CppDeskWindowLinuxImpl&)> fn) {
                 std::lock_guard<std::mutex> alive(token->m);
@@ -721,11 +721,11 @@ public:
                 return true;
             };
             std::string bytes, error;
-            bool ok = linux_update::download(url, size, sha256, [&post](uint64_t got, uint64_t total, double speed) {
+            bool ok = linux_update::download(url, size, sha256, version, [&post](uint64_t got, uint64_t total, double speed) {
                 post([got, total, speed](CppDeskWindowLinuxImpl& w) { w.app->onUpdateProgress({ got, total, speed }); });
             }, bytes, error);
             if (!post([](CppDeskWindowLinuxImpl&) {})) return;   // closed while downloading: install nothing
-            if (!ok) error = "Download failed: " + error;
+            if (!ok && error != AutoUpdater::kNotVerified) error = "Download failed: " + error;
             ok = ok && linux_update::install(linux_update::current(), bytes, error);
             if (!ok) failed->store(true);   // from here on the button opens the release page
             done(ok, ok ? "Restarting CppDesk..." : error);

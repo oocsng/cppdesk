@@ -272,7 +272,7 @@ public:
         }, updateGate_);
     }
     void startUpdateDownload(const std::string& url, uint64_t, const std::string& sha256,
-                             std::function<void(bool, const std::string&)> done) override {
+                             const std::string& version, std::function<void(bool, const std::string&)> done) override {
         std::wstring targetPath = AutoUpdater::createStagingExePath();
         if (targetPath.empty()) {
             done(false, "Couldn't create a secure folder for the update");
@@ -299,7 +299,7 @@ public:
             },
             [token, targetPath, currExePath, done](bool success, const std::string& err) {
                 if (!success) {
-                    done(false, "Download failed: " + err);
+                    done(false, err == AutoUpdater::kNotVerified ? err : "Download failed: " + err);
                     return;
                 }
                 if (!AutoUpdater::validatePeBinary(targetPath)) {
@@ -317,6 +317,7 @@ public:
                 }
             },
             sha256,
+            version,
             updateGate_);
     }
     void cancelUpdates() {
