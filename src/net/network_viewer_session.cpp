@@ -121,7 +121,7 @@ void NetworkEngine::disconnectViewer() {
 void NetworkEngine::submitViewerTotpCode(const std::string& code) {
     {   // before the code goes out, so "Incorrect" is always about this one
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
-        viewerStats_.statusMessage = "Checking the code...";
+        if (viewerStats_.state == ViewerConnectionState::WaitingTotp) viewerStats_.statusMessage = "Checking the code...";
     }
     std::lock_guard<std::mutex> lock(viewerTotpMutex_);
     viewerTotpCode_ = code;
@@ -487,10 +487,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     std::vector<uint8_t> epay;
                     if (recvFrame(vSock, ehdr, epay) && static_cast<PacketType>(ehdr.type) == PacketType::AUTH_RESULT) {
                         ByteReader r(epay);
-                        r.readU8(); r.readU8();
+                        const auto code = static_cast<AuthResultCode>(r.readU8());
+                        r.readU8();
                         std::string msg = r.readString();
                         if (!isReconnecting) {
-                            setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk is busy. Wait a minute and try again." : msg);
+                            setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk is busy. Wait a minute and try again." : msg,
+                                      code != AuthResultCode::ProtocolError);
                         }
                     } else if (!isReconnecting) {
                         setStatus(ViewerConnectionState::Error, "The connection closed before it was secured. Try again.");
@@ -513,10 +515,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
             if (static_cast<PacketType>(hdr.type) == PacketType::AUTH_RESULT) {
                 ByteReader r(payload);
-                r.readU8(); r.readU8();
+                const auto code = static_cast<AuthResultCode>(r.readU8());
+                r.readU8();
                 std::string msg = r.readString();
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk is busy. Wait a minute and try again." : msg);
+                    setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk is busy. Wait a minute and try again." : msg,
+                              code != AuthResultCode::ProtocolError);
                 }
                 abortHandshake();
                 return false;
@@ -837,7 +841,18 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             }
 
                             // Receive next result packet (encrypted)
-                            if (!recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq)) {
+                            const bool answered = recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq);
+                            {   // cancelled while the code was checked: a right code no longer lets them in
+                                std::lock_guard<std::mutex> lock(viewerTotpMutex_);
+                                refused = viewerTotpCancelled_;
+                            }
+                            if (refused) {
+                                cancelAutoReconnection();   // before "Error" shows
+                                setStatus(ViewerConnectionState::Error, "Two-factor verification was cancelled or timed out.");
+                                abortHandshake();
+                                return false;
+                            }
+                            if (!answered) {
                                 setStatus(ViewerConnectionState::Error, "The connection closed during two-factor verification.");
                                 abortHandshake();
                                 return false;
@@ -873,7 +888,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         if (refused) cancelAutoReconnection();   // before "Error" shows
                         if (!isReconnecting || refused) {
                             setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk refused the connection." : msg,
-                                      code != AuthResultCode::InvalidPassword);
+                                      code != AuthResultCode::InvalidPassword && code != AuthResultCode::ProtocolError);
                         }
                         abortHandshake();
                         return false;

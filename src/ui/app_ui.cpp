@@ -260,7 +260,7 @@ bool AppUi::stepAnimations(float dt) {
     float targetToast = toastVisible ? 1.0f : 0.0f;
     if (stepSpring(toastAnimT_, toastAnimVel_, targetToast, 28.0f, 0.72f, dt)) active = true;
     float estTextW = static_cast<float>(toastText_.size()) * 7.6f + 64.0f + toastActionWidth();
-    float hiToast = std::max(220.0f, std::min(560.0f + toastActionWidth(), winW - 40.0f));
+    float hiToast = std::max(220.0f, std::min(640.0f + toastActionWidth(), winW - 40.0f));
     float targetToastW = std::min(std::max(estTextW, 220.0f), hiToast);
     if (stepSpring(toastWidth_, toastWidthVel_, targetToastW, 30.0f, 0.75f, dt)) active = true;
 
@@ -350,10 +350,10 @@ bool AppUi::stepAnimations(float dt) {
         showTotpModal_ = false;
     } else if (waitingTotp && showTotpModal_) {
         const auto& vs = network_.viewerStats();
-        if (totpSent_ && vs.statusMessage.starts_with("Incorrect")) {   // the next try starts with an empty box
+        if (totpSent_ && !vs.statusMessage.starts_with("Checking")) {   // asked again: the next try starts with an empty box
             totpSent_ = false;
             totpModalInput_.clear();
-            totpModalError_ = vs.statusMessage;
+            totpModalError_ = vs.statusMessage.starts_with("Incorrect") ? vs.statusMessage : "";
         }
     }
     float targetTotpModal = showTotpModal_ ? 1.0f : 0.0f;
@@ -2701,12 +2701,23 @@ void AppUi::drawSessionState(const UiRect& stage, const ViewerSessionStats& stat
         const float closeX = retry ? cx + 56.0f : cx;
         if (retry) {
             drawButton("sess_state_retry", { cx - 108.0f, y + 164.0f, cx - 4.0f, y + 196.0f }, "Try again", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV,
-                       COL_TEXT_ON_ACCENT, 7.0f, [this, id = tab->id]() { switchToSessionTab(id, true, true); });
+                       COL_TEXT_ON_ACCENT, 7.0f, [this, id = tab->id]() { retryTab(id); });
         }
         drawButton("sess_state_close", { closeX - 52.0f, y + 164.0f, closeX + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
-                   COL_TEXT_PRIMARY, 7.0f, [this]() { endSession(); });
+                   COL_TEXT_PRIMARY, 7.0f, [this]() { if (shell_->nowMs() >= retryClickUntilMs_) endSession(); });
     }
     canvas_->popOpacity();
+}
+
+// Dials a failed tab again, with the password it has
+void AppUi::retryTab(uint32_t tabId) {
+    if (glide_ || !sessionTabs_.getTab(tabId)) return;
+    if (tabId == dialedTabId_ && network_.viewerStats().state != ViewerConnectionState::Error) {   // it is on its way already
+        switchTab(ActiveTab::RemoteSession);
+        return;
+    }
+    retryClickUntilMs_ = shell_->nowMs() + 500;   // Cancel comes partly under the button: the second half of a double click is not for it
+    switchToSessionTab(tabId, true, true);
 }
 
 void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
@@ -7845,7 +7856,7 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     }
     float alpha = std::clamp(toastProgress, 0.0f, 1.0f);
     const float actionW = toastActionWidth();
-    float hiBw = std::max(220.0f, std::min(560.0f + actionW, width - 40.0f));
+    float hiBw = std::max(220.0f, std::min(640.0f + actionW, width - 40.0f));
     float bw = std::min(std::max(toastWidth_, 220.0f), hiBw);
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
@@ -8571,6 +8582,7 @@ void AppUi::onCharInput(char16_t ch) {
             return;   // the edited text is gone
         } else if (focusedField_ == FocusedField::RelayServer || focusedField_ == FocusedField::RelayAuthKey || focusedField_ == FocusedField::StunServer) {
             saveNetworkSettings();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not reconnect again and again
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {
@@ -8696,7 +8708,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
     }
     if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
         if (!isDown) guideKeyHeld_ = 0;
-        return;
+        if (isDown || vk != VK_SPACE) return;   // the remote desk may have seen Space go down before the player did
     }
     if (showUpdateRequiredModal_) {
         if (isDown && vk == VK_ESCAPE && showPeerMismatchModal_) {
@@ -10255,6 +10267,9 @@ void AppUi::onTick() {
         }
         showToast(vStats.statusMessage, true);
         if (sessionTabs_.tabCount() <= 1) {
+            if (activeTab && vStats.retryHelps && !activeTab->targetInput.empty() && !glide_) {
+                toastAction_ = { "Try again", [this, id = activeTab->id]() { retryTab(id); } };
+            }
             switchTab(ActiveTab::Dashboard);
         }
     } else if (prevViewerState_ == ViewerConnectionState::Connected &&
