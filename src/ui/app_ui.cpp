@@ -8247,18 +8247,20 @@ void AppUi::onCharInput(char16_t ch) {
         maxLen = 6;
     }
 
+    const bool secret = focusedField_ == FocusedField::RemotePassword || focusedField_ == FocusedField::LocalPassword || focusedField_ == FocusedField::RelayAuthKey;
     bool bufferModified = false;
     if (ch == L'\b') {
         textinput::popLastCodePoint(*target);
+        bufferModified = true;
+    } else if (ch == 127) {   // Ctrl+Backspace
+        if (secret || isTotp) target->clear();   // never shows where the words in a password end
+        else textinput::popLastWord(*target);
         bufferModified = true;
     } else if (ch == 1) {
         target->clear();
         bufferModified = true;
     } else if (ch == 3) {
-        if (!target->empty() &&
-            focusedField_ != FocusedField::RemotePassword &&
-            focusedField_ != FocusedField::LocalPassword &&
-            focusedField_ != FocusedField::RelayAuthKey) {
+        if (!target->empty() && !secret) {
             copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {

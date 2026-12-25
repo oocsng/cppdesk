@@ -161,6 +161,33 @@ void testQolDeskDialog() {
     TEST_ASSERT(qolAlias(n, 555000111) == "Den");
 }
 
+void testQolWordDelete() {
+    UiBench b(5506, "home_desks");
+    auto after = [&](const std::string& typed) {
+        b.app->onText("\x01" + typed);
+        b.app->onText("\x7f");
+        b.app->onText("|");   // marks the end, so an empty box shows too
+        const std::string ops = b.settle();
+        const size_t end = ops.find("|\n");
+        const size_t line = ops.rfind('\n', end) + 1;
+        return end == std::string::npos ? "(none)" : ops.substr(ops.find('|', line) + 1, end - ops.find('|', line) - 1);
+    };
+    TEST_ASSERT(after("office pc") == "office ");
+    TEST_ASSERT(after("office pc  ") == "office ");
+    TEST_ASSERT(after("C:\\Users\\sam") == "C:\\Users\\");
+    TEST_ASSERT(after("caf\xC3\xA9 \xC3\xA9t\xC3\xA9") == "caf\xC3\xA9 ");
+    TEST_ASSERT(after("office") == "" && after("") == "");
+    // A password box empties, so the dots do not show where its words end
+    b.app->onText("\x01");
+    b.app->onText("x");
+    b.settle();
+    TEST_ASSERT(b.click("field_remote_pw"));
+    b.app->onText("two words");
+    TEST_ASSERT(b.settle().find("\xE2\x80\xA2") != std::string::npos);
+    b.app->onText("\x7f");
+    TEST_ASSERT(b.settle().find("\xE2\x80\xA2") == std::string::npos);
+}
+
 } // namespace
 
 void testQolHome() {
@@ -168,4 +195,5 @@ void testQolHome() {
     testQolCopy();
     testQolHomeKeys();
     testQolDeskDialog();
+    testQolWordDelete();
 }

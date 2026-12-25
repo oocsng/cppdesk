@@ -859,7 +859,8 @@ void CppDeskWindowLinuxImpl::handleEvent(XEvent& ev) {
                 app->onKey(KeyEvent{ vk, 0, down, InputInjector::isExtendedVk(vk) });
             }
             if (down) {
-                const std::string text = lookupText(ev.xkey);
+                std::string text = lookupText(ev.xkey);
+                if (text == "\b" && (ev.xkey.state & ControlMask)) text = "\x7f";   // as Windows sends Ctrl+Backspace
                 if (!text.empty()) app->onText(text);
             }
             break;

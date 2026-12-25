@@ -321,6 +321,7 @@ struct CppDeskWindowMacImpl {
     }
     if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
         // A shortcut, not typing. Windows delivers Ctrl+letter as a control character (Ctrl+A is 1, C is 3).
+        if (event.keyCode == 0x33) { impl_->app->onText("\x7f"); return; }   // and Ctrl+Backspace as 127
         NSString* c = event.charactersIgnoringModifiers;
         unichar ch = c.length == 1 ? [c characterAtIndex:0] : 0;
         if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';

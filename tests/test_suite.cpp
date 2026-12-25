@@ -8215,7 +8215,7 @@ void sendButton(Display* d, Window win, int x, int y) {
     XFlush(d);
 }
 
-void sendKey(Display* d, Window win, KeySym sym) {
+void sendKey(Display* d, Window win, KeySym sym, unsigned int state = 0) {
     const KeyCode code = XKeysymToKeycode(d, sym);
     for (int type : { KeyPress, KeyRelease }) {
         XEvent ev{};
@@ -8224,6 +8224,7 @@ void sendKey(Display* d, Window win, KeySym sym) {
         ev.xkey.window = win;
         ev.xkey.root = DefaultRootWindow(d);
         ev.xkey.keycode = code;
+        ev.xkey.state = state;
         ev.xkey.same_screen = True;
         XSendEvent(d, win, True, type == KeyPress ? KeyPressMask : KeyReleaseMask, &ev);
     }
@@ -8320,6 +8321,12 @@ void testLinuxWindow() {
 
             sendKey(peer, win, XK_BackSpace);
             TEST_ASSERT(pumpUntil(w, [&] { return textInField(w.app(), wDip, hDip, "zq", *field); }));
+            sendKey(peer, win, XK_Delete);   // X11 types 127 for it, which Windows sends for Ctrl+Backspace
+            pump(w, 100);
+            TEST_ASSERT(textInField(w.app(), wDip, hDip, "zq", *field));
+            sendKey(peer, win, XK_BackSpace, ControlMask);
+            sendKey(peer, win, XK_z);
+            TEST_ASSERT(pumpUntil(w, [&] { return textInField(w.app(), wDip, hDip, "z", *field); }));
         }
 
         // A post from another thread wakes the loop at once.
