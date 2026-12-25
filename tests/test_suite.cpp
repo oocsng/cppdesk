@@ -9274,7 +9274,8 @@ public:
     std::optional<std::string> pickPath;   // what chooseOpenFile "chooses"; nullopt = the user cancels
     void chooseOpenFile(const std::string&, const std::string&, const std::string&, ChosenPath chosen) override { chosen(pickPath); }
     void chooseFolder(const std::string&, ChosenPath chosen) override { chosen(std::nullopt); }
-    std::vector<std::string> openedUrls, updateDownloads;
+    std::vector<std::string> openedUrls, updateDownloads, updateVersions;
+    std::function<void(bool, const std::string&)> updateDone;
     bool autoUpdate = true;
     void openUrl(const std::string& url) override { openedUrls.push_back(url); }
     std::vector<std::filesystem::path> openedFolders;
@@ -9317,8 +9318,12 @@ public:
     bool loadAppIcon(std::vector<uint8_t>&, int&, int&) override { return false; }
     int updateChecks = 0;
     void checkForUpdates(bool) override { ++updateChecks; }
-    void startUpdateDownload(const std::string& url, uint64_t, const std::string&,
-                             std::function<void(bool, const std::string&)>) override { updateDownloads.push_back(url); }
+    void startUpdateDownload(const std::string& url, uint64_t, const std::string&, const std::string& version,
+                             std::function<void(bool, const std::string&)> done) override {
+        updateDownloads.push_back(url);
+        updateVersions.push_back(version);
+        updateDone = std::move(done);
+    }
     ui::ServiceState serviceState() const override { return ui::ServiceState::NotInstalled; }
     bool runServiceAction(ui::ServiceAction) override { return false; }
     bool has(ui::Capability c) const override {
@@ -13306,6 +13311,7 @@ void testOsAssignedPorts() {
 #include "fps_tests.inc"
 #include "ask_ai_net_tests.inc"
 #include "ask_ai_tests.inc"
+#include "update_signature_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14200,6 +14206,7 @@ int main(int argc, char** argv) {
         testQolFiles(); std::cout << "Files, chat and tools tests done\n" << std::flush;
         testNotesPerDesk(); std::cout << "Notes tests done\n" << std::flush;
         testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
+        testUpdateSignature(); testUnverifiedUpdateUi(); std::cout << "Update signature tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
         testAskAi(); std::cout << "Ask AI tests done\n" << std::flush;
 

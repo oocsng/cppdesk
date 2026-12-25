@@ -104,8 +104,8 @@ std::string assetName(Kind kind, const std::string& version) {
     return "";
 }
 
-bool download(const std::string& url, uint64_t size, const std::string& sha256, const Progress& progress,
-              std::string& bytes, std::string& error) {
+bool download(const std::string& url, uint64_t size, const std::string& sha256, const std::string& version,
+              const Progress& progress, std::string& bytes, std::string& error, const AutoUpdater::ReleaseKeys& keys) {
     bytes.clear();
     error.clear();
     std::string expected = sha256;
@@ -116,6 +116,8 @@ bool download(const std::string& url, uint64_t size, const std::string& sha256, 
         error = "The update has no valid SHA-256 checksum, so it was blocked";
     } else if (size > kMaxAssetBytes) {
         error = "The update file is larger than allowed";
+    } else {
+        error = AutoUpdater::releaseError(url, version, sha256, keys);
     }
     if (!error.empty()) return false;
 
@@ -148,7 +150,7 @@ bool download(const std::string& url, uint64_t size, const std::string& sha256, 
     if (tooLarge) {
         error = "The update file is larger than allowed";
     } else if (!fetched || (size && bytes.size() != size)) {
-        error = "The download was interrupted";
+        error = AutoUpdater::kInterrupted;
     } else if (CryptoUtils::toHex(CryptoUtils::sha256(bytes.data(), bytes.size()).data(), 32) != expected) {
         error = "The update doesn't match its SHA-256 checksum";
     }

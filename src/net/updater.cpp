@@ -28,6 +28,7 @@ namespace cppdesk {
 namespace {
 
 constexpr size_t kMaxReleaseApiBytes = 2 * 1024 * 1024;       // 2 MB GitHub API JSON cap
+constexpr size_t kMaxSumsBytes = 64 * 1024;                   // SHA256SUMS.txt and its signature
 constexpr uint64_t kMaxUpdateAssetBytes = 256ULL * 1024 * 1024; // 256 MB executable cap
 
 std::wstring toWide(const std::string& str) {
@@ -264,6 +265,165 @@ void readReleaseJson(const std::string& responseBody, UpdateInfo& info) {
     }
 }
 
+// Reads a small text from GitHub over HTTPS (WinHTTP on Windows, the curl program elsewhere), with a reason in error. An
+// answer that breaks off is Failed without a reason: the release JSON is read as far as it goes.
+AutoUpdater::Fetched fetchText(const std::string& url, size_t cap, std::string& body, std::string& error) {
+    body.clear();
+#if defined(_WIN32)
+    const std::wstring wUrl = toWide(url);
+    URL_COMPONENTSW parts{};
+    parts.dwStructSize = sizeof(parts);
+    parts.dwHostNameLength = static_cast<DWORD>(-1);
+    parts.dwUrlPathLength = static_cast<DWORD>(-1);
+    if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS) {
+        error = "The address is not an HTTPS address";
+        return AutoUpdater::Fetched::Failed;
+    }
+    const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+    const std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
+
+    HINTERNET hSession = WinHttpOpen(
+        L"CppDesk-Updater/3.0",
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0
+    );
+
+    if (!hSession) {
+        error = "Failed to initialize WinHTTP session";
+        return AutoUpdater::Fetched::Failed;
+    }
+
+    WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 30000);
+    auto trackedSession = registerWinHttpSession(hSession);
+
+    HINTERNET hConnect = WinHttpConnect(
+        hSession,
+        host.c_str(),
+        parts.nPort,
+        0
+    );
+
+    if (!hConnect) {
+        trackedSession->close();
+        error = "Failed to connect to GitHub API";
+        return AutoUpdater::Fetched::Failed;
+    }
+
+    HINTERNET hRequest = WinHttpOpenRequest(
+        hConnect,
+        L"GET",
+        path.c_str(),
+        nullptr,
+        WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        WINHTTP_FLAG_SECURE
+    );
+
+    if (!hRequest) {
+        WinHttpCloseHandle(hConnect);
+        trackedSession->close();
+        error = "Failed to open WinHTTP request";
+        return AutoUpdater::Fetched::Failed;
+    }
+
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
+
+    // Set standard GitHub API request headers
+    LPCWSTR headers = L"User-Agent: CppDesk-Updater\r\nAccept: application/vnd.github.v3+json\r\n";
+    BOOL bSend = WinHttpSendRequest(
+        hRequest,
+        headers,
+        -1L,
+        WINHTTP_NO_REQUEST_DATA,
+        0,
+        0,
+        0
+    );
+
+    if (!bSend || !WinHttpReceiveResponse(hRequest, nullptr)) {
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        trackedSession->close();
+        error = "Failed to query GitHub release response";
+        return AutoUpdater::Fetched::Failed;
+    }
+
+    DWORD statusCode = 0;
+    DWORD statusCodeSize = sizeof(statusCode);
+    WinHttpQueryHeaders(
+        hRequest,
+        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_HEADER_NAME_BY_INDEX,
+        &statusCode,
+        &statusCodeSize,
+        WINHTTP_NO_HEADER_INDEX
+    );
+
+    if (statusCode != 200) {
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        trackedSession->close();
+        error = "GitHub API returned HTTP " + std::to_string(statusCode);
+        return statusCode == 404 ? AutoUpdater::Fetched::Missing : AutoUpdater::Fetched::Failed;
+    }
+
+    DWORD bytesAvailable = 0;
+    bool responseTooLarge = false;
+    bool complete = false;
+    while (WinHttpQueryDataAvailable(hRequest, &bytesAvailable)) {
+        if (bytesAvailable == 0) {
+            complete = true;
+            break;
+        }
+        DWORD toRead = std::min<DWORD>(bytesAvailable, 64 * 1024);
+        if (body.size() + toRead > cap) {
+            responseTooLarge = true;
+            break;
+        }
+        std::vector<char> buffer(toRead);
+        DWORD bytesRead = 0;
+        if (WinHttpReadData(hRequest, buffer.data(), toRead, &bytesRead) && bytesRead > 0) {
+            body.append(buffer.data(), bytesRead);
+        } else {
+            break;
+        }
+    }
+
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    trackedSession->close();
+
+    if (responseTooLarge) {
+        error = "GitHub API response exceeded safety size limit";
+        return AutoUpdater::Fetched::Failed;
+    }
+
+    return complete ? AutoUpdater::Fetched::Ok : AutoUpdater::Fetched::Failed;
+#else
+    // -q must come first: it makes curl ignore ~/.curlrc.
+    // Not spawn::output(): it drops line breaks at the end, and a signature covers every byte.
+    std::string printed;
+    const bool succeeded = spawn::stream({
+        "curl", "-q", "-f", "-s", "-L", "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "10", "--max-time", "30", "--max-filesize", std::to_string(cap),
+        "-A", "CppDesk-Updater", "-H", "Accept: application/vnd.github.v3+json", "-w", "%{http_code}", url },
+        [&](const char* data, size_t n) {
+            printed.append(data, n);
+            return printed.size() <= cap + 3;   // older curl cannot apply --max-filesize when the server sends no length
+        });
+    if (printed.size() > cap + 3) {
+        error = "GitHub API response exceeded safety size limit";
+        return AutoUpdater::Fetched::Failed;
+    }
+    const AutoUpdater::Fetched got = AutoUpdater::curlAnswer(std::move(printed), succeeded, body);
+    if (got != AutoUpdater::Fetched::Ok) error = "Could not reach GitHub (this check needs curl)";
+    return got;
+#endif
+}
+
 template <typename Fn>
 void invokeWithGate(const std::shared_ptr<AutoUpdater::CallbackGate>& gate, Fn&& fn) {
     if (gate) {
@@ -430,145 +590,10 @@ UpdateInfo AutoUpdater::queryLatestReleaseSync(
     info.currentVersion = currentVersion;
     info.downloadUrl = "https://github.com/" + repoOwner + "/" + repoName + "/releases/latest";
 
-#if defined(_WIN32)
-    HINTERNET hSession = WinHttpOpen(
-        L"CppDesk-Updater/3.0",
-        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_NO_PROXY_NAME,
-        WINHTTP_NO_PROXY_BYPASS,
-        0
-    );
-
-    if (!hSession) {
-        info.errorMessage = "Failed to initialize WinHTTP session";
-        return info;
-    }
-
-    WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 30000);
-    auto trackedSession = registerWinHttpSession(hSession);
-
-    HINTERNET hConnect = WinHttpConnect(
-        hSession,
-        L"api.github.com",
-        INTERNET_DEFAULT_HTTPS_PORT,
-        0
-    );
-
-    if (!hConnect) {
-        trackedSession->close();
-        info.errorMessage = "Failed to connect to GitHub API";
-        return info;
-    }
-
-    std::wstring path = L"/repos/" + toWide(repoOwner) + L"/" + toWide(repoName) + L"/releases/latest";
-
-    HINTERNET hRequest = WinHttpOpenRequest(
-        hConnect,
-        L"GET",
-        path.c_str(),
-        nullptr,
-        WINHTTP_NO_REFERER,
-        WINHTTP_DEFAULT_ACCEPT_TYPES,
-        WINHTTP_FLAG_SECURE
-    );
-
-    if (!hRequest) {
-        WinHttpCloseHandle(hConnect);
-        trackedSession->close();
-        info.errorMessage = "Failed to open WinHTTP request";
-        return info;
-    }
-
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-    WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-
-    // Set standard GitHub API request headers
-    LPCWSTR headers = L"User-Agent: CppDesk-Updater\r\nAccept: application/vnd.github.v3+json\r\n";
-    BOOL bSend = WinHttpSendRequest(
-        hRequest,
-        headers,
-        -1L,
-        WINHTTP_NO_REQUEST_DATA,
-        0,
-        0,
-        0
-    );
-
-    if (!bSend || !WinHttpReceiveResponse(hRequest, nullptr)) {
-        WinHttpCloseHandle(hRequest);
-        WinHttpCloseHandle(hConnect);
-        trackedSession->close();
-        info.errorMessage = "Failed to query GitHub release response";
-        return info;
-    }
-
-    DWORD statusCode = 0;
-    DWORD statusCodeSize = sizeof(statusCode);
-    WinHttpQueryHeaders(
-        hRequest,
-        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX,
-        &statusCode,
-        &statusCodeSize,
-        WINHTTP_NO_HEADER_INDEX
-    );
-
-    if (statusCode != 200) {
-        WinHttpCloseHandle(hRequest);
-        WinHttpCloseHandle(hConnect);
-        trackedSession->close();
-        info.errorMessage = "GitHub API returned HTTP " + std::to_string(statusCode);
-        return info;
-    }
-
-    std::string responseBody;
-    DWORD bytesAvailable = 0;
-    bool responseTooLarge = false;
-    while (WinHttpQueryDataAvailable(hRequest, &bytesAvailable) && bytesAvailable > 0) {
-        DWORD toRead = std::min<DWORD>(bytesAvailable, 64 * 1024);
-        if (responseBody.size() + toRead > kMaxReleaseApiBytes) {
-            responseTooLarge = true;
-            break;
-        }
-        std::vector<char> buffer(toRead);
-        DWORD bytesRead = 0;
-        if (WinHttpReadData(hRequest, buffer.data(), toRead, &bytesRead) && bytesRead > 0) {
-            responseBody.append(buffer.data(), bytesRead);
-        } else {
-            break;
-        }
-    }
-
-    WinHttpCloseHandle(hRequest);
-    WinHttpCloseHandle(hConnect);
-    trackedSession->close();
-
-    if (responseTooLarge) {
-        info.errorMessage = "GitHub API response exceeded safety size limit";
-        return info;
-    }
-
-    readReleaseJson(responseBody, info);
+    std::string body;
+    fetchText("https://api.github.com/repos/" + repoOwner + "/" + repoName + "/releases/latest", kMaxReleaseApiBytes, body, info.errorMessage);
+    if (info.errorMessage.empty()) readReleaseJson(body, info);
     return info;
-#else
-    const std::string url = "https://api.github.com/repos/" + repoOwner + "/" + repoName + "/releases/latest";
-    // -q must come first: it makes curl ignore ~/.curlrc.
-    const std::optional<std::string> body = spawn::output({
-        "curl", "-q", "-f", "-s", "-L", "--proto", "=https", "--proto-redir", "=https",
-        "--connect-timeout", "10", "--max-time", "30", "--max-filesize", std::to_string(kMaxReleaseApiBytes),
-        "-A", "CppDesk-Updater", "-H", "Accept: application/vnd.github.v3+json", url });
-    if (!body) {
-        info.errorMessage = "Could not reach GitHub (this check needs curl)";
-        return info;
-    }
-    // Older curl cannot apply --max-filesize when the server sends no length.
-    if (body->size() > kMaxReleaseApiBytes) {
-        info.errorMessage = "GitHub API response exceeded safety size limit";
-        return info;
-    }
-    readReleaseJson(*body, info);
-    return info;
-#endif
 }
 
 void AutoUpdater::checkForUpdatesAsync(
@@ -698,20 +723,81 @@ std::string AutoUpdater::extractAssetDownloadUrl(const std::string& json, const 
     return "";
 }
 
+bool AutoUpdater::canRetry(const std::string& error) {
+    return error == kNotVerified || error == kNoAnswer || error == kInterrupted;
+}
+
+AutoUpdater::Fetched AutoUpdater::curlAnswer(std::string printed, bool succeeded, std::string& body) {
+    if (printed.size() < 3) return Fetched::Failed;
+    const std::string code = printed.substr(printed.size() - 3);
+    if (!succeeded) return code == "404" ? Fetched::Missing : Fetched::Failed;
+    printed.resize(printed.size() - 3);
+    body = std::move(printed);
+    return Fetched::Ok;
+}
+
+std::string AutoUpdater::releaseError(const std::string& url, const std::string& version, const std::string& sha256,
+                                      const ReleaseKeys& keys, const FetchFile& fetch) {
+    if (std::all_of(keys.begin(), keys.end(), [](std::string_view k) { return k.empty(); })) return "";
+    if (!isNewerVersion(version, CPP_DESK_VERSION)) return kNotVerified;   // an older release is signed too, and has known holes
+
+    const size_t slash = url.rfind('/');
+    if (slash == std::string::npos) return kNotVerified;
+    const std::string sumsUrl = url.substr(0, slash + 1) + "SHA256SUMS.txt";
+    std::string sums, sigs;
+    for (const auto& [from, body] : { std::pair{ sumsUrl, &sums }, std::pair{ sumsUrl + ".sig", &sigs } }) {
+        std::string error;
+        const Fetched got = fetch ? fetch(from, *body) : fetchText(from, kMaxSumsBytes, *body, error);
+        if (got != Fetched::Ok) return got == Fetched::Missing ? kNotVerified : kNoAnswer;
+    }
+
+    PairingKey::Signature sig{};
+    if (sigs.size() != sig.size() && sigs.size() != 2 * sig.size()) return kNotVerified;
+    const auto digest = CryptoUtils::sha256(sums);
+    bool isSigned = false;
+    for (size_t at = 0; at < sigs.size(); at += sig.size()) {
+        std::copy_n(sigs.begin() + static_cast<std::ptrdiff_t>(at), sig.size(), sig.begin());
+        for (const std::string_view k : keys) {
+            const std::vector<uint8_t> raw = CryptoUtils::fromHex(std::string(k));
+            PairingKey::PublicKey pub{};
+            if (k.size() != pub.size() * 2 || raw.size() != pub.size()) continue;
+            std::copy(raw.begin(), raw.end(), pub.begin());
+            isSigned = isSigned || PairingKey::verify(pub, digest, sig);
+        }
+    }
+    if (!isSigned) return kNotVerified;
+
+    // The .deb's name carries the version, so the signed list of an older release cannot pass as this one.
+    std::string expected = sha256;
+    for (char& c : expected) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string file = url.substr(slash + 1), deb = "cppdesk_" + version + "_amd64.deb";
+    bool fileListed = false, versionListed = false;
+    std::istringstream lines(sums);
+    for (std::string line; std::getline(lines, line);) {   // "<64 hex>  <name>"
+        if (line.size() <= 66 || line.compare(64, 2, "  ") != 0) continue;
+        const std::string name = line.substr(66);
+        fileListed = fileListed || (name == file && line.substr(0, 64) == expected);
+        versionListed = versionListed || name == deb;
+    }
+    return fileListed && versionListed ? "" : kNotVerified;
+}
+
 void AutoUpdater::downloadUpdateAssetAsync(
     const std::string& downloadUrl,
     const std::wstring& targetPath,
     UpdateProgressCallback onProgress,
     std::function<void(bool success, const std::string& error)> onComplete,
     const std::string& expectedSha256,
-    std::shared_ptr<CallbackGate> gate)
+    const std::string& version,
+    std::shared_ptr<CallbackGate> gate,
+    const ReleaseKeys& keys)
 {
 #if !defined(_WIN32)
     if (onComplete) {
         invokeWithGate(gate, [&]() { onComplete(false, "Automatic updates are not available on this system"); });
     }
 #else
-    std::thread([downloadUrl, targetPath, onProgress = std::move(onProgress), onComplete = std::move(onComplete), expectedSha256, gate = std::move(gate)]() {
+    std::thread([downloadUrl, targetPath, onProgress = std::move(onProgress), onComplete = std::move(onComplete), expectedSha256, version, gate = std::move(gate), keys]() {
         auto reportDone = [&](bool ok, const std::string& err) {
             if (onComplete) {
                 invokeWithGate(gate, [&]() { onComplete(ok, err); });
@@ -751,6 +837,12 @@ void AutoUpdater::downloadUpdateAssetAsync(
             reportDone(false, "The update address doesn't use HTTPS, so it was blocked");
             return;
         }
+
+        if (const std::string error = releaseError(downloadUrl, version, expectedSha256, keys); !error.empty()) {
+            reportDone(false, error);
+            return;
+        }
+        if (gate && !gate->isAlive()) return;
 
         std::wstring host(urlComp.lpszHostName, urlComp.dwHostNameLength);
         std::wstring path(urlComp.lpszUrlPath, urlComp.dwUrlPathLength + urlComp.dwExtraInfoLength);
@@ -942,7 +1034,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
         if (!readSuccess || (totalBytes > 0 && downloadedBytes != totalBytes)) {
             CloseHandle(hFile);
             DeleteFileW(targetPath.c_str());
-            reportDone(false, exceededCap ? "The update file is larger than allowed" : "The download was interrupted");
+            reportDone(false, exceededCap ? "The update file is larger than allowed" : kInterrupted);
             return;
         }
 

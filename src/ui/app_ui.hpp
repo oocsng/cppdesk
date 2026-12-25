@@ -982,6 +982,7 @@ private:
     bool                    recordingFailureReported_ = false;
     std::string             updateStatusText_ = std::string("Version v") + CPP_DESK_VERSION + " (up to date)";
     UpdateInfo              latestUpdateInfo_{};
+    bool                    updateLockLifted_ = false;         // the required update could not be verified: no lock in this run
     float                   startupUpdateCheckTimer_ = 2.0f;
     bool                    startupCheckTriggered_ = false;
 

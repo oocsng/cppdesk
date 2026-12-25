@@ -702,7 +702,7 @@ public:
             w->wake();
         });
     }
-    void startUpdateDownload(const std::string&, uint64_t, const std::string&,
+    void startUpdateDownload(const std::string&, uint64_t, const std::string&, const std::string&,
                              std::function<void(bool, const std::string&)> done) override {
         if (done) done(false, "Automatic updates are not available on macOS yet.");
     }
