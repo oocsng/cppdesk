@@ -670,7 +670,8 @@ private:
     float                   toastAnimVel_ = 0.0f;
     float                   toastWidth_ = 280.0f;
     float                   toastWidthVel_ = 0.0f;
-    float                   transferProgSmooth_[16]{};
+    std::vector<float>      transferProgSmooth_;      // one per row of the list
+    int                     transferScroll_ = 0;      // rows above the first one shown
 
     // Toast notification
     std::string             toastText_;

@@ -97,9 +97,33 @@ void testQolExplorerKeys() {
     }
 }
 
+void testQolTransferList() {
+    UiBench b(5544, "drawer_file_transfer");
+    const QolFolder folder(b, "cppdesk_qol_list");
+    auto& mgr = b.net->fileTransferManager();
+    const auto send = [](PacketType, const std::vector<uint8_t>&) { return true; };
+    mgr.handleFileOffer(100, 0, "done.txt", {}, send, SessionTarget::Viewer);
+    mgr.handleFileComplete(100, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", send, SessionTarget::Viewer);   // of nothing
+    for (uint32_t i = 1; i <= 25; ++i) mgr.handleFileOffer(i, 100, "file" + std::to_string(i) + ".bin", {}, send, SessionTarget::Viewer);   // from the 11th on refused
+    auto wheel = [&](float dy, int times) {
+        for (int i = 0; i < times; ++i) { b.app->onWheel(0.0f, dy, b.w - 100.0f, 500.0f); b.frame(); }
+        return b.settle();
+    };
+    TEST_ASSERT(drawsText(b.settle(), "file25.bin") && !b.has("xfer_cancel_1"));
+    TEST_ASSERT(drawsText(wheel(-120.0f, 40), "file1.bin"));
+    std::error_code ec;
+    TEST_ASSERT(b.click("xfer_show_100") && b.shell.openedFolders.size() == 1 && std::filesystem::equivalent(b.shell.openedFolders[0], folder.dir, ec));
+    TEST_ASSERT(b.click("xfer_cancel_2"));
+    for (const auto& it : mgr.snapshotTransfers())
+        if (it.transferId <= 10) TEST_ASSERT((it.status == TransferStatus::InProgress) == (it.transferId != 2));
+    TEST_ASSERT(drawsText(wheel(120.0f, 3), "file4.bin") && drawsText(wheel(120.0f, 40), "file25.bin"));
+    TEST_ASSERT(!b.has("xfer_show_25"));   // refused, so there is nothing to show
+}
+
 } // namespace
 
 void testQolFiles() {
     std::cout << "[QOL FILES] Explorer, transfers, chat, notes, clipboard, task manager, port forwarding..." << std::endl;
     testQolExplorerKeys();
+    testQolTransferList();
 }

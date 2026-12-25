@@ -4137,8 +4137,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             drawText("Files you send or receive appear here.", { x, y + 12.0f, rx, y + 32.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
         } else {
-            for (size_t i = 0; i < items.size() && i < 16; ++i) {
-                if (y + 52.0f > r.bottom - 14.0f) break;
+            const float rowH = 56.0f, listTop = y;
+            const int total = static_cast<int>(items.size());
+            const int visible = std::max(1, static_cast<int>((r.bottom - 10.0f - y) / rowH));
+            const int maxScroll = std::max(0, total - visible);
+            transferScroll_ = std::clamp(transferScroll_, 0, maxScroll);
+            if (transferProgSmooth_.size() < items.size()) transferProgSmooth_.resize(items.size());
+            for (size_t i = static_cast<size_t>(transferScroll_); i < items.size() && i < static_cast<size_t>(transferScroll_ + visible); ++i) {
                 const auto& it = items[i];
 
                 if (stepExp(transferProgSmooth_[i], std::clamp(it.progressFraction(), 0.0f, 1.0f), 18.0f, lastDt_)) {
@@ -4156,7 +4161,8 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 canvas_->drawLine(bx - 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
                 canvas_->drawLine(bx + 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
 
-                const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress ? 66.0f : 0.0f);
+                const bool show = done && !it.isOutgoing && !it.savedPath.empty();
+                const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress || show ? 66.0f : 0.0f);
                 drawText(it.fileName, { textL, y + 2.0f, textR, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
                 drawText(it.statusText, { textL, y + 20.0f, textR, y + 36.0f }, ui::FontRole::Small, failed ? COL_DANGER_TEXT : COL_TEXT_SECONDARY);
 
@@ -4168,6 +4174,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                                    network_.cancelFileTransfer(tid, from);
                                    showToast("Transfer cancelled");
                                }, ui::FontRole::Small, COL_DANGER_TEXT);
+                } else if (show) {
+                    drawButton("xfer_show_" + std::to_string(it.transferId), { rx - 60.0f, y + 4.0f, rx, y + 30.0f }, "Show",
+                               ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 6.0f,
+                               [this, path = it.savedPath]() { shell_->openFolder(std::filesystem::absolute(path).parent_path()); }, ui::FontRole::Small);
                 }
                 if (!done && !failed) {
                     const UiRect progBg = { textL, y + 40.0f, rx, y + 43.0f };
@@ -4176,7 +4186,14 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     if (fillW > 1.0f) fillRoundRect({ progBg.left, progBg.top, progBg.left + fillW, progBg.bottom }, 1.5f, tone);
                 }
                 fillRoundRect({ textL, y + 50.0f, rx, y + 51.0f }, 0.0f, COL_BORDER);
-                y += 56.0f;
+                y += rowH;
+            }
+            if (maxScroll > 0) {
+                const UiRect track = { rx + 6.0f, listTop, rx + 9.0f, listTop + rowH * static_cast<float>(visible) - 6.0f };
+                fillRoundRect(track, 1.5f, withAlpha(COL_BORDER, 0.5f));
+                const float thumbH = std::max(18.0f, track.height() * static_cast<float>(visible) / static_cast<float>(total));
+                const float thumbTop = track.top + (track.height() - thumbH) * static_cast<float>(transferScroll_) / static_cast<float>(maxScroll);
+                fillRoundRect({ track.left, thumbTop, track.right, thumbTop + thumbH }, 1.5f, COL_TEXT_MUTED);
             }
         }
     } else if (drawerTab_ == DrawerTab::LiveChat) {
@@ -8253,7 +8270,10 @@ void AppUi::onMouseWheel(int delta) {
         float w = clientSizeDips().width;
         float drawerW = std::min(drawerWidth_, w * 0.48f);
         if (mouseX_ >= (w - drawerW - 14.0f)) {
-            if (drawerTab_ == DrawerTab::LiveChat) {
+            if (drawerTab_ == DrawerTab::FilesAndClip) {   // the upper bound is clamped while drawing
+                transferScroll_ = std::max(0, transferScroll_ + (delta > 0 ? -1 : 1));
+                shell_->invalidate();
+            } else if (drawerTab_ == DrawerTab::LiveChat) {
                 chatScrollOffset_ += (delta > 0 ? 1 : -1);
                 if (chatScrollOffset_ < 0) chatScrollOffset_ = 0;
                 shell_->invalidate();
