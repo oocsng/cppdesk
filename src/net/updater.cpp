@@ -265,8 +265,9 @@ void readReleaseJson(const std::string& responseBody, UpdateInfo& info) {
     }
 }
 
-// Reads a small text from GitHub over HTTPS (WinHTTP on Windows, the curl program elsewhere); false with a reason in error.
-bool fetchText(const std::string& url, size_t cap, std::string& body, std::string& error) {
+// Reads a small text from GitHub over HTTPS (WinHTTP on Windows, the curl program elsewhere), with a reason in error. An
+// answer that breaks off is Failed without a reason: the release JSON is read as far as it goes.
+AutoUpdater::Fetched fetchText(const std::string& url, size_t cap, std::string& body, std::string& error) {
     body.clear();
 #if defined(_WIN32)
     const std::wstring wUrl = toWide(url);
@@ -276,7 +277,7 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
     parts.dwUrlPathLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS) {
         error = "The address is not an HTTPS address";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
     const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
     const std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
@@ -291,7 +292,7 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
 
     if (!hSession) {
         error = "Failed to initialize WinHTTP session";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
 
     WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 30000);
@@ -307,7 +308,7 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
     if (!hConnect) {
         trackedSession->close();
         error = "Failed to connect to GitHub API";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
 
     HINTERNET hRequest = WinHttpOpenRequest(
@@ -324,7 +325,7 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
         WinHttpCloseHandle(hConnect);
         trackedSession->close();
         error = "Failed to open WinHTTP request";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
 
     DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
@@ -347,7 +348,7 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
         WinHttpCloseHandle(hConnect);
         trackedSession->close();
         error = "Failed to query GitHub release response";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
 
     DWORD statusCode = 0;
@@ -366,12 +367,17 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
         WinHttpCloseHandle(hConnect);
         trackedSession->close();
         error = "GitHub API returned HTTP " + std::to_string(statusCode);
-        return false;
+        return statusCode == 404 ? AutoUpdater::Fetched::Missing : AutoUpdater::Fetched::Failed;
     }
 
     DWORD bytesAvailable = 0;
     bool responseTooLarge = false;
-    while (WinHttpQueryDataAvailable(hRequest, &bytesAvailable) && bytesAvailable > 0) {
+    bool complete = false;
+    while (WinHttpQueryDataAvailable(hRequest, &bytesAvailable)) {
+        if (bytesAvailable == 0) {
+            complete = true;
+            break;
+        }
         DWORD toRead = std::min<DWORD>(bytesAvailable, 64 * 1024);
         if (body.size() + toRead > cap) {
             responseTooLarge = true;
@@ -392,27 +398,29 @@ bool fetchText(const std::string& url, size_t cap, std::string& body, std::strin
 
     if (responseTooLarge) {
         error = "GitHub API response exceeded safety size limit";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
 
-    return true;
+    return complete ? AutoUpdater::Fetched::Ok : AutoUpdater::Fetched::Failed;
 #else
     // -q must come first: it makes curl ignore ~/.curlrc.
-    std::optional<std::string> got = spawn::output({
+    // Not spawn::output(): it drops line breaks at the end, and a signature covers every byte.
+    std::string printed;
+    const bool succeeded = spawn::stream({
         "curl", "-q", "-f", "-s", "-L", "--proto", "=https", "--proto-redir", "=https",
         "--connect-timeout", "10", "--max-time", "30", "--max-filesize", std::to_string(cap),
-        "-A", "CppDesk-Updater", "-H", "Accept: application/vnd.github.v3+json", url });
-    if (!got) {
-        error = "Could not reach GitHub (this check needs curl)";
-        return false;
-    }
-    // Older curl cannot apply --max-filesize when the server sends no length.
-    if (got->size() > cap) {
+        "-A", "CppDesk-Updater", "-H", "Accept: application/vnd.github.v3+json", "-w", "%{http_code}", url },
+        [&](const char* data, size_t n) {
+            printed.append(data, n);
+            return printed.size() <= cap + 3;   // older curl cannot apply --max-filesize when the server sends no length
+        });
+    if (printed.size() > cap + 3) {
         error = "GitHub API response exceeded safety size limit";
-        return false;
+        return AutoUpdater::Fetched::Failed;
     }
-    body = std::move(*got);
-    return true;
+    const AutoUpdater::Fetched got = AutoUpdater::curlAnswer(std::move(printed), succeeded, body);
+    if (got != AutoUpdater::Fetched::Ok) error = "Could not reach GitHub (this check needs curl)";
+    return got;
 #endif
 }
 
@@ -583,9 +591,8 @@ UpdateInfo AutoUpdater::queryLatestReleaseSync(
     info.downloadUrl = "https://github.com/" + repoOwner + "/" + repoName + "/releases/latest";
 
     std::string body;
-    if (fetchText("https://api.github.com/repos/" + repoOwner + "/" + repoName + "/releases/latest", kMaxReleaseApiBytes, body, info.errorMessage)) {
-        readReleaseJson(body, info);
-    }
+    fetchText("https://api.github.com/repos/" + repoOwner + "/" + repoName + "/releases/latest", kMaxReleaseApiBytes, body, info.errorMessage);
+    if (info.errorMessage.empty()) readReleaseJson(body, info);
     return info;
 }
 
@@ -716,31 +723,49 @@ std::string AutoUpdater::extractAssetDownloadUrl(const std::string& json, const 
     return "";
 }
 
-bool AutoUpdater::releaseVerified(const std::string& url, const std::string& version, const std::string& sha256,
-                                  const ReleaseKeys& keys, const FetchFile& fetch) {
-    if (std::all_of(keys.begin(), keys.end(), [](std::string_view k) { return k.empty(); })) return true;
+bool AutoUpdater::canRetry(const std::string& error) {
+    return error == kNotVerified || error == kNoAnswer || error == kInterrupted;
+}
 
-    const auto get = [&](const std::string& from, std::string& body) {
-        std::string error;
-        return fetch ? fetch(from, body) : fetchText(from, kMaxSumsBytes, body, error);
-    };
+AutoUpdater::Fetched AutoUpdater::curlAnswer(std::string printed, bool succeeded, std::string& body) {
+    if (printed.size() < 3) return Fetched::Failed;
+    const std::string code = printed.substr(printed.size() - 3);
+    if (!succeeded) return code == "404" ? Fetched::Missing : Fetched::Failed;
+    printed.resize(printed.size() - 3);
+    body = std::move(printed);
+    return Fetched::Ok;
+}
+
+std::string AutoUpdater::releaseError(const std::string& url, const std::string& version, const std::string& sha256,
+                                      const ReleaseKeys& keys, const FetchFile& fetch) {
+    if (std::all_of(keys.begin(), keys.end(), [](std::string_view k) { return k.empty(); })) return "";
+    if (!isNewerVersion(version, CPP_DESK_VERSION)) return kNotVerified;   // an older release is signed too, and has known holes
+
     const size_t slash = url.rfind('/');
-    if (slash == std::string::npos) return false;
+    if (slash == std::string::npos) return kNotVerified;
     const std::string sumsUrl = url.substr(0, slash + 1) + "SHA256SUMS.txt";
-    std::string sums, sigBytes;
-    PairingKey::Signature sig{};
-    if (!get(sumsUrl, sums) || !get(sumsUrl + ".sig", sigBytes) || sigBytes.size() != sig.size()) return false;
-    std::copy(sigBytes.begin(), sigBytes.end(), sig.begin());
+    std::string sums, sigs;
+    for (const auto& [from, body] : { std::pair{ sumsUrl, &sums }, std::pair{ sumsUrl + ".sig", &sigs } }) {
+        std::string error;
+        const Fetched got = fetch ? fetch(from, *body) : fetchText(from, kMaxSumsBytes, *body, error);
+        if (got != Fetched::Ok) return got == Fetched::Missing ? kNotVerified : kNoAnswer;
+    }
 
+    PairingKey::Signature sig{};
+    if (sigs.size() != sig.size() && sigs.size() != 2 * sig.size()) return kNotVerified;
     const auto digest = CryptoUtils::sha256(sums);
-    const bool isSigned = std::any_of(keys.begin(), keys.end(), [&](std::string_view k) {
-        const std::vector<uint8_t> raw = CryptoUtils::fromHex(std::string(k));
-        PairingKey::PublicKey pub{};
-        if (k.size() != pub.size() * 2 || raw.size() != pub.size()) return false;
-        std::copy(raw.begin(), raw.end(), pub.begin());
-        return PairingKey::verify(pub, digest, sig);
-    });
-    if (!isSigned) return false;
+    bool isSigned = false;
+    for (size_t at = 0; at < sigs.size(); at += sig.size()) {
+        std::copy_n(sigs.begin() + static_cast<std::ptrdiff_t>(at), sig.size(), sig.begin());
+        for (const std::string_view k : keys) {
+            const std::vector<uint8_t> raw = CryptoUtils::fromHex(std::string(k));
+            PairingKey::PublicKey pub{};
+            if (k.size() != pub.size() * 2 || raw.size() != pub.size()) continue;
+            std::copy(raw.begin(), raw.end(), pub.begin());
+            isSigned = isSigned || PairingKey::verify(pub, digest, sig);
+        }
+    }
+    if (!isSigned) return kNotVerified;
 
     // The .deb's name carries the version, so the signed list of an older release cannot pass as this one.
     std::string expected = sha256;
@@ -754,7 +779,7 @@ bool AutoUpdater::releaseVerified(const std::string& url, const std::string& ver
         fileListed = fileListed || (name == file && line.substr(0, 64) == expected);
         versionListed = versionListed || name == deb;
     }
-    return fileListed && versionListed;
+    return fileListed && versionListed ? "" : kNotVerified;
 }
 
 void AutoUpdater::downloadUpdateAssetAsync(
@@ -813,8 +838,8 @@ void AutoUpdater::downloadUpdateAssetAsync(
             return;
         }
 
-        if (!releaseVerified(downloadUrl, version, expectedSha256, keys)) {
-            reportDone(false, kNotVerified);
+        if (const std::string error = releaseError(downloadUrl, version, expectedSha256, keys); !error.empty()) {
+            reportDone(false, error);
             return;
         }
         if (gate && !gate->isAlive()) return;
@@ -1009,7 +1034,7 @@ void AutoUpdater::downloadUpdateAssetAsync(
         if (!readSuccess || (totalBytes > 0 && downloadedBytes != totalBytes)) {
             CloseHandle(hFile);
             DeleteFileW(targetPath.c_str());
-            reportDone(false, exceededCap ? "The update file is larger than allowed" : "The download was interrupted");
+            reportDone(false, exceededCap ? "The update file is larger than allowed" : kInterrupted);
             return;
         }
 

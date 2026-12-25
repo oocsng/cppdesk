@@ -21,7 +21,7 @@ const Install& current();                                        // detect() for
 std::string assetName(Kind kind, const std::string& version);    // "" for NoUpdate
 
 using Progress = std::function<void(uint64_t done, uint64_t total, double bytesPerSec)>;
-// Fetches url into memory; true only when it came over HTTPS, matches sha256 and passes AutoUpdater::releaseVerified
+// Fetches url into memory; true only when it came over HTTPS, matches sha256 and passes AutoUpdater::releaseError
 // for version. size is 0 when unknown.
 bool download(const std::string& url, uint64_t size, const std::string& sha256, const std::string& version,
               const Progress& progress, std::string& bytes, std::string& error,

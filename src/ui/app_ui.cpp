@@ -2105,6 +2105,10 @@ void AppUi::copyText(const std::string& text, const std::string& done) {
 
 void AppUi::startUpdate() {
     if (isDownloadingUpdate_) return;
+    if (isCheckingUpdates_ && !latestUpdateInfo_.updateRequired) {   // the window about the other desk's version, before GitHub answered
+        showToast("Still checking for updates. Try again in a moment.");
+        return;
+    }
 
     const std::string dlUrl = latestUpdateInfo_.directDownloadUrl;
     if (!shell_->has(ui::Capability::AutoUpdate) || dlUrl.empty()) {
@@ -10230,7 +10234,7 @@ void AppUi::onResized() {
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
     // Only the window locks, and not during a session. An unattended PC still answers, so it can be updated from afar.
-    if (latestUpdateInfo_.mandatory && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
+    if (latestUpdateInfo_.mandatory && !updateLockLifted_ && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
         showUpdateRequiredModal_ = true;
         shell_->invalidate();
     }
@@ -10259,7 +10263,15 @@ void AppUi::onTick() {
             updateStatusMsg_ = doneMsg;
             if (!doneOk) {
                 isDownloadingUpdate_ = false;
-                showToast(doneMsg, true);
+                const bool notVerified = doneMsg == AutoUpdater::kNotVerified;
+                showToast(doneMsg, true, notVerified ? 20000 : 0);
+                if (notVerified) {   // pressing again will hardly help, so nobody may be locked out by it
+                    updateLockLifted_ = true;
+                    showUpdateRequiredModal_ = false;
+                    showPeerMismatchModal_ = false;
+                    updateStatusText_ = "The update could not be verified";
+                    toastAction_ = { "Open page", [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/releases/latest"); } };
+                }
             }
             shell_->invalidate();
         }
@@ -10283,11 +10295,6 @@ void AppUi::onTick() {
             peerMismatchViewerVer_ = mismatch.viewerVer;
             showPeerMismatchModal_ = true;
             showUpdateRequiredModal_ = true;
-            std::string cleanVer = mismatch.hostVer;
-            if (!cleanVer.empty() && (cleanVer[0] == 'v' || cleanVer[0] == 'V')) {
-                cleanVer = cleanVer.substr(1);
-            }
-            latestUpdateInfo_.latestVersion = cleanVer;
             triggerUpdateCheck(false);
             shell_->invalidate();
         }

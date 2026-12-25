@@ -725,9 +725,10 @@ public:
                 post([got, total, speed](CppDeskWindowLinuxImpl& w) { w.app->onUpdateProgress({ got, total, speed }); });
             }, bytes, error);
             if (!post([](CppDeskWindowLinuxImpl&) {})) return;   // closed while downloading: install nothing
+            const bool retry = !ok && AutoUpdater::canRetry(error);
             if (!ok && error != AutoUpdater::kNotVerified) error = "Download failed: " + error;
             ok = ok && linux_update::install(linux_update::current(), bytes, error);
-            if (!ok) failed->store(true);   // from here on the button opens the release page
+            if (!ok && !retry) failed->store(true);   // from here on the button opens the release page
             done(ok, ok ? "Restarting CppDesk..." : error);
             post([ok](CppDeskWindowLinuxImpl& w) {
                 if (ok) w.shell->relaunchApp();

@@ -260,12 +260,12 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
     for (const uint64_t size : { uint64_t(release.size()), uint64_t(0) }) {   // 0: the release gave no size
         std::string bytes, error;
         uint64_t seen = 0;
-        TEST_ASSERT(lu::download(url, size, sha, "9.9.9", [&](uint64_t done, uint64_t, double) { seen = done; }, bytes, error));
+        TEST_ASSERT(lu::download(url, size, sha, "9.9.9", [&](uint64_t done, uint64_t, double) { seen = done; }, bytes, error, { "", "" }));
         TEST_ASSERT(bytes == release && error.empty() && seen == release.size());
     }
     const auto refused = [&](const std::string& from, uint64_t size, const std::string& digest) {
         std::string bytes, error;
-        return !lu::download(from, size, digest, "9.9.9", nullptr, bytes, error) && !error.empty();
+        return !lu::download(from, size, digest, "9.9.9", nullptr, bytes, error, { "", "" }) && !error.empty();
     };
     TEST_ASSERT(refused(url, release.size(), std::string(64, 'a')));
     TEST_ASSERT(refused(url, release.size(), ""));
@@ -287,21 +287,32 @@ static void testFixesC_LinuxUpdate(const std::filesystem::path& bin, const std::
         PairingKey::Signature sig{};
         const std::string list = sha + "  CppDesk-x86_64.AppImage\n" + sha + "  cppdesk_9.9.9_amd64.deb\n";
         TEST_ASSERT(owner.generate() && owner.sign(CryptoUtils::sha256(list), sig));
+        for (int i = 0; i < 20000 && sig.back() != '\n'; ++i) owner.sign(CryptoUtils::sha256(list), sig);   // both files end in a line break
         const std::string hex = CryptoUtils::toHex(owner.publicKey().data(), owner.publicKey().size());
         put(root / "sums", list);
         put(root / "sig", std::string(sig.begin(), sig.end()));
-        const auto serve = [&](const std::string& sigName) {   // the address is curl's last argument
+        const fs::path asked = root / "asked";
+        const auto serve = [&](const std::string& answerForSig) {   // the address is curl's last argument
             fs::remove(ran, ec);
-            fakeCurl("for a; do :; done\ncase \"$a\" in\n*/SHA256SUMS.txt) cat '" + (root / "sums").string() +
-                     "';;\n*/SHA256SUMS.txt.sig) cat '" + (root / sigName).string() +
-                     "';;\n*) touch '" + ran.string() + "'; printf 'new release bytes';;\nesac");
+            fs::remove(asked, ec);
+            fakeCurl("for a; do :; done\necho \"$a\" >> '" + asked.string() + "'\ncase \"$a\" in\n*/SHA256SUMS.txt) cat '" + (root / "sums").string() +
+                     "';;\n*/SHA256SUMS.txt.sig) " + answerForSig +
+                     ";;\n*) touch '" + ran.string() + "'; printf 'new release bytes';;\nesac");
         };
         std::string bytes, error;
-        serve("sig");
+        serve("cat '" + (root / "sig").string() + "'");
         TEST_ASSERT(lu::download(url, release.size(), sha, "9.9.9", nullptr, bytes, error, { hex, "" }) && bytes == release);
-        serve("no-such-file");
-        TEST_ASSERT(!lu::download(url, release.size(), sha, "9.9.9", nullptr, bytes, error, { hex, "" }));
-        TEST_ASSERT(error == AutoUpdater::kNotVerified && bytes.empty() && !fs::exists(ran));
+        for (const auto& [answer, message] : { std::pair{ "printf 404; exit 22", AutoUpdater::kNotVerified },
+                                               std::pair{ "printf 000; exit 7", AutoUpdater::kNoAnswer } }) {
+            serve(answer);
+            TEST_ASSERT(!lu::download(url, release.size(), sha, "9.9.9", nullptr, bytes, error, { hex, "" }));
+            TEST_ASSERT(error == message && bytes.empty() && !fs::exists(ran));
+        }
+        TEST_ASSERT(!lu::download(url, release.size(), sha, CPP_DESK_VERSION, nullptr, bytes, error, { hex, "" }) && error == AutoUpdater::kNotVerified);
+        // Without a key: only the update itself is asked for, as before there was a signature
+        serve("printf 404; exit 22");
+        TEST_ASSERT(lu::download(url, release.size(), sha, "9.9.9", nullptr, bytes, error, { "", "" }) && bytes == release);
+        TEST_ASSERT(get(asked) == url + "\n");
     }
 
     // AppImage: replaced in place, still executable, nothing left beside it.
@@ -522,7 +533,8 @@ static void testFixesC_UpdaterAndSimd() {
         std::filesystem::create_directories(dir);
         const auto fakeCurl = [&](const std::string& script) {
             const std::filesystem::path exe = dir / "curl";
-            std::ofstream(exe, std::ios::trunc) << "#!/bin/sh\n" << script << "\n";
+            std::ofstream(exe, std::ios::trunc) << "#!/bin/sh\n" << script << "\n"
+                                                  << "case \"$*\" in *http_code*) printf 200;; esac\n";   // curl -w
             std::filesystem::permissions(exe, std::filesystem::perms::owner_all);
         };
         const char* oldPath = std::getenv("PATH");

@@ -110,12 +110,21 @@ public:
     static constexpr ReleaseKeys kReleaseKeys = { "", "" };
     static constexpr const char* kNotVerified = "This update could not be verified. Download it from the CppDesk page.";
 
-    // Reads one small file of the release into body; false when that failed.
-    using FetchFile = std::function<bool(const std::string& url, std::string& body)>;
-    // True when the SHA256SUMS.txt beside url is signed by one of keys, belongs to version and lists url's file with
-    // sha256. Always true, without asking the server, while no key is set.
-    static bool releaseVerified(const std::string& url, const std::string& version, const std::string& sha256,
-                                const ReleaseKeys& keys = kReleaseKeys, const FetchFile& fetch = nullptr);
+    static constexpr const char* kNoAnswer = "The download server didn't respond. Try again.";
+    static constexpr const char* kInterrupted = "The download was interrupted";
+    // True for errors that pressing the update button again can solve.
+    static bool canRetry(const std::string& error);
+
+    // Reads one small file of the release into body.
+    enum class Fetched { Ok, Missing, Failed };   // Missing: the server answered that there is no such file
+    using FetchFile = std::function<Fetched(const std::string& url, std::string& body)>;
+    // Splits what curl -w "%{http_code}" printed into the file, byte for byte, and the answer. succeeded: curl's exit status.
+    static Fetched curlAnswer(std::string printed, bool succeeded, std::string& body);
+    // Empty when version is newer than this program, the SHA256SUMS.txt beside url is signed by one of keys, belongs to
+    // version and lists url's file with sha256; else kNotVerified or kNoAnswer. While no key is set it is always empty and
+    // nothing is read. SHA256SUMS.txt.sig holds one or two signatures (r || s), two while a key is being changed.
+    static std::string releaseError(const std::string& url, const std::string& version, const std::string& sha256,
+                                    const ReleaseKeys& keys = kReleaseKeys, const FetchFile& fetch = nullptr);
 
     // Asynchronous asset downloader with progress reporting.
     // Requires HTTPS and a valid 64-hex expectedSha256; refuses missing digests and non-HTTPS URLs.

@@ -6,8 +6,8 @@ We provide security updates and patches for the following versions:
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.1.x   | Yes                |
-| 1.0.x   | No, update to 1.1.x |
+| 1.2.x   | Yes                |
+| 1.1.x and older | No, update to 1.2.x |
 
 We strongly recommend always running the latest stable release to receive security enhancements, crypto hardening, and critical protocol updates.
 
@@ -78,18 +78,28 @@ On macOS, CppDesk never downloads or installs an update; the button opens the re
 
 ### The Release Signature
 
-The checks above trust what GitHub says. A second one does not: a key that is never on GitHub signs the exact bytes of `SHA256SUMS.txt` (ECDSA P-256 over SHA-256, 64 raw bytes `r || s` in `SHA256SUMS.txt.sig`). The public half is built into the app (`kReleaseKeys` in `src/net/updater.hpp`). No setting, file or server answer can change it.
+The checks above trust what GitHub says. A second one does not: a key that is never on GitHub signs the exact bytes of `SHA256SUMS.txt` (ECDSA P-256 over SHA-256). `SHA256SUMS.txt.sig` holds one signature of 64 raw bytes (`r || s`), or two in a row while the key is being changed. The public half is built into the app (`kReleaseKeys` in `src/net/updater.hpp`). No setting, file or server answer can change it.
 
 - **No key is built in yet.** Until there is one, updates work as described above and this check is skipped.
-- With a key built in, CppDesk reads both files from the release before it downloads the update. It goes on only if the signature is valid, the list names this version (in the name of the .deb) and the list holds the checksum GitHub gave for the file. If anything is missing or wrong, nothing is installed and the app says "This update could not be verified. Download it from the CppDesk page."
-- There are two slots, so a new key can be built into a release before the old one is retired.
+- With a key built in, CppDesk reads both files from the release before it downloads the update. It goes on only if the release is newer than the running version, a signature fits a built-in key, the list names this version (in the name of the .deb) and the list holds the checksum GitHub gave for the file. If anything is missing or wrong, nothing is installed and the app says "This update could not be verified. Download it from the CppDesk page." If the release was a required one, the app stays usable until the next start. Trouble with the network is reported as that, and you can try again.
+- There are two slots for keys. One signature that fits either of them is enough.
+- What it does not stop: somebody who controls the GitHub account can offer nothing newer, or offer a signed release that is newer than yours but not the newest. A file you download from the page yourself is not checked by the app. The maintainer signs what GitHub Actions built, so a changed workflow is only caught if the maintainer notices it.
 
 For the maintainer:
 
-1. Run `scripts/new-release-key.ps1` once on your own PC. It writes a password-protected key file and prints the public key, which goes into `kReleaseKeys`. Keep a copy of the key file and its password offline: an installed copy that knows only a lost key can no longer update itself.
+1. Run `scripts/new-release-key.ps1` once on your own PC. It writes a password-protected key file and prints the public key, which goes into `kReleaseKeys`. The key file's own encryption is weak (3DES, 2,000 rounds), so use a long random password and keep the file and the password offline, with a copy of both: an installed copy that knows only a lost key can no longer update itself.
 2. From the release that carries the key onwards, sign every release. Create the GitHub release as a draft with its tag name before you push the tag, so nobody is offered it unsigned; the release workflow adds the files to that draft.
-3. Download the files into one folder and check them with `gh attestation verify` as shown above. Then run `scripts/sign-release.ps1`, which compares every file with the list before it signs.
+3. Download the files into one folder and check them with `gh attestation verify` as shown above. Then run `scripts/sign-release.ps1`, which compares every file with the list and the key with `kReleaseKeys` before it signs. Run it from the source of that release.
 4. Upload `SHA256SUMS.txt.sig` and publish the draft. If the workflow runs again, the list changes and has to be signed again.
+
+To change the key:
+
+1. Make the new key with `scripts/new-release-key.ps1` and put its public half into the empty slot of `kReleaseKeys`. Both keys are now built in.
+2. Sign that release and every later one with both keys: `-KeyFile` for one, `-SecondKeyFile` for the other. Older copies know only the old key and only look at the newest release, so they need its signature, however many releases they skipped.
+3. When the old key should no longer be trusted, empty its slot in a later release. From then on `-KeyFile` is the new key and `-SecondKeyFile` the old one. Go on signing with both for as long as copies from before step 1 should be able to update.
+4. Once you stop signing with the old key, those copies say "This update could not be verified" and have to be updated by hand.
+
+If the old key was **stolen**, do steps 1 and 3 in the same release and sign it with both keys. Copies that have not installed that release yet still trust the stolen key, so publish an advisory. If it was **lost**, sign with the new key only: copies that already know the new key go on updating, all others have to be updated by hand.
 
 ### Automated Security Scans
 
