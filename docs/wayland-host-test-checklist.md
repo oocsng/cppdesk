@@ -19,6 +19,7 @@ make sure the session really is Wayland: `echo $XDG_SESSION_TYPE` prints `waylan
 ## Seeing the screen
 - [ ] The picture is sharp, at the right size and aspect, also on a scaled screen.
 - [ ] Moving a window, scrolling and playing a video look smooth; note the frame rate on the viewer.
+- [ ] With Very high chosen on the viewer, dragging a window without stopping gives close to 60 FPS; with Balanced about 30.
 - [ ] The mouse pointer appears once on the viewer (not twice).
 - [ ] Changing the resolution or scale during a session keeps the picture right.
 - [ ] Clicking "Stop sharing" in the desktop's own indicator ends the session: the viewer is disconnected with "The remote desk stopped sharing the screen." and the host is told why.

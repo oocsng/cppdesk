@@ -14,6 +14,7 @@ Linux or another Mac) as the viewer. Note the macOS version and whether the Mac 
 ## Seeing the screen
 - [ ] The viewer sees the Mac desktop, sharp, at the right size and aspect (also on a Retina laptop screen).
 - [ ] Moving a window, scrolling and playing a video look smooth; note the frame rate on the viewer.
+- [ ] With Very high chosen on the viewer, dragging a window without stopping gives close to 60 FPS; with Balanced about 30.
 - [ ] Two displays: switching the monitor on the viewer shows the other display, with clicks landing correctly.
 - [ ] Putting the Mac to sleep and waking it, or locking and unlocking, brings the picture back (or ends the session cleanly).
 - [ ] Turning Screen Recording off in System Settings during a session ends the picture and the card comes back.
