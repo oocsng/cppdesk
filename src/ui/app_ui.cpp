@@ -3836,13 +3836,17 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
         }),
         controlRow("Window titles", 400.0f, [=, this](const UiRect& c) {
             drawTextField("field_cloak_keywords", FocusedField::PrivacyKeywords, { c.left, c.top, c.right - 72.0f, c.bottom }, privacyKeywordsEdit_, "KeePass, Bitwarden, .env", false);
-            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [=, this]() {
-                changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
-                saveCloak();
-                showToast("Window titles saved");
-            }, ui::FontRole::Small);
+            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                       [this]() { saveWindowTitles(); }, ui::FontRole::Small);
         }, "Hides windows whose titles contain these words. Separate them with commas."),
     }, x, rx, y);
+}
+
+void AppUi::saveWindowTitles() {
+    changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
+    const AppSettings ns = identity_.settings();
+    network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
+    showToast("Window titles saved");
 }
 
 void AppUi::saveNetworkSettings() {
@@ -8431,6 +8435,8 @@ void AppUi::onCharInput(char16_t ch) {
             identity_.updateSettings(ns);
             network_.configurePrivacyCurtain(ns.privacyCustomNotice, ns.privacyBrandName, ns.privacyShowDeskId);
             showToast("Privacy screen updated");
+        } else if (focusedField_ == FocusedField::PrivacyKeywords) {
+            saveWindowTitles();
         } else if (focusedField_ == FocusedField::TotpEnrollTestCode) {
             if (totpEnrollCodeEdit_.size() == 6) {
                 if (identity_.totpManager().verifyCode(totpEnrollCodeEdit_)) {

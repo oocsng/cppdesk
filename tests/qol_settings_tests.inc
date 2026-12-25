@@ -299,6 +299,15 @@ void testSetNetworkPage() {
     TEST_ASSERT(b.id.settings().relayServer.empty() && !unsaved());
 }
 
+void testSetWindowTitles() {
+    UiBench b(5612, "settings_privacy");
+    b.h = 2000.0f;
+    b.settle();
+    TEST_ASSERT(b.click("field_cloak_keywords"));
+    b.app->onText("\x01vault, bank\r");
+    TEST_ASSERT(b.id.settings().privacyCloakKeywords == "vault, bank" && drawsText(b.settle(), "Window titles saved"));
+}
+
 } // namespace
 
 void testQolSettings() {
@@ -309,4 +318,5 @@ void testQolSettings() {
     testSetForgetAsks();
     testSetTwoFactorAsks();
     testSetNetworkPage();
+    testSetWindowTitles();
 }
