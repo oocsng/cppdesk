@@ -3186,6 +3186,16 @@ void AppUi::drawGroup(const std::string& title, const std::vector<SettingRow>& r
 }
 
 // A switch with its help on hover, or always in view when it is about security.
+// Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
+AppUi::SettingRow AppUi::askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes) {
+    if (settingsAsk_ != button.id) {
+        button.act = [this, id = button.id]() { settingsAsk_ = id; };
+        return actionRow(std::move(label), std::move(detail), { button });
+    }
+    return actionRow(std::move(question), std::move(loss), { { "sett_ask_yes", std::move(yes), true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
+                                                             { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
+}
+
 AppUi::SettingRow AppUi::switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp) {
     return { showHelp ? 62.0f : 46.0f, [=, this](const UiRect& r) {
         if (!showHelp) {
@@ -3375,15 +3385,6 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         }, x, rx, y);
     }
 
-    // Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
-    auto askFirst = [this](std::string label, std::string detail, MenuEntry button, const char* question, const char* loss, const char* yes) {
-        if (settingsAsk_ != button.id) {
-            button.act = [this, id = button.id]() { settingsAsk_ = id; };
-            return actionRow(std::move(label), std::move(detail), { button });
-        }
-        return actionRow(question, loss, { { "sett_ask_yes", yes, true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
-                                           { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
-    };
     drawGroup("Data and reset", {
         actionRow("Received files", network_.fileTransferManager().receiveDirectory(), {
             { "sett_recv_dir_change", "Change", false, [this]() {
@@ -3695,11 +3696,12 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
 #endif
             char date[16] = {};
             if (when <= 0 || !tmOk || std::strftime(date, sizeof(date), "%Y-%m-%d", &tmUtc) == 0) std::snprintf(date, sizeof(date), "unknown");
-            rows.push_back(actionRow(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
-                                     { { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
-                                         if (viewers) identity_.removePairedViewer(id);
-                                         else identity_.removePairedHost(id);
-                                     } } }));
+            rows.push_back(askFirst(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
+                                    { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
+                                        if (viewers) identity_.removePairedViewer(id);
+                                        else identity_.removePairedHost(id);
+                                    } }, "Forget " + peerName(p.hostname) + "?",
+                                    viewers ? "It will need a password to connect here again." : "You will need its password to connect again.", "Forget"));
         }
         if (rows.empty()) {
             rows.push_back({ 44.0f, [this](const UiRect& r) { drawText("No paired desks", r, ui::FontRole::Body, COL_TEXT_MUTED); } });

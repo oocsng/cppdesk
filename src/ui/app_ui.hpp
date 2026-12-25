@@ -375,6 +375,7 @@ private:
     SettingRow pickRow(std::string label, std::string detail, std::string id, std::vector<MenuEntry> values);
     void drawMenuButton(const std::string& id, const UiRect& r, const std::string& name, std::function<void()> act);
     SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
+    SettingRow askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes);
     template <class F> void changeSettings(F change) {
         AppSettings s = identity_.settings();
         change(s);

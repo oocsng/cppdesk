@@ -223,6 +223,29 @@ void testSetTryAgain() {
     TEST_ASSERT(w.has("sess_state_close") && !w.has("sess_state_retry"));
 }
 
+void testSetForgetAsks() {
+    UiBench b(5609, "settings_permissions_paired");
+    b.h = 2000.0f;
+    b.settle();
+    TEST_ASSERT(!b.id.pairedHosts().empty());
+    if (b.id.pairedHosts().empty()) return;
+    const uint64_t desk = b.id.pairedHosts().front().deskId;
+    const std::string forget = "forget_host_" + std::to_string(desk);
+    auto paired = [&] {
+        const auto all = b.id.pairedHosts();
+        return std::any_of(all.begin(), all.end(), [&](const PairedPeer& p) { return p.deskId == desk; });
+    };
+    TEST_ASSERT(b.click(forget) && paired());
+    b.settle();
+    TEST_ASSERT(!b.has(forget) && b.click("sett_ask_no"));
+    b.settle();
+    TEST_ASSERT(paired() && b.click(forget));
+    b.settle();
+    TEST_ASSERT(b.click("sett_ask_yes") && !paired());
+    b.settle();
+    TEST_ASSERT(!b.has("sett_ask_yes"));
+}
+
 } // namespace
 
 void testQolSettings() {
@@ -230,4 +253,5 @@ void testQolSettings() {
     testSetRecordingPlayer();
     testSetVolume();
     testSetTryAgain();
+    testSetForgetAsks();
 }
