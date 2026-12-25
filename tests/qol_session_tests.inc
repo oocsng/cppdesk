@@ -178,6 +178,15 @@ void testQolScreenshots() {
     }
     TEST_ASSERT(folder.files("Recordings").size() == 1 && b.click("toast_action"));
     TEST_ASSERT(b.shell.openedFolders.size() == 2 && b.shell.openedFolders.back() == folder.dir / "Recordings");
+
+    // A folder from a config file can be relative; the file manager gets the whole path
+    b.net->fileTransferManager().setReceiveDirectory("-cppdesk_qol_relative");
+    qolPress(b, 'S', { VK_CONTROL, VK_MENU });
+    b.settle();
+    TEST_ASSERT(b.click("toast_action"));
+    TEST_ASSERT(b.shell.openedFolders.size() == 3 && b.shell.openedFolders.back() == std::filesystem::current_path() / "-cppdesk_qol_relative");
+    std::error_code ec;
+    std::filesystem::remove_all("-cppdesk_qol_relative", ec);
 }
 
 void testQolKeysWhileControlling() {
@@ -186,8 +195,25 @@ void testQolKeysWhileControlling() {
     QolFolder folder(b, "cppdesk_qol_live");
     TEST_ASSERT(fixHWait([&] { b.frame(); return b.net->viewerStats().frameWidth > 0; }, 5000));
     b.settle();
-    qolPress(b, 'S', { VK_CONTROL, VK_MENU });
-    TEST_ASSERT(folder.files().size() == 1 && !s.saw('S', true));
+    // Ctrl and Alt go up first, and the letter still repeats: one picture, and nothing typed on the other PC
+    auto holdLetter = [&](uint16_t vk) {
+        b.shell.held = { VK_CONTROL, VK_MENU };
+        b.app->onKey({ VK_CONTROL, 0, true, false });
+        b.app->onKey({ VK_MENU, 0, true, false });
+        b.app->onKey({ vk, 0, true, false });
+        b.shell.held.clear();
+        b.app->onKey({ VK_MENU, 0, false, false });
+        b.app->onKey({ VK_CONTROL, 0, false, false });
+        for (int i = 0; i < 3; ++i) b.app->onKey({ vk, 0, true, false });
+        b.app->onKey({ vk, 0, false, false });
+    };
+    // Keys arrive in order, so once a later one is there, an earlier one would be too
+    auto arrivedAfter = [&](uint16_t vk) {
+        qolPress(b, vk);
+        return fixHWait([&] { return s.saw(vk, true); }, 2000);
+    };
+    holdLetter('S');
+    TEST_ASSERT(arrivedAfter('Y') && !s.saw('S', true) && folder.files().size() == 1);
 
     // The chat takes the keyboard, so what is held on the other PC is let go. The key types nothing in the box.
     const int before = s.releases;
@@ -200,13 +226,13 @@ void testQolKeysWhileControlling() {
     b.app->onKey({ VK_MENU, 0, false, false });
     b.app->onKey({ VK_CONTROL, 0, false, false });
     b.shell.held.clear();
-    TEST_ASSERT(fixHWait([&] { return s.releases > before; }, 2000) && !s.saw('C', true));
+    TEST_ASSERT(fixHWait([&] { return s.releases > before; }, 2000));
     TEST_ASSERT(b.app->isTextInputFocused() && drawsText(b.settle(), "Message...") && b.has("field_chat_input"));
 
     // Again closes it, and the other PC has the keyboard back
-    qolPress(b, 'C', { VK_CONTROL, VK_MENU });
+    holdLetter('C');
     b.settle();
-    TEST_ASSERT(!b.has("field_chat_input") && s.controls());
+    TEST_ASSERT(!b.has("field_chat_input") && arrivedAfter('Z') && !s.saw('C', true));
 }
 
 void testQolMiddleClickClosesTab() {
@@ -265,6 +291,37 @@ void testQolTerminalHistory() {
     const uint32_t first = tabs.activeTabId();
     TEST_ASSERT(tabs.getTab(first)->termHistory.size() == 2);
     for (const auto& t : tabs.tabs()) TEST_ASSERT(t.id == first || t.termHistory.empty());
+
+    // A command, recalled or typed, does not go along to another desk
+    uint32_t other = 0;
+    for (const auto& t : tabs.tabs()) if (t.id != first) other = t.id;
+    qolPress(b, VK_UP);
+    TEST_ASSERT(shows("dir two"));
+    TEST_ASSERT(b.click("tab_chip_" + std::to_string(other)));
+    TEST_ASSERT(tabs.activeTabId() == other && shows("Command..."));
+    qolPress(b, VK_UP);
+    TEST_ASSERT(shows("Command..."));
+    b.app->onText("typed here");
+    TEST_ASSERT(shows("typed here"));
+    TEST_ASSERT(b.click("tab_chip_" + std::to_string(first)));
+    TEST_ASSERT(tabs.activeTabId() == first && shows("Command..."));
+    qolPress(b, VK_DOWN);   // back at the end of its history, with no old draft
+    TEST_ASSERT(shows("Command..."));
+    qolPress(b, VK_UP);
+    TEST_ASSERT(shows("dir two"));
+    qolPress(b, VK_DOWN);
+    TEST_ASSERT(shows("Command..."));
+
+    // Nor to a new connection, or past the end of a session
+    qolPress(b, VK_UP);
+    b.app->connectTo("127.0.0.1:1");   // fixed-port-ok: nothing answers there
+    TEST_ASSERT(tabs.tabCount() == 4 && shows("Command..."));
+    b.app->onText("typed here");
+    while (tabs.tabCount() > 0) {
+        TEST_ASSERT(b.click("tab_chip_" + std::to_string(tabs.activeTabId()), MouseButtonId::Middle));
+        b.settle();
+    }
+    TEST_ASSERT(b.app->terminalTextForTest().empty());
 }
 
 void testQolTerminalHistoryEnds() {
@@ -275,24 +332,35 @@ void testQolTerminalHistoryEnds() {
     b.app->onText("echo qol-secret\r");
     TEST_ASSERT(tabs.activeTab() && tabs.activeTab()->termHistory.size() == 1);
     TEST_ASSERT(b.id.save() && savedConfig(b.id).find("qol-secret") == std::string::npos);
+
+    // With a second tab the ended one stays, without what was typed in it
+    const uint32_t id = tabs.activeTabId();
+    b.app->connectTo("127.0.0.1:1");   // fixed-port-ok: nothing answers there
+    TEST_ASSERT(fixHWait([&] { return !s.host.net->hostSessionStatus().active; }, 5000));
+    s.connect();
+    TEST_ASSERT(tabs.tabCount() == 2 && tabs.activeTabId() == id && tabs.activeTab()->termHistory.size() == 1);
+    TEST_ASSERT(b.click("field_term_input"));
+    qolPress(b, VK_UP);
+    TEST_ASSERT(b.app->terminalTextForTest() == "echo qol-secret");
     s.host.net->stop();   // the other PC ends it
     TEST_ASSERT(fixHWait([&] {
         b.app->onTick();
-        return !tabs.activeTab() || tabs.activeTab()->termHistory.empty();
+        return tabs.activeTab() && tabs.activeTab()->state != ViewerConnectionState::Connected;
     }, 30000));
+    TEST_ASSERT(tabs.tabCount() == 2 && tabs.activeTabId() == id && tabs.activeTab()->termHistory.empty() && tabs.activeTab()->termDraft.empty());
+    TEST_ASSERT(b.app->terminalTextForTest().empty());
 }
 
 void testQolCopyMessage() {
+    const QolClipboard clipboard;   // the copy below leaves the real clipboard alone
     QolSession s(5511, 5512);
     UiBench& b = s.b;
     TEST_ASSERT(b.net->sendChatMessage("copy this"));
     TEST_ASSERT(b.click("sess_chat"));
     b.settle();
-    const std::string was = ClipboardManager::getClipboardUtf8();
     TEST_ASSERT(b.click("chat_msg_0"));
     TEST_ASSERT(drawsText(b.settle(), "Message copied"));
     TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "copy this");
-    ClipboardManager::setClipboardUtf8(was);
 }
 
 } // namespace
