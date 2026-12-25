@@ -101,6 +101,7 @@ struct PortForwardRule {
 struct ViewerSessionStats {
     ViewerConnectionState state = ViewerConnectionState::Disconnected;
     std::string           statusMessage = "Ready";
+    bool                  retryHelps = true;       // false: an error that the same dial would only meet again
     uint64_t              remoteDeskId = 0;
     std::string           remoteHostname;
     std::string           remoteAddress;

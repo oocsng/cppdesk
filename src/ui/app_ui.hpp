@@ -377,6 +377,7 @@ private:
     SettingRow pickRow(std::string label, std::string detail, std::string id, std::vector<MenuEntry> values);
     void drawMenuButton(const std::string& id, const UiRect& r, const std::string& name, std::function<void()> act);
     SettingRow actionRow(std::string label, std::string detail, std::vector<MenuEntry> buttons, std::optional<ui::Color> dot = std::nullopt, bool isPath = false);
+    SettingRow askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes);
     template <class F> void changeSettings(F change) {
         AppSettings s = identity_.settings();
         change(s);
@@ -387,6 +388,8 @@ private:
     void drawSettingsPictureSound(float x, float rx, float& y);
     void drawSettingsAccess(float x, float rx, float& y);
     void drawSettingsNetwork(float x, float rx, float& y);
+    void saveNetworkSettings();
+    void saveWindowTitles();
     void commitDisplayName();                       // normalises displayNameEdit_ and saves it when it changed
     void setOwnPicture(const std::string& path);    // picks, normalises and stores the own picture, then tells peers
     std::string ownAvatarName() const;              // the username, else the computer name
@@ -439,6 +442,9 @@ private:
     bool homeFree() const;   // Home, with no dialog, menu or panel open
     bool homeIdle() const;
     void drawAudioVolumePopup(float anchorX, float anchorY);
+    int sliderPercent(const UiRect& track) const;
+    void startVolumeDrag(std::function<void()> follow);
+    void endVolumeDrag();
     void drawRecordingPlayerModal(float width, float height, float modalProgress);
     void drawToastBanner(float width, float height, float toastProgress);
     void drawRewindScrubberBar(const UiRect& stage);
@@ -498,6 +504,7 @@ private:
         float alpha = 1.0f);
     void updateTotpQrMatrix();
     void drawTotpChallengeModal(float clientW, float clientH);
+    void submitTotpCode();
 
     // Input & interaction handlers
     void onMouseWheel(int delta);
@@ -512,6 +519,7 @@ private:
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
     std::string fileTimeStamp() const;
+    std::filesystem::path newReceivedFile(const std::string& prefix, const std::string& ext) const;
     float toastActionWidth() const;
     void refreshSystemServiceCache();
     void toggleScreenRecording();
@@ -531,7 +539,7 @@ private:
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
     void hardResetViewerUiState();
     void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 0);   // 0: 3 s, an error 5 s
-    bool anyModalActive() const;
+    bool anyModalActive(bool besidesPlayer = false) const;
     bool mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const;
     std::string* activeFocusedTextBuffer();
 
@@ -1013,6 +1021,7 @@ private:
     float                   totpModalAnimVel_ = 0.0f;
     std::string             totpModalInput_;
     std::string             totpModalError_;
+    bool                    totpSent_ = false;         // the code in the box is on its way
 
     // Remote File Synchronization UI State
     std::string             syncLocalPathEdit_;
@@ -1029,6 +1038,9 @@ private:
     int64_t                 rewindOffsetMs_ = 0;
     bool                    rewindFrozen_ = false;
     bool                    draggingRewindScrubber_ = false;
+    std::function<void()>   volumeDrag_;               // sets the volume to where the pointer is, while a slider is held
+    std::optional<int>      defaultVolumeEdit_;        // the default volume while its slider is held
+    int                     volumeWheel_ = 0;          // wheel travel that is not a whole step yet
     UiRect                  rewindScrubberTrackRect_{};
     std::vector<uint8_t>    rewindCachedFrameBgra_;
     int                     rewindCachedW_ = 0;

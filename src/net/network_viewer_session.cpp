@@ -119,6 +119,10 @@ void NetworkEngine::disconnectViewer() {
 }
 
 void NetworkEngine::submitViewerTotpCode(const std::string& code) {
+    {   // before the code goes out, so "Incorrect" is always about this one
+        std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+        viewerStats_.statusMessage = "Checking the code...";
+    }
     std::lock_guard<std::mutex> lock(viewerTotpMutex_);
     viewerTotpCode_ = code;
     viewerTotpSubmitted_ = true;
@@ -261,10 +265,11 @@ void NetworkEngine::setOnFrameDecodedCallback(std::function<void()> cb) {
 }
 
 void NetworkEngine::runViewerSession(std::string targetInput, std::string password, uint64_t requirePairedDeskId) {
-    auto setStatus = [&](ViewerConnectionState st, const std::string& msg) {
+    auto setStatus = [&](ViewerConnectionState st, const std::string& msg, bool retryHelps = true) {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
         viewerStats_.state = st;
         viewerStats_.statusMessage = msg;
+        viewerStats_.retryHelps = retryHelps;
     };
 
     while (!targetInput.empty() && (targetInput.front() == ' ' || targetInput.front() == '\t')) targetInput.erase(targetInput.begin());
@@ -415,7 +420,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         } else {
             if (!parseHostPort(targetInput, resolvedIp, resolvedPort, DEFAULT_HOST_PORT)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "Enter a valid desk ID or IP:port address.");
+                    setStatus(ViewerConnectionState::Error, "Enter a valid desk ID or IP:port address.", false);
                 }
                 return false;
             }
@@ -550,7 +555,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             // Missing capability byte or missing AUTH_CAP_CPACE must fail closed, never downgrade.
             if (!chalReader.hasRemaining(1)) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "The remote desk didn't offer the required security. Connection refused.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk didn't offer the required security. Connection refused.", false);
                 }
                 abortHandshake();
                 return false;
@@ -558,7 +563,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             const uint8_t hostAuthCaps = chalReader.readU8();
             if ((hostAuthCaps & AUTH_CAP_CPACE) == 0) {
                 if (!isReconnecting) {
-                    setStatus(ViewerConnectionState::Error, "The remote desk doesn't support secure sign-in. Update CppDesk on it.");
+                    setStatus(ViewerConnectionState::Error, "The remote desk doesn't support secure sign-in. Update CppDesk on it.", false);
                 }
                 abortHandshake();
                 return false;
@@ -626,11 +631,11 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 if (otherPc) {
                     refused = true;
                     cancelAutoReconnection();   // before "Error" shows
-                    setStatus(ViewerConnectionState::Error, "Another PC answered at this address, so the connection was refused. If you reinstalled that PC, close this tab and connect again.");
+                    setStatus(ViewerConnectionState::Error, "Another PC answered at this address, so the connection was refused. If you reinstalled that PC, close this tab and connect again.", false);
                 } else if (!isReconnecting) {
                     setStatus(ViewerConnectionState::Error, pairing == ViewerPairingDecision::RefuseIdentityChanged
                         ? "This PC's identity doesn't match the one you paired with, so the connection was refused. If it was reinstalled, forget the pairing and pair again."
-                        : "This PC no longer offers pairing, so the connection was refused. Forget the pairing to connect with a password.");
+                        : "This PC no longer offers pairing, so the connection was refused. Forget the pairing to connect with a password.", false);
                 }
                 abortHandshake();
                 return false;
@@ -794,6 +799,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     if (code == AuthResultCode::TotpRequired || code == AuthResultCode::TotpInvalid) {
                         setSocketTimeoutMs(toWinSock(vSock), 50000);
                         while (viewerActive_.load()) {
+                            {   // before the dialog can answer
+                                std::lock_guard<std::mutex> lock(viewerTotpMutex_);
+                                viewerTotpSubmitted_ = false;
+                                viewerTotpCancelled_ = false;
+                                viewerTotpCode_.clear();
+                            }
                             setStatus(ViewerConnectionState::WaitingTotp,
                                       (code == AuthResultCode::TotpInvalid)
                                           ? "Incorrect code. Try again."
@@ -803,9 +814,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             std::string codeToSend;
                             {
                                 std::unique_lock<std::mutex> lock(viewerTotpMutex_);
-                                viewerTotpSubmitted_ = false;
-                                viewerTotpCancelled_ = false;
-                                viewerTotpCode_.clear();
                                 bool signaled = viewerTotpCv_.wait_for(lock, std::chrono::seconds(45), [&]() {
                                     return viewerTotpSubmitted_ || viewerTotpCancelled_ || !viewerActive_.load();
                                 });
@@ -864,7 +872,8 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         refused = code == AuthResultCode::RejectedByUser;
                         if (refused) cancelAutoReconnection();   // before "Error" shows
                         if (!isReconnecting || refused) {
-                            setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk refused the connection." : msg);
+                            setStatus(ViewerConnectionState::Error, msg.empty() ? "The remote desk refused the connection." : msg,
+                                      code != AuthResultCode::InvalidPassword);
                         }
                         abortHandshake();
                         return false;

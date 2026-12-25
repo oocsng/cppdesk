@@ -342,13 +342,17 @@ bool AppUi::stepAnimations(float dt) {
     if (waitingTotp && !showTotpModal_) {
         showTotpModal_ = true;
         totpModalInput_.clear();
-        totpModalError_.clear();
+        const std::string status = network_.viewerStats().statusMessage;
+        totpModalError_ = status.starts_with("Incorrect") ? status : "";
+        totpSent_ = false;
         focusedField_ = FocusedField::TotpModalCode;
     } else if (!waitingTotp && showTotpModal_) {
         showTotpModal_ = false;
     } else if (waitingTotp && showTotpModal_) {
         const auto& vs = network_.viewerStats();
-        if (!vs.statusMessage.empty() && vs.statusMessage.starts_with("Incorrect") && totpModalError_ != vs.statusMessage) {
+        if (totpSent_ && vs.statusMessage.starts_with("Incorrect")) {   // the next try starts with an empty box
+            totpSent_ = false;
+            totpModalInput_.clear();
             totpModalError_ = vs.statusMessage;
         }
     }
@@ -2693,7 +2697,13 @@ void AppUi::drawSessionState(const UiRect& stage, const ViewerSessionStats& stat
                  ui::HAlign::Center);
     }
     if (active) {
-        drawButton("sess_state_close", { cx - 52.0f, y + 164.0f, cx + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
+        const bool retry = stats.state == ViewerConnectionState::Error && stats.retryHelps && tab && !tab->targetInput.empty() && !glide_;
+        const float closeX = retry ? cx + 56.0f : cx;
+        if (retry) {
+            drawButton("sess_state_retry", { cx - 108.0f, y + 164.0f, cx - 4.0f, y + 196.0f }, "Try again", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV,
+                       COL_TEXT_ON_ACCENT, 7.0f, [this, id = tab->id]() { switchToSessionTab(id, true, true); });
+        }
+        drawButton("sess_state_close", { closeX - 52.0f, y + 164.0f, closeX + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
                    COL_TEXT_PRIMARY, 7.0f, [this]() { endSession(); });
     }
     canvas_->popOpacity();
@@ -3205,6 +3215,16 @@ void AppUi::drawGroup(const std::string& title, const std::vector<SettingRow>& r
     y = ry + 28.0f;
 }
 
+// Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
+AppUi::SettingRow AppUi::askFirst(std::string label, std::string detail, MenuEntry button, std::string question, std::string loss, std::string yes) {
+    if (settingsAsk_ != button.id) {
+        button.act = [this, id = button.id]() { settingsAsk_ = id; };
+        return actionRow(std::move(label), std::move(detail), { button });
+    }
+    return actionRow(std::move(question), std::move(loss), { { "sett_ask_yes", std::move(yes), true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
+                                                             { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
+}
+
 // A switch with its help on hover, or always in view when it is about security.
 AppUi::SettingRow AppUi::switchRow(std::string id, std::string label, bool on, std::function<void()> act, std::string help, bool showHelp) {
     return { showHelp ? 62.0f : 46.0f, [=, this](const UiRect& r) {
@@ -3395,15 +3415,6 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
         }, x, rx, y);
     }
 
-    // Asks in its own row. Cancel lands where the button was, so a double click changes nothing.
-    auto askFirst = [this](std::string label, std::string detail, MenuEntry button, const char* question, const char* loss, const char* yes) {
-        if (settingsAsk_ != button.id) {
-            button.act = [this, id = button.id]() { settingsAsk_ = id; };
-            return actionRow(std::move(label), std::move(detail), { button });
-        }
-        return actionRow(question, loss, { { "sett_ask_yes", yes, true, [this, act = button.act]() { settingsAsk_.clear(); act(); } },
-                                           { "sett_ask_no", "Cancel", false, [this]() { settingsAsk_.clear(); } } });
-    };
     drawGroup("Data and reset", {
         actionRow("Received files", network_.fileTransferManager().receiveDirectory(), {
             { "sett_recv_dir_change", "Change", false, [this]() {
@@ -3618,18 +3629,19 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
                        [this]() { shell_->playAlertSound(); }, ui::FontRole::Small);
         }),
         controlRow("Default volume", wide, [=, this](const UiRect& c) {
+            const int shown = defaultVolumeEdit_.value_or(s.defaultAudioVolume);
             const UiRect track = { c.left + 8.0f, c.centerY() - 2.0f, c.right - 52.0f, c.centerY() + 2.0f };
-            const float at = track.left + track.width() * (static_cast<float>(s.defaultAudioVolume) / 100.0f);
+            const float at = track.left + track.width() * (static_cast<float>(shown) / 100.0f);
             fillRoundRect(track, 2.0f, COL_SEC_BTN_HV);
             fillRoundRect({ track.left, track.top, at, track.bottom }, 2.0f, COL_PRIMARY_ACCENT);
             canvas_->fillEllipse(at, c.centerY() + 1.0f, 9.0f, 9.0f, rgba(0, 0, 0, 0.16f));
             canvas_->fillEllipse(at, c.centerY(), 8.5f, 8.5f, rgba(255, 255, 255));
-            drawText(std::to_string(s.defaultAudioVolume) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
+            drawText(std::to_string(shown) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
             clickRegions_.push_back(ClickRegion{ track.inflate(8.0f, 12.0f), "sett_audio_vol_slider", [this, track]() {
-                const int vol = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
-                changeSettings([&](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(vol); });
-                identity_.saveConfig();
-                network_.setAudioVolume(vol);
+                startVolumeDrag([this, track]() {
+                    defaultVolumeEdit_ = sliderPercent(track);   // saved once, when it is let go
+                    network_.setAudioVolume(*defaultVolumeEdit_);
+                });
             }, false });
         }),
         switchRow("sett_audio_mute_default", "Mute remote audio by default", s.audioMutedDefault, [this]() {
@@ -3714,11 +3726,12 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
 #endif
             char date[16] = {};
             if (when <= 0 || !tmOk || std::strftime(date, sizeof(date), "%Y-%m-%d", &tmUtc) == 0) std::snprintf(date, sizeof(date), "unknown");
-            rows.push_back(actionRow(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
-                                     { { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
-                                         if (viewers) identity_.removePairedViewer(id);
-                                         else identity_.removePairedHost(id);
-                                     } } }));
+            rows.push_back(askFirst(peerName(p.hostname), CryptoUtils::formatDeskId(p.deskId) + " \xC2\xB7 paired " + date,
+                                    { (viewers ? "forget_viewer_" : "forget_host_") + std::to_string(p.deskId), "Forget", false, [this, id = p.deskId, viewers]() {
+                                        if (viewers) identity_.removePairedViewer(id);
+                                        else identity_.removePairedHost(id);
+                                    } }, "Forget " + peerName(p.hostname) + "?",
+                                    viewers ? "It will need a password to connect here again." : "You will need its password to connect again.", "Forget"));
         }
         if (rows.empty()) {
             rows.push_back({ 44.0f, [this](const UiRect& r) { drawText("No paired desks", r, ui::FontRole::Body, COL_TEXT_MUTED); } });
@@ -3731,28 +3744,24 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
     // The key and the code box open when they are needed
     const float setupT = glideTo("totp_setup", s.totpEnabled || totpSetupOpen_ ? 100.0f : 0.0f) * 0.01f;
     const std::string secret = s.totpSecret.empty() ? identity_.totpManager().getSecretBase32() : s.totpSecret;
+    const bool askOff = s.totpEnabled && settingsAsk_ == "sett_totp_enable", askNewKey = s.totpEnabled && settingsAsk_ == "sett_totp_regen";
     drawGroup("Two-factor authentication", {
+        askOff ? askFirst("", "", { "sett_totp_enable", "", false, [this]() {
+            changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
+            totpEnrollSuccess_ = false;
+            totpSetupOpen_ = false;
+            totpEnrollFeedback_.clear();
+            showToast("Two-factor authentication is off");
+        } }, "Turn off two-factor authentication?", "The password alone is then enough to connect.", "Turn off") :
         switchRow("sett_totp_enable", "Require a code for unattended access", s.totpEnabled, [this, on = s.totpEnabled]() {
-            if (on) {
-                changeSettings([](AppSettings& ns) { ns.totpEnabled = false; });
-                totpEnrollSuccess_ = false;
-                totpSetupOpen_ = false;
-                totpEnrollFeedback_.clear();
-                showToast("Two-factor authentication is off");
-            } else {
-                totpSetupOpen_ = !totpSetupOpen_;
-            }
+            if (on) settingsAsk_ = "sett_totp_enable";
+            else totpSetupOpen_ = !totpSetupOpen_;
         }, "Asks for a code from an authenticator app when someone connects while you are away.", true),
-        { 142.0f * setupT, [this, secret](const UiRect& r) {
+        { 142.0f * setupT, [this, secret, askNewKey, on = s.totpEnabled](const UiRect& r) {
             const UiRect qr = { r.left, r.top + 16.0f, r.left + 110.0f, r.top + 126.0f };
             renderQrCodeDirect2D(qr, totpQrMatrix_, totpQrMatrixSize_, 1.0f);
             const float kx = qr.right + 18.0f;
-            drawText("Scan with your authenticator app, or enter the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
-            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
-            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
-                copyText(secret, "Key copied");
-            }, ui::FontRole::Small);
-            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+            auto newKey = [this]() {
                 identity_.totpManager().generateNewSecret();
                 changeSettings([this](AppSettings& ns) {
                     ns.totpSecret = identity_.totpManager().getSecretBase32();
@@ -3764,6 +3773,24 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
                 totpSetupOpen_ = true;
                 totpEnrollFeedback_ = "New key created. Enter its code to turn this on.";
                 showToast("New key created", false, 1800);
+            };
+            if (askNewKey) {   // Cancel lands where New key was
+                drawText("Create a new key?", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+                drawText("The old key stops working. Two-factor is off until you enter a new code.", { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+                drawButton("sett_ask_yes", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_DANGER_TEXT, 7.0f,
+                           [this, newKey]() { settingsAsk_.clear(); newKey(); }, ui::FontRole::Small);
+                drawButton("sett_ask_no", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                           [this]() { settingsAsk_.clear(); }, ui::FontRole::Small);
+                return;
+            }
+            drawText("Scan with your authenticator app, or enter the key.", { kx, qr.top, r.right, qr.top + 20.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            drawText(TotpManager::formatBase32Secret(secret), { kx, qr.top + 28.0f, r.right, qr.top + 50.0f }, ui::FontRole::Mono, COL_TEXT_PRIMARY);
+            drawButton("sett_totp_copy", { kx, qr.top + 64.0f, kx + 84.0f, qr.top + 94.0f }, "Copy key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, secret]() {
+                copyText(secret, "Key copied");
+            }, ui::FontRole::Small);
+            drawButton("sett_totp_regen", { kx + 92.0f, qr.top + 64.0f, kx + 176.0f, qr.top + 94.0f }, "New key", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, on, newKey]() {
+                if (on) settingsAsk_ = "sett_totp_regen";
+                else newKey();
             }, ui::FontRole::Small);
         }, true },
         { 64.0f * setupT, [this, on = s.totpEnabled](const UiRect& r) {
@@ -3839,13 +3866,28 @@ void AppUi::drawSettingsAccess(float x, float rx, float& y) {
         }),
         controlRow("Window titles", 400.0f, [=, this](const UiRect& c) {
             drawTextField("field_cloak_keywords", FocusedField::PrivacyKeywords, { c.left, c.top, c.right - 72.0f, c.bottom }, privacyKeywordsEdit_, "KeePass, Bitwarden, .env", false);
-            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [=, this]() {
-                changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
-                saveCloak();
-                showToast("Window titles saved");
-            }, ui::FontRole::Small);
+            drawButton("sett_cloak_save", { c.right - 64.0f, c.top, c.right, c.bottom }, "Save", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
+                       [this]() { saveWindowTitles(); }, ui::FontRole::Small);
         }, "Hides windows whose titles contain these words. Separate them with commas."),
     }, x, rx, y);
+}
+
+void AppUi::saveWindowTitles() {
+    changeSettings([this](AppSettings& ns) { ns.privacyCloakKeywords = privacyKeywordsEdit_; });
+    const AppSettings ns = identity_.settings();
+    network_.configurePrivacyCloak(ns.privacyCloakEnabled, ns.privacyCloakStyle, ns.privacyCloakKeywords);
+    showToast("Window titles saved");
+}
+
+void AppUi::saveNetworkSettings() {
+    changeSettings([this](AppSettings& ns) {
+        ns.relayServer = relayServerEdit_;
+        ns.relayAuthKey = relayAuthKeyEdit_;
+        ns.stunServer = stunServerEdit_;
+        ns.relayMode = relayModeEdit_;
+    });
+    network_.setRelayAddressAndReconnect(relayServerEdit_);
+    showToast("Network settings saved. Reconnecting.");
 }
 
 void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
@@ -3868,6 +3910,18 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
             relayModeEdit_ = mode;
         };
     };
+    const AppSettings s = identity_.settings();
+    SettingRow connection = actionRow("Connection", result, {
+            { "sett_ping_btn", testing ? "Testing..." : "Test connection", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
+            { "sett_apply_relay", "Save and apply", false, [this]() { saveNetworkSettings(); }, {}, true } }, dot);
+    if (relayServerEdit_ != (s.relayServer.empty() ? identity_.relayServerAddress() : s.relayServer) || relayAuthKeyEdit_ != s.relayAuthKey ||
+        stunServerEdit_ != s.stunServer || relayModeEdit_ != s.relayMode) {
+        connection.draw = [this, draw = connection.draw](const UiRect& r) {
+            draw(r);
+            const float tx = r.left + canvas_->measureTextWidth("Connection", ui::FontRole::Body) + 12.0f;
+            drawText("Not saved yet", { tx, r.top + 11.0f, tx + 110.0f, r.top + 31.0f }, ui::FontRole::Small, COL_WARNING);
+        };
+    }
     drawText("How this desk connects to desks outside your local network.", { x, y, rx, y + 20.0f }, ui::FontRole::Body, COL_TEXT_SECONDARY);
     y += 40.0f;
     drawGroup("", {
@@ -3884,18 +3938,7 @@ void AppUi::drawSettingsNetwork(float x, float rx, float& y) {
         controlRow("STUN server", 340.0f, [this](const UiRect& c) {
             drawTextField("field_stun_srv_sett", FocusedField::StunServer, c, stunServerEdit_, "stun.l.google.com:19302", false);
         }, "Finds this desk's public address."),
-        actionRow("Connection", result, {
-            { "sett_ping_btn", testing ? "Testing..." : "Test connection", false, [this]() { network_.startNetworkDiagnostics(relayServerEdit_, stunServerEdit_); } },
-            { "sett_apply_relay", "Save and apply", false, [this]() {
-                changeSettings([this](AppSettings& ns) {
-                    ns.relayServer = relayServerEdit_;
-                    ns.relayAuthKey = relayAuthKeyEdit_;
-                    ns.stunServer = stunServerEdit_;
-                    ns.relayMode = relayModeEdit_;
-                });
-                network_.setRelayAddressAndReconnect(relayServerEdit_);
-                showToast("Network settings saved. Reconnecting.");
-            }, {}, true } }, dot),
+        connection,
     }, x, rx, y);
 
     const bool running = network_.isLocalRelayRunning();
@@ -5887,11 +5930,20 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
     const float pad = 24.0f;
     const float lx = bounds.left + pad, rx = bounds.right - pad, y = bounds.top + 4.0f;
 
+    // status() also keeps each live PC on the low-bandwidth preset, so it is asked every frame.
+    auto tiles = fleet_.status();
+    if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
+
     // Toolbar
     drawText("Group control", { lx, y, rx - 460.0f, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
     const char* typing = fleetTypeAll_ ? "Typing goes to every desk." : "Typing goes to the highlighted desk. Click a desk to select it.";
     if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > rx - 460.0f - lx) typing = "Click a desk to type in it.";
-    drawText(typing, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    const auto live = std::count_if(tiles.begin(), tiles.end(), [](const FleetTileStatus& t) { return t.state == ViewerConnectionState::Connected; });
+    const std::string count = std::to_string(live) + " of " + std::to_string(tiles.size()) + " live";
+    const float countX = lx + canvas_->measureTextWidth("Group control", ui::FontRole::Heading) + 12.0f;
+    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= rx - 376.0f;   // up to "Type on all"
+    if (beside) drawText(count, { countX, y + 2.0f, rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     UiRect closeBtn = { rx - 80.0f, y + 4.0f, rx, y + 36.0f };
     drawButton("fleet_close", closeBtn, "Close",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.5f, [this]() {
@@ -5913,9 +5965,7 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
                          if (!fleetTypeAll_) fleet_.releaseModifiers(0);   // no PC keeps a held Ctrl or Shift
                      });
 
-    // Grid. status() also keeps each live PC on the low-bandwidth preset, so it is asked every frame.
-    auto tiles = fleet_.status();
-    if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
+    // Grid
     const UiRect area = { lx, y + 58.0f, rx, bounds.bottom - pad };
     fleetTileRects_ = fleetGridLayout(tiles.size(), area, 12.0f);
     if (!tiles.empty() && std::none_of(tiles.begin(), tiles.end(), [&](const FleetTileStatus& t) { return t.deskId == fleetFocused_; }))
@@ -7063,6 +7113,7 @@ void AppUi::openRecordingPlayer(const std::string& filePath) {
     hasTrimIn_ = false;
     hasTrimOut_ = false;
     showRecordingPlayer_ = true;
+    if (focusedField_ != FocusedField::RemoteCanvas) focusedField_ = FocusedField::None;   // its keys are not for a box behind it
     shell_->invalidate();
 }
 
@@ -7374,13 +7425,13 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                        showToast("Open a recording first", true);
                        return;
                    }
-                   std::string dir = network_.fileTransferManager().receiveDirectory();
-                   std::string outPath = (std::filesystem::path(dir) / ("Trimmed_" + std::to_string(shell_->nowMs()) + ".avi")).string();
+                   const std::string outPath = newReceivedFile("Clip", ".avi").string();
                    uint32_t sF = hasTrimIn_ ? trimInFrame_ : 0;
                    uint32_t eF = hasTrimOut_ ? trimOutFrame_ : (recordingPlayer_->totalFrames() - 1);
                    if (recordingPlayer_->trimClip(outPath, sF, eF)) {
                        std::string fname = std::filesystem::path(outPath).filename().string();
-                       showToast("Clip saved: " + fname);
+                       showToast("Clip saved: " + fname, false, 6000);
+                       toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(outPath).parent_path()]() { shell_->openFolder(dir); } };
                    } else {
                        showToast("Couldn't save the clip", true);
                    }
@@ -7395,16 +7446,16 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                        showToast("Open a recording first", true);
                        return;
                    }
-                   std::string dir = network_.fileTransferManager().receiveDirectory();
 #if defined(_WIN32)
                    const char* snapExt = ".png";
 #else
                    const char* snapExt = ".bmp";
 #endif
-                   std::string outPath = (std::filesystem::path(dir) / ("Snapshot_" + std::to_string(shell_->nowMs()) + snapExt)).string();
+                   const std::string outPath = newReceivedFile("Snapshot", snapExt).string();
                    if (recordingPlayer_->exportSnapshot(outPath)) {
                        std::string fname = std::filesystem::path(outPath).filename().string();
-                       showToast("Snapshot saved: " + fname);
+                       showToast("Snapshot saved: " + fname, false, 6000);
+                       toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(outPath).parent_path()]() { shell_->openFolder(dir); } };
                    } else {
                        showToast("Couldn't save the snapshot", true);
                    }
@@ -7472,6 +7523,17 @@ void AppUi::updateTotpQrMatrix() {
     totpQrMatrixSize_ = qr.size();
 }
 
+void AppUi::submitTotpCode() {
+    if (totpSent_) return;   // the sixth digit sent it, and Enter often follows
+    if (totpModalInput_.size() == 6) {
+        totpSent_ = true;
+        totpModalError_.clear();
+        network_.submitViewerTotpCode(totpModalInput_);
+    } else if (!totpModalInput_.empty() || totpModalError_.empty()) {   // an empty box after a wrong code: that message stays
+        totpModalError_ = "Enter all 6 digits.";
+    }
+}
+
 void AppUi::drawTotpChallengeModal(float clientW, float clientH) {
     if (!showTotpModal_ && totpModalAnimT_ <= 0.004f) return;
 
@@ -7534,14 +7596,7 @@ void AppUi::drawTotpChallengeModal(float clientW, float clientH) {
 
     UiRect verifyBtn = { cancelBtn.right + 12.0f, my, mrx, my + 36.0f };
     drawButton("modal_totp_submit", verifyBtn, "Connect",
-               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                   if (totpModalInput_.size() == 6) {
-                       network_.submitViewerTotpCode(totpModalInput_);
-                       totpModalError_.clear();
-                   } else {
-                       totpModalError_ = "Enter all 6 digits.";
-                   }
-               }, ui::FontRole::Small);
+               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() { submitTotpCode(); }, ui::FontRole::Small);
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
@@ -7828,6 +7883,22 @@ float AppUi::toastActionWidth() const {
     return toastAction_ ? std::max(76.0f, static_cast<float>(toastAction_->label.size()) * 7.6f + 24.0f) : 0.0f;
 }
 
+int AppUi::sliderPercent(const UiRect& track) const {
+    return std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
+}
+
+void AppUi::startVolumeDrag(std::function<void()> follow) {
+    volumeDrag_ = std::move(follow);
+    shell_->setMouseCapture(true);
+    volumeDrag_();
+}
+
+void AppUi::endVolumeDrag() {
+    volumeDrag_ = nullptr;
+    if (defaultVolumeEdit_) changeSettings([this](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(*defaultVolumeEdit_); });
+    defaultVolumeEdit_.reset();
+}
+
 void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     if (audioPopAnimT_ <= 0.005f) return;
     const float t = std::clamp(audioPopAnimT_, 0.0f, 1.0f);
@@ -7862,9 +7933,11 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     drawText(muted ? "Off" : std::to_string(vol) + "%", { rx - 44.0f, cy - 10.0f, rx, cy + 10.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
     if (showAudioVolumePopup_) {
         clickRegions_.push_back({ track.inflate(8.0f, 12.0f), "audio_pop_slider", [this, track]() {
-            const int v = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
-            network_.setAudioVolume(v);
-            if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
+            startVolumeDrag([this, track]() {
+                const int v = sliderPercent(track);
+                network_.setAudioVolume(v);
+                if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
+            });
         }, false });
     }
     drawToggleSwitch("audio_pop_mute_btn", { x, pop.top + 54.0f, rx, pop.bottom - 10.0f }, muted, "Mute", [this, muted]() { network_.setAudioMuted(!muted); });
@@ -7872,11 +7945,11 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     canvas_->setTransform(prev);
 }
 
-bool AppUi::anyModalActive() const {
+bool AppUi::anyModalActive(bool besidesPlayer) const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
            showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
-           recordingPlayerModalAnimT_ > 0.004f || updateModalAnimT_ > 0.004f ||
+           (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
            runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
            showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
@@ -7998,6 +8071,18 @@ void AppUi::onMouseMove(float x, float y) {
         }
     }
 
+    if (volumeDrag_) {
+        if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
+            endVolumeDrag();
+            shell_->setMouseCapture(false);
+            shell_->invalidate();
+        } else {
+            volumeDrag_();
+            shell_->invalidate();
+            return;
+        }
+    }
+
     if (draggingPlayerScrubber_) {
         if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
             draggingPlayerScrubber_ = false;
@@ -8087,6 +8172,15 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     if (btn == MouseButtonId::Left && !isDown && draggingSettingsScrollbar_) {
         mouseLeftDown_ = false;
         draggingSettingsScrollbar_ = false;
+        shell_->setMouseCapture(false);
+        shell_->invalidate();
+        return;
+    }
+
+    if (btn == MouseButtonId::Left && !isDown && volumeDrag_) {
+        mouseLeftDown_ = false;
+        pressedWidgetId_.clear();
+        endVolumeDrag();
         shell_->setMouseCapture(false);
         shell_->invalidate();
         return;
@@ -8328,6 +8422,18 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
 void AppUi::onMouseWheel(int delta) {
     if (anyModalActive()) return;
+    // Over the sound button or its open slider: the volume. The cover behind the open slider does not count.
+    const auto under = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(),
+                                    [this](const ClickRegion& c) { return c.id != "audio_pop_scrim" && c.rect.contains(mouseX_, mouseY_); });
+    if (under != clickRegions_.rend() && (under->id == "sess_audio_btn" || under->id == "island_audio_btn" || under->id.starts_with("audio_pop_"))) {
+        volumeWheel_ += delta;
+        const int steps = volumeWheel_ / 120;   // a touchpad sends parts of a step
+        volumeWheel_ %= 120;
+        if (steps != 0) network_.setAudioVolume(network_.audioVolume() + steps * 5);
+        if (steps > 0 && network_.isAudioMuted()) network_.setAudioMuted(false);
+        shell_->invalidate();
+        return;
+    }
     if (showAudioInputMenu_ || showAudioOutputMenu_ || pickOpen_) {
         showAudioInputMenu_ = false;
         showAudioOutputMenu_ = false;
@@ -8463,9 +8569,8 @@ void AppUi::onCharInput(char16_t ch) {
             showToast("Password saved");
             endPasswordEdit();
             return;   // the edited text is gone
-        } else if (focusedField_ == FocusedField::RelayServer && !relayServerEdit_.empty()) {
-            identity_.setRelayServerAddress(relayServerEdit_);
-            showToast("Relay server saved");
+        } else if (focusedField_ == FocusedField::RelayServer || focusedField_ == FocusedField::RelayAuthKey || focusedField_ == FocusedField::StunServer) {
+            saveNetworkSettings();
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {
@@ -8497,6 +8602,8 @@ void AppUi::onCharInput(char16_t ch) {
             identity_.updateSettings(ns);
             network_.configurePrivacyCurtain(ns.privacyCustomNotice, ns.privacyBrandName, ns.privacyShowDeskId);
             showToast("Privacy screen updated");
+        } else if (focusedField_ == FocusedField::PrivacyKeywords) {
+            saveWindowTitles();
         } else if (focusedField_ == FocusedField::TotpEnrollTestCode) {
             if (totpEnrollCodeEdit_.size() == 6) {
                 if (identity_.totpManager().verifyCode(totpEnrollCodeEdit_)) {
@@ -8515,12 +8622,7 @@ void AppUi::onCharInput(char16_t ch) {
                 totpEnrollFeedback_ = "Enter all 6 digits.";
             }
         } else if (focusedField_ == FocusedField::TotpModalCode) {
-            if (totpModalInput_.size() == 6) {
-                network_.submitViewerTotpCode(totpModalInput_);
-                totpModalError_.clear();
-            } else {
-                totpModalError_ = "Enter all 6 digits.";
-            }
+            submitTotpCode();
         } else if (showPortForwardModal_) {
             addForwardRule();
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it adds one rule
@@ -8580,6 +8682,8 @@ void AppUi::onCharInput(char16_t ch) {
     } else if (focusedField_ == FocusedField::OmnibarInput && bufferModified) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
+    } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
+        submitTotpCode();
     }
 
     shell_->invalidate();
@@ -8619,6 +8723,23 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
     }
     // Not the right Alt: AltGr is Ctrl+Alt to Windows, and it types letters
     const bool ctrlAlt = shell_->isKeyDown(VK_CONTROL) && shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_RMENU);
+    if (isDown && showRecordingPlayer_ && recordingPlayer_ && recordingPlayer_->isOpen() && !anyModalActive(true) && !activeFocusedTextBuffer() &&
+        !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && !shell_->isKeyDown(VK_SHIFT)) {
+        bool used = true;
+        if (vk == VK_SPACE) {
+            recordingPlayer_->togglePlayPause();
+            guideKeyHeld_ = VK_SPACE;   // held down it is one press
+        }
+        else if (vk == VK_LEFT) recordingPlayer_->stepFrame(-1);
+        else if (vk == VK_RIGHT) recordingPlayer_->stepFrame(+1);
+        else if (vk == VK_HOME) recordingPlayer_->seekToFrame(0);
+        else if (vk == VK_END && recordingPlayer_->totalFrames() > 0) recordingPlayer_->seekToFrame(recordingPlayer_->totalFrames() - 1);
+        else used = false;
+        if (used) {
+            shell_->invalidate();
+            return;
+        }
+    }
     // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
     if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || ctrlAlt || !controllingRemote())) {
         if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
@@ -9231,6 +9352,17 @@ std::string AppUi::fileTimeStamp() const {
     return now.empty() ? std::to_string(shell_->nowMs()) : now;
 }
 
+// A name by date and time in the folder for received files that no file has yet
+std::filesystem::path AppUi::newReceivedFile(const std::string& prefix, const std::string& ext) const {
+    const std::filesystem::path dir = network_.fileTransferManager().receiveDirectory();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::string stem = prefix + "_" + fileTimeStamp();
+    std::filesystem::path path = dir / (stem + ext);
+    for (int n = 2; std::filesystem::exists(path, ec); ++n) path = dir / (stem + "_" + std::to_string(n) + ext);   // another one in the same second
+    return path;
+}
+
 bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h,
                                   const std::string& prefix, std::string& outFileName) {
     if (!bgra || w <= 0 || h <= 0) return false;
@@ -9240,17 +9372,8 @@ bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, i
     if (bgraSize < imgSize64) return false;
     const uint32_t imgSize = static_cast<uint32_t>(imgSize64);
 
-    std::string dir = network_.fileTransferManager().receiveDirectory();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-
-    const std::string stem = prefix + "_" + fileTimeStamp();
-    outFileName = stem + ".bmp";
-    std::filesystem::path fullPath = std::filesystem::path(dir) / outFileName;
-    for (int n = 2; std::filesystem::exists(fullPath, ec); ++n) {   // another one in the same second
-        outFileName = stem + "_" + std::to_string(n) + ".bmp";
-        fullPath = std::filesystem::path(dir) / outFileName;
-    }
+    const std::filesystem::path fullPath = newReceivedFile(prefix, ".bmp");
+    outFileName = fullPath.filename().string();
 
     BmpFileHeader bfh{};
     bfh.bfType = 0x4D42;
@@ -9875,6 +9998,7 @@ void AppUi::onFocusChanged(bool focused) {
         guideKeyHeld_ = 0;
         shortcutHeld_ = 0;
         mouseLeftDown_ = false;
+        endVolumeDrag();
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;
         draggingSettingsScrollbar_ = false;
@@ -9920,6 +10044,7 @@ void AppUi::onMouseLeave() {
 
 void AppUi::onCaptureLost() {
     mouseLeftDown_ = false;
+    endVolumeDrag();
     draggingRewindScrubber_ = false;
     draggingPlayerScrubber_ = false;
     draggingSettingsScrollbar_ = false;

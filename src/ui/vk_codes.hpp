@@ -27,6 +27,9 @@
 #ifndef VK_ESCAPE
 #define VK_ESCAPE 0x1B
 #endif
+#ifndef VK_SPACE
+#define VK_SPACE 0x20
+#endif
 #ifndef VK_PRIOR
 #define VK_PRIOR 0x21
 #endif
