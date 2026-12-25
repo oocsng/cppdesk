@@ -411,6 +411,12 @@ void D2DCanvas::closeCircle() {
     release(around_);
 }
 
+bool D2DCanvas::circleIsSlow() const {
+    if (!rt_) return false;
+    const D2D1_SIZE_U px = rt_->GetPixelSize();
+    return static_cast<size_t>(px.width) * px.height > kSlowCirclePixels && !rt_->IsSupported(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_HARDWARE));
+}
+
 void D2DCanvas::popClip() {
     if (!rt_ || stack_.empty() || (stack_.back() != Pushed::Clip && stack_.back() != Pushed::Circle)) return;
     if (stack_.back() == Pushed::Clip) rt_->PopAxisAlignedClip();

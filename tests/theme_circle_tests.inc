@@ -123,6 +123,18 @@ void testThemeStillFades() {
     TEST_ASSERT(b.click("btn_theme") && circleIn(b.frame()));
     set(b, false, 2);
     TEST_ASSERT(!circleIn(b.settle()) && b.frame().starts_with(kPage[0]));
+
+    // A large window that the processor draws fades too
+    struct SlowCanvas : ui::RecordingCanvas {
+        bool circleIsSlow() const override { return true; }
+    } slow;
+    auto slowFrame = [&] { b.app->render(slow, b.w, b.h, 1.0 / 60.0); return slow.serialize(); };
+    slowFrame();
+    TEST_ASSERT(b.click("btn_theme"));
+    std::string ops;
+    for (int i = 0; i < 5; ++i) ops = slowFrame();
+    TEST_ASSERT(!circleIn(ops) && !ops.starts_with(kPage[0]) && !ops.starts_with(kPage[1]));
+    TEST_ASSERT(b.settle().starts_with(kPage[1]));
 }
 
 // What can be clicked, the tooltips and everything that moves are the same as without the circle

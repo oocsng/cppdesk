@@ -168,6 +168,11 @@ void testQolScreenshots() {
     TEST_ASSERT(b.shell.openedFolders.size() == 1 && b.shell.openedFolders[0] == folder.dir);
     TEST_ASSERT(!drawsText(b.settle(), "Open folder"));
 
+    // A click beside the button closes the toast: the folder is still there later, unlike an Undo
+    qolPress(b, 'S', { VK_CONTROL, VK_MENU });
+    TEST_ASSERT(drawsText(b.settle(), "Open folder") && b.click("toast"));
+    TEST_ASSERT(!drawsText(b.settle(), "Open folder") && b.shell.openedFolders.size() == 1);
+
     // A recording is one folder further
     for (int i = 0; i < 2; ++i) {
         TEST_ASSERT(b.click("sess_more"));

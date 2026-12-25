@@ -98,6 +98,7 @@ void CairoCanvas::detach() {
     target_ = nullptr;
     transform_ = Transform2D::identity();
     stack_.clear();
+    around_ = std::vector<uint8_t>();   // = {} would keep the memory
 }
 
 void CairoCanvas::beginFrame(float, float, Color clear) {
@@ -439,6 +440,10 @@ void CairoCanvas::closeCircle() {
         }
     }
     cairo_surface_mark_dirty(target_);
+}
+
+bool CairoCanvas::circleIsSlow() const {
+    return target_ && static_cast<size_t>(cairo_image_surface_get_width(target_)) * cairo_image_surface_get_height(target_) > kSlowCirclePixels;
 }
 
 void CairoCanvas::popClip() {

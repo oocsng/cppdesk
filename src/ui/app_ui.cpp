@@ -652,7 +652,7 @@ void AppUi::drawBadge(const UiRect& button, ui::Color ground) {
 
 void AppUi::setDarkTheme(bool dark, const std::string& control) {
     const auto from = regionRect(control);
-    if (from && !themeSpread_ && !reduceMotionActive() && themeAnimT_ == (dark ? 0.0f : 1.0f)) {
+    if (from && !themeSpread_ && !reduceMotionActive() && !(canvas_ && canvas_->circleIsSlow()) && themeAnimT_ == (dark ? 0.0f : 1.0f)) {
         themeSpread_ = true;
         themeSpreadT_ = 0.0f;
         themeSpreadVel_ = 0.5f * theme::motion::themeBlend.omega;   // fastest at the start, then only slower
@@ -7659,7 +7659,7 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
     UiRect r = UiRect{ (width - bw) * 0.5f, height - bh - 22.0f, (width + bw) * 0.5f, height - 22.0f }.offset(0.0f, slideY);
-    if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { if (!toastAction_) toastExpireTick_ = 0; }, false });   // a click closes it, but not beside its button
+    if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { if (!toastAction_ || toastAction_->label != "Undo") toastExpireTick_ = 0; }, false });   // a click closes it, but an Undo is not lost
 
     canvas_->pushOpacity(alpha);
     drawCardShadow(r, bh * 0.5f, 1.2f);

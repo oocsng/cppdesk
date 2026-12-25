@@ -164,6 +164,9 @@ public:
     virtual void pushClip(Rect r) = 0;
     virtual void pushClipCircle(float cx, float cy, float r) = 0;   // also closed by popClip; not inside another clip or opacity
     virtual void popClip() = 0;
+    // Drawn by the processor in a window so large that a circle would stutter: 30 to 80 ms a frame at 3840x2160
+    static constexpr size_t kSlowCirclePixels = 2560 * 1600;
+    virtual bool circleIsSlow() const { return false; }
     virtual void pushOpacity(float opacity) = 0;
     virtual void popOpacity() = 0;
     virtual void setTransform(const Transform2D& t) = 0;

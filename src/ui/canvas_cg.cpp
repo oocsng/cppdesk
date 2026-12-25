@@ -446,6 +446,10 @@ void CGCanvas::pushClipCircle(float cx, float cy, float r) {
     stack_.push_back(Pushed::Clip);
 }
 
+bool CGCanvas::circleIsSlow() const {
+    return ctx_ && CGBitmapContextGetWidth(ctx_) * CGBitmapContextGetHeight(ctx_) > kSlowCirclePixels;
+}
+
 void CGCanvas::popClip() {
     if (!inFrame_ || stack_.empty() || stack_.back() != Pushed::Clip) return;
     pop(Pushed::Clip);

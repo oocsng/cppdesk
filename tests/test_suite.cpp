@@ -7798,7 +7798,8 @@ struct WicTarget {
 
 // A circular clip, closed by popClip, for every Canvas backend. target is 64x64.
 template <class CanvasT, class TargetT>
-void checkClipCircle(CanvasT& canvas, const TargetT& target) {
+void checkClipCircle(CanvasT& canvas, const TargetT& target, int scale = 1) {
+    auto red = [&](int x, int y) { return target.pixel(x * scale, y * scale)[2]; };
     canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
     canvas.pushClipCircle(32, 32, 20);
     canvas.fillRect({0, 0, 64, 64}, ui::rgba(255, 255, 255));
@@ -7806,10 +7807,10 @@ void checkClipCircle(CanvasT& canvas, const TargetT& target) {
     canvas.fillRect({0, 0, 4, 4}, ui::rgba(255, 255, 255));   // not clipped any more
     TEST_ASSERT(canvas.frameBalanced());
     canvas.endFrame();
-    TEST_ASSERT(target.pixel(32, 32)[2] > 250 && target.pixel(32, 14)[2] > 250 && target.pixel(2, 2)[2] > 250);
-    TEST_ASSERT(target.pixel(15, 15)[2] < 5 && target.pixel(32, 9)[2] < 5);
+    TEST_ASSERT(red(32, 32) > 250 && red(32, 14) > 250 && red(2, 2) > 250);
+    TEST_ASSERT(red(15, 15) < 5 && red(32, 9) < 5);
     int soft = 0;
-    for (int x = 12; x < 52; ++x) if (const int v = target.pixel(x, 20)[2]; v > 20 && v < 235) ++soft;
+    for (int x = 12 * scale; x < 52 * scale; ++x) if (const int v = target.pixel(x, 20 * scale)[2]; v > 20 && v < 235) ++soft;
     TEST_ASSERT(soft >= 1 && soft <= 6);   // a sharp edge, but not a jagged one
 }
 
@@ -7882,6 +7883,14 @@ void testD2DCanvas() {
         canvas.pushClipCircle(32, 32, 20);
         canvas.endFrame();   // left open: the frame still ends well
         TEST_ASSERT(canvas.frameBalanced() && !canvas.consumeRecreateNeeded());
+        WicTarget twice(d2d, 128, 128);   // a screen at 200%
+        twice.rt->SetDpi(192.0f, 192.0f);
+        canvas.attach(twice.rt, 1.0f);
+        checkClipCircle(canvas, twice, 2);
+        TEST_ASSERT(!canvas.circleIsSlow());
+        WicTarget large(d2d, 3840, 2160);
+        canvas.attach(large.rt, 1.0f);
+        TEST_ASSERT(canvas.circleIsSlow());
         canvas.detach();
     }
 
@@ -7980,6 +7989,13 @@ void checkCanvasBackend() {
         CanvasT canvas;
         canvas.attach(target.handle(), 1.0f);
         checkClipCircle(canvas, target);
+        TargetT twice(128, 128);   // a screen at 200%
+        canvas.attach(twice.handle(), 2.0f);
+        checkClipCircle(canvas, twice, 2);
+        TEST_ASSERT(!canvas.circleIsSlow());
+        TargetT large(3840, 2160);
+        canvas.attach(large.handle(), 1.0f);
+        TEST_ASSERT(canvas.circleIsSlow());
         canvas.detach();
     }
 

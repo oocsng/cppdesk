@@ -52,6 +52,7 @@ public:
     void pushClip(Rect r) override;
     void pushClipCircle(float cx, float cy, float r) override;
     void popClip() override;
+    bool circleIsSlow() const override;
     void pushOpacity(float opacity) override;
     void popOpacity() override;
     void setTransform(const Transform2D& t) override;
