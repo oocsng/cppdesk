@@ -253,7 +253,11 @@ void CairoCanvas::strokePath(const Path& p, Color c, float width) {
     buildPath(p);
     setColor(c);
     cairo_set_line_width(cr_, width);
+    cairo_save(cr_);   // the path is not part of what is saved
+    cairo_set_line_cap(cr_, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr_, CAIRO_LINE_JOIN_ROUND);
     cairo_stroke(cr_);
+    cairo_restore(cr_);
 }
 
 PangoLayout* CairoCanvas::layout(cairo_t* cr, std::string_view utf8, FontRole font) const {

@@ -287,7 +287,11 @@ void CGCanvas::strokePath(const Path& p, Color c, float width) {
     if (!inFrame_ || singularTransform_ || p.segments().empty()) return;
     buildPath(p);
     setStroke(c, width);
+    CGContextSaveGState(ctx_);   // the path is not part of what is saved
+    CGContextSetLineCap(ctx_, kCGLineCapRound);
+    CGContextSetLineJoin(ctx_, kCGLineJoinRound);
     CGContextStrokePath(ctx_);
+    CGContextRestoreGState(ctx_);
 }
 
 CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float wrapWidth) const {

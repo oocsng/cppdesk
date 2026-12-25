@@ -145,7 +145,7 @@ public:
     virtual void strokeEllipse(float cx, float cy, float rx, float ry, Color c, float width) = 0;
     virtual void drawLine(float x0, float y0, float x1, float y1, Color c, float width) = 0;
     virtual void fillPath(const Path& p, Color c) = 0;
-    virtual void strokePath(const Path& p, Color c, float width) = 0;
+    virtual void strokePath(const Path& p, Color c, float width) = 0;   // round ends and corners
 
     // Text, clipped to the rect.
     virtual void drawText(std::string_view utf8, Rect r, FontRole font, Color c, HAlign h, VAlign v) = 0;

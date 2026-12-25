@@ -90,6 +90,7 @@ private:
     IDWriteFactory* dwrite_ = nullptr;
     ID2D1RenderTarget* rt_ = nullptr;
     ID2D1SolidColorBrush* brush_ = nullptr;
+    ID2D1StrokeStyle* round_ = nullptr;   // round ends and corners
     std::array<IDWriteTextFormat*, 9> formats_{};
     IDWriteTypography* digits_ = nullptr;
     // Shaping words is most of what a frame costs, and nearly all of them were there in the last one
