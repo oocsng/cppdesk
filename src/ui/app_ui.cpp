@@ -10866,7 +10866,6 @@ AppUi::AppUi(IdentityManager& identity, NetworkEngine& network, ui::PlatformShel
 }
 
 AppUi::~AppUi() {
-    if (aiClipHeld_) holdClipboard(false);
     {
         std::lock_guard<std::mutex> lk(downloadDoneBox_->mtx);
         downloadDoneBox_->alive = false;

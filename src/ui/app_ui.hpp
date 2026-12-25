@@ -260,8 +260,9 @@ public:
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
-    bool clipboardHeldForTest() const { return aiClipHeld_; }
+    bool clipboardHeldForTest() const { return aiClipHold_.has_value(); }
     const std::string& keyOffClipboardForTest() const { return aiKeyHash_; }
+    static bool takeOffClipboardForTest(const std::string& text) { return takeOffClipboard(text); }
     void showGuestForTest(const std::string& name, uint8_t permissions = PERM_ALL, bool paired = false) {   // no name: they left
         snapshotHostStatus_.emplace();
         snapshotHostStatus_->active = !name.empty();
@@ -983,23 +984,28 @@ private:
     void tickAi();                                       // from onTick
     void onAiUpdate(const ai::AiUpdate& u);              // a piece of an answer, for the talk it names
     bool aiPageOpen() const { return ai_ && activeTab_ == ActiveTab::Settings && settingsPage_ == SettingsPage::AiHelper; }
-    void holdClipboard(bool hold);                       // no copied text goes to or comes from any session
+    void holdClipboard(bool hold);
     void keepOffClipboard(const std::string& text);      // this text is never sent
+    static bool takeOffClipboard(const std::string& text);   // false: it may still be there
     void aiKeyChar(char16_t ch);                         // the key box: only a paste gets in, and nothing out
     void pasteAiKey();
     void testAiKey();
+    void forgetAiKey();                                  // the one in the box, and what was said about it
     void showAiMaker(ai::Maker maker);
     void drawAiVisitCard(float width, float height);
-    ai::Secret              aiKey_;                      // pasted, not tested yet
+    ai::Secret              aiKey_;                      // pasted; stays until it was accepted, because a maker shows a key once
     ai::Maker               aiShown_ = ai::Maker::OpenAI;   // the maker on the page; the one in use once it has a key
-    bool                    aiEurope_ = false;
-    bool                    aiTested_ = false;           // a test was started since the page or its maker was opened
-    bool                    aiListed_ = false;           // the models were asked for
+    bool                    aiEurope_ = false;           // for the key in the box, else for the one that is saved
+    bool                    aiTesting_ = false;          // the key in the box is being tested
+    bool                    aiAccepted_ = false;         // it was, since the page or its maker was opened
+    bool                    aiListed_ = false;           // the models were asked for since their menu was opened
+    bool                    aiListSaid_[2] = {};         // by maker: what the service says is about that, not about a key
     std::string             aiKeyNote_;                  // about the last paste
     bool                    aiKeyNoteBad_ = false;
     std::string             aiKeyHash_;                  // SHA-256 of the last key that was on the clipboard
     bool                    aiPageWasOpen_ = false;
-    bool                    aiClipHeld_ = false;
+    struct ClipboardPause {};                            // shortcut: does nothing until ClipboardManager::Pause takes its place
+    std::optional<ClipboardPause> aiClipHold_;           // while there is one, no copied text goes to or comes from any session
     uint64_t                aiClipLookMs_ = 0;
     bool                    aiVisitorHadInput_ = false;  // this visit: not paired, and may use mouse and keyboard
     bool                    aiVisitCard_ = false;

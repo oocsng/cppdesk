@@ -136,12 +136,12 @@ void testAiKeyBox() {
     TEST_ASSERT(b.click("sett_ai_test"));
     TEST_ASSERT(t.ai->tested == std::vector<std::string>{ kClaudeKey });
     ops = b.settle();
-    TEST_ASSERT(!drawsText(ops, kKeyDots) && drawsText(ops, "Testing the key..."));
+    TEST_ASSERT(drawsText(ops, kKeyDots) && drawsText(ops, "Testing the key..."));   // stays until it is accepted
     TEST_ASSERT(b.click("sett_ai_test") && t.ai->tested.size() == 1);   // a double click
 
     t.ai->tellTest(Maker::Claude);
     ops = t.tick();
-    TEST_ASSERT(drawsText(ops, "Key ending in 6789") && ops.find("Key accepted.") != std::string::npos);
+    TEST_ASSERT(!drawsText(ops, kKeyDots) && drawsText(ops, "Key ending in 6789") && drawsText(ops, "Key accepted."));
     TEST_ASSERT(ops.find("sk-ant") == std::string::npos && configText(b.id).find("TEST") == std::string::npos && configText(b.id).find("6789") == std::string::npos);
 
     // A longer key looks the same; Backspace takes all of it, Enter tests it
@@ -161,6 +161,7 @@ void testAiKeyRefused() {
         { Maker::OpenAI, kClaudeKey, "This is a Claude key. Choose Claude above and paste it again." },
         { Maker::Claude, kOpenAiKey, "This is an OpenAI key. Choose OpenAI above and paste it again." },
         { Maker::Claude, "sk-ant-admin01-TEST_abcdef-0123456789", "This is an admin key. It can change the whole account. Make a normal API key." },
+        { Maker::Claude, "sk-ant-api01-TEST_abcdef-0123456789", "This is an admin key. It can change the whole account. Make a normal API key." },
         { Maker::OpenAI, "sk-admin-TESTabcdef0123456789ABCDEFGHIJ", "This is an admin key. It can change the whole account. Make a normal API key." },
         { Maker::OpenAI, "hello, this is a sentence", "This does not look like an OpenAI key. It starts with sk-" },
         { Maker::Claude, "sk-ant-api03-TEST\xC3\xA9_abcdef-0123456789", "This does not look like a Claude key. It starts with sk-ant-" },
@@ -176,7 +177,193 @@ void testAiKeyRefused() {
         TEST_ASSERT(t.ai->tested.empty());
         TEST_ASSERT(!looksLikeApiKey(c.text) || t.b.app->keyOffClipboardForTest() == CryptoUtils::sha256Hex(c.text));
     }
+
+    // Also when a break or its length hides the shape of a key: it stays off the sessions until something else is copied
+    for (const std::string& text : { "sk-ant-api03-\r\n" + kClaudeKey.substr(13), std::string("sk-admin-TEST1") }) {
+        TEST_ASSERT(!looksLikeApiKey(text));
+        t.b.click("sett_page_ai");
+        t.tick();
+        t.b.click("sett_ai_openai");
+        t.b.settle();
+        TEST_ASSERT(!drawsText(t.paste(text), kKeyDots) && t.b.app->keyOffClipboardForTest() == CryptoUtils::sha256Hex(text));
+        t.b.click("sett_page_glide");
+        t.tick();
+        t.tick();
+        TEST_ASSERT(t.b.app->clipboardHeldForTest());
+        ClipboardManager::setClipboardUtf8("something else");
+        t.tick();
+        TEST_ASSERT(!t.b.app->clipboardHeldForTest());
+    }
 }
+
+// A maker shows a key once, so a test that fails must not cost it
+void testAiKeyKeptAfterFailure() {
+    AiBench t(5617);
+    UiBench& b = t.b;
+    t.paste(kOpenAiKey);
+    for (const AiFail why : { AiFail::NoNetwork, AiFail::TooFast, AiFail::KeyWrong }) {
+        TEST_ASSERT(b.click("sett_ai_test"));
+        TEST_ASSERT(drawsText(b.settle(), "Testing the key..."));
+        t.ai->tellTest(Maker::OpenAI, why);
+        const std::string ops = t.tick();
+        TEST_ASSERT(drawsText(ops, kKeyDots) && drawsText(ops, cppdesk::ai::failText(why, Maker::OpenAI)));
+    }
+    TEST_ASSERT(b.click("sett_ai_europe") && b.click("sett_ai_test") && t.ai->testedEurope);
+    TEST_ASSERT(t.ai->tested == std::vector<std::string>(4, kOpenAiKey));
+    b.settle();
+    // A wrong text on the clipboard does not cost it either
+    TEST_ASSERT(drawsText(t.paste("hello, this is a sentence"), kKeyDots));
+    t.ai->tellTest(Maker::OpenAI);
+    TEST_ASSERT(!drawsText(t.tick(), kKeyDots));   // accepted: the service has it now
+
+    // Another key pasted while the first one is tested is not the one that was accepted
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(b.click("sett_ai_test"));
+    t.paste(kOpenAiKey + "Second");
+    t.ai->tellTest(Maker::OpenAI);
+    TEST_ASSERT(drawsText(t.tick(), kKeyDots) && b.click("sett_ai_test") && t.ai->tested.back() == kOpenAiKey + "Second");
+    t.ai->tellTest(Maker::OpenAI, AiFail::NoNetwork);
+    t.tick();
+    b.click("field_ai_key");
+    b.app->onText("\b");
+    TEST_ASSERT(!drawsText(b.settle(), kKeyDots));
+
+    // A test that could not start keeps it too
+    t.paste(kOpenAiKey);
+    t.ai->refuseTest = true;
+    TEST_ASSERT(b.click("sett_ai_test"));
+    const std::string ops = b.settle();
+    TEST_ASSERT(drawsText(ops, kKeyDots) && drawsText(ops, "The test could not start. Try again in a moment."));
+}
+
+// The tray, the taskbar and a visitor count as leaving the page
+void testAiPageLeft() {
+    AiBench t(5618);
+    TEST_ASSERT(drawsText(t.b.settle(), "Copy and paste between computers is off while this page is open."));
+    auto left = [&](const std::function<void(bool)>& leave) {
+        TEST_ASSERT(t.b.app->clipboardHeldForTest() && drawsText(t.paste(kOpenAiKey), kKeyDots));
+        leave(true);
+        t.tick();
+        TEST_ASSERT(!t.b.app->clipboardHeldForTest());
+        leave(false);
+        TEST_ASSERT(!drawsText(t.tick(), kKeyDots) && t.b.app->clipboardHeldForTest() && t.b.app->isTextInputFocused());
+    };
+    left([&](bool go) { t.b.shell.presence = go ? ui::WindowPresence::Hidden : ui::WindowPresence::Shown; });
+    left([&](bool go) { t.b.shell.presence = go ? ui::WindowPresence::Minimized : ui::WindowPresence::Shown; });
+    left([&](bool go) { t.b.app->showGuestForTest(go ? "Someone" : ""); });
+
+    // But a key that is still on the clipboard is held back from the visitor
+    t.paste(kClaudeKey);
+    t.b.app->showGuestForTest("Someone");
+    t.tick();
+    TEST_ASSERT(t.b.app->clipboardHeldForTest());
+}
+
+// While the service does something else than a test, the page does not speak of one
+void testAiServiceBusy() {
+    AiBench t(5619);
+    t.ai->setups[0].saved = t.ai->setups[0].working = true;   // loading, or taking a key out of the keyring
+    std::string ops = t.tick();
+    TEST_ASSERT(drawsText(ops, "One moment...") && ops.find("Testing") == std::string::npos);
+    t.ai->setups[0].working = false;
+
+    // Remove: what the service says about it is not hidden by a note about the last paste
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(t.b.click("sett_ai_remove"));
+    t.b.settle();
+    TEST_ASSERT(t.b.click("sett_ask_yes"));
+    t.ai->setups[0].say = "It could not be checked.";
+    ops = t.tick();
+    TEST_ASSERT(drawsText(ops, "It could not be checked.") && ops.find("Win+V") == std::string::npos);
+}
+
+// A key is kept, but cannot be read, or could not be taken out of its place
+void testAiKeyKeptNotUsable() {
+    AiBench t(5620);
+    t.ai->setups[0].saved = true;
+    t.ai->usable[0] = false;
+    t.ai->setups[0].say = "The saved key cannot be read. Paste it again, or use Remove.";
+    std::string ops = t.tick();
+    TEST_ASSERT(drawsText(ops, "Saved key") && drawsText(ops, "Kept on this PC, but CppDesk can't use it.") && drawsText(ops, t.ai->setups[0].say));
+    TEST_ASSERT(t.b.has("sett_ai_remove") && !t.b.has("sett_ai_model") && !t.b.has("sett_ai_usage"));
+
+    // Looking at such a key does not take the good one out of use
+    t.ai->usable[0] = true;
+    t.ai->setups[1].saved = true;
+    t.ai->usable[1] = false;
+    t.tick();
+    TEST_ASSERT(t.b.click("sett_ai_claude") && t.ai->chosen.maker == Maker::OpenAI);
+}
+
+// The whole way of a key, and every place it could turn up in
+void testAiKeyNowhere() {
+    std::ostringstream log;
+    struct Redirect {
+        std::streambuf *out, *err, *clog;
+        explicit Redirect(std::streambuf* to) : out(std::cout.rdbuf(to)), err(std::cerr.rdbuf(to)), clog(std::clog.rdbuf(to)) {}
+        ~Redirect() { std::cout.rdbuf(out); std::cerr.rdbuf(err); std::clog.rdbuf(clog); }
+    };
+    std::string drawn, files;
+    bool gotKey = false;
+    {
+        const Redirect redirect(log.rdbuf());
+        AiBench t(5621);
+        auto look = [&](const std::string& ops) {
+            drawn += ops;
+            files += configText(t.b.id);
+        };
+        look(t.paste(kClaudeKey));   // refused
+        look(t.paste(kOpenAiKey));
+        for (int i = 0; i < 30; ++i) look(t.b.frame());
+        for (const AiFail why : { AiFail::NoNetwork, AiFail::KeyWrong, AiFail::None }) {
+            t.b.click("sett_ai_test");
+            look(t.b.settle());
+            t.ai->tellTest(Maker::OpenAI, why);
+            look(t.tick());
+        }
+        gotKey = t.ai->tested == std::vector<std::string>(3, kOpenAiKey) && t.ai->setups[0].saved;
+        t.b.click("sett_ai_europe");
+        look(t.paste(kOpenAiKey));
+        t.b.app->showGuestForTest("Someone");
+        look(t.tick());
+        t.b.app->showGuestForTest("");
+        look(t.tick());
+        t.b.click("sett_page_glide");
+        look(t.tick());
+    }
+    TEST_ASSERT(gotKey && drawn.find("Key ending in 6789") != std::string::npos && files.find("ai_openai_model") != std::string::npos);
+    for (const std::string* place : { &drawn, &files }) TEST_ASSERT(place->find("TEST") == std::string::npos && place->find("sk-proj-") == std::string::npos);
+    TEST_ASSERT(log.str().find("TESTabcdef") == std::string::npos && log.str().find("TEST_abcdef") == std::string::npos && log.str().find("sk-") == std::string::npos);
+}
+
+#if defined(_WIN32)
+// Another program has the clipboard open: the page must not say that the key is gone from it
+void testAiClipboardBusy() {
+    const PrivateClipboard clipboard;
+    const HDESK desk = CreateDesktopW(L"cppdesk_test", nullptr, nullptr, 0, GENERIC_ALL, nullptr);   // for a window beside the user's
+    TEST_ASSERT(desk && ClipboardManager::setClipboardUtf8(kOpenAiKey));
+    std::promise<bool> held;
+    std::promise<void> release;
+    std::thread holder([&] {
+        SetThreadDesktop(desk);
+        const HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+        const bool open = w && OpenClipboard(w);
+        held.set_value(open);
+        release.get_future().wait();
+        if (open) CloseClipboard();
+        if (w) DestroyWindow(w);
+    });
+    TEST_ASSERT(held.get_future().get());
+    TEST_ASSERT(!AppUi::takeOffClipboardForTest(kOpenAiKey));
+    release.set_value();
+    holder.join();
+    TEST_ASSERT(ClipboardManager::getClipboardUtf8() == kOpenAiKey);
+    TEST_ASSERT(AppUi::takeOffClipboardForTest(kOpenAiKey) && ClipboardManager::getClipboardUtf8().empty());
+    ClipboardManager::setClipboardUtf8("something newer");
+    TEST_ASSERT(AppUi::takeOffClipboardForTest(kOpenAiKey) && ClipboardManager::getClipboardUtf8() == "something newer");
+    CloseDesktop(desk);
+}
+#endif
 
 // Copied text stays here while the page is open, and until no key is left on the clipboard
 void testAiHoldsClipboard() {
@@ -224,7 +411,7 @@ void testAiVisitCard() {
     AiBench t(5614);
     auto visit = [&](uint8_t permissions, bool paired) {
         t.b.app->showGuestForTest("Someone", permissions, paired);
-        TEST_ASSERT(!drawsText(t.tick(), words));
+        TEST_ASSERT(!drawsText(t.tick(), words) && !t.b.has("ai_visit_close"));   // nor one from an earlier visit
         t.b.app->showGuestForTest("");
         return drawsText(t.tick(), words);
     };
@@ -234,6 +421,7 @@ void testAiVisitCard() {
     t.b.app->switchTabForTest(ActiveTab::Dashboard);
     TEST_ASSERT(visit(PERM_ALL, false));
     TEST_ASSERT(drawsText(t.tick(3600000), words));   // whoever comes back to the PC later still sees it
+    TEST_ASSERT(visit(PERM_ALL, true));   // a later visitor neither sees it nor takes it away
     TEST_ASSERT(t.b.click("ai_visit_open"));
     TEST_ASSERT(!drawsText(t.tick(), words) && t.b.has("field_ai_key"));
     TEST_ASSERT(visit(PERM_INPUT, false) && t.b.click("ai_visit_close") && !drawsText(t.tick(), words));
@@ -244,12 +432,13 @@ void testAiSetupShown() {
     UiBench& b = t.b;
     TEST_ASSERT(b.has("sett_ai_europe") && !b.has("sett_ai_model") && !b.has("sett_ai_remove"));
     TEST_ASSERT(b.click("sett_ai_get") && b.shell.openedUrls.back() == "https://platform.openai.com/api-keys");
+    TEST_ASSERT(b.app->regionRect("sett_ai_get")->bottom < b.app->regionRect("field_ai_key")->top);   // first a key, then the box for it
+    TEST_ASSERT(drawsText(b.settle(), "Make a key only for CppDesk, with a small spending limit and an end date."));
     TEST_ASSERT(b.click("sett_ai_europe"));
     t.paste(kOpenAiKey);
-    TEST_ASSERT(b.click("sett_ai_test") && t.ai->chosen.europe);
+    TEST_ASSERT(b.click("sett_ai_test") && t.ai->testedEurope);
     t.ai->tellTest(Maker::OpenAI, AiFail::KeyWrong);
     TEST_ASSERT(drawsText(t.tick(), cppdesk::ai::failText(AiFail::KeyWrong, Maker::OpenAI)));
-    t.paste(kOpenAiKey);
     TEST_ASSERT(b.click("sett_ai_test"));
 
     const std::pair<Kept, const char*> kept[] = { { Kept::Sealed, "Kept on this PC, locked to your Windows account." }, { Kept::Keyring, "Kept in this system's keyring." },
@@ -257,8 +446,20 @@ void testAiSetupShown() {
     for (const auto& [where, says] : kept) {
         t.ai->tellTest(Maker::OpenAI, AiFail::None, where);
         const std::string ops = t.tick();
-        TEST_ASSERT(drawsText(ops, says) && (ops.find("the old one is back") != std::string::npos) == (where == Kept::OldKeyLeft));
+        TEST_ASSERT(drawsText(ops, says) && drawsText(ops, t.ai->setups[0].say) && ops.find("paste this one again") == std::string::npos);
+        TEST_ASSERT(drawsText(ops, "The test only lists models, so it can't tell if there is credit."));
     }
+    TEST_ASSERT(drawsText(b.settle(), "Set a limit there, or delete a key for good.") && t.ai->chosen.europe);
+    TEST_ASSERT(b.app->regionRect("sett_ai_get")->top > b.app->regionRect("field_ai_key")->bottom);
+
+    // Europe for a new key does not touch the one in use; without a new one it is about the one in use
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(b.click("sett_ai_europe") && t.ai->chosen.europe);
+    b.click("field_ai_key");
+    b.app->onText("\b");
+    b.settle();
+    TEST_ASSERT(b.click("sett_ai_europe") && !t.ai->chosen.europe);
+    b.settle();
     t.ai->used = { 3, 1234, 567 };
     TEST_ASSERT(drawsText(t.tick(), "3 questions since CppDesk was started") && drawsText(b.settle(), "1234 tokens sent, 567 received"));
     TEST_ASSERT(b.click("sett_ai_usage") && b.shell.openedUrls.back() == "https://platform.openai.com/usage");
@@ -270,6 +471,19 @@ void testAiSetupShown() {
     t.tick();
     t.tick();
     TEST_ASSERT(t.ai->listed == 1);
+    // Why the list did not come stands at the menu, not at the key box, and opening the menu again asks again
+    t.ai->setups[0].fail = AiFail::NoNetwork;
+    t.ai->setups[0].say = cppdesk::ai::failText(AiFail::NoNetwork, Maker::OpenAI);
+    tourKey(b, VK_ESCAPE);
+    const std::string failed = t.tick();
+    const size_t why = failed.find("|" + t.ai->setups[0].say + "\n");
+    TEST_ASSERT(why != std::string::npos && why > failed.find("|Which one answers.") && !b.has("sett_ai_model_model-a"));
+    TEST_ASSERT(b.click("sett_ai_model"));
+    t.tick();
+    t.tick();
+    TEST_ASSERT(t.ai->listed == 2);
+    t.ai->setups[0].fail = AiFail::None;
+    t.ai->setups[0].say.clear();
     t.ai->list.push_back({ "model-b", "Model B" });
     b.settle();
     TEST_ASSERT(b.click("sett_ai_model_model-b") && t.ai->chosen.openAiModel == "model-b" && t.ai->chosen.maker == Maker::OpenAI);
@@ -280,11 +494,17 @@ void testAiSetupShown() {
     TEST_ASSERT(t.ai->chosen.maker == Maker::OpenAI);
     b.settle();
     TEST_ASSERT(!b.has("sett_ai_europe") && !b.has("sett_ai_remove"));
+    // Anthropic has no limit for one key, only for a workspace
+    TEST_ASSERT(drawsText(b.settle(), "Make a key only for CppDesk, with an end date, in a workspace with a small spending limit."));
+    TEST_ASSERT(b.click("sett_ai_get") && b.shell.openedUrls.back() == "https://platform.claude.com/keys/api-keys");
     t.ai->setups[1].saved = true;
     TEST_ASSERT(b.click("sett_ai_openai") && b.click("sett_ai_claude") && t.ai->chosen.maker == Maker::Claude);
 
+    const std::string claude = b.settle();
+    TEST_ASSERT(drawsText(claude, "See when it ends, or delete a key for good.") && claude.find("Set a limit there") == std::string::npos);
+    TEST_ASSERT(b.click("sett_ai_usage") && b.shell.openedUrls.back() == "https://platform.claude.com/spending/api-usage");
+
     // Removing asks first, and says what the service says
-    b.settle();
     TEST_ASSERT(b.click("sett_ai_remove"));
     b.settle();
     TEST_ASSERT(t.ai->setups[1].saved && b.click("sett_ask_yes") && !t.ai->setups[1].saved);
@@ -346,7 +566,15 @@ void testAskAiSettings() {
     testAiNotesSeen();
     testAiKeyBox();
     testAiKeyRefused();
+    testAiKeyKeptAfterFailure();
     testAiHoldsClipboard();
+    testAiPageLeft();
+    testAiServiceBusy();
+    testAiKeyKeptNotUsable();
+    testAiKeyNowhere();
+#if defined(_WIN32)
+    testAiClipboardBusy();
+#endif
     testAiPageDuringVisit();
     testAiVisitCard();
     testAiSetupShown();
