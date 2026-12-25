@@ -70,6 +70,18 @@ bool stepExp(float& current, float target, float speed, float dt) {
     return true;
 }
 
+// Local time as strftime writes it; empty when it cannot be told
+std::string localTime(std::time_t at, const char* format) {
+    std::tm st{};
+#if defined(_WIN32)
+    const bool tmOk = (localtime_s(&st, &at) == 0);
+#else
+    const bool tmOk = (localtime_r(&at, &st) != nullptr);
+#endif
+    char buf[96];
+    return tmOk ? std::string(buf, std::strftime(buf, sizeof(buf), format, &st)) : std::string();
+}
+
 float smoothStepEase(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
@@ -4237,8 +4249,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
                 const std::string sender = profile::splitWireName(m.senderName).name;
                 drawAvatar(bubble.left + 20.0f, bubble.top + 12.0f, 10.0f, m.fromLocal ? identity_.deskId() : chatPeerDesk, sender, 1.0f);
-                drawText(sender, { bubble.left + 36.0f, bubble.top + 4.0f, bubble.right - 10.0f, bubble.top + 20.0f },
+                drawText(sender, { bubble.left + 36.0f, bubble.top + 4.0f, bubble.right - 54.0f, bubble.top + 20.0f },
                          ui::FontRole::Small, m.fromLocal ? COL_PRIMARY_ACCENT : COL_TEXT_ACCENT);
+                drawText(localTime(m.at, "%H:%M"), { bubble.right - 50.0f, bubble.top + 4.0f, bubble.right - 10.0f, bubble.top + 20.0f },
+                         ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
 
                 if (m.hasImage) {
                     UiRect imgBadge = { bubble.left + 10.0f, bubble.top + 20.0f, bubble.right - 10.0f, bubble.top + 56.0f };
@@ -9141,17 +9155,8 @@ void AppUi::openPickFolderDialog(std::string& outPath) {
 
 // 2026-12-25_12-03-10, for file names
 std::string AppUi::fileTimeStamp() const {
-    std::time_t nowT = std::time(nullptr);
-    std::tm st{};
-#if defined(_WIN32)
-    const bool tmOk = (localtime_s(&st, &nowT) == 0);
-#else
-    const bool tmOk = (localtime_r(&nowT, &st) != nullptr);
-#endif
-    if (!tmOk) return std::to_string(shell_->nowMs());
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d_%02d-%02d-%02d", st.tm_year + 1900, st.tm_mon + 1, st.tm_mday, st.tm_hour, st.tm_min, st.tm_sec);
-    return buf;
+    const std::string now = localTime(std::time(nullptr), "%Y-%m-%d_%H-%M-%S");
+    return now.empty() ? std::to_string(shell_->nowMs()) : now;
 }
 
 bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h,

@@ -97,6 +97,44 @@ void testQolExplorerKeys() {
     }
 }
 
+void testQolFilesInSession() {
+    QolSession s(5542, 5543);
+    UiBench& b = s.b;
+    const QolTree t("cppdesk_qol_tree2");
+    const auto there = s.host.dir / "got";
+    s.host.net->fileTransferManager().setReceiveDirectory(there.string());
+
+    const std::time_t before = std::time(nullptr);
+    TEST_ASSERT(b.net->sendChatMessage("what time is it"));
+    TEST_ASSERT(b.click("sess_chat"));
+    const std::string chat = b.settle();
+    auto clock = [](std::time_t at) {
+        std::ostringstream out;
+        out << std::put_time(std::localtime(&at), "%H:%M");
+        return out.str();
+    };
+    TEST_ASSERT(drawsText(chat, clock(before)) || drawsText(chat, clock(std::time(nullptr))));
+
+    TEST_ASSERT(b.click("drawer_group_files"));
+    b.settle();
+    TEST_ASSERT(b.click("drawer_tab_filemgr"));
+    b.settle();
+    qolGoTo(b, "l", t.dir);
+    TEST_ASSERT(qolTwice(b, "fm_l_row_2") && b.click("fm_l_row_2"));   // a third click does not send it again
+    TEST_ASSERT(drawsText(b.settle(), "Uploading f00.txt"));
+    TEST_ASSERT(fixHWait([&] { return std::filesystem::exists(there / "f00.txt"); }, 8000));
+    TEST_ASSERT(b.net->fileTransferManager().snapshotTransfers().size() == 1);
+
+    qolGoTo(b, "r", t.dir);
+    TEST_ASSERT(fixHWait([&] { b.app->onTick(); b.frame(); return b.has("fm_r_row_3"); }, 8000));
+    TEST_ASSERT(qolTwice(b, "fm_r_row_3"));
+    TEST_ASSERT(drawsText(b.settle(), "Requested f01.txt. Progress is in the Files tab."));
+    TEST_ASSERT(fixHWait([&] {   // asked for once; the test's own engine takes no files, so the other side tells
+        const auto sent = s.host.net->fileTransferManager().snapshotTransfers();
+        return std::count_if(sent.begin(), sent.end(), [](const FileTransferItem& it) { return it.isOutgoing && it.fileName == "f01.txt"; }) == 1;
+    }, 8000));
+}
+
 void testQolTransferList() {
     UiBench b(5544, "drawer_file_transfer");
     const QolFolder folder(b, "cppdesk_qol_list");
@@ -125,5 +163,6 @@ void testQolTransferList() {
 void testQolFiles() {
     std::cout << "[QOL FILES] Explorer, transfers, chat, notes, clipboard, task manager, port forwarding..." << std::endl;
     testQolExplorerKeys();
+    testQolFilesInSession();
     testQolTransferList();
 }
