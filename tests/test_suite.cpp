@@ -13306,6 +13306,7 @@ void testOsAssignedPorts() {
 #include "fps_tests.inc"
 #include "ask_ai_net_tests.inc"
 #include "ask_ai_tests.inc"
+#include "ask_ai_settings_tests.inc"
 #include "ask_ai_panel_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
@@ -14204,6 +14205,7 @@ int main(int argc, char** argv) {
         testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
         testAskAi(); std::cout << "Ask AI tests done\n" << std::flush;
+        testAskAiSettings(); std::cout << "AI helper settings tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

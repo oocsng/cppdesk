@@ -973,6 +973,7 @@ CppDeskWindow::CppDeskWindow(IdentityManager& identity, NetworkEngine& network, 
       pImpl_(std::make_unique<CppDeskWindowMacImpl>(identity, network)) {
     pImpl_->shell = std::make_unique<MacShell>(pImpl_.get(), false);
     pImpl_->app = std::make_unique<AppUi>(identity_, network_, *pImpl_->shell, autoConnectTarget);
+    pImpl_->app->setAiService(ai::systemAiService(identity_.settings().ai));
 
     // Network callbacks arrive on worker threads; hand them to the UI thread while guarded by liveToken.
     std::shared_ptr<CppDeskWindowMacImpl::LiveToken> token = pImpl_->liveToken;
