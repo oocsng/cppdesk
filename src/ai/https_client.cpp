@@ -13,6 +13,8 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
+#include <system_error>
+#include <thread>
 
 namespace cppdesk::ai {
 
@@ -378,11 +380,18 @@ private:
 
         ~Transfer() {
             detail::wipeText(fresh);
-            if (added) api.removeHandle(multi, easy);
-            if (easy) api.easyCleanup(easy);
-            if (multi) api.multiCleanup(multi);
-            for (curl::List* l = headers; l; l = l->next) crypto_secure_zero(l->data, std::char_traits<char>::length(l->data));   // the key is in one of them
-            api.freeList(headers);
+            const auto close = [&api = api, easy = easy, multi = multi, added = added, headers = headers] {
+                if (added) api.removeHandle(multi, easy);
+                if (easy) api.easyCleanup(easy);
+                if (multi) api.multiCleanup(multi);
+                for (curl::List* l = headers; l; l = l->next) crypto_secure_zero(l->data, std::char_traits<char>::length(l->data));   // the key is in one of them
+                api.freeList(headers);
+            };
+            if (out.error == NetError::None) { close(); return; }
+            // Before 7.87 this waits for a slow name lookup, and Stop or closing CppDesk must not. It uses only what it holds
+            // itself and the library, which is never unloaded, so it may still run when the process ends.
+            try { std::thread(close).detach(); }
+            catch (const std::system_error&) { close(); }
         }
 
         bool set(int option, long value) {

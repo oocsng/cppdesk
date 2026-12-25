@@ -10,6 +10,7 @@
 
 namespace cppdesk::ai {
 
+// UntilClose: on Linux also when the keyring could not be reached; an older one may then still be in it
 // OldKeyLeft: until close too, but an older one could not be taken out of its place and is back after a restart
 enum class Kept : uint8_t { Sealed, Keyring, UntilClose, OldKeyLeft };
 

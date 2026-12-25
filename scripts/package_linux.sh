@@ -64,7 +64,8 @@ fi
     mv CppDesk-x86_64.AppImage "$OUT/"
 )
 # An OpenSSL of our own would keep the system's libcurl from loading (see CMakeLists.txt).
-if find "$APPDIR" -name 'libcrypto*' -o -name 'libssl*' | grep . || nm -D --defined-only "$APPDIR/usr/bin/cppdesk" | grep -E ' (EVP|OPENSSL|CRYPTO)_'; then
+nm -D --defined-only "$APPDIR/usr/bin/cppdesk" > "$WORK/exports.txt"   # on its own, so that an error of nm ends the script
+if find "$APPDIR" -name 'libcrypto*' -o -name 'libssl*' | grep . || grep -E ' (EVP|OPENSSL|CRYPTO)_' "$WORK/exports.txt"; then
     echo "The AppImage carries OpenSSL as a shared library or exports it" >&2
     exit 1
 fi
