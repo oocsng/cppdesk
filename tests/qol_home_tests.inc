@@ -15,33 +15,65 @@ std::string qolAlias(UiBench& b, uint64_t desk) {
     return "(none)";
 }
 
-// Runs the copy and says what it left on the clipboard; the text that was there comes back
-std::string qolCopied(const std::function<void()>& copy) {
-    const std::string before = ClipboardManager::getClipboardUtf8();
-    copy();
-    const std::string got = ClipboardManager::getClipboardUtf8();
-    ClipboardManager::setClipboardUtf8(before);
-    return got;
+RecentSessionEntry qolEntry(UiBench& b, uint64_t desk) {
+    for (const auto& e : b.id.recentSessions()) if (e.deskId == desk) return e;
+    return {};
 }
 
+constexpr uint64_t kQolNearby = 555000111;
+
+// A desk seen on this network, not saved
+void qolNearby(UiBench& b, const std::string& hostname = "NEW-PC") {
+    DiscoveredPeer peer;
+    peer.deskId = kQolNearby;
+    peer.hostname = hostname;
+    peer.ip = "192.0.2.7";
+    peer.port = 50990;
+    b.net->injectDiscoveredPeerForTest(peer);
+    b.settle();
+}
+
+// While it lives, copying does not touch what the user has on the clipboard. A window station has a clipboard of its own;
+// elsewhere only text can be put back.
+struct QolClipboard {
+#if defined(_WIN32)
+    HWINSTA was = GetProcessWindowStation(), own = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+    const bool ready = own && SetProcessWindowStation(own);
+    ~QolClipboard() {
+        SetProcessWindowStation(was);
+        if (own) CloseWindowStation(own);
+    }
+#else
+    const std::string was = ClipboardManager::getClipboardUtf8();
+    const bool ready = ClipboardManager::setClipboardUtf8(was);   // no display, no clipboard
+    ~QolClipboard() { ClipboardManager::setClipboardUtf8(was); }
+#endif
+};
+
 void testQolCopy() {
-    const bool clipboard = ClipboardManager::setClipboardUtf8(ClipboardManager::getClipboardUtf8());   // no display, no clipboard
+    const QolClipboard clipboard;
     UiBench b(5501, "home_desks");
     const std::string id = CryptoUtils::formatDeskId(b.id.recentSessions().front().deskId);
     TEST_ASSERT(b.click("home_row_0", MouseButtonId::Right));
     b.settle();
     TEST_ASSERT(b.has("home_menu_copy"));
-    const std::string row = qolCopied([&] { b.click("home_menu_copy"); });
-    if (clipboard) TEST_ASSERT(row == id && drawsText(b.settle(), "Desk ID copied"));
+    if (clipboard.ready) {
+        b.click("home_menu_copy");
+        TEST_ASSERT(ClipboardManager::getClipboardUtf8() == id && drawsText(b.settle(), "Desk ID copied"));
+    } else {
+        qolKey(b, VK_ESCAPE);
+    }
 
     b.id.setUnattendedPassword("hunter2-secret");
     b.settle();
     TEST_ASSERT(b.click("desk_block"));
     b.settle();
     TEST_ASSERT(b.has("btn_copy_both"));
-    const std::string both = qolCopied([&] { b.click("btn_copy_both"); });
-    if (clipboard) TEST_ASSERT(both == "Desk ID: " + b.id.formattedDeskId() + "\nSession code: " + b.id.sessionCode() &&
-                               drawsText(b.settle(), "Desk ID and code copied"));
+    if (clipboard.ready) {
+        b.click("btn_copy_both");
+        TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "Desk ID: " + b.id.formattedDeskId() + "\nSession code: " + b.id.sessionCode() &&
+                    drawsText(b.settle(), "Desk ID and code copied"));
+    }
     // The smallest window still holds the panel with everything in it open
     b.h = 600.0f;
     b.w = 900.0f;
@@ -87,11 +119,29 @@ void testQolHomeKeys() {
     b.shell.clock += 1000;   // a second click, not a double one
     TEST_ASSERT(b.click("home_row_0"));
     b.settle();
+    TEST_ASSERT(b.click("field_remote_pw"));
+    b.app->onText("pw");   // text in the password box
+    b.settle();
+    qolKey(b, VK_DELETE);
+    TEST_ASSERT(qolDesks(b) == all);
+    b.app->onText("\x01");
+    b.settle();
+    b.id.updateRecentSessionMetadata(first, "Office", "Work", "second floor");
+    b.settle();
+    const RecentSessionEntry before = qolEntry(b, first);
+    TEST_ASSERT(before.isFavorite);
     qolKey(b, VK_DELETE);
     qolKey(b, VK_DELETE);   // held: only the one desk
     b.settle();
     TEST_ASSERT(qolDesks(b) == all - 1 && qolAlias(b, first) == "(none)");
-    TEST_ASSERT(b.click("toast_action") && qolDesks(b) == all && qolAlias(b, first) == "Office");
+    // Neither a click beside Undo nor F5 takes the way back away
+    TEST_ASSERT(b.click("toast"));
+    b.settle();
+    qolKey(b, 0x74);
+    TEST_ASSERT(drawsText(b.settle(), "Removed Office"));
+    TEST_ASSERT(b.click("toast_action") && qolDesks(b) == all);
+    const RecentSessionEntry back = qolEntry(b, first);
+    TEST_ASSERT(back.alias == "Office" && back.tag == "Work" && back.notes == "second floor" && back.isFavorite && back.hostname == before.hostname);
     b.settle();
 
     qolKey(b, 0x74);
@@ -146,19 +196,102 @@ void testQolDeskDialog() {
 
     // A desk only seen on this network is kept once it has a name
     UiBench n(5505, "dashboard_light");
-    DiscoveredPeer peer;
-    peer.deskId = 555000111;
-    peer.hostname = "NEW-PC";
-    peer.ip = "192.0.2.7";
-    peer.port = 50990;
-    n.net->injectDiscoveredPeerForTest(peer);
-    n.settle();
+    qolNearby(n);
     TEST_ASSERT(n.click("home_row_0"));
     n.settle();
     qolKey(n, 0x71);
     n.settle();
     n.app->onText("Den\r");
-    TEST_ASSERT(qolAlias(n, 555000111) == "Den");
+    TEST_ASSERT(qolAlias(n, kQolNearby) == "Den");
+}
+
+// The selection stays on the desk when the list changes under it
+void testQolSelection() {
+    {   // naming a nearby desk moves it up
+        UiBench b(5513, "home_desks");
+        const size_t all = qolDesks(b);
+        qolNearby(b);
+        TEST_ASSERT(b.click("home_row_3"));
+        b.settle();
+        qolKey(b, 0x71);
+        b.settle();
+        b.app->onText("Den\r");
+        b.settle();
+        TEST_ASSERT(qolDesks(b) == all + 1 && qolAlias(b, kQolNearby) == "Den");
+        qolKey(b, VK_DELETE);
+        TEST_ASSERT(qolDesks(b) == all && qolAlias(b, kQolNearby) == "(none)");
+    }
+    {   // typing hides the selected desk: nothing is selected
+        UiBench b(5514, "home_desks");
+        TEST_ASSERT(b.click("home_row_0"));
+        b.settle();
+        b.app->onText("mum");
+        TEST_ASSERT(b.settle().find("|Mum's laptop\n") != std::string::npos);
+        qolKey(b, 0x71);
+        b.settle();
+        TEST_ASSERT(!b.has("field_edit_alias"));
+    }
+    for (const bool enter : { true, false }) {   // another desk moves up between the click and Enter, or a second click
+        UiBench b(5515, "home_desks");
+        AppSettings s = b.id.settings();
+        s.relayServer = "127.0.0.1:9";
+        b.id.updateSettings(s);
+        const uint64_t build = b.id.recentSessions()[1].deskId, mum = b.id.recentSessions()[2].deskId;
+        TEST_ASSERT(b.click("home_row_1"));
+        b.settle();
+        b.id.addOrUpdateRecentSession(mum, "mums-laptop", "");
+        b.settle();
+        const auto& tabs = b.app->sessionTabsForTest();
+        if (enter) {
+            b.app->onText("\r");
+            TEST_ASSERT(tabs.tabCount() == 1 && tabs.tabs().front().targetInput == CryptoUtils::formatDeskId(build));
+        } else {
+            TEST_ASSERT(b.click("home_row_1") && tabs.tabCount() == 0);
+            b.settle();
+            TEST_ASSERT(b.click("home_row_1") && tabs.tabCount() == 1);   // a real double click still connects
+        }
+        b.net->disconnectViewer();
+    }
+}
+
+// "Desk saved" is true, and no other desk pays for it
+void testQolDeskSaved() {
+    {   // the nearby desk leaves the list while its name is typed
+        UiBench b(5516, "home_desks");
+        qolNearby(b);
+        b.app->onText("new-pc");
+        b.settle();
+        TEST_ASSERT(b.click("home_row_0"));
+        b.settle();
+        qolKey(b, 0x71);
+        qolNearby(b, "OTHER");   // the search no longer finds it
+        TEST_ASSERT(!b.has("home_row_0"));
+        b.app->onText("Den\r");
+        TEST_ASSERT(qolAlias(b, kQolNearby) == "Den" && qolEntry(b, kQolNearby).hostname == "NEW-PC");
+    }
+    {   // a saved desk is dropped while its dialog is open
+        UiBench b(5517, "home_desks");
+        const uint64_t first = b.id.recentSessions().front().deskId;
+        TEST_ASSERT(b.click("home_row_0"));
+        b.settle();
+        qolKey(b, 0x71);
+        b.id.removeRecentSession(first);
+        b.settle();
+        b.app->onText(" 2\r");
+        TEST_ASSERT(qolAlias(b, first) == "Office 2" && qolEntry(b, first).tag == "Work");
+    }
+    for (const bool favorite : { false, true }) {   // a saved desk once had the address the nearby one has now
+        UiBench b(5518, "dashboard_light");
+        b.id.addOrUpdateRecentSession(555000222, "OLD-PC", "192.0.2.7:50990", "Old", "", "keep me");
+        qolNearby(b);
+        TEST_ASSERT(b.click("home_row_1", MouseButtonId::Right));
+        b.settle();
+        TEST_ASSERT(b.click(favorite ? "home_menu_fav" : "home_menu_edit"));
+        b.settle();
+        if (!favorite) b.app->onText("Den\r");
+        TEST_ASSERT(qolDesks(b) == 2 && qolEntry(b, 555000222).notes == "keep me" && qolEntry(b, kQolNearby).notes.empty());
+        TEST_ASSERT(favorite ? qolEntry(b, kQolNearby).isFavorite : qolAlias(b, kQolNearby) == "Den");
+    }
 }
 
 void testQolWordDelete() {
@@ -196,8 +329,14 @@ void testQolToasts() {
     TEST_ASSERT(!drawsText(b.settle(), looking) && !b.has("toast"));
     qolKey(b, 0x74);
     b.settle();
-    b.shell.clock += 3500;
+    b.shell.clock += 2000;
+    qolKey(b, 0x74);   // F5 held, or pressed again: its toast is still up, so nothing starts over
+    b.shell.clock += 1500;
     TEST_ASSERT(!drawsText(b.settle(), looking));
+    qolKey(b, 0x74);
+    TEST_ASSERT(drawsText(b.settle(), looking));
+    b.shell.clock += 3500;
+    b.settle();
 
     TEST_ASSERT(b.click("desk_block"));
     b.settle();
@@ -221,10 +360,11 @@ void testQolShortcutsWindow() {
     const auto close = b.app->regionRect("modal_sc_close");
     TEST_ASSERT(close && close->top >= 0.0f && close->right <= b.w);
     const struct { const char* key; const char* what; } rows[] = {
-        { "F2", "Rename & tags" }, { "Delete", "Remove the selected desk" }, { "F5", "Look for desks on this network" },
+        { "F2", "Rename & tags" }, { "F5", "Look for desks on this network" },
         { "Ctrl + F", "Search" }, { "Ctrl + Backspace", "Delete the last word" },
         { "Ctrl + Alt + S", "Screenshot" }, { "Ctrl + Alt + C", "Chat" } };
     for (const auto& r : rows) TEST_ASSERT(drawsText(ops, r.key) && drawsText(ops, r.what));
+    TEST_ASSERT((drawsText(ops, "Delete") || drawsText(ops, "Fn + Delete")) && drawsText(ops, "Remove the selected desk"));   // the second on a Mac
     // From the title on, every text is on screen and fits its place
     std::istringstream in(ops.substr(std::min(ops.size(), ops.find("|Keyboard shortcuts\n"))));
     int seen = 0;
@@ -246,6 +386,8 @@ void testQolHome() {
     testQolCopy();
     testQolHomeKeys();
     testQolDeskDialog();
+    testQolSelection();
+    testQolDeskSaved();
     testQolWordDelete();
     testQolToasts();
     testQolShortcutsWindow();

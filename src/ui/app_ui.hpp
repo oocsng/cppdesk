@@ -811,7 +811,7 @@ private:
     bool                    showAddressBookEditModal_ = false;
     float                   addressBookModalAnimT_ = 0.0f;
     float                   addressBookModalAnimVel_ = 0.0f;
-    uint64_t                editingDeskId_ = 0;
+    HomeRow                 editingDesk_;              // as it was when the dialog opened
     std::string             editAliasInput_;
     std::string             editTagInput_;
     std::string             editNotesInput_;
