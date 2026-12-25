@@ -214,6 +214,8 @@ void testQolNotesOtherDesk() {
     TEST_ASSERT(other.net->startViewerOnly());
     other.net->connectToRemote("127.0.0.1:" + std::to_string(b.net->hostListenPort()), "");
     TEST_ASSERT(fixHWait([&] { return b.net->hostSessionStatus().active; }, 8000));
+    b.app->onTick();
+    b.frame();
     TEST_ASSERT(b.click("toast_action") && b.net->scratchpadManager().getText().empty());
     TEST_ASSERT(drawsText(b.settle(), "Notes not restored: the connection changed"));
     other.net->disconnectViewer();

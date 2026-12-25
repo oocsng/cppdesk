@@ -283,6 +283,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     bool refused = false;   // a person said no, or another PC answered: asking again is no use
     uint64_t viewerRecvSeq = 0;   // one count from the login packets through the session
     auto doConnectAndAuth = [&](bool isReconnecting) -> bool {
+        setNotesDesk(SessionTarget::Viewer, 0);
         SOCKET connectedSock = INVALID_SOCKET;
 
         if (targetDeskId > 0) {
@@ -932,6 +933,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         initViewerAudioPlayback();
                     }
                     syncAudioControl();   // the host learns this viewer's mute and volume now, and again after a reconnect
+                    setNotesDesk(SessionTarget::Viewer, remoteId);
                     startViewerTunnelMultiplexer();
 
                     requestVideoSettings(
@@ -1762,20 +1764,9 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             }
                             break;
                         }
-                        case PacketType::SCRATCHPAD_UPDATE: {
-                            ScratchpadUpdatePayload pad{};
-                            if (deserializeScratchpadUpdate(payload.data(), payload.size(), pad)) {
-                                if (scratchpadMgr_.handleRemoteUpdate(pad)) {
-                                    std::function<void(const ScratchpadUpdatePayload&)> cb;
-                                    {
-                                        std::lock_guard<std::mutex> lk(scratchpadCbMutex_);
-                                        cb = onScratchpadUpdate_;
-                                    }
-                                    if (cb) cb(pad);
-                                }
-                            }
+                        case PacketType::SCRATCHPAD_UPDATE:
+                            handleScratchpadPacket(viewerNotesDesk_.load(), payload);
                             break;
-                        }
                         case PacketType::COMMAND_PALETTE_OUTPUT: {
                             CommandPaletteOutputPayload outPayload{};
                             if (deserializeCommandPaletteOutput(payload.data(), payload.size(), outPayload)) {

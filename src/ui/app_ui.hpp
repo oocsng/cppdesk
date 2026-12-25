@@ -407,7 +407,9 @@ private:
     void loadOpenPage();                               // asks the other desk for what the open panel page shows
     void focusFilePane(int pane);
     void forgetRemoteSide();                           // what the Explorer and the Task Manager show of the other desk
-    std::pair<uint64_t, uint64_t> connectedDesks() const;   // the one controlled from here and the one controlling this one; 0 = none
+    uint64_t connectedDesk() const;                    // the one controlled from here, else the one controlling this one; 0 = none
+    void followNotesDesk();
+    void setNotes(const std::string& text);            // on screen, kept, and sent if that desk is connected
     void filePaneUp(int pane);
     bool explorerKey(uint16_t vk);                     // true: it was for the Explorer
     void openFileBrowserModal(int pane, int action);   // action: 0 = new folder, 1 = rename, 2 = delete
@@ -1057,6 +1059,7 @@ private:
 
     // Dual-Peer Collaborative Scratchpad UI
     std::string             scratchpadTextEdit_;
+    uint64_t                notesDesk_ = 0;            // whose notes the panel shows: the desk connected now, else the last one
 
     // Spotlight Omnibar Command Palette UI
     bool                    showOmnibarModal_ = false;

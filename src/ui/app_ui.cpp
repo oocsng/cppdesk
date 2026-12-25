@@ -134,10 +134,25 @@ void AppUi::forgetRemoteSide() {
     endAsk_ = {};
 }
 
-std::pair<uint64_t, uint64_t> AppUi::connectedDesks() const {
+uint64_t AppUi::connectedDesk() const {
     const auto viewer = network_.viewerStats();
+    if (viewer.state == ViewerConnectionState::Connected || viewer.state == ViewerConnectionState::Reconnecting) return viewer.remoteDeskId;
     const auto host = network_.hostSessionStatus();
-    return { viewer.state == ViewerConnectionState::Connected ? viewer.remoteDeskId : 0, host.active ? host.viewerDeskId : 0 };
+    return host.active ? host.viewerDeskId : 0;
+}
+
+void AppUi::followNotesDesk() {
+    const uint64_t desk = connectedDesk();
+    if (desk == 0 || desk == notesDesk_) return;
+    notesDesk_ = desk;
+    scratchpadTextEdit_ = network_.scratchpadManager(desk).getText();
+    if (focusedField_ == FocusedField::ScratchpadText) focusedField_ = FocusedField::None;   // what is typed next was meant for the desk before
+    shell_->invalidate();
+}
+
+void AppUi::setNotes(const std::string& text) {
+    scratchpadTextEdit_ = text;
+    network_.sendScratchpadText(notesDesk_, text);
 }
 
 void AppUi::switchTab(ActiveTab newTab) {
@@ -4816,21 +4831,22 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             drawButton(sn.id, { snipX, y, snipX + sw, y + 28.0f }, sn.label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
                        [this, kind = std::string(sn.kind)]() {
                            const auto s = network_.viewerStats();
-                           scratchpadTextEdit_ += kind == "host"
-                               ? ScratchpadManager::generateSnippet("host", static_cast<uint32_t>(s.remoteDeskId), s.remoteHostname)
-                               : ScratchpadManager::generateSnippet(kind);
-                           network_.sendScratchpadText(scratchpadTextEdit_);
+                           const auto h = network_.hostSessionStatus();
+                           const std::string name = s.remoteDeskId == notesDesk_ ? s.remoteHostname : h.viewerDeskId == notesDesk_ ? h.viewerHostname : "";
+                           setNotes(scratchpadTextEdit_ + ScratchpadManager::generateSnippet(kind, static_cast<uint32_t>(notesDesk_), name));
                        }, ui::FontRole::Small);
             snipX += sw + 6.0f;
         }
         y += 38.0f;
 
         // Status metadata bar
-        uint64_t rev = network_.scratchpadManager().getRevision();
-        uint32_t lastEd = network_.scratchpadManager().getLastEditor();
-        std::string metaStr = "Revision " + std::to_string(rev);
-        if (lastEd > 0) {
-            metaStr += " \xC2\xB7 last edit by " + CryptoUtils::formatDeskId(lastEd);
+        ScratchpadManager& pad = network_.scratchpadManager(notesDesk_);
+        std::string metaStr = "On this desk only";
+        if (notesDesk_ != 0) {
+            metaStr = "Notes with " + CryptoUtils::formatDeskId(notesDesk_);
+            if (const uint32_t lastEd = pad.getLastEditor(); lastEd > 0) metaStr += " \xC2\xB7 last edit by " + CryptoUtils::formatDeskId(lastEd);
+            // An older version there says nothing, also not that it refused an edit
+            if (pad.getRevision() > 0 && !pad.heard() && connectedDesk() == notesDesk_) metaStr = "If this does not show there, let them type first";
         }
         drawText(metaStr, { x, y, rx, y + 16.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
         y += 20.0f;
@@ -4855,23 +4871,29 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             if (!scratchpadTextEdit_.empty()) copyText(scratchpadTextEdit_, "Notes copied");
         }, ui::FontRole::Small);
 
+        if (const std::string before = network_.scratchpadManager(0).getText(); notesDesk_ != 0 && !before.empty()) {
+            drawButton("btn_scratch_before", { x, r.bottom - 40.0f, x + 130.0f, r.bottom - 12.0f }, "Add earlier notes", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
+                       COL_TEXT_SECONDARY, 6.0f, [this, before]() {   // written with nobody connected: shared only when asked to
+                setNotes(scratchpadTextEdit_.empty() ? before : scratchpadTextEdit_ + "\n" + before);
+                network_.scratchpadManager(0).clear();
+            }, ui::FontRole::Small);
+        }
+
         // Clear button
         UiRect clrBtn = { rx - 70.0f, r.bottom - 40.0f, rx, r.bottom - 12.0f };
         drawButton("btn_scratch_clear", clrBtn, "Clear", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this]() {
-            const std::string was = network_.scratchpadManager().getText();   // with what the other desk typed last
-            scratchpadTextEdit_.clear();
-            network_.sendScratchpadText("");
+            const std::string was = network_.scratchpadManager(notesDesk_).getText();   // with what the other desk typed last
+            setNotes("");
             if (was.empty()) return;
             showToast("Notes cleared", false, 6000);
-            toastAction_ = { "Undo", [this, was, desks = connectedDesks()]() {
-                if (connectedDesks() != desks) {
+            toastAction_ = { "Undo", [this, was, desk = notesDesk_]() {
+                if (notesDesk_ != desk) {
                     showToast("Notes not restored: the connection changed", true);
                     return;
                 }
-                std::string now = network_.scratchpadManager().getText();   // typed since, here or on the other desk: it stays, below
+                std::string now = network_.scratchpadManager(desk).getText();   // typed since, here or on the other desk: it stays, below
                 if (!now.starts_with(was)) now = now.empty() ? was : was + "\n" + now;
-                scratchpadTextEdit_ = now;
-                network_.sendScratchpadText(now);
+                setNotes(now);
             } };
         }, ui::FontRole::Small, COL_DANGER_TEXT);
     }
@@ -8722,7 +8744,7 @@ void AppUi::onCharInput(char16_t ch) {
     }
 
     if (focusedField_ == FocusedField::ScratchpadText && bufferModified) {
-        network_.sendScratchpadText(*target);
+        network_.sendScratchpadText(notesDesk_, *target);
     } else if (focusedField_ == FocusedField::OmnibarInput && bufferModified) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
@@ -10415,6 +10437,7 @@ void AppUi::onTick() {
         prevHostClientName_ = peerName(hostStatus.viewerHostname);
     }
     prevHostActive_ = hostStatus.active;
+    followNotesDesk();
 
     // Chat message notifications
     uint32_t unreadChat = network_.unreadChatCount();
@@ -10623,10 +10646,9 @@ void AppUi::onUpdateCheckDone(const UpdateInfo& info, bool manual) {
     shell_->invalidate();
 }
 
-void AppUi::onScratchpadUpdate(const ScratchpadUpdatePayload& p) {
-    if (focusedField_ != FocusedField::ScratchpadText) {
-        scratchpadTextEdit_ = p.text;
-    }
+void AppUi::onScratchpadUpdate(const ScratchpadUpdatePayload&) {
+    // Read again, not taken from the packet: it may be from the other session's desk, or older than what was typed since
+    scratchpadTextEdit_ = network_.scratchpadManager(notesDesk_).getText();
     shell_->invalidate();
 }
 

@@ -30,6 +30,7 @@
 #include <ctime>
 #include <string>
 #include <vector>
+#include <map>
 #include <unordered_map>
 #include <deque>
 #include <mutex>
@@ -427,10 +428,9 @@ public:
     const FileSyncManager& fileSyncManager() const { return fileSyncMgr_; }
 
     // Real-Time Collaborative Dual-Peer Scratchpad
-    ScratchpadManager& scratchpadManager() { return scratchpadMgr_; }
-    const ScratchpadManager& scratchpadManager() const { return scratchpadMgr_; }
+    ScratchpadManager& scratchpadManager(uint64_t deskId = 0);   // the notes shared with that desk; 0 = written with nobody connected
     void setOnScratchpadUpdateCallback(std::function<void(const ScratchpadUpdatePayload&)> cb);
-    bool sendScratchpadText(const std::string& text, uint32_t cursorPos = 0, SessionTarget target = SessionTarget::Auto);
+    bool sendScratchpadText(uint64_t deskId, const std::string& text);   // false: kept, but no session with that desk
 
     // Spotlight Omnibar Command Palette
     CommandPaletteManager& commandPaletteManager() { return commandPaletteMgr_; }
@@ -942,7 +942,13 @@ private:
     std::function<void(const std::string& hostVer, const std::string& viewerVer)> onVersionMismatch_;
 
     // Real-Time Collaborative Dual-Peer Scratchpad
-    ScratchpadManager                                       scratchpadMgr_;
+    std::mutex                                              scratchpadsMutex_;
+    std::map<uint64_t, ScratchpadManager>                   scratchpads_;   // by desk ID, for this run; nothing is taken out, so references stay good
+    std::mutex                                              scratchpadSendMutex_;   // from the check of the desk until its packet is out
+    std::atomic<uint64_t>                                   viewerNotesDesk_{0};    // the desk let in on that connection; 0 = nobody yet
+    std::atomic<uint64_t>                                   hostNotesDesk_{0};
+    void setNotesDesk(SessionTarget side, uint64_t deskId);   // 0 as a login starts, the desk once it is let in: that sends it its notes
+    void handleScratchpadPacket(uint64_t deskId, const std::vector<uint8_t>& payload);
     mutable std::mutex                                      scratchpadCbMutex_;
     std::function<void(const ScratchpadUpdatePayload&)>     onScratchpadUpdate_;
 

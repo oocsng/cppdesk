@@ -98,7 +98,7 @@ fillRoundRect 987.00 156.00 1071.00 184.00 r14.00 c0.94,0.94,0.95,1.00
 drawText 987.00 156.00 1071.00 184.00 Small CC c0.11,0.11,0.12,1.00 |+ Security
 fillRoundRect 1077.00 156.00 1167.00 184.00 r14.00 c0.94,0.94,0.95,1.00
 drawText 1077.00 156.00 1167.00 184.00 Small CC c0.11,0.11,0.12,1.00 |+ Timestamp
-drawText 891.00 194.00 1246.00 210.00 Small LC c0.39,0.39,0.41,1.00 |Revision 0
+drawText 891.00 194.00 1246.00 210.00 Small LC c0.39,0.39,0.41,1.00 |On this desk only
 fillRoundRect 891.00 214.00 1246.00 738.00 r8.00 c0.95,0.95,0.95,1.00
 strokeRoundRect 891.00 214.00 1246.00 738.00 r8.00 c0.91,0.91,0.92,1.00 w1.00
 drawText 899.00 222.00 1238.00 730.00 Small LT c0.39,0.39,0.41,1.00 |Shared notes. Edits appear on both desks as you type.

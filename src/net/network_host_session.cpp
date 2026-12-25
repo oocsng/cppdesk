@@ -295,6 +295,7 @@ void NetworkEngine::hostAcceptLoop() {
 void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
     hostSessionGen_.fetch_add(1);
     hostEncrypted_.store(false);
+    setNotesDesk(SessionTarget::Host, 0);
 
     auto cleanup = [&]() {
         stopHostAudioCapture();
@@ -770,6 +771,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             writeWirePicture(w, ownPicture());
             sendHostEncryptedPacket(PacketType::PROFILE_PICTURE, 0, w.buffer().data(), w.buffer().size());
         }
+        setNotesDesk(SessionTarget::Host, viewerId);
 
         // Auto-provision virtual display if host is headless
         if (identity_.settings().autoVirtualDisplay && VirtualDisplayManager::isHostHeadless()) {
@@ -1791,20 +1793,9 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             }
                             break;
                         }
-                        case PacketType::SCRATCHPAD_UPDATE: {
-                            ScratchpadUpdatePayload pad{};
-                            if (deserializeScratchpadUpdate(rpay.data(), rpay.size(), pad)) {
-                                if (scratchpadMgr_.handleRemoteUpdate(pad)) {
-                                    std::function<void(const ScratchpadUpdatePayload&)> cb;
-                                    {
-                                        std::lock_guard<std::mutex> lk(scratchpadCbMutex_);
-                                        cb = onScratchpadUpdate_;
-                                    }
-                                    if (cb) cb(pad);
-                                }
-                            }
+                        case PacketType::SCRATCHPAD_UPDATE:
+                            handleScratchpadPacket(viewerId, rpay);
                             break;
-                        }
                         case PacketType::COMMAND_PALETTE_EXEC: {
                             if (perms & PERM_INPUT) {
                                 CommandPaletteExecPayload execReq{};

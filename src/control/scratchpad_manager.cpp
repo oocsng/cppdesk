@@ -1,4 +1,5 @@
 #include "scratchpad_manager.hpp"
+#include <algorithm>
 #include <sstream>
 #include <iomanip>
 #include <chrono>
@@ -13,6 +14,7 @@ constexpr uint32_t kMaxScratchpadRevisionJump = 1000000u;
 
 ScratchpadUpdatePayload ScratchpadManager::updateLocalText(const std::string& newText, uint32_t localDeskId, uint32_t cursorPos) {
     std::lock_guard<std::mutex> lock(mutex_);
+    revision_ = std::max(revision_, floor_);
     if (revision_ < std::numeric_limits<uint32_t>::max()) {
         revision_++;
     }
@@ -30,11 +32,16 @@ ScratchpadUpdatePayload ScratchpadManager::updateLocalText(const std::string& ne
 
 bool ScratchpadManager::handleRemoteUpdate(const ScratchpadUpdatePayload& payload) {
     std::lock_guard<std::mutex> lock(mutex_);
+    heard_ = true;
     // Reject older revisions and suspicious jumps (e.g. UINT32_MAX poisoning)
     if (payload.revision < revision_) {
         return false;
     }
     if ((payload.revision - revision_) > kMaxScratchpadRevisionJump) {
+        return false;
+    }
+    // Both sides typed at once: both keep the same one of the two texts
+    if (payload.revision == revision_ && payload.text < text_) {
         return false;
     }
     // Accept equal or newer revision
@@ -43,6 +50,27 @@ bool ScratchpadManager::handleRemoteUpdate(const ScratchpadUpdatePayload& payloa
     lastEditorDeskId_ = static_cast<uint32_t>(payload.authorDeskId);
     cursorPos_ = payload.cursorPosition;
     return true;
+}
+
+void ScratchpadManager::startSession(uint32_t floor) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    floor_ = floor;
+    heard_ = false;
+}
+
+ScratchpadUpdatePayload ScratchpadManager::current() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ScratchpadUpdatePayload payload;
+    payload.revision = revision_;
+    payload.authorDeskId = lastEditorDeskId_;
+    payload.cursorPosition = cursorPos_;
+    payload.text = text_;
+    return payload;
+}
+
+bool ScratchpadManager::heard() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return heard_;
 }
 
 std::string ScratchpadManager::getText() const {
