@@ -137,6 +137,14 @@ void testThemeStillFades() {
     set(b, false, 2);
     TEST_ASSERT(!circleIn(b.settle()) && b.frame().starts_with(kPage[0]));
 
+    // Reduce motion that comes on while light is sucked in ends it at once
+    TEST_ASSERT(b.click("btn_theme") && circleIn(b.frame()));
+    set(b, true, 1);
+    b.frame();
+    TEST_ASSERT(!circleIn(b.frame()));
+    set(b, false, 2);
+    TEST_ASSERT(b.settle().starts_with(kPage[0]));
+
     // A large window that the processor draws fades too
     struct SlowCanvas : ui::RecordingCanvas {
         bool circleIsSlow() const override { return true; }

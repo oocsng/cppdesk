@@ -263,7 +263,7 @@ bool AppUi::stepAnimations(float dt) {
     float wantTheme = identity_.settings().darkTheme ? 1.0f : 0.0f;
     if (themeSpread_) {   // light spreads from the control, and is sucked back into it when dark is wanted
         const float to = 1.0f - wantTheme;
-        if (to == 1.0f || themeSpreadVel_ > 0.0f) {   // a circle that is still growing is first turned around
+        if (to == 1.0f || themeSpreadVel_ > 0.0f || g_reduceMotion) {   // a circle that is still growing is first turned around
             stepSpring(themeSpreadT_, themeSpreadVel_, to, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.005f);
         } else {   // an even pull: starts gently, and is fastest where it ends
             constexpr float pull = 2.0f / (0.38f * 0.38f);   // 0.38 s from the farthest corner
@@ -547,14 +547,14 @@ static ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
     return p;
 }
 
-void AppUi::drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color) {
+void AppUi::drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color, float strokeWidth) {
     if (!canvas_) return;
     ui::Transform2D oldXform = canvas_->transform();
     canvas_->setTransform(ui::Transform2D::scale(radius, radius, 0.0f, 0.0f) *
                           ui::Transform2D::translation(cx, cy) *
                           oldXform);
     canvas_->fillPath(unitStar_, fill);
-    float strokeThick = (radius > 0.001f) ? (1.5f / radius) : 1.5f;
+    float strokeThick = (radius > 0.001f) ? (strokeWidth / radius) : strokeWidth;
     canvas_->strokePath(unitStar_, color, strokeThick);
     canvas_->setTransform(oldXform);
 }
@@ -1254,9 +1254,9 @@ void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s, bool
             dot(0.0f, 0.9f, 1.6f, c);
             break;
         case UiIcon::Sidebar:
-            strokeRoundRect({ x(-7.25f), y(-5.25f), x(7.25f), y(5.25f) }, 3.0f * s, c, w);
-            line({ { -2.25f, -5.25f }, { -2.25f, 5.25f } });
-            patch(-7.25f, -5.25f, -2.25f, 5.25f, 2.6f, deep);
+            strokeRoundRect({ x(-8.25f), y(-6.25f), x(8.25f), y(6.25f) }, 2.2f * s, c, w);
+            line({ { -2.75f, -6.25f }, { -2.75f, 6.25f } });
+            patch(-8.25f, -6.25f, -2.75f, 6.25f, 2.2f, deep);
             break;
         case UiIcon::Sun:
             ring(0.0f, 0.0f, 3.25f);
@@ -2368,7 +2368,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
 
             float cx = mrx;
             if (row.favorite) {
-                drawIconStar(cx - 7.0f, rr.centerY(), 6.5f, COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT);
+                drawIconStar(cx - 7.0f, rr.centerY(), 7.5f, COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT, 0.8f);   // a full line would fill the notches
                 cx -= 24.0f;
             }
             if (showActions) {
@@ -10805,10 +10805,10 @@ AppUi::AppUi(IdentityManager& identity, NetworkEngine& network, ui::PlatformShel
     // Unit star (outer radius 1), scaled and translated when drawn.
     std::vector<ui::Point> star;
     for (int i = 0; i < 10; ++i) {
-        const float angle = 3.14159265f * (0.2f * static_cast<float>(i) - 0.5f), r = i % 2 == 0 ? 1.0f : 0.47f;
+        const float angle = 3.14159265f * (0.2f * static_cast<float>(i) - 0.5f), r = i % 2 == 0 ? 1.0f : 0.42f;
         star.push_back({ r * std::cos(angle), r * std::sin(angle) });
     }
-    unitStar_ = softShape(star, 0.12f);
+    unitStar_ = softShape(star, 0.05f);
 }
 
 AppUi::~AppUi() {

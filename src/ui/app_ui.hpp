@@ -462,7 +462,7 @@ private:
     void drawCardSurface(const UiRect& r, float radius, float alpha);
     void drawPulseDot(float cx, float cy, float baseRadius, ui::Color color, float alpha = 1.0f);
     void drawSparkline(const UiRect& r, const float* values, size_t count, float maxVal, ui::Color color, float alpha = 1.0f);
-    void drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color);
+    void drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color, float strokeWidth = 1.5f);
     void drawIconClose(float cx, float cy, float halfSize, ui::Color color, float strokeWidth = 1.6f);
     void fillRoundRect(const UiRect& r, float radius, ui::Color color);
     void strokeRoundRect(const UiRect& r, float radius, ui::Color color, float strokeWidth = 1.0f);
@@ -473,8 +473,7 @@ private:
                     ui::Color bgColor, ui::Color hoverColor, ui::Color textColor,
                     float radius, std::function<void()> onClick, ui::FontRole font = ui::FontRole::BodyBold,
                     ui::Color hoverTextColor = ui::Color{0, 0, 0, -1.0f});
-    // One line-drawn icon, 18 DIPs across at scale 1
-    // Two layers: a soft tint of the colour, and a thin line with round ends on it. strong: more tint, for what is chosen.
+    // One icon, 16 DIPs across at scale 1, in two layers: a soft tint of the colour, and a thin line with round ends on it. strong: more tint, for what is chosen.
     void drawIcon(UiIcon icon, float cx, float cy, ui::Color color, float scale = 1.0f, bool strong = false);
     // A button that is only an icon; its name shows when the pointer rests on it. on = the feature is switched on
     void drawIconButton(const std::string& id, const UiRect& r, UiIcon icon, const std::string& name, bool on,
