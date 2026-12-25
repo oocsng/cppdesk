@@ -138,10 +138,62 @@ void testQolStatistics() {
     TEST_ASSERT(drawsText(b.settle(), "0:03"));
 }
 
+void testQolKeysWhileControlling() {
+    QolSession s(5505, 5506, true);
+    UiBench& b = s.b;
+    QolFolder folder(b, "cppdesk_qol_live");
+    TEST_ASSERT(fixHWait([&] { b.frame(); return b.net->viewerStats().frameWidth > 0; }, 5000));
+    b.settle();
+    qolKey(b, 'S', { VK_CONTROL, VK_MENU });
+    TEST_ASSERT(folder.files().size() == 1 && !s.saw('S', true));
+
+    // The chat takes the keyboard, so what is held on the other PC is let go. The key types nothing in the box.
+    const int before = s.releases;
+    b.shell.held = { VK_CONTROL, VK_MENU };
+    b.app->onKey({ VK_CONTROL, 0, true, false });
+    b.app->onKey({ VK_MENU, 0, true, false });
+    b.app->onKey({ 'C', 0, true, false });
+    b.app->onText("\xC4\x87");
+    b.app->onKey({ 'C', 0, false, false });
+    b.app->onKey({ VK_MENU, 0, false, false });
+    b.app->onKey({ VK_CONTROL, 0, false, false });
+    b.shell.held.clear();
+    TEST_ASSERT(fixHWait([&] { return s.releases > before; }, 2000) && !s.saw('C', true));
+    TEST_ASSERT(b.app->isTextInputFocused() && drawsText(b.settle(), "Message...") && b.has("field_chat_input"));
+
+    // Again closes it, and the other PC has the keyboard back
+    qolKey(b, 'C', { VK_CONTROL, VK_MENU });
+    b.settle();
+    TEST_ASSERT(!b.has("field_chat_input") && s.controls());
+}
+
+void testQolMiddleClickClosesTab() {
+    UiBench b(5507, "session_tabs_3");
+    const auto& tabs = b.app->sessionTabsForTest();
+    const uint32_t active = tabs.activeTabId();
+    uint32_t other = 0;
+    for (const auto& t : tabs.tabs()) if (t.id != active) other = t.id;
+    TEST_ASSERT(b.click("tab_chip_" + std::to_string(other), MouseButtonId::Middle));
+    TEST_ASSERT(tabs.tabCount() == 2 && !tabs.getTab(other) && tabs.activeTabId() == active);
+    b.settle();
+    TEST_ASSERT(b.click("tab_chip_" + std::to_string(active), MouseButtonId::Middle));   // the one in use
+    TEST_ASSERT(tabs.tabCount() == 1 && !tabs.getTab(active));
+    b.settle();
+    TEST_ASSERT(b.click("sess_chat", MouseButtonId::Middle) && tabs.tabCount() == 1);   // tabs only
+    b.settle();
+    TEST_ASSERT(!b.has("field_chat_input"));
+    TEST_ASSERT(b.click("sess_more"));   // under an open menu a tab is out of reach
+    b.settle();
+    const uint32_t last = tabs.activeTabId();
+    TEST_ASSERT(!b.click("tab_chip_" + std::to_string(last), MouseButtonId::Middle) && tabs.tabCount() == 1);
+}
+
 } // namespace
 
 void testQolSession() {
     std::cout << "[QOL SESSION] The session view..." << std::endl;
     testQolQualityChoice();
     testQolStatistics();
+    testQolKeysWhileControlling();
+    testQolMiddleClickClosesTab();
 }

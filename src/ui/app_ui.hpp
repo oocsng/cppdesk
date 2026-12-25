@@ -501,6 +501,7 @@ private:
     void sendChatFromInput();
     void showChatNotSent();
     void sendTerminalFromInput();
+    void toggleChat();
     void toggleFullscreen();
     void toggleShortcutsModal();
     void openRecordingPlayer(const std::string& filePath = "");
@@ -880,6 +881,7 @@ private:
     bool                    showWelcome_ = false;
     float                   welcomeAnimT_ = 0.0f;
     float                   welcomeAnimVel_ = 0.0f;
+    uint16_t                shortcutHeld_ = 0;         // Ctrl+Alt+S or C, until the letter goes up
     uint16_t                guideKeyHeld_ = 0;         // the Enter or Esc that answered it must not reach the page under it
 
     // The tour

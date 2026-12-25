@@ -2309,17 +2309,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const uint32_t unreadChat = network_.unreadChatCount();
     const bool chatOpen = showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat;
     const UiRect chatRect = place(32.0f);
-    drawIconButton("sess_chat", chatRect, UiIcon::Chat, unreadChat > 0 ? "Chat (" + std::to_string(unreadChat) + " new)" : "Chat", chatOpen, [this, chatOpen]() {
-        if (chatOpen) {
-            showFileDrawer_ = false;
-        } else {
-            if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
-            showFileDrawer_ = true;
-            drawerTab_ = DrawerTab::LiveChat;
-            network_.markChatRead();
-            focusedField_ = FocusedField::ChatInput;
-        }
-    });
+    drawIconButton("sess_chat", chatRect, UiIcon::Chat, unreadChat > 0 ? "Chat (" + std::to_string(unreadChat) + " new)" : "Chat", chatOpen, [this]() { toggleChat(); });
     if (unreadChat > 0) drawBadge(chatRect, COL_BG_MAIN);
 
     const bool muted = network_.isAudioMuted();
@@ -5106,17 +5096,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     const uint32_t unread = network_.unreadChatCount();
     const bool chatOpen = showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat;
     const UiRect chatBtn = place();
-    drawIconButton("island_chat_btn", chatBtn, UiIcon::Chat, unread > 0 ? "Chat (" + std::to_string(unread) + " new)" : "Chat", chatOpen, [this, chatOpen]() {
-        if (chatOpen) {
-            showFileDrawer_ = false;
-        } else {
-            if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
-            showFileDrawer_ = true;
-            drawerTab_ = DrawerTab::LiveChat;
-            network_.markChatRead();
-            focusedField_ = FocusedField::ChatInput;
-        }
-    });
+    drawIconButton("island_chat_btn", chatBtn, UiIcon::Chat, unread > 0 ? "Chat (" + std::to_string(unread) + " new)" : "Chat", chatOpen, [this]() { toggleChat(); });
     if (unread > 0) canvas_->fillEllipse(chatBtn.centerX() + 9.0f, chatBtn.centerY() - 8.0f, 3.5f, 3.5f, COL_PRIMARY_ACCENT);
     sessMoreBtnRect_ = place();
     drawIconButton("island_more_btn", sessMoreBtnRect_, UiIcon::Dots, "More", sessMore_, [this]() {
@@ -7992,6 +7972,14 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         return;
     }
 
+    if (btn == MouseButtonId::Middle && isDown) {   // on a session tab: closes it
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& c) { return c.rect.contains(x, y); });
+        if (hit != clickRegions_.rend() && (hit->id.starts_with("tab_chip_") || hit->id.starts_with("tab_close_"))) {
+            closeSessionTab(static_cast<uint32_t>(std::stoul(hit->id.substr(hit->id.rfind('_') + 1))));
+            return;
+        }
+    }
+
     bool insideDrawer = false;
     if (drawerAnimT_ > 0.004f) {
         float w = clientSizeDips().width;
@@ -8198,6 +8186,7 @@ void AppUi::onMouseWheel(int delta) {
 }
 
 void AppUi::onCharInput(char16_t ch) {
+    if (shortcutHeld_ != 0) return;   // the letter of Ctrl+Alt+C, where the layout has one, is not for the chat box
     if (showUpdateRequiredModal_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
         return;
     }
@@ -8371,6 +8360,7 @@ void AppUi::onCharInput(char16_t ch) {
 }
 
 void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended) {
+    if (!isDown && vk == shortcutHeld_) shortcutHeld_ = 0;
     if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
         if (!isDown) guideKeyHeld_ = 0;
         return;
@@ -8644,6 +8634,13 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         // Remote Hotkeys: Ctrl+Alt+[1-9], Ctrl+Alt+0, Ctrl+Alt+G, Ctrl+Alt+L, Ctrl+Alt+D, Ctrl+Alt+Del
         if (activeTab_ == ActiveTab::RemoteSession && ctrlAlt) {
+            if (vk == 'S' || (vk == 'C' && !anyModalActive())) {
+                if (shortcutHeld_ == vk) return;   // the key repeats while it is down
+                shortcutHeld_ = vk;
+                if (vk == 'S') saveRemoteScreenshot();
+                else toggleChat();
+                return;
+            }
             if (vk == '0' || vk == 'G' || vk == 'g') {
                 network_.selectRemoteMonitor(-1);
                 showToast("Showing all displays");
@@ -9076,6 +9073,21 @@ void AppUi::sendChatFromInput() {
 
 void AppUi::showChatNotSent() {
     showToast(network_.isCallerWaiting() ? "Not sent. Accept the connection first." : "Connect to a remote desk first", true);
+}
+
+void AppUi::toggleChat() {
+    if (showFileDrawer_ && drawerTab_ == DrawerTab::LiveChat) {
+        showFileDrawer_ = false;
+        if (focusedField_ == FocusedField::ChatInput) focusedField_ = FocusedField::RemoteCanvas;   // not a box out of sight
+    } else {
+        if (focusedField_ == FocusedField::RemoteCanvas) network_.sendReleaseAllModifiers();   // the key-ups go to the chat box from here
+        if (drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
+        showFileDrawer_ = true;
+        drawerTab_ = DrawerTab::LiveChat;
+        network_.markChatRead();
+        focusedField_ = FocusedField::ChatInput;
+    }
+    shell_->invalidate();
 }
 
 void AppUi::sendTerminalFromInput() {
@@ -9556,6 +9568,7 @@ void AppUi::onFocusChanged(bool focused) {
     if (focused) systemReducedMotion_ = shell_->systemPrefersReducedMotion();
     if (!focused) {
         guideKeyHeld_ = 0;
+        shortcutHeld_ = 0;
         mouseLeftDown_ = false;
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;
