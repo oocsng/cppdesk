@@ -679,7 +679,7 @@ private:
 
     float                   themeAnimT_ = 0.0f;
     float                   themeAnimVel_ = 0.0f;
-    // While the other theme spreads, themeAnimT_ rests at the theme outside the circle
+    // While light spreads or is sucked in, themeAnimT_ rests at dark, the theme outside the circle
     bool                    themeSpread_ = false;
     float                   themeSpreadT_ = 0.0f;      // the radius: 0 at the control, 1 at the farthest corner
     float                   themeSpreadVel_ = 0.0f;

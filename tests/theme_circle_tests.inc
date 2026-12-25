@@ -1,4 +1,4 @@
-// The other theme spreads as a circle from the control that was clicked.
+// Light spreads as a circle from the control that was clicked, and is sucked back into it when dark is wanted.
 namespace {
 
 struct Circle { float x = 0.0f, y = 0.0f, r = 0.0f; };
@@ -23,34 +23,43 @@ const char* const kPageInside[2] = { "\nfillRect 0.00 0.00 1280.00 800.00 c1.00,
 void testCircleSpreads() {
     for (const char* state : { "home_desks", "session_view" }) {
         UiBench b(5520, state);
-        for (const int dark : { 1, 0 }) {   // both ways it is the new theme that grows
+        for (const int dark : { 1, 0 }) {   // light is always inside: it is sucked in, then it spreads
             const auto btn = b.app->regionRect("btn_theme");
             TEST_ASSERT(btn && b.click("btn_theme"));
             if (!btn) return;
             b.moveTo(640.0f, 4.0f);
             const float corner = std::hypot(btn->centerX(), b.h - btn->centerY());
-            float last = 0.0f, lastStep = 1e9f;
+            float last = dark ? corner : 0.0f, lastStep = dark ? 0.0f : 1e9f;
             int frames = 0;
             std::string ops, before;
             for (ops = b.frame(); circleIn(ops) && frames < 60; before = ops, ops = b.frame(), ++frames) {
                 const Circle c = *circleIn(ops);
                 TEST_ASSERT(std::fabs(c.x - btn->centerX()) < 0.02f && std::fabs(c.y - btn->centerY()) < 0.02f);
-                TEST_ASSERT(c.r > last && c.r - last <= lastStep + 0.1f);   // fast at first, then slower and slower
-                lastStep = c.r - last;
+                const float step = std::fabs(c.r - last);
+                TEST_ASSERT(dark ? c.r < last && step >= lastStep - 0.1f     // gently at first, then faster and faster
+                                 : c.r > last && step <= lastStep + 0.1f);   // fast at first, then slower and slower
+                if (dark && frames == 0) TEST_ASSERT(step < corner * 0.02f);
+                lastStep = step;
                 last = c.r;
-                TEST_ASSERT(ops.starts_with(kPage[1 - dark]) && ops.find(kPageInside[dark], ops.find("pushClipCircle ")) != std::string::npos);
+                TEST_ASSERT(ops.starts_with(kPage[1]) && ops.find(kPageInside[0], ops.find("pushClipCircle ")) != std::string::npos);
                 TEST_ASSERT(opCount(ops, "beginFrame ") == 1 && opCount(ops, "endFrame\n") == 1 && b.rc.frameBalanced());
                 if (frames == 7) TEST_ASSERT(c.r > corner * 0.5f && c.r < corner * 0.95f);
             }
-            TEST_ASSERT(frames >= 21 && frames <= 29);   // a little under half a second
-            TEST_ASSERT(last > corner * 0.98f && last <= corner + 0.1f);
-            // The last step changes nothing inside: the frame after it is what the circle showed
             TEST_ASSERT(ops.starts_with(kPage[dark]));
-            const size_t in = before.find(kPageInside[dark]);
+            // The last step changes nothing: the frame after it is what was around the circle, or in it
+            if (dark) {
+                TEST_ASSERT(frames >= 20 && frames <= 24);   // a little shorter than the spreading
+                TEST_ASSERT(last <= lastStep * 1.1f);        // at that speed the next step reaches the control
+                TEST_ASSERT(before.substr(0, before.find("pushClipCircle ")) + "endFrame\n" == ops);
+                continue;
+            }
+            TEST_ASSERT(frames >= 25 && frames <= 29);   // a little under half a second
+            TEST_ASSERT(last > corner * 0.98f && last <= corner + 0.1f);
+            const size_t in = before.find(kPageInside[0]);
             TEST_ASSERT(in != std::string::npos);
             if (in != std::string::npos) {
-                const std::string shown = before.substr(in + std::strlen(kPageInside[dark]));
-                TEST_ASSERT(shown == ops.substr(std::strlen(kPage[dark]), ops.size() - std::strlen(kPage[dark]) - std::strlen("endFrame\n")) + "popClip\nendFrame\n");
+                const std::string shown = before.substr(in + std::strlen(kPageInside[0]));
+                TEST_ASSERT(shown == ops.substr(std::strlen(kPage[0]), ops.size() - std::strlen(kPage[0]) - std::strlen("endFrame\n")) + "popClip\nendFrame\n");
             }
         }
     }
@@ -58,28 +67,32 @@ void testCircleSpreads() {
 
 void testCircleTurnsAround() {
     UiBench b(5520, "home_desks");
-    auto spread = [&](int frames) {
+    auto radii = [&](int frames) {
         std::vector<float> r;
         for (int i = 0; i < frames; ++i) if (const auto c = circleIn(b.frame())) r.push_back(c->r);
         return r;
     };
-    TEST_ASSERT(b.click("btn_theme"));
-    const auto out = spread(6);
-    TEST_ASSERT(out.size() == 6 && b.click("btn_theme") && !b.id.settings().darkTheme);
-    const auto back = spread(60);
-    TEST_ASSERT(back.size() > 5 && back.size() < 30);
-    if (out.size() != 6 || back.empty()) return;
-    TEST_ASSERT(std::fabs(back[0] - out[5]) <= out[5] - out[4]);   // from where it is, without a jump
-    for (size_t i = 2; i < back.size(); ++i) TEST_ASSERT(back[i] < back[i - 1]);
-    TEST_ASSERT(back.back() < 40.0f && b.frame().starts_with(kPage[0]));
+    // Dark is sucked in and light is wanted again, then light spreads and dark is wanted again
+    for (const int dark : { 1, 0 }) {
+        TEST_ASSERT(b.click("btn_theme"));
+        const auto there = radii(dark ? 14 : 6);
+        TEST_ASSERT(there.size() == (dark ? 14u : 6u) && b.click("btn_theme") && b.id.settings().darkTheme == !dark);
+        const auto back = radii(60);
+        TEST_ASSERT(back.size() > 5 && back.size() < 30);
+        if (there.size() < 2 || back.empty()) return;
+        TEST_ASSERT(std::fabs(back[0] - there.back()) <= std::fabs(there.back() - there[there.size() - 2]));   // from where it is, without a jump
+        for (size_t i = 2; i < back.size(); ++i) TEST_ASSERT(dark ? back[i] > back[i - 1] : back[i] < back[i - 1]);
+        TEST_ASSERT(b.frame().starts_with(kPage[1 - dark]));
+        if (dark) b.click("btn_theme"), b.settle();
+    }
 
-    // Twice: it ends up dark after all
+    // Twice: it ends up light after all
     TEST_ASSERT(b.click("btn_theme"));
-    spread(5);
+    radii(5);
     TEST_ASSERT(b.click("btn_theme"));
-    spread(5);
+    radii(5);
     TEST_ASSERT(b.click("btn_theme"));
-    TEST_ASSERT(spread(60).size() < 40 && b.frame().starts_with(kPage[1]));
+    TEST_ASSERT(radii(60).size() < 40 && b.frame().starts_with(kPage[0]));
 }
 
 void testCircleFromSettings() {
@@ -118,7 +131,7 @@ void testThemeStillFades() {
     TEST_ASSERT(b.click("btn_theme"));
     fades(b, 0);
 
-    // A reset while the circle spreads turns it around
+    // A reset while light is sucked in turns it around
     set(b, false, 2);
     TEST_ASSERT(b.click("btn_theme") && circleIn(b.frame()));
     set(b, false, 2);
@@ -177,7 +190,7 @@ void testCirclePictureOnce() {
 } // namespace
 
 void testThemeCircle() {
-    std::cout << "[THEME CIRCLE] The other theme spreads from the click..." << std::endl;
+    std::cout << "[THEME CIRCLE] Light spreads from the click and is sucked back into it..." << std::endl;
     testCircleSpreads();
     testCircleTurnsAround();
     testCircleFromSettings();

@@ -261,9 +261,16 @@ bool AppUi::stepAnimations(float dt) {
 
     // 3. Smooth Light <-> Dark Mode Transition
     float wantTheme = identity_.settings().darkTheme ? 1.0f : 0.0f;
-    if (themeSpread_) {   // back to the control when the theme outside is wanted again
-        const float to = wantTheme != themeAnimT_ ? 1.0f : 0.0f;
-        stepSpring(themeSpreadT_, themeSpreadVel_, to, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.005f);
+    if (themeSpread_) {   // light spreads from the control, and is sucked back into it when dark is wanted
+        const float to = 1.0f - wantTheme;
+        if (to == 1.0f || themeSpreadVel_ > 0.0f) {   // a circle that is still growing is first turned around
+            stepSpring(themeSpreadT_, themeSpreadVel_, to, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.005f);
+        } else {   // an even pull: starts gently, and is fastest where it ends
+            constexpr float pull = 2.0f / (0.38f * 0.38f);   // 0.38 s from the farthest corner
+            themeSpreadT_ += (themeSpreadVel_ - 0.5f * pull * dt) * dt;
+            themeSpreadVel_ -= pull * dt;
+            if (themeSpreadT_ <= 0.0f) themeSpreadT_ = themeSpreadVel_ = 0.0f;
+        }
         if (themeSpreadT_ == to && themeSpreadVel_ == 0.0f) {
             themeSpread_ = false;
             themeAnimT_ = wantTheme;
@@ -701,8 +708,9 @@ void AppUi::setDarkTheme(bool dark, const std::string& control) {
     const auto from = regionRect(control);
     if (from && !themeSpread_ && !reduceMotionActive() && !(canvas_ && canvas_->circleIsSlow()) && themeAnimT_ == (dark ? 0.0f : 1.0f)) {
         themeSpread_ = true;
-        themeSpreadT_ = 0.0f;
-        themeSpreadVel_ = 0.5f * theme::motion::themeBlend.omega;   // fastest at the start, then only slower
+        themeAnimT_ = 1.0f;
+        themeSpreadT_ = dark ? 1.0f : 0.0f;
+        themeSpreadVel_ = dark ? 0.0f : 0.5f * theme::motion::themeBlend.omega;   // spreading is fastest at the start, then only slower
         themeSpreadFrom_ = { from->centerX(), from->centerY() };
     }
     changeSettings([&](AppSettings& s) { s.darkTheme = dark; });
@@ -10778,7 +10786,7 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     updateActivePalette(smoothStepEase(themeAnimT_));
     canvas.beginFrame(widthDip, heightDip, COL_BG_MAIN);
     drawFrame(widthDip, heightDip);
-    if (themeSpread_) {   // the same frame again in the other theme, inside the circle; nothing moves in between
+    if (themeSpread_) {   // the same frame again in light, inside the circle; nothing moves in between
         const float outside = std::exchange(themeAnimT_, 1.0f - themeAnimT_), dt = std::exchange(lastDt_, 0.0f);
         const ui::Point c = themeSpreadFrom_;
         const float corner = std::hypot(std::max(c.x, widthDip - c.x), std::max(c.y, heightDip - c.y));
@@ -10963,14 +10971,14 @@ void AppUi::applySnapshotState(const std::string& name) {
         setDark(true);
         activeTab_ = ActiveTab::Dashboard;
         snapshotPerFrame_ = [](AppUi& a) { a.themeAnimT_ = 0.5f; a.themeAnimVel_ = 0.0f; };
-    } else if (name == "theme_circle") {   // dark, halfway across the light window
+    } else if (name == "theme_circle") {   // the light window, half of it sucked in
         setDark(true);
         activeTab_ = ActiveTab::Dashboard;
         snapshotPerFrame_ = [](AppUi& a) {
             if (const auto r = a.regionRect("btn_theme")) a.themeSpreadFrom_ = { r->centerX(), r->centerY() };
             a.themeSpread_ = true;
             a.themeSpreadT_ = 0.5f;
-            a.themeAnimT_ = a.themeSpreadVel_ = 0.0f;
+            a.themeSpreadVel_ = 0.0f;
         };
     } else if (name == "session_view" || name == "session_more_menu") {
         if (name == "session_more_menu") { sessMore_ = true; sessMoreAnimT_ = 1.0f; }
