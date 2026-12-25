@@ -51,21 +51,22 @@ popOpacity
 popClip
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 pushOpacity 1.00
-fillRoundRect 626.00 234.00 866.00 475.00 r24.00 c0.00,0.00,0.00,0.02
-fillRoundRect 630.00 236.00 862.00 469.00 r20.00 c0.00,0.00,0.00,0.02
-fillRoundRect 633.00 237.50 859.00 464.50 r17.00 c0.00,0.00,0.00,0.02
-fillRoundRect 636.00 239.00 856.00 460.00 r14.00 c0.00,0.00,0.00,0.02
-fillRoundRect 638.00 240.00 854.00 457.00 r12.00 c0.00,0.00,0.00,0.02
-fillRoundRect 639.50 240.75 852.50 454.75 r10.50 c0.00,0.00,0.00,0.02
-fillRoundRect 640.00 240.00 852.00 453.00 r10.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 640.00 240.00 852.00 453.00 r10.00 c0.91,0.91,0.92,1.00 w1.00
+fillRoundRect 626.00 234.00 866.00 507.00 r24.00 c0.00,0.00,0.00,0.02
+fillRoundRect 630.00 236.00 862.00 501.00 r20.00 c0.00,0.00,0.00,0.02
+fillRoundRect 633.00 237.50 859.00 496.50 r17.00 c0.00,0.00,0.00,0.02
+fillRoundRect 636.00 239.00 856.00 492.00 r14.00 c0.00,0.00,0.00,0.02
+fillRoundRect 638.00 240.00 854.00 489.00 r12.00 c0.00,0.00,0.00,0.02
+fillRoundRect 639.50 240.75 852.50 486.75 r10.50 c0.00,0.00,0.00,0.02
+fillRoundRect 640.00 240.00 852.00 485.00 r10.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 640.00 240.00 852.00 485.00 r10.00 c0.91,0.91,0.92,1.00 w1.00
 drawText 656.00 246.00 836.00 278.00 Body LC c0.11,0.11,0.12,1.00 |Connect
 drawText 656.00 278.00 836.00 310.00 Body LC c0.11,0.11,0.12,1.00 |Send files…
 drawText 656.00 310.00 836.00 342.00 Body LC c0.11,0.11,0.12,1.00 |Remove from favorites
 drawText 656.00 342.00 836.00 374.00 Body LC c0.11,0.11,0.12,1.00 |Rename & tags…
-drawText 656.00 374.00 836.00 406.00 Body LC c0.11,0.11,0.12,1.00 |Create desktop shortcut
-fillRoundRect 650.00 410.00 842.00 411.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 656.00 415.00 836.00 447.00 Body LC c0.78,0.24,0.23,1.00 |Remove
+drawText 656.00 374.00 836.00 406.00 Body LC c0.11,0.11,0.12,1.00 |Copy desk ID
+drawText 656.00 406.00 836.00 438.00 Body LC c0.11,0.11,0.12,1.00 |Create desktop shortcut
+fillRoundRect 650.00 442.00 842.00 443.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 656.00 447.00 836.00 479.00 Body LC c0.78,0.24,0.23,1.00 |Remove
 popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00

@@ -219,6 +219,7 @@ public:
     void restoreFromTray(NotificationType contextType = NotificationType::GeneralInfo);
     void toggleNotificationsMuted();
     std::string trayStatusText() const;
+    void copyDeskId() { copyText(identity_.formattedDeskId(), "Desk ID copied"); }
 
     // Results from background work, delivered on the UI thread.
     void onUpdateCheckDone(const UpdateInfo& info, bool manual);

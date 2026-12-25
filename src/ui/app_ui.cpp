@@ -1572,7 +1572,7 @@ void AppUi::endPasswordEdit() {
 void AppUi::drawDeskPopover(float winW, float winH) {
     const bool admin = !InputInjector::isElevated() && shell_->has(ui::Capability::Elevation);
     const float editT = std::clamp(glideTo("desk_popover_edit", editingLocalPass_ ? 100.0f : 0.0f) / 100.0f, 0.0f, 1.0f);
-    const float h = 16.0f + 18.0f + 40.0f + 8.0f + 18.0f + 4.0f + 32.0f + 14.0f + 1.0f + 8.0f + 32.0f + 6.0f + 34.0f + 44.0f * editT + (admin ? 42.0f : 0.0f) + 16.0f;
+    const float h = 16.0f + 18.0f + 40.0f + 8.0f + 18.0f + 4.0f + 32.0f + 6.0f + 32.0f + 14.0f + 1.0f + 8.0f + 32.0f + 6.0f + 34.0f + 44.0f * editT + (admin ? 42.0f : 0.0f) + 16.0f;
     const float left = theme::sidebarWidth + 8.0f;
     const float foot = winH - kUserRowH - 4.0f;   // level with the block it opens from
     const UiRect card = { left, foot - h, left + 304.0f, foot };
@@ -1594,7 +1594,7 @@ void AppUi::drawDeskPopover(float winW, float winH) {
     y += 18.0f;
     drawText(identity_.formattedDeskId(), { lx, y, rx - 62.0f, y + 40.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     drawButton("btn_copy_id", { rx - 56.0f, y + 6.0f, rx, y + 34.0f }, "Copy", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
-        copyText(identity_.formattedDeskId(), "Desk ID copied");
+        copyDeskId();
     }, ui::FontRole::Small);
     y += 48.0f;
     drawText("Session code", { lx, y, rx, y + 18.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
@@ -1605,6 +1605,10 @@ void AppUi::drawDeskPopover(float winW, float winH) {
     }, ui::FontRole::Small);
     drawButton("btn_regen_code", { rx - 56.0f, y + 2.0f, rx, y + 30.0f }, "New", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
         identity_.regenerateSessionCode();
+    }, ui::FontRole::Small);
+    y += 38.0f;
+    drawButton("btn_copy_both", { lx, y, rx, y + 32.0f }, "Copy both", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+        copyText("Desk ID: " + identity_.formattedDeskId() + "\nSession code: " + identity_.sessionCode(), "Desk ID and code copied");
     }, ui::FontRole::Small);
     y += 46.0f;
     fillRoundRect({ lx, y, rx, y + 1.0f }, 0.0f, COL_BORDER);
@@ -1833,6 +1837,7 @@ void AppUi::drawHomeMenu(float winW, float winH) {
             identity_.toggleFavoriteSession(row.deskId);
         } });
         items.push_back({ "home_menu_edit", "Rename & tags\xE2\x80\xA6", false, [this, row]() { openDeskEdit(row); } });
+        items.push_back({ "home_menu_copy", "Copy desk ID", false, [this, row]() { copyText(CryptoUtils::formatDeskId(row.deskId), "Desk ID copied"); } });
         if (shell_->has(ui::Capability::DesktopShortcut)) {
             items.push_back({ "home_menu_lnk", "Create desktop shortcut", false, [this, row]() {
                 if (ShortcutManager::createDesktopShortcut(std::to_string(row.deskId), row.alias)) {

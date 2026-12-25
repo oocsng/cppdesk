@@ -15,7 +15,7 @@ namespace cppdesk {
 namespace {
 
 constexpr long kRequestDock = 0;
-constexpr int kItems = 4;   // status line, Show, Mute/Unmute, Quit
+constexpr int kItems = 5;   // status line, Copy desk ID, Show, Mute/Unmute, Quit
 
 // Draws `draw` into an ARGB surface the size of `win` and puts it on the window.
 template <typename Draw>
@@ -160,7 +160,7 @@ void X11Tray::drawIcon() {
 
 void X11Tray::openMenu(int rootX, int rootY, const MenuInfo& info) {
     closeMenu();
-    labels_ = { info.status.empty() ? "CppDesk" : info.status, "Show CppDesk",
+    labels_ = { info.status.empty() ? "CppDesk" : info.status, "Copy desk ID", "Show CppDesk",
                 info.muted ? "Unmute notifications" : "Mute notifications", "Quit" };
     menuW_ = static_cast<int>(230 * scale_);
     menuH_ = static_cast<int>((8 + 28 * kItems) * scale_);
@@ -259,9 +259,10 @@ X11Tray::Action X11Tray::handleEvent(const XEvent& ev, const MenuInfo& info, boo
             const bool inside = ev.xbutton.x >= 0 && ev.xbutton.x < menuW_ && ev.xbutton.y >= 0 && ev.xbutton.y < menuH_;
             const int item = inside ? itemAt(ev.xbutton.y) : -1;
             closeMenu();
-            if (item == 1) return Action::Restore;
-            if (item == 2) return Action::ToggleMute;
-            if (item == 3) return Action::Quit;
+            if (item == 1) return Action::CopyId;
+            if (item == 2) return Action::Restore;
+            if (item == 3) return Action::ToggleMute;
+            if (item == 4) return Action::Quit;
         }
         return Action::Nothing;
     }

@@ -852,6 +852,9 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (cmdId == IDM_TRAY_RESTORE) {
                 restoreFromTray();
                 return 0;
+            } else if (cmdId == IDM_TRAY_COPY_ID) {
+                app_->copyDeskId();
+                return 0;
             } else if (cmdId == IDM_TRAY_MUTE) {
                 app_->toggleNotificationsMuted();
                 return 0;

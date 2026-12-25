@@ -445,6 +445,7 @@ struct CppDeskWindowLinuxImpl {
         const X11Tray::Action action = tray->handleEvent(ev, info, consumed, lost);
         if (lost && hiddenInTray) restoreFromTray();   // the panel went away: never leave the window unreachable
         switch (action) {
+            case X11Tray::Action::CopyId: if (app) app->copyDeskId(); break;
             case X11Tray::Action::Restore: restoreFromTray(); break;
             case X11Tray::Action::ToggleMute: if (app) app->toggleNotificationsMuted(); break;
             case X11Tray::Action::Quit: requestClose(); break;

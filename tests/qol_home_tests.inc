@@ -15,6 +15,43 @@ std::string qolAlias(UiBench& b, uint64_t desk) {
     return "(none)";
 }
 
+// Runs the copy and says what it left on the clipboard; the text that was there comes back
+std::string qolCopied(const std::function<void()>& copy) {
+    const std::string before = ClipboardManager::getClipboardUtf8();
+    copy();
+    const std::string got = ClipboardManager::getClipboardUtf8();
+    ClipboardManager::setClipboardUtf8(before);
+    return got;
+}
+
+void testQolCopy() {
+    const bool clipboard = ClipboardManager::setClipboardUtf8(ClipboardManager::getClipboardUtf8());   // no display, no clipboard
+    UiBench b(5501, "home_desks");
+    const std::string id = CryptoUtils::formatDeskId(b.id.recentSessions().front().deskId);
+    TEST_ASSERT(b.click("home_row_0", MouseButtonId::Right));
+    b.settle();
+    TEST_ASSERT(b.has("home_menu_copy"));
+    const std::string row = qolCopied([&] { b.click("home_menu_copy"); });
+    if (clipboard) TEST_ASSERT(row == id && drawsText(b.settle(), "Desk ID copied"));
+
+    b.id.setUnattendedPassword("hunter2-secret");
+    b.settle();
+    TEST_ASSERT(b.click("desk_block"));
+    b.settle();
+    TEST_ASSERT(b.has("btn_copy_both"));
+    const std::string both = qolCopied([&] { b.click("btn_copy_both"); });
+    if (clipboard) TEST_ASSERT(both == "Desk ID: " + b.id.formattedDeskId() + "\nSession code: " + b.id.sessionCode() &&
+                               drawsText(b.settle(), "Desk ID and code copied"));
+    // The smallest window still holds the panel with everything in it open
+    b.h = 600.0f;
+    b.w = 900.0f;
+    b.settle();
+    TEST_ASSERT(b.click("btn_set_local_pass"));
+    b.settle();
+    const auto panel = b.app->regionRect("btn_copy_id");
+    TEST_ASSERT(panel && panel->top > 0.0f && b.has("btn_save_local_pass"));
+}
+
 void testQolHomeKeys() {
     UiBench b(5502, "home_desks");
     const uint64_t first = b.id.recentSessions().front().deskId;
@@ -128,6 +165,7 @@ void testQolDeskDialog() {
 
 void testQolHome() {
     std::cout << "[QOL] Home keys, copying the ID, the desk dialog, word delete, toasts, shortcuts window..." << std::endl;
+    testQolCopy();
     testQolHomeKeys();
     testQolDeskDialog();
 }

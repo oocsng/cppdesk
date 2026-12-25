@@ -13,7 +13,7 @@ namespace cppdesk {
 
 class X11Tray {
 public:
-    enum class Action { Nothing, Restore, ToggleMute, Quit };
+    enum class Action { Nothing, CopyId, Restore, ToggleMute, Quit };
     struct MenuInfo {
         std::string status;   // first, greyed line
         bool muted = false;
@@ -54,7 +54,7 @@ private:
     Window menu_ = 0;
     int menuW_ = 0, menuH_ = 0;
     int hover_ = -1;
-    std::vector<std::string> labels_;   // status line, then the three items
+    std::vector<std::string> labels_;   // status line, then the four items
 };
 
 } // namespace cppdesk

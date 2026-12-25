@@ -9028,6 +9028,15 @@ void testLinuxTray() {
         if (icon) sendClick(peer, icon, 10, 10, Button3);
         Window menu = 0;
         TEST_ASSERT(pumpUntil(w, [&] { return (menu = findPopup(peer, "CppDesk tray menu")) != 0; }));
+        if (menu) {   // the line under the status copies the desk ID
+            XWindowAttributes a{};
+            XGetWindowAttributes(peer, menu, &a);
+            sendClick(peer, menu, a.width / 2, a.height * 46 / 148, Button1);
+        }
+        TEST_ASSERT(pumpUntil(w, [&] { return ClipboardManager::getClipboardUtf8() == id.formattedDeskId(); }));
+        TEST_ASSERT(w.processEvents(0));
+        if (icon) sendClick(peer, icon, 10, 10, Button3);
+        TEST_ASSERT(pumpUntil(w, [&] { return (menu = findPopup(peer, "CppDesk tray menu")) != 0; }));
         if (menu) {
             XWindowAttributes a{};
             XGetWindowAttributes(peer, menu, &a);
