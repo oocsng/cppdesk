@@ -1841,7 +1841,7 @@ void AppUi::drawHomeMenu(float winW, float winH) {
     } });
     if (row.deskId > 0) {
         items.push_back({ "home_menu_fav", row.favorite ? "Remove from favorites" : "Add to favorites", false, [this, row]() {
-            if (!row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, row.endpoint);
+            if (!row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, "");   // an address would push out the desk that had it before
             identity_.toggleFavoriteSession(row.deskId);
         } });
         items.push_back({ "home_menu_edit", "Rename & tags\xE2\x80\xA6", false, [this, row]() { openDeskEdit(row); } });
@@ -1862,7 +1862,7 @@ void AppUi::drawHomeMenu(float winW, float winH) {
 }
 
 void AppUi::openDeskEdit(const HomeRow& row) {
-    editingDeskId_ = row.deskId;
+    editingDesk_ = row;
     editAliasInput_ = row.alias;
     editTagInput_ = row.tag;
     editNotesInput_ = row.notes;
@@ -1877,17 +1877,21 @@ void AppUi::closeDeskEdit() {
 }
 
 void AppUi::saveDeskEdit() {
-    for (const HomeRow& row : homeRows_) {   // only seen on this network so far: keep it, or the name is lost
-        if (row.deskId == editingDeskId_ && !row.saved) identity_.addOrUpdateRecentSession(row.deskId, row.hostname, row.endpoint);
+    const auto saved = identity_.recentSessions();
+    if (std::none_of(saved.begin(), saved.end(), [this](const RecentSessionEntry& e) { return e.deskId == editingDesk_.deskId; })) {
+        // Only seen on this network, or gone from the list since: keep it, or the name is lost. No address: it would push out the desk that had it before
+        identity_.addOrUpdateRecentSession(editingDesk_.deskId, editingDesk_.hostname, "");
     }
-    identity_.updateRecentSessionMetadata(editingDeskId_, editAliasInput_, editTagInput_, editNotesInput_);
+    identity_.updateRecentSessionMetadata(editingDesk_.deskId, editAliasInput_, editTagInput_, editNotesInput_);
     closeDeskEdit();
     showToast("Desk saved");
 }
 
+static constexpr const char* kLookingForDesks = "Looking for desks on this network\xE2\x80\xA6";
+
 void AppUi::refreshNearby() {
     network_.sendDiscoveryQuery(0);
-    showToast("Looking for desks on this network\xE2\x80\xA6");
+    showToast(kLookingForDesks);
 }
 
 // Every context menu looks and moves the same: a card at the anchor (left edge, or right edge when alignRight) that flips
@@ -2162,8 +2166,18 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
         }
     } else {
         size_t nearbyStart = 0;
-        homeRows_ = buildHomeRows(nearbyStart);
-        if (homeSel_ >= static_cast<int>(homeRows_.size())) homeSel_ = -1;
+        const std::vector<HomeRow> before = std::exchange(homeRows_, buildHomeRows(nearbyStart));
+        for (int* at : { &homeSel_, &homeLastClickRow_ }) {   // both stay on their desk when the list changes, or on none
+            if (*at < 0 || *at >= static_cast<int>(before.size())) {
+                *at = -1;
+                continue;
+            }
+            const HomeRow& was = before[static_cast<size_t>(*at)];
+            const auto now = std::find_if(homeRows_.begin(), homeRows_.end(), [&](const HomeRow& r) {
+                return r.deskId == was.deskId && (was.deskId > 0 || r.endpoint == was.endpoint);
+            });
+            *at = now == homeRows_.end() ? -1 : static_cast<int>(now - homeRows_.begin());
+        }
 
         if (homeRows_.empty()) {
             const bool nothingAtAll = identity_.recentSessions().empty() && network_.discoveredPeers().empty();
@@ -5338,7 +5352,11 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     std::vector<ShortcutRow> rows = {
         { "Ctrl + F", "Search" },
         { "F2", "Rename & tags" },
+#if defined(__APPLE__)
+        { "Fn + Delete", "Remove the selected desk" },   // a Mac's own Delete key is Backspace
+#else
         { "Delete", "Remove the selected desk" },
+#endif
         { "F5", "Look for desks on this network" },
         { "Ctrl + Backspace", "Delete the last word" },
         { "F11", "Full screen" },
@@ -5593,7 +5611,7 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
                [this]() { closeDeskEdit(); }, ui::FontRole::Heading);
     my += 34.0f;
 
-    std::string idText = "Desk " + CryptoUtils::formatDeskId(editingDeskId_);
+    std::string idText = "Desk " + CryptoUtils::formatDeskId(editingDesk_.deskId);
     drawText(idText, { mx, my, mrx, my + 18.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     my += 24.0f;
 
@@ -7641,7 +7659,7 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
     UiRect r = UiRect{ (width - bw) * 0.5f, height - bh - 22.0f, (width + bw) * 0.5f, height - 22.0f }.offset(0.0f, slideY);
-    if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { toastExpireTick_ = 0; }, false });   // a click closes it
+    if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { if (!toastAction_) toastExpireTick_ = 0; }, false });   // a click closes it, but not beside its button
 
     canvas_->pushOpacity(alpha);
     drawCardShadow(r, bh * 0.5f, 1.2f);
@@ -8425,7 +8443,10 @@ void AppUi::onCharInput(char16_t ch) {
 }
 
 void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended) {
-    if (!isDown && vk == shortcutHeld_) shortcutHeld_ = 0;
+    if (shortcutHeld_ != 0 && vk == shortcutHeld_) {
+        if (isDown) return;   // the key repeats while it is down, also once Ctrl and Alt are up
+        shortcutHeld_ = 0;
+    }
     if (guideKeyHeld_ != 0 && vk == guideKeyHeld_) {   // still down from the welcome card or the tour, or let go
         if (!isDown) guideKeyHeld_ = 0;
         return;
@@ -8521,7 +8542,8 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 }
             }
             if (vk == VK_F5) {
-                refreshNearby();
+                const bool wait = shell_->nowMs() <= toastExpireTick_ && (toastText_ == kLookingForDesks || (toastAction_ && toastAction_->label == "Undo"));
+                if (!wait) refreshNearby();   // held F5 asks once, and an Undo is not lost
                 return;
             }
             if (vk == 'F' && ctrl && !other) {
@@ -8737,7 +8759,6 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         // Remote Hotkeys: Ctrl+Alt+[1-9], Ctrl+Alt+0, Ctrl+Alt+G, Ctrl+Alt+L, Ctrl+Alt+D, Ctrl+Alt+Del
         if (activeTab_ == ActiveTab::RemoteSession && ctrlAlt) {
             if (vk == 'S' || (vk == 'C' && !anyModalActive())) {
-                if (shortcutHeld_ == vk) return;   // the key repeats while it is down
                 shortcutHeld_ = vk;
                 if (vk == 'S') saveRemoteScreenshot();
                 else toggleChat();
@@ -8883,7 +8904,16 @@ void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
         network_.disconnectViewer();
     }
     // What the PC of the session being left proved stays with its tab, for going back to it
-    if (SessionTab* left = sessionTabs_.getTab(dialedTabId_)) left->hostKey = network_.viewerHostKey();
+    SessionTab* left = sessionTabs_.getTab(dialedTabId_);
+    if (left) left->hostKey = network_.viewerHostKey();
+    if (dialedTabId_ != newTab->id) {   // a command in the terminal box never goes along to another desk
+        terminalInputText_.clear();
+        for (SessionTab* tab : { left, newTab }) {
+            if (!tab) continue;
+            tab->termAt = tab->termHistory.size();
+            tab->termDraft.clear();
+        }
+    }
     dialedTabId_ = newTab->id;
     if (!isSameDesk) {
         hardResetViewerUiState();
@@ -8945,6 +8975,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         prevViewerState_ = ViewerConnectionState::Disconnected;
         network_.disconnectViewer();
         hardResetViewerUiState();
+        terminalInputText_.clear();
     }
 
     sessionTabs_.closeTab(tabId);
@@ -9106,7 +9137,7 @@ void AppUi::saveRemoteScreenshot() {
     std::string fileName;
     if (saveBgraSnapshotToBmp(frameBufferBgra_.data(), frameBufferBgra_.size(), frameBufferW_, frameBufferH_, "Screenshot", fileName)) {
         showToast("Saved " + fileName, false, 6000);
-        toastAction_ = { "Open folder", [this, dir = std::filesystem::path(network_.fileTransferManager().receiveDirectory())]() { shell_->openFolder(dir); } };
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(network_.fileTransferManager().receiveDirectory())]() { shell_->openFolder(dir); } };
     } else {
         showToast("Couldn't save the screenshot", true);
     }
@@ -9143,7 +9174,7 @@ void AppUi::toggleScreenRecording() {
         } else {
             showToast("Recording saved: " + fname + "", false, 6000);
         }
-        toastAction_ = { "Open folder", [this, dir = std::filesystem::path(path).parent_path()]() { shell_->openFolder(dir); } };
+        toastAction_ = { "Open folder", [this, dir = std::filesystem::absolute(path).parent_path()]() { shell_->openFolder(dir); } };
         shell_->invalidate();
     } else {
         if (frameBufferBgra_.empty() || frameBufferW_ <= 0 || frameBufferH_ <= 0) {
@@ -9996,6 +10027,7 @@ void AppUi::onTick() {
             }
         }
     } else if (vStats.state == ViewerConnectionState::Disconnected || vStats.state == ViewerConnectionState::Error) {
+        if (prevViewerState_ != vStats.state) terminalInputText_.clear();
         if (SessionTab* ended = sessionTabs_.activeTab()) {   // what was typed goes with the session
             ended->termHistory.clear();
             ended->termAt = 0;
@@ -10671,7 +10703,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         showRunTaskModal_ = true;
     } else if (name == "modal_address_book") {
         showAddressBookEditModal_ = true;
-        editingDeskId_ = 111222333;
+        editingDesk_.deskId = 111222333;
         editAliasInput_ = "Office Workstation";
     } else if (name == "modal_pair_offer") {
         showPairOfferModal_ = true;
