@@ -238,7 +238,8 @@ void testCloakCoversWgc() {
         shown += window.shownIn(g.capturer, red, place) || window.shownIn(g.capturer, blue, place);
         return false;
     }, 500);
-    TEST_ASSERT(g.capturer.usingWgc() && shown == 0);
+    TEST_ASSERT(shown == 0);
+    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc(); }, 6000));
     TEST_ASSERT(window.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E), place));
     TEST_ASSERT(g.capturer.currentMonitor().x == place.x && g.capturer.currentMonitor().y == place.y);
     g.capturer.privacyCloak().setEnabled(false);
@@ -257,7 +258,7 @@ struct FpsHiddenWindow {
     std::atomic<bool> gone{ false };    // the black one may go too
     std::atomic<int> turns{ 0 };
     std::thread thread;
-    enum class Does { Moves, OpensAndCloses, ClosesSlowly, Minimizes, ChangesTitle };
+    enum class Does { Moves, OpensAndCloses, ClosesSlowly, Minimizes, GoesToTray, ChangesTitle };
     explicit FpsHiddenWindow(Does does) {
         thread = std::thread([this, does] {
             for (const auto& [name, colour] : { std::pair{ L"CppDeskFpsBack", RGB(0, 0, 0) }, std::pair{ L"CppDeskFpsHidden", RGB(255, 0, 255) } }) {
@@ -272,7 +273,7 @@ struct FpsHiddenWindow {
                                               kBack.left, kBack.top, kBack.right - kBack.left, kBack.bottom - kBack.top, nullptr, nullptr, nullptr, nullptr);
             ShowWindow(back, SW_SHOWNOACTIVATE);
             UpdateWindow(back);
-            const bool framed = does == Does::ClosesSlowly || does == Does::Minimizes;   // these are the ones Windows animates
+            const bool framed = does == Does::ClosesSlowly || does == Does::Minimizes || does == Does::GoesToTray;   // these are the ones Windows animates
             HWND hidden = nullptr;
             const auto open = [&](int x, const wchar_t* title) {
                 hidden = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | (framed ? 0 : WS_EX_TOOLWINDOW), L"CppDeskFpsHidden", title,
@@ -318,6 +319,11 @@ struct FpsHiddenWindow {
                     break;
                 case Does::Minimizes:
                     ShowWindow(hidden, i % 2 ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
+                    rest(500);
+                    break;
+                case Does::GoesToTray:   // two steps at once, there and back
+                    ShowWindow(hidden, SW_SHOWMINNOACTIVE);
+                    ShowWindow(hidden, i % 2 ? SW_HIDE : SW_SHOWNOACTIVATE);
                     rest(500);
                     break;
                 case Does::ChangesTitle:   // shows its secret only while the title says so
@@ -366,14 +372,14 @@ void testHiddenWindowNeverShows() {
             continue;
         }
         for (const auto& [does, name] : { std::pair{ Does::Moves, "moves" }, std::pair{ Does::OpensAndCloses, "opens and closes" }, std::pair{ Does::ClosesSlowly, "closes slowly" },
-                                          std::pair{ Does::Minimizes, "minimizes" }, std::pair{ Does::ChangesTitle, "changes title" } }) {
+                                          std::pair{ Does::Minimizes, "minimizes" }, std::pair{ Does::GoesToTray, "goes to the tray" }, std::pair{ Does::ChangesTitle, "changes title" } }) {
             FpsGrab g;
             g.capturer.privacyCloak().setCustomKeywords("fps payroll");
             g.capturer.privacyCloak().setEnabled(true);
             g.capturer.refuseDuplicationForTest(wgc);
             g.once(true);
             FpsHiddenWindow window(does);
-            int pictures = 0, tries = 0, shown = 0;
+            int pictures = 0, tries = 0, shown = 0, viaWgc = 0, viaDuplication = 0;
             for (const int turns : { 3, 6, 9, 12 }) {   // on a busy PC it takes as long as it takes
                 if (!wgc) g.capturer.refuseDuplicationForTest(false);
                 const uint64_t from = GetTickCount64();
@@ -381,10 +387,12 @@ void testHiddenWindowNeverShows() {
                     ++tries;
                     if (!g.once()) continue;
                     ++pictures;
+                    viaWgc += g.capturer.usingWgc();
+                    viaDuplication += g.capturer.usingDxgi();
                     shown += FpsHiddenWindow::magentaPixels(g.capturer) > 0;
                 }
             }
-            std::cout << "[FPS] a hidden window " << name << ", " << (wgc ? "WGC" : "GDI") << ": in " << shown << " of " << pictures << " pictures, " << tries - pictures << " skipped\n" << std::flush;
+            std::cout << "[FPS] a hidden window " << name << ", " << (wgc ? "WGC" : "GDI") << ": in " << shown << " of " << pictures << " pictures, " << tries - pictures << " skipped; WGC ran for " << viaWgc << ", duplication for " << viaDuplication << "\n" << std::flush;
             TEST_ASSERT(shown == 0);
             TEST_ASSERT(pictures >= 12 && window.turns >= 12);
 
@@ -396,7 +404,7 @@ void testHiddenWindowNeverShows() {
                 const auto from = g.capturer.currentFrameBgra().begin() + (static_cast<size_t>(FpsHiddenWindow::kTop + 60 - m.y) * g.capturer.frameWidth() + back.left - m.x) * 4;
                 return std::all_of(from, from + (back.right - back.left) * 4, [i = 0](uint8_t v) mutable { return i++ % 4 == 3 || v == 0; });
             };
-            TEST_ASSERT(g.until(black));
+            TEST_ASSERT(g.until(black, 10000));
         }
     }
 }
@@ -416,6 +424,46 @@ void testMonitorPlaceWithoutWgc() {
     TEST_ASSERT(g.capturer.currentMonitor().x == place.x && g.capturer.currentMonitor().y == place.y);
     TEST_ASSERT(window.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E), place));
 }
+
+void testCaptureAfterMonitorMoved() {
+    std::cout << "[FPS] after a monitor has moved the capture starts again...\n" << std::flush;
+    if (!fpsWgcWorksHere()) {
+        std::cout << "  not available here\n";
+        return;
+    }
+    const COLORREF red = RGB(200, 40, 90), blue = RGB(30, 60, 220);
+    FpsColourWindow window(L"fps", blue);
+    FpsGrab g;
+    g.capturer.refuseDuplicationForTest(true);
+    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc() && window.shownIn(g.capturer, blue); }, 6000));
+    const MonitorDesc place = g.capturer.currentMonitor();
+    window.paint(red);
+    Sleep(200);
+    g.capturer.holdWgcPictureForTest();   // the red one waits
+    window.paint(blue);
+    Sleep(100);
+    g.capturer.misplaceMonitorForTest();
+    for (int i = 0; i < 3; ++i) {
+        g.once();
+        TEST_ASSERT(window.shownIn(g.capturer, blue, place));
+    }
+    TEST_ASSERT(g.until([&] { return g.capturer.usingWgc(); }, 6000));
+}
+
+void testFrameSizeAfterDrop() {
+    std::cout << "[FPS] the frame keeps its size and its buffer together...\n" << std::flush;
+    FpsGrab g;
+    g.capturer.refuseDuplicationForTest(false);
+    TEST_ASSERT(g.once(true));
+    const auto together = [&] { return g.capturer.currentFrameBgra().size() == static_cast<size_t>(g.capturer.frameWidth()) * g.capturer.frameHeight() * 4; };
+    TEST_ASSERT(together());
+    g.capturer.gdiFailsForTest(true);
+    g.capturer.dropPictureForTest(640, 360);
+    TEST_ASSERT(!g.once() || together());
+    TEST_ASSERT(!g.once());   // still owed
+    g.capturer.gdiFailsForTest(false);
+    TEST_ASSERT(g.once() && !g.tiles.empty() && together() && g.capturer.frameWidth() == 640);
+}
 #endif
 
 void testFps() {
@@ -429,5 +477,7 @@ void testFps() {
     testCloakCoversWgc();
     testHiddenWindowNeverShows();
     testMonitorPlaceWithoutWgc();
+    testCaptureAfterMonitorMoved();
+    testFrameSizeAfterDrop();
 #endif
 }

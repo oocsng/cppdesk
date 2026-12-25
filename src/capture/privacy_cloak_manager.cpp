@@ -138,10 +138,6 @@ const std::vector<std::wstring>& PrivacyCloakManager::defaultSensitiveKeywords()
     return s_defaults;
 }
 
-PrivacyCloakManager::PrivacyCloakManager() {
-    keywords_ = defaultSensitiveKeywords();
-}
-
 void PrivacyCloakManager::setCustomKeywords(const std::string& commaSeparated) {
     std::lock_guard<std::mutex> lock(mutex_);
     keywords_.clear();
@@ -189,6 +185,8 @@ class PrivacyCloakManager::WindowWatch {
 public:
     // Windows still draws a window after it has closed (165 ms measured) or changed size (300 ms)
     static constexpr uint64_t kLingerMs = 400;
+    // With every processor busy the closing animation came up to 2.4 s late
+    static constexpr uint64_t kClosedLingerMs = 3000;
 
     explicit WindowWatch(const PrivacyCloakManager& cloak) : cloak_(cloak) {
         thread_ = std::thread([this] { run(); });
@@ -221,11 +219,14 @@ private:
         uint64_t until;
     };
 
-    Window read(HWND hwnd) const {
-        if (!IsWindowVisible(hwnd)) return {};
+    bool matches(HWND hwnd) const {
         wchar_t title[256] = {};
         // Not GetWindowText: that one waits for the window's thread when it is ours
-        if (InternalGetWindowText(hwnd, title, 256) <= 0 || !cloak_.matchesSensitiveTitle(title)) return {};
+        return InternalGetWindowText(hwnd, title, 256) > 0 && cloak_.matchesSensitiveTitle(title);
+    }
+
+    Window read(HWND hwnd) const {
+        if (!IsWindowVisible(hwnd) || !matches(hwnd)) return {};
         DWORD cloaked = 0;
         if (IsIconic(hwnd) || (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) return { State::Away, {} };
         Window w{ State::Shown, {} };
@@ -241,7 +242,7 @@ private:
         const uint64_t now = GetTickCount64();
         if (was.state == State::Shown) {
             std::erase_if(past_, [&](const Past& p) { return p.until + 5000 < now; });
-            past_.push_back({ hwnd, was.rect, now });
+            past_.push_back({ hwnd, was.rect, now + (IsWindowVisible(hwnd) ? kLingerMs : kClosedLingerMs) });
         }
         // Windows draws it flying to or from the taskbar, or sliding in with its desktop
         if (was.state != State::Gone && is.state != State::Gone && is.state != was.state) flight_ = now;
@@ -277,7 +278,7 @@ private:
         }
         Cover cover;
         for (const Past& p : past_) {
-            if (p.until + kLingerMs < since) continue;
+            if (p.until < since) continue;
             RECT& box = boxes[p.hwnd];
             UnionRect(&box, &box, &p.rect);
             cover.lingers = true;
@@ -293,14 +294,19 @@ private:
     void run() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);   // to see each place before the next one
         current_ = this;
-        const auto onEvent = [](HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
+        const auto onEvent = [](HWINEVENTHOOK, DWORD event, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
+            // The window may be hidden again by now, and then its state says nothing about the flight
+            if (event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND) {
+                if (current_->windows_.contains(hwnd) || current_->matches(hwnd)) current_->flight_ = GetTickCount64();
+            }
             if (hwnd && object == OBJID_WINDOW && child == CHILDID_SELF && (current_->windows_.contains(hwnd) || GetAncestor(hwnd, GA_ROOT) == hwnd)) current_->look(hwnd);
         };
-        HWINEVENTHOOK hooks[3];
+        HWINEVENTHOOK hooks[4];
         size_t n = 0;
         for (const auto& [first, last] : { std::pair<DWORD, DWORD>{ EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE }, { EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE },
-                                           { EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED } }) {
+                                           { EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED }, { EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND } }) {
             hooks[n++] = SetWinEventHook(first, last, nullptr, onEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+            if (!hooks[n - 1]) OutputDebugStringW(L"CppDesk: a window event hook failed, windows are read once per picture\n");
         }
         MSG msg;
         PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);   // makes the queue
@@ -351,6 +357,7 @@ void PrivacyCloakManager::watch() {}
 PrivacyCloakManager::Cover PrivacyCloakManager::cover(uint64_t) { return {}; }
 #endif
 
+PrivacyCloakManager::PrivacyCloakManager() : keywords_(defaultSensitiveKeywords()) {}
 PrivacyCloakManager::~PrivacyCloakManager() = default;
 
 void PrivacyCloakManager::redactCaptureBuffer(

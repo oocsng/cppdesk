@@ -27,7 +27,7 @@ public:
     // has ended (the monitor or the graphics device is gone, or no first picture came within a second). Without a new one,
     // bgra, w and h are left alone.
     bool copyLatest(std::vector<uint8_t>& bgra, int& w, int& h, bool& isNew);
-    void withholdPicturesForTest();   // while running
+    void withholdPicturesForTest(bool keepWaiting = false);   // while running
 
 private:
     struct Impl;
