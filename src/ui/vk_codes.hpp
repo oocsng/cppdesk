@@ -6,6 +6,9 @@
 #ifndef VK_LBUTTON
 #define VK_LBUTTON 0x01
 #endif
+#ifndef VK_BACK
+#define VK_BACK 0x08
+#endif
 #ifndef VK_TAB
 #define VK_TAB 0x09
 #endif
