@@ -142,7 +142,7 @@ AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int lo
 
 bool isBlack(const std::vector<uint8_t>& bgra) {
     size_t lit = 0;
-    for (size_t i = 0; i + 3 < bgra.size(); i += 4) lit += std::max({ bgra[i], bgra[i + 1], bgra[i + 2] }) > 24;
+    for (size_t i = 0; i + 3 < bgra.size(); i += 4) lit += std::max({ bgra[i], bgra[i + 1], bgra[i + 2] }) > 40;   // a window the privacy cloak hides is 30
     return lit * 2000 < bgra.size() / 4;   // a few words on a black console are something to see
 }
 

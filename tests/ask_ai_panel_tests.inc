@@ -92,6 +92,7 @@ void testAskPicture() {
     TEST_ASSERT(pic.w == 400 && pic.h == 200);
 
     TEST_ASSERT(ai::isBlack(flat(400, 200, 0, 0, 0)) && ai::isBlack(flat(400, 200, 12, 12, 12)) && !ai::isBlack(px));
+    TEST_ASSERT(ai::isBlack(flat(400, 200, 0x1E, 0x1E, 0x1E)));   // what the privacy cloak paints over a hidden window
     std::vector<uint8_t> console = flat(1000, 1000, 0, 0, 0);
     for (int i = 0; i < 2000; ++i) console[static_cast<size_t>(i) * 1700 + 2] = 220;
     TEST_ASSERT(!ai::isBlack(console));
@@ -282,6 +283,12 @@ void testAskTalk() {
         s.answer("A" + std::to_string(i));
     }
     TEST_ASSERT(s.ai->asked.back().turns.size() == 10 && s.ai->asked.back().turns.back().question == "Q11" && s.ai->asked.back().turns.front().question == "Q2");
+
+    // Settings is not under the panel, and no box out of sight has the keyboard
+    TEST_ASSERT(s.click("field_ask_question") && s.ask("Key?"));
+    s.ai->say("", true, AiFail::KeyWrong);
+    s.tick();
+    TEST_ASSERT(s.click("ask_settings") && s.b.app->activeTabForTest() == ActiveTab::Settings && !s.b.has("drawer_tab_ask"));
 }
 
 void testAskCopyAndNote() {
