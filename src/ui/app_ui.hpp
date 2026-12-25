@@ -496,6 +496,7 @@ private:
         float alpha = 1.0f);
     void updateTotpQrMatrix();
     void drawTotpChallengeModal(float clientW, float clientH);
+    void submitTotpCode();
 
     // Input & interaction handlers
     void onMouseWheel(int delta);
@@ -1003,6 +1004,7 @@ private:
     float                   totpModalAnimVel_ = 0.0f;
     std::string             totpModalInput_;
     std::string             totpModalError_;
+    bool                    totpSent_ = false;         // the code in the box is on its way
 
     // Remote File Synchronization UI State
     std::string             syncLocalPathEdit_;

@@ -320,13 +320,17 @@ bool AppUi::stepAnimations(float dt) {
     if (waitingTotp && !showTotpModal_) {
         showTotpModal_ = true;
         totpModalInput_.clear();
-        totpModalError_.clear();
+        const std::string status = network_.viewerStats().statusMessage;
+        totpModalError_ = status.starts_with("Incorrect") ? status : "";
+        totpSent_ = false;
         focusedField_ = FocusedField::TotpModalCode;
     } else if (!waitingTotp && showTotpModal_) {
         showTotpModal_ = false;
     } else if (waitingTotp && showTotpModal_) {
         const auto& vs = network_.viewerStats();
-        if (!vs.statusMessage.empty() && vs.statusMessage.starts_with("Incorrect") && totpModalError_ != vs.statusMessage) {
+        if (totpSent_ && vs.statusMessage.starts_with("Incorrect")) {   // the next try starts with an empty box
+            totpSent_ = false;
+            totpModalInput_.clear();
             totpModalError_ = vs.statusMessage;
         }
     }
@@ -7363,6 +7367,17 @@ void AppUi::updateTotpQrMatrix() {
     totpQrMatrixSize_ = qr.size();
 }
 
+void AppUi::submitTotpCode() {
+    if (totpSent_) return;   // the sixth digit sent it, and Enter often follows
+    if (totpModalInput_.size() == 6) {
+        totpSent_ = true;
+        totpModalError_.clear();
+        network_.submitViewerTotpCode(totpModalInput_);
+    } else if (!totpModalInput_.empty() || totpModalError_.empty()) {   // an empty box after a wrong code: that message stays
+        totpModalError_ = "Enter all 6 digits.";
+    }
+}
+
 void AppUi::drawTotpChallengeModal(float clientW, float clientH) {
     if (!showTotpModal_ && totpModalAnimT_ <= 0.004f) return;
 
@@ -7425,14 +7440,7 @@ void AppUi::drawTotpChallengeModal(float clientW, float clientH) {
 
     UiRect verifyBtn = { cancelBtn.right + 12.0f, my, mrx, my + 36.0f };
     drawButton("modal_totp_submit", verifyBtn, "Connect",
-               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-                   if (totpModalInput_.size() == 6) {
-                       network_.submitViewerTotpCode(totpModalInput_);
-                       totpModalError_.clear();
-                   } else {
-                       totpModalError_ = "Enter all 6 digits.";
-                   }
-               }, ui::FontRole::Small);
+               COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() { submitTotpCode(); }, ui::FontRole::Small);
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
@@ -8455,12 +8463,7 @@ void AppUi::onCharInput(char16_t ch) {
                 totpEnrollFeedback_ = "Enter all 6 digits.";
             }
         } else if (focusedField_ == FocusedField::TotpModalCode) {
-            if (totpModalInput_.size() == 6) {
-                network_.submitViewerTotpCode(totpModalInput_);
-                totpModalError_.clear();
-            } else {
-                totpModalError_ = "Enter all 6 digits.";
-            }
+            submitTotpCode();
         } else if (showAddressBookEditModal_) {
             saveDeskEdit();
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to connect to the selected desk
@@ -8516,6 +8519,8 @@ void AppUi::onCharInput(char16_t ch) {
     } else if (focusedField_ == FocusedField::OmnibarInput && bufferModified) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
+    } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
+        submitTotpCode();
     }
 
     shell_->invalidate();

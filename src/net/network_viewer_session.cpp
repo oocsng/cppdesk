@@ -119,6 +119,10 @@ void NetworkEngine::disconnectViewer() {
 }
 
 void NetworkEngine::submitViewerTotpCode(const std::string& code) {
+    {   // before the code goes out, so "Incorrect" is always about this one
+        std::lock_guard<std::mutex> lock(viewerStatsMutex_);
+        viewerStats_.statusMessage = "Checking the code...";
+    }
     std::lock_guard<std::mutex> lock(viewerTotpMutex_);
     viewerTotpCode_ = code;
     viewerTotpSubmitted_ = true;
@@ -795,6 +799,12 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     if (code == AuthResultCode::TotpRequired || code == AuthResultCode::TotpInvalid) {
                         setSocketTimeoutMs(toWinSock(vSock), 50000);
                         while (viewerActive_.load()) {
+                            {   // before the dialog can answer
+                                std::lock_guard<std::mutex> lock(viewerTotpMutex_);
+                                viewerTotpSubmitted_ = false;
+                                viewerTotpCancelled_ = false;
+                                viewerTotpCode_.clear();
+                            }
                             setStatus(ViewerConnectionState::WaitingTotp,
                                       (code == AuthResultCode::TotpInvalid)
                                           ? "Incorrect code. Try again."
@@ -804,9 +814,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             std::string codeToSend;
                             {
                                 std::unique_lock<std::mutex> lock(viewerTotpMutex_);
-                                viewerTotpSubmitted_ = false;
-                                viewerTotpCancelled_ = false;
-                                viewerTotpCode_.clear();
                                 bool signaled = viewerTotpCv_.wait_for(lock, std::chrono::seconds(45), [&]() {
                                     return viewerTotpSubmitted_ || viewerTotpCancelled_ || !viewerActive_.load();
                                 });

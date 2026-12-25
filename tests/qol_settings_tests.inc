@@ -308,6 +308,37 @@ void testSetWindowTitles() {
     TEST_ASSERT(b.id.settings().privacyCloakKeywords == "vault, bank" && drawsText(b.settle(), "Window titles saved"));
 }
 
+void testSetCodeSendsItself() {
+    SetLockedHost host(5613, true);
+    UiBench b(5614);
+    b.net->setClipboardSyncEnabled(false);
+    TEST_ASSERT(b.net->startViewerOnly() && host.dial(b, "Qol-Secret#26"));
+    TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));
+    const std::string right = host.host.id.totpManager().generateCode();
+    int wrong = 0;
+    for (const char* code : { "111111", "222222" }) {
+        if (right == code) continue;
+        ++wrong;
+        b.app->onText(std::string(code, 5));
+        b.settle();
+        TEST_ASSERT(b.net->viewerStats().statusMessage != "Checking the code...");
+        b.app->onText(code + 5);
+        b.app->onText("\r");   // out of habit: sent once all the same
+        TEST_ASSERT(fixHWait([&] { return b.net->viewerStats().statusMessage.starts_with("Incorrect"); }, 5000));
+        const std::string ops = b.settle();
+        TEST_ASSERT(drawsText(ops, "000000") && !drawsText(ops, code) && drawsText(ops, "Incorrect code. Try again."));   // an empty box
+        b.app->onText("\r");
+        TEST_ASSERT(drawsText(b.settle(), "Incorrect code. Try again."));
+    }
+    TEST_ASSERT(wrong > 0);
+    const std::string was = ClipboardManager::getClipboardUtf8();
+    ClipboardManager::setClipboardUtf8(right.substr(0, 3) + " " + right.substr(3));
+    b.app->onText("\x16");
+    ClipboardManager::setClipboardUtf8(was);
+    TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Connected));   // three tries are all it allows
+    b.net->disconnectViewer();
+}
+
 } // namespace
 
 void testQolSettings() {
@@ -319,4 +350,5 @@ void testQolSettings() {
     testSetTwoFactorAsks();
     testSetNetworkPage();
     testSetWindowTitles();
+    testSetCodeSendsItself();
 }
