@@ -8420,7 +8420,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
                 }
                 return;
             }
-            if (remoteInputEnabled_) {
+            if (remoteInputEnabled_ && shell_->nowMs() >= retryClickUntilMs_) {
                 if (isDown) {
                     remoteCanvasPressedMask_ |= static_cast<uint8_t>(1u << static_cast<uint8_t>(btn));
                     flushPendingMouseMove();
