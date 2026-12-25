@@ -90,6 +90,10 @@ const BuiltInFont& builtInFont(IDWriteFactory* dwrite) {
 } // namespace
 
 D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwrite_(dwrite) {
+    if (d2d_) {
+        constexpr D2D1_CAP_STYLE cap = D2D1_CAP_STYLE_ROUND;
+        d2d_->CreateStrokeStyle(D2D1::StrokeStyleProperties(cap, cap, cap, D2D1_LINE_JOIN_ROUND), nullptr, 0, &round_);
+    }
     if (!dwrite_) return;
     const BuiltInFont& inter = builtInFont(dwrite_);
     const wchar_t* const ui = inter.fonts ? inter.family.c_str() : L"Segoe UI";
@@ -125,6 +129,7 @@ D2DCanvas::~D2DCanvas() {
     for (auto& kv : texts_) release(kv.second.text);
     for (auto*& f : formats_) release(f);
     release(digits_);
+    release(round_);
 }
 
 void D2DCanvas::attach(ID2D1RenderTarget* rt, float /*dpiScale*/) {
@@ -271,7 +276,7 @@ void D2DCanvas::fillPath(const Path& p, Color c) {
 void D2DCanvas::strokePath(const Path& p, Color c, float width) {
     if (!rt_ || !brush_) return;
     if (ID2D1PathGeometry* geo = buildGeometry(p, false)) {
-        rt_->DrawGeometry(geo, brush(c), width);
+        rt_->DrawGeometry(geo, brush(c), width, round_);
         geo->Release();
     }
 }

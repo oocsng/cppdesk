@@ -529,25 +529,44 @@ void AppUi::drawSparkline(const UiRect& r, const float* values, size_t count, fl
     }
 }
 
-void AppUi::drawIconStar(float cx, float cy, float radius, bool filled, ui::Color color) {
+// A closed shape of straight lines between the points, with every corner rounded
+static ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
+    ui::Path p;
+    const size_t n = pts.size();
+    for (size_t i = 0; i < n; ++i) {
+        const ui::Point a = pts[(i + n - 1) % n], at = pts[i], b = pts[(i + 1) % n];
+        const float la = std::hypot(a.x - at.x, a.y - at.y), lb = std::hypot(b.x - at.x, b.y - at.y);
+        const ui::Point ua = { (a.x - at.x) / la, (a.y - at.y) / la }, ub = { (b.x - at.x) / lb, (b.y - at.y) / lb };
+        const float half = std::tan(0.5f * std::acos(std::clamp(ua.x * ub.x + ua.y * ub.y, -1.0f, 1.0f)));
+        const float d = std::min({ radius / half, la * 0.5f, lb * 0.5f });   // from the corner to where the arc begins
+        if (i == 0) p.moveTo(at.x + ua.x * d, at.y + ua.y * d);
+        else p.lineTo(at.x + ua.x * d, at.y + ua.y * d);
+        p.arcTo(at.x + ub.x * d, at.y + ub.y * d, d * half, ua.y * ub.x - ua.x * ub.y > 0.0f, false);
+    }
+    p.close();
+    return p;
+}
+
+void AppUi::drawIconStar(float cx, float cy, float radius, ui::Color fill, ui::Color color) {
     if (!canvas_) return;
     ui::Transform2D oldXform = canvas_->transform();
     canvas_->setTransform(ui::Transform2D::scale(radius, radius, 0.0f, 0.0f) *
                           ui::Transform2D::translation(cx, cy) *
                           oldXform);
-    if (filled) {
-        canvas_->fillPath(unitStar_, color);
-    }
-    float strokeThick = (radius > 0.001f) ? (1.3f / radius) : 1.3f;
+    canvas_->fillPath(unitStar_, fill);
+    float strokeThick = (radius > 0.001f) ? (1.5f / radius) : 1.5f;
     canvas_->strokePath(unitStar_, color, strokeThick);
     canvas_->setTransform(oldXform);
 }
 
 void AppUi::drawIconClose(float cx, float cy, float halfSize, ui::Color color, float strokeWidth) {
     if (!canvas_) return;
-    brushColor_ = color;
-    canvas_->drawLine((ui::Point{cx - halfSize, cy - halfSize}).x, (ui::Point{cx - halfSize, cy - halfSize}).y, (ui::Point{cx + halfSize, cy + halfSize}).x, (ui::Point{cx + halfSize, cy + halfSize}).y, brushColor_, strokeWidth);
-    canvas_->drawLine((ui::Point{cx + halfSize, cy - halfSize}).x, (ui::Point{cx + halfSize, cy - halfSize}).y, (ui::Point{cx - halfSize, cy + halfSize}).x, (ui::Point{cx - halfSize, cy + halfSize}).y, brushColor_, strokeWidth);
+    ui::Path p;
+    p.moveTo(cx - halfSize, cy - halfSize);
+    p.lineTo(cx + halfSize, cy + halfSize);
+    p.moveTo(cx + halfSize, cy - halfSize);
+    p.lineTo(cx - halfSize, cy + halfSize);
+    canvas_->strokePath(p, color, strokeWidth);
 }
 
 void AppUi::releaseImage(ui::ImageId& id) {
@@ -695,7 +714,7 @@ void AppUi::drawIconButton(const std::string& id, const UiRect& r, UiIcon icon, 
     drawButton(id, r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, std::move(onClick));
     const UiRect ar = getWidgetAnimRect(id, r);
     drawIcon(icon, ar.centerX(), ar.centerY(), on ? COL_TEXT_ACCENT : lerpColor(COL_TEXT_SECONDARY, COL_TEXT_PRIMARY, hT),
-             ar.height() / r.height());
+             ar.height() / r.height(), on);
     activeTooltips_.push_back({ r, name, id });
 }
 
@@ -754,17 +773,18 @@ void AppUi::drawWindowButtons(float width) {
         if (shell_->windowMaximized()) {   // two sheets: back to a window
             strokeRoundRect({ cx - 5.0f, cy - 3.0f, cx + 3.0f, cy + 5.0f }, 1.5f, c, 1.0f);
             ui::Path back;
-            back.moveTo(cx - 2.5f, cy - 5.0f);
+            back.moveTo(cx - 2.0f, cy - 5.0f);
             back.lineTo(cx + 3.0f, cy - 5.0f);
             back.arcTo(cx + 5.0f, cy - 3.0f, 2.0f, true, false);
-            back.lineTo(cx + 5.0f, cy + 2.5f);
+            back.lineTo(cx + 5.0f, cy + 2.0f);
             canvas_->strokePath(back, c, 1.0f);
         } else {
             strokeRoundRect({ cx - 5.0f, cy - 5.0f, cx + 5.0f, cy + 5.0f }, 1.5f, c, 1.0f);
         }
     }
     const auto [cx, cy, c] = button("win_close", rgba(196, 43, 28), rgba(255, 255, 255));
-    drawIconClose(cx, cy, 5.0f, c, 1.0f);
+    canvas_->drawLine(cx - 5.0f, cy - 5.0f, cx + 5.0f, cy + 5.0f, c, 1.0f);
+    canvas_->drawLine(cx + 5.0f, cy - 5.0f, cx - 5.0f, cy + 5.0f, c, 1.0f);
 }
 
 ui::WindowArea AppUi::windowAreaAt(float x, float y) const {
@@ -1148,20 +1168,24 @@ void AppUi::drawFrame(float width, float height) {
     }
 }
 
-void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s) {
+void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s, bool strong) {
     const float w = 1.5f * s;
+    // Any more, and a line on the deep one falls under a contrast of 3:1 in a chosen row
+    const ui::Color deep = withAlpha(c, 0.27f), tint = strong ? deep : withAlpha(c, 0.17f);
     auto x = [&](float v) { return cx + v * s; };
     auto y = [&](float v) { return cy + v * s; };
-    auto line = [&](std::initializer_list<ui::Point> pts, bool closed = false) {
+    auto line = [&](std::initializer_list<ui::Point> pts) {
         ui::Path p;
-        bool first = true;
         for (const ui::Point& q : pts) {
-            if (first) p.moveTo(x(q.x), y(q.y));
+            if (p.segments().empty()) p.moveTo(x(q.x), y(q.y));
             else p.lineTo(x(q.x), y(q.y));
-            first = false;
         }
-        if (closed) p.close();
         canvas_->strokePath(p, c, w);
+    };
+    auto shape = [&](std::initializer_list<ui::Point> pts, float radius) {
+        std::vector<ui::Point> at;
+        for (const ui::Point& q : pts) at.push_back({ x(q.x), y(q.y) });
+        return softShape(at, radius * s);
     };
     auto arc = [&](ui::Point a, ui::Point b, float r, bool cw = true, bool large = false) {
         ui::Path p;
@@ -1169,131 +1193,170 @@ void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s) {
         p.arcTo(x(b.x), y(b.y), r * s, cw, large);
         canvas_->strokePath(p, c, w);
     };
-    auto box = [&](float l, float t, float r, float b, float radius) { strokeRoundRect({ x(l), y(t), x(r), y(b) }, radius * s, c, w); };
+    auto body = [&](const ui::Path& p) {
+        canvas_->fillPath(p, tint);
+        canvas_->strokePath(p, c, w);
+    };
+    auto patch = [&](float l, float t, float r, float b, float radius, ui::Color fill) { fillRoundRect({ x(l), y(t), x(r), y(b) }, radius * s, fill); };
+    auto box = [&](float l, float t, float r, float b, float radius) {
+        patch(l, t, r, b, radius, tint);
+        strokeRoundRect({ x(l), y(t), x(r), y(b) }, radius * s, c, w);
+    };
+    auto dot = [&](float dx, float dy, float r, ui::Color fill) { canvas_->fillEllipse(x(dx), y(dy), r * s, r * s, fill); };
+    auto ring = [&](float dx, float dy, float r) {
+        dot(dx, dy, r, tint);
+        canvas_->strokeEllipse(x(dx), y(dy), r * s, r * s, c, w);
+    };
     switch (icon) {
-        case UiIcon::Grid:
-            box(-7.5f, -7.5f, -1.3f, -1.3f, 1.6f); box(1.3f, -7.5f, 7.5f, -1.3f, 1.6f);
-            box(-7.5f, 1.3f, -1.3f, 7.5f, 1.6f); box(1.3f, 1.3f, 7.5f, 7.5f, 1.6f);
+        case UiIcon::Grid:   // two of the four are only colour
+            box(-7.25f, -7.25f, -1.75f, -1.75f, 1.8f);
+            box(1.75f, 1.75f, 7.25f, 7.25f, 1.8f);
+            patch(1.0f, -8.0f, 8.0f, -1.0f, 2.4f, deep);
+            patch(-8.0f, 1.0f, -1.0f, 8.0f, 2.4f, deep);
             break;
-        case UiIcon::Star: drawIconStar(cx, y(0.6f), 8.4f * s, false, c); break;
+        case UiIcon::Star: drawIconStar(cx, y(0.6f), 8.4f * s, tint, c); break;
         case UiIcon::Nearby:
-            canvas_->fillEllipse(cx, y(5.6f), 1.6f * s, 1.6f * s, c);
-            arc({ -3.5f, 2.1f }, { 3.5f, 2.1f }, 4.95f);
-            arc({ -6.7f, -1.1f }, { 6.7f, -1.1f }, 9.5f);
+            dot(0.0f, 0.0f, 4.5f, deep);
+            dot(0.0f, 0.0f, 1.75f, c);
+            for (float side : { -1.0f, 1.0f }) arc({ 4.9f * side, -5.34f }, { 4.9f * side, 5.34f }, 7.25f, side > 0.0f);
             break;
         case UiIcon::Tag:
-            line({ { -7.5f, -7.0f }, { 0.0f, -7.0f }, { 7.5f, 0.5f }, { 0.5f, 7.5f }, { -7.5f, 0.0f } }, true);
-            canvas_->fillEllipse(x(-3.9f), y(-3.5f), 1.3f * s, 1.3f * s, c);
+            body(shape({ { -6.25f, -6.25f }, { 0.4f, -6.25f }, { 7.2f, 0.55f }, { 0.55f, 7.2f }, { -6.25f, 0.4f } }, 1.8f));
+            dot(-2.8f, -2.8f, 1.25f, c);
             break;
         case UiIcon::Monitor:
-            box(-8.5f, -7.0f, 8.5f, 4.0f, 2.0f);
-            line({ { 0.0f, 4.0f }, { 0.0f, 7.5f } });
-            line({ { -4.0f, 7.5f }, { 4.0f, 7.5f } });
+            box(-7.25f, -6.25f, 7.25f, 3.25f, 2.6f);
+            line({ { -2.75f, 6.25f }, { 2.75f, 6.25f } });
             break;
         case UiIcon::Folder:
-            line({ { -8.5f, 6.5f }, { -8.5f, -6.5f }, { -3.0f, -6.5f }, { -0.8f, -3.8f }, { 8.5f, -3.8f }, { 8.5f, 6.5f } }, true);
+            body(shape({ { -7.25f, 5.25f }, { -7.25f, -6.25f }, { -1.9f, -6.25f }, { 0.1f, -3.75f }, { 7.25f, -3.75f }, { 7.25f, 5.25f } }, 2.0f));
+            break;
+        case UiIcon::Recordings:
+            box(-7.25f, -5.25f, 7.25f, 5.25f, 3.0f);
+            canvas_->fillPath(shape({ { -2.0f, -3.3f }, { 3.6f, 0.0f }, { -2.0f, 3.3f } }, 0.9f), c);
             break;
         case UiIcon::Gear:
             for (float side : { -1.0f, 1.0f }) {   // two sliders
-                const float ly = 4.2f * side, kx = 2.8f * side;
-                line({ { -8.0f, ly }, { kx - 2.6f, ly } });
-                line({ { kx + 2.6f, ly }, { 8.0f, ly } });
-                canvas_->strokeEllipse(x(kx), y(ly), 2.6f * s, 2.6f * s, c, w);
+                const float ly = 3.75f * side, kx = 2.75f * side;
+                line({ { -7.25f, ly }, { kx - 2.4f, ly } });
+                line({ { kx + 2.4f, ly }, { 7.25f, ly } });
+                ring(kx, ly, 2.4f);
             }
             break;
+        case UiIcon::Quality:   // a gauge
+            {
+                ui::Path p;
+                p.moveTo(x(-5.6f), y(5.25f));
+                p.arcTo(x(5.6f), y(5.25f), 7.25f * s, true, true);
+                body(p);
+            }
+            line({ { 0.0f, 0.9f }, { 2.9f, -2.4f } });
+            dot(0.0f, 0.9f, 1.6f, c);
+            break;
         case UiIcon::Sidebar:
-            box(-8.5f, -6.5f, 8.5f, 6.5f, 2.4f);
-            line({ { -2.8f, -6.5f }, { -2.8f, 6.5f } });
+            strokeRoundRect({ x(-7.25f), y(-5.25f), x(7.25f), y(5.25f) }, 3.0f * s, c, w);
+            line({ { -2.25f, -5.25f }, { -2.25f, 5.25f } });
+            patch(-7.25f, -5.25f, -2.25f, 5.25f, 2.6f, deep);
             break;
         case UiIcon::Sun:
-            canvas_->strokeEllipse(cx, cy, 3.4f * s, 3.4f * s, c, w);
+            ring(0.0f, 0.0f, 3.25f);
             for (int i = 0; i < 8; ++i) {
                 const float a = 0.7853982f * static_cast<float>(i), dx = std::cos(a), dy = std::sin(a);
-                line({ { 5.9f * dx, 5.9f * dy }, { 7.9f * dx, 7.9f * dy } });
+                line({ { 6.1f * dx, 6.1f * dy }, { 7.25f * dx, 7.25f * dy } });
             }
             break;
         case UiIcon::Moon: {
             ui::Path p;
-            p.moveTo(x(0.0f), y(-7.4f));
-            p.arcTo(x(7.4f), y(0.0f), 4.95f * s, false, false);
-            p.arcTo(x(0.0f), y(-7.4f), 7.4f * s, true, true);
-            canvas_->strokePath(p, c, w);
+            p.moveTo(x(0.4f), y(-7.2f));
+            p.arcTo(x(7.2f), y(-0.4f), 4.9f * s, false, false);
+            p.arcTo(x(0.4f), y(-7.2f), 6.8f * s, true, true);
+            body(p);
             break;
         }
-        case UiIcon::UpDown: line({ { -3.4f, -2.4f }, { 0.0f, -5.8f }, { 3.4f, -2.4f } }); line({ { -3.4f, 2.4f }, { 0.0f, 5.8f }, { 3.4f, 2.4f } }); break;
-        case UiIcon::Plus: line({ { -6.0f, 0.0f }, { 6.0f, 0.0f } }); line({ { 0.0f, -6.0f }, { 0.0f, 6.0f } }); break;
-        case UiIcon::Back: line({ { 2.8f, -6.0f }, { -3.2f, 0.0f }, { 2.8f, 6.0f } }); break;
+        case UiIcon::UpDown: line({ { -3.25f, -2.5f }, { 0.0f, -5.75f }, { 3.25f, -2.5f } }); line({ { -3.25f, 2.5f }, { 0.0f, 5.75f }, { 3.25f, 2.5f } }); break;
+        case UiIcon::Plus: line({ { -5.75f, 0.0f }, { 5.75f, 0.0f } }); line({ { 0.0f, -5.75f }, { 0.0f, 5.75f } }); break;
+        case UiIcon::Back: line({ { 2.5f, -5.5f }, { -3.0f, 0.0f }, { 2.5f, 5.5f } }); break;
         case UiIcon::Pointer:
-            line({ { -5.0f, -7.8f }, { -5.0f, 5.6f }, { -1.7f, 2.7f }, { 0.6f, 7.7f }, { 2.9f, 6.7f }, { 0.7f, 1.8f }, { 5.2f, 1.6f } }, true);
+            body(shape({ { -7.0f, -7.0f }, { 7.6f, -1.6f }, { 1.1f, 1.1f }, { -1.6f, 7.6f } }, 1.2f));
             break;
         case UiIcon::Sound:
         case UiIcon::SoundOff:
-            line({ { -8.0f, -2.6f }, { -5.0f, -2.6f }, { -0.8f, -6.2f }, { -0.8f, 6.2f }, { -5.0f, 2.6f }, { -8.0f, 2.6f } }, true);
+            body(shape({ { -7.5f, -2.5f }, { -4.6f, -2.5f }, { -0.25f, -6.4f }, { -0.25f, 6.4f }, { -4.6f, 2.5f }, { -7.5f, 2.5f } }, 1.3f));
             if (icon == UiIcon::Sound) {
-                arc({ 2.2f, -3.1f }, { 2.2f, 3.1f }, 4.4f);
-                arc({ 4.7f, -5.6f }, { 4.7f, 5.6f }, 7.9f);
+                arc({ 2.9f, -2.6f }, { 2.9f, 2.6f }, 3.7f);
+                arc({ 5.3f, -5.1f }, { 5.3f, 5.1f }, 7.3f);
             } else {
-                line({ { 2.6f, -2.8f }, { 8.2f, 2.8f } });
-                line({ { 8.2f, -2.8f }, { 2.6f, 2.8f } });
+                line({ { 3.2f, -2.2f }, { 7.6f, 2.2f } });
+                line({ { 7.6f, -2.2f }, { 3.2f, 2.2f } });
             }
             break;
-        case UiIcon::Chat:
-            box(-8.5f, -7.0f, 8.5f, 4.6f, 3.6f);
-            line({ { -4.2f, 4.6f }, { -4.2f, 8.4f }, { 0.4f, 4.6f } });
+        case UiIcon::Chat: {   // round, with its tail at the bottom left
+            ui::Path p;
+            p.moveTo(x(-6.0f), y(2.1f));
+            p.arcTo(x(-2.1f), y(6.0f), 6.75f * s, true, true);
+            p.lineTo(x(-7.0f), y(7.0f));
+            p.close();
+            body(p);
             break;
+        }
         case UiIcon::Fullscreen:
-            line({ { 2.6f, -7.0f }, { 7.0f, -7.0f }, { 7.0f, -2.6f } });
-            line({ { 7.0f, -7.0f }, { 1.8f, -1.8f } });
-            line({ { -2.6f, 7.0f }, { -7.0f, 7.0f }, { -7.0f, 2.6f } });
-            line({ { -7.0f, 7.0f }, { -1.8f, 1.8f } });
+            patch(-6.25f, -6.25f, 6.25f, 6.25f, 3.0f, tint);
+            for (float side : { -1.0f, 1.0f }) {
+                line({ { 1.75f * side, -6.25f * side }, { 6.25f * side, -6.25f * side }, { 6.25f * side, -1.75f * side } });
+                line({ { 6.25f * side, -6.25f * side }, { 1.75f * side, -1.75f * side } });
+            }
             break;
         case UiIcon::Dots:
-            for (float dx : { -5.5f, 0.0f, 5.5f }) canvas_->fillEllipse(x(dx), cy, 1.6f * s, 1.6f * s, c);
+            for (float dx : { -5.5f, 0.0f, 5.5f }) dot(dx, 0.0f, 1.5f, c);
             break;
-        case UiIcon::Person:
-            canvas_->strokeEllipse(cx, y(-3.6f), 3.5f * s, 3.5f * s, c, w);
-            arc({ -6.8f, 7.2f }, { 6.8f, 7.2f }, 7.2f);
+        case UiIcon::Person: {
+            ring(0.0f, -3.75f, 3.25f);
+            ui::Path p;
+            p.moveTo(x(-6.5f), y(6.75f));
+            p.arcTo(x(6.5f), y(6.75f), 6.9f * s, true, false);
+            body(p);
             break;
+        }
         case UiIcon::Lock:
-            box(-6.0f, -1.2f, 6.0f, 7.6f, 2.0f);
+            box(-5.25f, -1.25f, 5.25f, 7.25f, 2.6f);
             {
                 ui::Path p;
-                p.moveTo(x(-3.6f), y(-1.2f));
-                p.lineTo(x(-3.6f), y(-4.0f));
-                p.arcTo(x(3.6f), y(-4.0f), 3.6f * s, true, false);
-                p.lineTo(x(3.6f), y(-1.2f));
+                p.moveTo(x(-3.25f), y(-1.25f));
+                p.lineTo(x(-3.25f), y(-4.0f));
+                p.arcTo(x(3.25f), y(-4.0f), 3.25f * s, true, false);
+                p.lineTo(x(3.25f), y(-1.25f));
                 canvas_->strokePath(p, c, w);
             }
             break;
         case UiIcon::Globe:
-            canvas_->strokeEllipse(cx, cy, 7.8f * s, 7.8f * s, c, w);
-            canvas_->strokeEllipse(cx, cy, 3.4f * s, 7.8f * s, c, w);
-            line({ { -7.8f, 0.0f }, { 7.8f, 0.0f } });
+            ring(0.0f, 0.0f, 7.25f);
+            canvas_->strokeEllipse(cx, cy, 3.1f * s, 7.25f * s, c, w);
+            line({ { -7.25f, 0.0f }, { 7.25f, 0.0f } });
             break;
-        case UiIcon::Glide:
-            line({ { -8.0f, 0.0f }, { 8.0f, 0.0f } });
-            line({ { -4.6f, -3.6f }, { -8.2f, 0.0f }, { -4.6f, 3.6f } });
-            line({ { 4.6f, -3.6f }, { 8.2f, 0.0f }, { 4.6f, 3.6f } });
+        case UiIcon::Glide:   // over the edge between two screens
+            for (float l : { -8.0f, 1.0f }) patch(l, -6.0f, l + 7.0f, 6.0f, 2.4f, deep);
+            line({ { -5.0f, 0.0f }, { 5.0f, 0.0f } });
+            line({ { 2.0f, -3.0f }, { 5.0f, 0.0f }, { 2.0f, 3.0f } });
             break;
         case UiIcon::Mic:
-            box(-2.9f, -8.2f, 2.9f, 2.0f, 2.9f);
-            arc({ -5.8f, -0.8f }, { 5.8f, -0.8f }, 5.8f, false);
-            line({ { 0.0f, 5.0f }, { 0.0f, 8.2f } });
+            box(-2.25f, -7.25f, 2.25f, 1.75f, 2.25f);
+            arc({ -5.25f, -0.75f }, { 5.25f, -0.75f }, 5.25f, false);
+            line({ { 0.0f, 4.5f }, { 0.0f, 7.25f } });
             break;
-        case UiIcon::Check: line({ { -5.0f, 0.2f }, { -1.6f, 3.6f }, { 5.2f, -3.8f } }); break;
+        case UiIcon::Check: line({ { -5.0f, 0.4f }, { -1.6f, 3.8f }, { 5.2f, -3.6f } }); break;
         case UiIcon::Power:
-            arc({ -4.2f, -5.0f }, { 4.2f, -5.0f }, 6.5f, false, true);
-            line({ { 0.0f, -8.0f }, { 0.0f, -0.8f } });
+            dot(0.0f, 0.9f, 6.25f, tint);
+            arc({ -3.9f, -4.0f }, { 3.9f, -4.0f }, 6.25f, false, true);
+            line({ { 0.0f, -7.0f }, { 0.0f, -0.5f } });
             break;
         case UiIcon::Pin:
-            line({ { -3.6f, -7.6f }, { 3.6f, -7.6f } });
-            line({ { -2.4f, -7.6f }, { -2.4f, -1.8f }, { -5.0f, 1.4f }, { 5.0f, 1.4f }, { 2.4f, -1.8f }, { 2.4f, -7.6f } });
-            line({ { 0.0f, 1.4f }, { 0.0f, 8.0f } });
+            body(shape({ { -3.4f, -7.25f }, { 3.4f, -7.25f }, { 2.4f, -2.0f }, { 5.4f, 1.75f }, { -5.4f, 1.75f }, { -2.4f, -2.0f } }, 1.1f));
+            line({ { 0.0f, 1.75f }, { 0.0f, 7.25f } });
             break;
-        case UiIcon::Play: line({ { -4.0f, -6.2f }, { 6.0f, 0.0f }, { -4.0f, 6.2f } }, true); break;
-        case UiIcon::Pause: line({ { -3.0f, -5.6f }, { -3.0f, 5.6f } }); line({ { 3.0f, -5.6f }, { 3.0f, 5.6f } }); break;
-        case UiIcon::StepBack: line({ { 4.6f, -5.2f }, { -2.6f, 0.0f }, { 4.6f, 5.2f } }, true); line({ { -5.0f, -5.4f }, { -5.0f, 5.4f } }); break;
-        case UiIcon::StepForward: line({ { -4.6f, -5.2f }, { 2.6f, 0.0f }, { -4.6f, 5.2f } }, true); line({ { 5.0f, -5.4f }, { 5.0f, 5.4f } }); break;
+        case UiIcon::Play: body(shape({ { -4.0f, -6.6f }, { 7.1f, 0.0f }, { -4.0f, 6.6f } }, 1.5f)); break;
+        case UiIcon::Pause: line({ { -2.75f, -5.0f }, { -2.75f, 5.0f } }); line({ { 2.75f, -5.0f }, { 2.75f, 5.0f } }); break;
+        case UiIcon::StepBack: body(shape({ { 5.75f, -5.6f }, { -2.9f, 0.0f }, { 5.75f, 5.6f } }, 1.3f)); line({ { -5.25f, -4.75f }, { -5.25f, 4.75f } }); break;
+        case UiIcon::StepForward: body(shape({ { -5.75f, -5.6f }, { 2.9f, 0.0f }, { -5.75f, 5.6f } }, 1.3f)); line({ { 5.25f, -4.75f }, { 5.25f, 4.75f } }); break;
     }
 }
 
@@ -1435,7 +1498,7 @@ void AppUi::drawSidebar(float height) {
     const size_t transfers = network_.fileTransferManager().snapshotTransfers().size();
     rows.push_back({ "", "Tools" });
     rows.push_back({ "side_files", "Files", UiIcon::Folder, unreadChat > 0 ? unreadChat : transfers, false, [this]() { selectRailItem(2); } });
-    rows.push_back({ "side_recordings", "Recordings", UiIcon::Play, 0, false, [this]() { openRecordingPlayer(); } });
+    rows.push_back({ "side_recordings", "Recordings", UiIcon::Recordings, 0, false, [this]() { openRecordingPlayer(); } });
     if (fleet_.size() == 0) rows.push_back({ "side_group", "Group control", UiIcon::Grid, 0, picking, [this]() { pickGroup(); } });   // an open grid has its row above
 
     // Settings brings its own list: the five pages, with the way back on top
@@ -1501,7 +1564,7 @@ void AppUi::drawSidebar(float height) {
         const bool lit = r.id == "side_files" && showFileDrawer_;   // Files opens a panel, so it lights on its own
         const UiRect ar = getWidgetAnimRect(r.id, box);
         if (lit || (!r.on && hT > 0.01f)) fillRoundRect(ar, 7.0f, withAlpha(COL_BG_SELECTED, lit ? 1.0f : 0.6f * hT));
-        drawIcon(r.icon, ar.left + 19.0f, ar.centerY(), COL_TEXT_ACCENT, 0.86f);
+        drawIcon(r.icon, ar.left + 19.0f, ar.centerY(), COL_TEXT_ACCENT, 1.0f, r.on || lit);
         const std::string count = !r.note.empty() ? r.note : r.count > 99 ? "99+" : r.count > 0 ? std::to_string(r.count) : "";
         const float countW = count.empty() ? 0.0f : canvas_->measureTextWidth(count, ui::FontRole::Small) + 8.0f;
         drawText(r.label, { ar.left + 38.0f, ar.top, ar.right - 10.0f - countW, ar.bottom }, r.on ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_PRIMARY);
@@ -2305,7 +2368,7 @@ void AppUi::drawDashboardView(const UiRect& bounds, float alpha) {
 
             float cx = mrx;
             if (row.favorite) {
-                drawIconStar(cx - 7.0f, rr.centerY(), 6.0f, true, COL_PRIMARY_ACCENT);
+                drawIconStar(cx - 7.0f, rr.centerY(), 6.5f, COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT);
                 cx -= 24.0f;
             }
             if (showActions) {
@@ -4280,9 +4343,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 const float bx = x + 16.0f, by = y + 20.0f;
                 canvas_->fillEllipse(bx, by, 16.0f, 16.0f, withAlpha(tone, 0.14f));
                 const float dir = it.isOutgoing ? -1.0f : 1.0f;
-                canvas_->drawLine(bx, by - 6.0f * dir, bx, by + 6.0f * dir, tone, 1.6f);
-                canvas_->drawLine(bx - 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
-                canvas_->drawLine(bx + 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
+                ui::Path arrow;
+                arrow.moveTo(bx, by - 6.0f * dir);
+                arrow.lineTo(bx, by + 6.0f * dir);
+                arrow.moveTo(bx - 4.5f, by + 1.5f * dir);
+                arrow.lineTo(bx, by + 6.0f * dir);
+                arrow.lineTo(bx + 4.5f, by + 1.5f * dir);
+                canvas_->strokePath(arrow, tone, 1.5f);
 
                 const bool show = done && !it.isOutgoing && !it.savedPath.empty();
                 const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress || show ? 66.0f : 0.0f);
@@ -5313,7 +5380,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
     drawIconButton("island_mon_btn", monBtn, UiIcon::Monitor, stats.activeMonitorIndex == -1 ? "Display: all" : "Display: " + std::to_string(stats.activeMonitorIndex + 1),
                    showDisplayMenu_, [this]() { showDisplayMenu_ = true; });
     const UiRect qualBtn = place();
-    drawIconButton("island_qual_btn", qualBtn, UiIcon::Gear, "Quality", showQualityMenu_, [this]() { showQualityMenu_ = true; });
+    drawIconButton("island_qual_btn", qualBtn, UiIcon::Quality, "Quality", showQualityMenu_, [this]() { showQualityMenu_ = true; });
     UiRect adminBtn{};
     if (controlsPc) {
         adminBtn = place();
@@ -7406,7 +7473,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                [this]() {
                    if (recordingPlayer_) recordingPlayer_->stepFrame(-1);
                }, ui::FontRole::Small);
-    drawIcon(UiIcon::StepBack, prevBtn.centerX(), prevBtn.centerY(), COL_TEXT_PRIMARY, 0.85f);
+    drawIcon(UiIcon::StepBack, prevBtn.centerX(), prevBtn.centerY(), COL_TEXT_PRIMARY);
     cx = prevBtn.right + 6.0f;
 
     // Play/Pause Toggle
@@ -7417,7 +7484,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                [this]() {
                    if (recordingPlayer_) recordingPlayer_->togglePlayPause();
                }, ui::FontRole::Small);
-    drawIcon(playing ? UiIcon::Pause : UiIcon::Play, playBtn.centerX(), playBtn.centerY(), COL_TEXT_ON_ACCENT, 0.85f);
+    drawIcon(playing ? UiIcon::Pause : UiIcon::Play, playBtn.centerX(), playBtn.centerY(), COL_TEXT_ON_ACCENT);
     cx = playBtn.right + 6.0f;
 
     // Step Next >|
@@ -7427,7 +7494,7 @@ void AppUi::drawRecordingPlayerModal(float width, float height, float modalProgr
                [this]() {
                    if (recordingPlayer_) recordingPlayer_->stepFrame(+1);
                }, ui::FontRole::Small);
-    drawIcon(UiIcon::StepForward, nextBtn.centerX(), nextBtn.centerY(), COL_TEXT_PRIMARY, 0.85f);
+    drawIcon(UiIcon::StepForward, nextBtn.centerX(), nextBtn.centerY(), COL_TEXT_PRIMARY);
     cx = nextBtn.right + 14.0f;
 
     // Speed chips: 0.5x, 1x, 2x, 4x
@@ -8005,7 +8072,7 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     strokeRoundRect(pop, 12.0f, COL_BORDER, 1.0f);
 
     const float x = pop.left + 16.0f, rx = pop.right - 16.0f, cy = pop.top + 32.0f;
-    drawIcon(muted ? UiIcon::SoundOff : UiIcon::Sound, x + 8.0f, cy, COL_TEXT_SECONDARY, 0.95f);
+    drawIcon(muted ? UiIcon::SoundOff : UiIcon::Sound, x + 8.0f, cy, COL_TEXT_SECONDARY);
     const UiRect track = { x + 32.0f, cy - 2.0f, rx - 50.0f, cy + 2.0f };
     const float at = track.left + track.width() * (muted ? 0.0f : static_cast<float>(vol) / 100.0f);
     fillRoundRect(track, 2.0f, COL_SEC_BTN_HV);
@@ -10736,15 +10803,12 @@ AppUi::AppUi(IdentityManager& identity, NetworkEngine& network, ui::PlatformShel
     systemReducedMotion_ = shell_->systemPrefersReducedMotion();
 
     // Unit star (outer radius 1), scaled and translated when drawn.
-    constexpr float PI = 3.14159265f;
-    constexpr float innerR = 0.42f;
+    std::vector<ui::Point> star;
     for (int i = 0; i < 10; ++i) {
-        float angle = -PI * 0.5f + i * (PI / 5.0f);
-        float r = (i % 2 == 0) ? 1.0f : innerR;
-        if (i == 0) unitStar_.moveTo(r * std::cos(angle), r * std::sin(angle));
-        else unitStar_.lineTo(r * std::cos(angle), r * std::sin(angle));
+        const float angle = 3.14159265f * (0.2f * static_cast<float>(i) - 0.5f), r = i % 2 == 0 ? 1.0f : 0.47f;
+        star.push_back({ r * std::cos(angle), r * std::sin(angle) });
     }
-    unitStar_.close();
+    unitStar_ = softShape(star, 0.12f);
 }
 
 AppUi::~AppUi() {

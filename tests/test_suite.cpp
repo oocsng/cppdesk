@@ -7828,6 +7828,23 @@ struct WicTarget {
 
 #endif
 
+// For every Canvas backend: a stroked path has round ends and corners; a plain line, such as a divider, ends where it
+// should. target is 64x64.
+template <class CanvasT, class TargetT>
+void checkRoundStrokes(CanvasT& canvas, const TargetT& target) {
+    ui::Path p;
+    p.moveTo(20, 50);
+    p.lineTo(20, 20);
+    p.lineTo(50, 20);
+    canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
+    canvas.strokePath(p, ui::rgba(255, 0, 0), 10);
+    canvas.drawLine(40, 40, 50, 40, ui::rgba(255, 0, 0), 10);
+    canvas.endFrame();
+    TEST_ASSERT(target.pixel(53, 20)[2] > 200 && target.pixel(20, 53)[2] > 200);
+    TEST_ASSERT(target.pixel(54, 24)[2] < 60 && target.pixel(15, 15)[2] < 60);
+    TEST_ASSERT(target.pixel(52, 40)[2] < 10 && target.pixel(48, 36)[2] > 200);
+}
+
 // A circular clip, closed by popClip, for every Canvas backend. target is 64x64.
 template <class CanvasT, class TargetT>
 void checkClipCircle(CanvasT& canvas, const TargetT& target, int scale = 1) {
@@ -7911,6 +7928,7 @@ void testD2DCanvas() {
         ui::D2DCanvas canvas(d2d, dw);
         canvas.attach(target.rt, 1.0f);
         checkClipCircle(canvas, target);
+        checkRoundStrokes(canvas, target);
         canvas.beginFrame(64, 64, ui::rgba(0, 0, 0));
         canvas.pushClipCircle(32, 32, 20);
         canvas.endFrame();   // left open: the frame still ends well
@@ -8021,6 +8039,7 @@ void checkCanvasBackend() {
         CanvasT canvas;
         canvas.attach(target.handle(), 1.0f);
         checkClipCircle(canvas, target);
+        checkRoundStrokes(canvas, target);
         TargetT twice(128, 128);   // a screen at 200%
         canvas.attach(twice.handle(), 2.0f);
         checkClipCircle(canvas, twice, 2);
