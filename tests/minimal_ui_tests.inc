@@ -1196,6 +1196,7 @@ void testUiShortcutsByMouse() {
     b.app->onKey({ VK_F11, 0, true, false });
     b.settle();
     auto menu = [&] {
+        b.shell.clock += 4000;   // a toast over the menu takes the click, so let the last one go
         b.moveTo(640.0f, 2.0f);
         b.settle();
         const bool open = b.click("island_more_btn");

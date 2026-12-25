@@ -188,6 +188,29 @@ void testQolWordDelete() {
     TEST_ASSERT(b.settle().find("\xE2\x80\xA2") == std::string::npos);
 }
 
+void testQolToasts() {
+    const std::string looking = "Looking for desks on this network\xE2\x80\xA6";
+    UiBench b(5507, "home_desks");
+    qolKey(b, 0x74);
+    TEST_ASSERT(drawsText(b.settle(), looking) && b.click("toast"));
+    TEST_ASSERT(!drawsText(b.settle(), looking) && !b.has("toast"));
+    qolKey(b, 0x74);
+    b.settle();
+    b.shell.clock += 3500;
+    TEST_ASSERT(!drawsText(b.settle(), looking));
+
+    TEST_ASSERT(b.click("desk_block"));
+    b.settle();
+    TEST_ASSERT(b.click("btn_set_local_pass"));
+    b.settle();
+    TEST_ASSERT(b.click("btn_save_local_pass"));
+    b.settle();
+    b.shell.clock += 4500;
+    TEST_ASSERT(drawsText(b.settle(), "Enter a password first"));
+    b.shell.clock += 1000;
+    TEST_ASSERT(!drawsText(b.settle(), "Enter a password first"));
+}
+
 } // namespace
 
 void testQolHome() {
@@ -196,4 +219,5 @@ void testQolHome() {
     testQolHomeKeys();
     testQolDeskDialog();
     testQolWordDelete();
+    testQolToasts();
 }

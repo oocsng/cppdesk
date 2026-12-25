@@ -7625,6 +7625,7 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
     UiRect r = UiRect{ (width - bw) * 0.5f, height - bh - 22.0f, (width + bw) * 0.5f, height - 22.0f }.offset(0.0f, slideY);
+    if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { toastExpireTick_ = 0; }, false });   // a click closes it
 
     canvas_->pushOpacity(alpha);
     drawCardShadow(r, bh * 0.5f, 1.2f);
@@ -9147,7 +9148,7 @@ void AppUi::showToast(const std::string& message, bool isError, uint32_t duratio
     undoRemoved_.reset();
     toastText_ = message;
     toastIsError_ = isError;
-    toastExpireTick_ = shell_->nowMs() + durationMs;
+    toastExpireTick_ = shell_->nowMs() + (durationMs != 0 ? durationMs : isError ? 5000 : 3000);
     shell_->invalidate();
 }
 

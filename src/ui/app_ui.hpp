@@ -511,7 +511,7 @@ private:
     bool controllingRemote() const;
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
     void hardResetViewerUiState();
-    void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 3000);
+    void showToast(const std::string& message, bool isError = false, uint32_t durationMs = 0);   // 0: 3 s, an error 5 s
     bool anyModalActive() const;
     bool mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const;
     std::string* activeFocusedTextBuffer();
