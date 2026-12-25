@@ -116,12 +116,27 @@ void AppUi::hardResetViewerUiState() {
     showRewindScrubber_ = false;
     remoteCanvasPressedMask_ = 0;
     whiteboardStrokeActive_ = false;
-    endAsk_ = {};
+    forgetRemoteSide();
 
     // Drain any stale remote file/process responses so they never bleed into the next session
     if (network_.hasNewRemoteFileList()) (void)network_.latestRemoteFileList();
     if (network_.hasNewRemoteFileAction()) (void)network_.latestRemoteFileAction();
     if (network_.hasNewProcessLaunchResp()) (void)network_.latestProcessLaunchResp();
+}
+
+void AppUi::forgetRemoteSide() {
+    remoteFilePane_ = {};
+    fileBrowserInputRemotePath_.clear();
+    if (fileBrowserModalPane_ == 1 && (showFileBrowserNewDirModal_ || showFileBrowserRenameModal_ || showFileBrowserDeleteModal_)) closeFileBrowserModal();
+    network_.clearDiagnostics();
+    selectedProcessPid_ = 0;
+    endAsk_ = {};
+}
+
+std::pair<uint64_t, uint64_t> AppUi::connectedDesks() const {
+    const auto viewer = network_.viewerStats();
+    const auto host = network_.hostSessionStatus();
+    return { viewer.state == ViewerConnectionState::Connected ? viewer.remoteDeskId : 0, host.active ? host.viewerDeskId : 0 };
 }
 
 void AppUi::switchTab(ActiveTab newTab) {
@@ -953,6 +968,7 @@ void AppUi::drawFrame(float width, float height) {
                 if (drawerTab_ == DrawerTab::Diagnostics) {
                     network_.setDiagnosticsActive(false);
                 }
+                endAsk_ = {};
                 showFileDrawer_ = false;
             }, false });
         }
@@ -4015,6 +4031,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         if (drawerTab_ == DrawerTab::Diagnostics) {
             network_.setDiagnosticsActive(false);
         }
+        endAsk_ = {};
         showFileDrawer_ = false;
     }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
     UiRect closeAnim = getWidgetAnimRect("drawer_close", closeBtn);
@@ -4777,9 +4794,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             network_.sendScratchpadText("");
             if (was.empty()) return;
             showToast("Notes cleared", false, 6000);
-            toastAction_ = { "Undo", [this, was]() {
+            toastAction_ = { "Undo", [this, was, desks = connectedDesks()]() {
+                if (connectedDesks() != desks) {
+                    showToast("Notes not restored: another desk is connected", true);
+                    return;
+                }
                 std::string now = network_.scratchpadManager().getText();   // typed since, here or on the other desk: it stays, below
-                if (now.find(was) == std::string::npos) now = now.empty() ? was : was + "\n" + now;
+                if (!now.starts_with(was)) now = now.empty() ? was : was + "\n" + now;
                 scratchpadTextEdit_ = now;
                 network_.sendScratchpadText(now);
             } };
@@ -6019,8 +6040,7 @@ void AppUi::navigateFilePane(int pane, const std::string& path) {
 
 void AppUi::activateFilePaneEntry(int pane, int index) {
     FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
-    activeFilePane_ = pane;
-    focusedField_ = FocusedField::None;   // the keys are for the list now
+    focusFilePane(pane);
     if (index < 0 || index >= static_cast<int>(st.entries.size())) return;
 
     const uint64_t now = shell_->nowMs();
@@ -6061,6 +6081,12 @@ void AppUi::sendPaneFile(int pane) {
     } else {
         showToast("Couldn't send " + name, true);
     }
+}
+
+void AppUi::focusFilePane(int pane) {
+    if (focusedField_ == FocusedField::RemoteCanvas) network_.sendReleaseAllModifiers();   // the key-ups stay here from now on
+    activeFilePane_ = pane;
+    focusedField_ = FocusedField::None;
 }
 
 void AppUi::refreshFilePane(int pane) {
@@ -6236,10 +6262,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         fillRoundRect(area, 10.0f, COL_BG_SUBTLE);
         strokeRoundRect(area, 10.0f, active ? COL_PRIMARY_ACCENT : COL_BORDER, active ? 1.4f : 1.0f);
         // Registered first so rows and buttons drawn after it win the hit test.
-        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() {
-            activeFilePane_ = paneIdx;
-            focusedField_ = FocusedField::None;
-        }, false });
+        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() { focusFilePane(paneIdx); }, false });
 
         const float px = area.left + 8.0f;
         const float prx = area.right - 8.0f;
@@ -8473,6 +8496,7 @@ void AppUi::onCharInput(char16_t ch) {
             navigateFilePane(1, fileBrowserInputRemotePath_);
         } else if (focusedField_ == FocusedField::FileBrowserNewDir || focusedField_ == FocusedField::FileBrowserRename) {
             submitFileBrowserModal();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to send the selected file
             return;
         } else if (focusedField_ == FocusedField::RunTaskCommand || focusedField_ == FocusedField::RunTaskWorkingDir) {
             submitRunTask();
@@ -8872,6 +8896,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
             if (showFileDrawer_) {
+                endAsk_ = {};
                 showFileDrawer_ = false;
                 shell_->invalidate();
                 return;
@@ -10088,6 +10113,8 @@ void AppUi::onTick() {
         if (!glideHome) switchTab(ActiveTab::RemoteSession);
         // A new connection gets its own pairing offer, even when no tick saw the old one end
         pairOfferShown_ = showPairOfferModal_ = false;
+        if (showFileDrawer_ && drawerTab_ == DrawerTab::FileManager) refreshFilePane(1);
+        if (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(true);
         scaleMode_ = static_cast<ScaleMode>(std::clamp<int>(identity_.settings().defaultScaleMode, 0, 3));
         if (vStats.remoteAddress.find("127.0.0.1") != std::string::npos ||
             vStats.remoteDeskId == identity_.deskId()) {
@@ -10163,7 +10190,10 @@ void AppUi::onTick() {
             }
         }
     } else if (vStats.state == ViewerConnectionState::Disconnected || vStats.state == ViewerConnectionState::Error) {
-        if (prevViewerState_ != vStats.state) terminalInputText_.clear();
+        if (prevViewerState_ != vStats.state) {
+            terminalInputText_.clear();
+            forgetRemoteSide();
+        }
         if (SessionTab* ended = sessionTabs_.activeTab()) {   // what was typed goes with the session
             ended->termHistory.clear();
             ended->termAt = 0;

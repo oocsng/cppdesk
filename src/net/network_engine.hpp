@@ -524,6 +524,7 @@ public:
     bool isDiagnosticsActive() const { return viewerDiagnosticsActive_.load(); }
     void sendProcessKill(uint32_t pid);
     SystemDiagnosticsPayload latestDiagnostics() const;
+    void clearDiagnostics() { std::lock_guard<std::mutex> lk(diagnosticsMutex_); latestDiagnostics_ = {}; }
     void injectDiagnosticsForTest(const SystemDiagnosticsPayload& d) { std::lock_guard<std::mutex> lk(diagnosticsMutex_); latestDiagnostics_ = d; }
 
     // Interactive Remote Process Launching
