@@ -13,6 +13,8 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
+#include <system_error>
+#include <thread>
 
 namespace cppdesk::ai {
 
@@ -81,6 +83,7 @@ bool wellFormed(const HttpRequest& r) {
 NetError passOn(std::string_view piece, int status, size_t& total, const std::function<void(std::string_view)>& onBody,
                 const std::atomic<bool>& stop) {
     if (stop) return NetError::Stopped;
+    if (status == 407) return NetError::Proxy;   // no maker says this
     if (status >= 300 && status < 400) return NetError::Redirect;
     if (piece.size() > kMaxAnswerBytes - total) return NetError::TooLarge;
     total += piece.size();
@@ -97,6 +100,26 @@ void addHeaderLine(std::string_view line, HttpResult& out) {
     const size_t from = value.find_first_not_of(" \t\r\n"), to = value.find_last_not_of(" \t\r\n");
     out.headers.emplace_back(std::move(name), from == std::string_view::npos ? std::string() : std::string(value.substr(from, to - from + 1)));
 }
+
+void addWiped(std::string& to, std::string_view more) {
+    if (to.capacity() - to.size() < more.size()) {
+        std::string larger;
+        larger.reserve(std::max(2 * to.capacity(), to.size() + more.size()));
+        larger = to;   // fits, so it keeps its room
+        wipeText(to);
+        to.swap(larger);
+    }
+    to.append(more);
+}
+
+void wipeText(std::string& text) {
+    crypto_secure_zero(text.data(), text.size());
+    text.clear();
+}
+
+#if defined(_WIN32)
+unsigned long requestFlags(const Endpoint& to) { return to.secure ? WINHTTP_FLAG_SECURE : 0; }
+#endif
 
 } // namespace detail
 
@@ -123,7 +146,10 @@ struct Shared {
     DWORD error = 0, count = 0;
     std::string body;
     char buffer[16 * 1024];
-    ~Shared() { crypto_secure_zero(body.data(), body.size()); }   // a sign-in has its codes in there
+    ~Shared() {   // a sign-in has its codes in the one and the login in the other
+        crypto_secure_zero(body.data(), body.size());
+        crypto_secure_zero(buffer, sizeof(buffer));
+    }
 };
 
 void CALLBACK onStatus(HINTERNET, DWORD_PTR context, DWORD status, LPVOID info, DWORD length) {
@@ -190,17 +216,17 @@ private:
 
         Handle session(WinHttpOpen(L"CppDesk", to.secure ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY,
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC));
-        if (!session.h) return NetError::NoLibrary;
+        if (!session.h) return NetError::NoNetwork;
         const int ms = r.maxSeconds * 1000;
         WinHttpSetTimeouts(session.h, 15000, 15000, ms, ms);
         setNumber(session.h, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, static_cast<DWORD>(ms));
         Handle connection(WinHttpConnect(session.h, widen(to.host).c_str(), to.port, 0));
         if (!connection.h) return NetError::NoNetwork;
         Handle request(WinHttpOpenRequest(connection.h, widen(r.method).c_str(), widen(r.path).c_str(), nullptr, WINHTTP_NO_REFERER,
-                                          WINHTTP_DEFAULT_ACCEPT_TYPES, to.secure ? WINHTTP_FLAG_SECURE : 0));
+                                          WINHTTP_DEFAULT_ACCEPT_TYPES, detail::requestFlags(to)));
         if (!request.h) return NetError::NoNetwork;
         if (!setNumber(request.h, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION))
-            return NetError::NoLibrary;
+            return NetError::NoNetwork;
         for (const auto& [name, value] : r.headers) if (!addHeader(request.h, name, "", value)) return NetError::BadRequest;
         if (r.bearer && !addHeader(request.h, "Authorization", "Bearer ", r.bearer->view())) return NetError::BadRequest;
 
@@ -210,7 +236,7 @@ private:
         DWORD_PTR context = reinterpret_cast<DWORD_PTR>(holder.get());
         if (!WinHttpSetOption(request.h, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) ||
             WinHttpSetStatusCallback(request.h, onStatus, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0) == WINHTTP_INVALID_STATUS_CALLBACK)
-            return NetError::NoLibrary;
+            return NetError::NoNetwork;
         holder.release();   // onStatus deletes it when the request is closed
 
         // Starts one step and waits for its end, for Stop or for the time to be up
@@ -281,7 +307,7 @@ namespace curl {
 constexpr int kUrl = 10002, kPostFields = 10015, kPostFieldSize = 30120, kHttpHeader = 10023, kCustomRequest = 10036, kUserAgent = 10018,
               kWriteFunction = 20011, kWriteData = 10001, kHeaderFunction = 20079, kHeaderData = 10029, kNetrc = 51, kFollowLocation = 52,
               kSslVerifyPeer = 64, kSslVerifyHost = 81, kConnectTimeout = 78, kNoSignal = 99, kNoProxy = 10177, kProtocols = 181,
-              kProtocolsText = 10318, kQuickExit = 322;
+              kProtocolsText = 10318, kQuickExit = 322, kSuppressConnectHeaders = 265, kInfoConnectCode = 0x200000 + 22;
 constexpr long kProtocolHttp = 1, kProtocolHttps = 2, kGlobalDefault = 3;
 constexpr int kMessageDone = 1, kTimedOut = 28;
 
@@ -292,6 +318,7 @@ struct Api {
     int (*globalInit)(long) = nullptr;
     void* (*easyInit)() = nullptr;
     int (*set)(void*, int, ...) = nullptr;
+    int (*getInfo)(void*, int, ...) = nullptr;
     void (*easyCleanup)(void*) = nullptr;
     List* (*append)(List*, const char*) = nullptr;
     void (*freeList)(List*) = nullptr;
@@ -318,7 +345,7 @@ const Api* load() {
     if (ok) return &api;
     void* lib = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
     if (!lib) return nullptr;
-    ok = find(lib, "curl_global_init", api.globalInit) && find(lib, "curl_easy_init", api.easyInit) && find(lib, "curl_easy_setopt", api.set) &&
+    ok = find(lib, "curl_global_init", api.globalInit) && find(lib, "curl_easy_init", api.easyInit) && find(lib, "curl_easy_setopt", api.set) && find(lib, "curl_easy_getinfo", api.getInfo) &&
          find(lib, "curl_easy_cleanup", api.easyCleanup) && find(lib, "curl_slist_append", api.append) && find(lib, "curl_slist_free_all", api.freeList) &&
          find(lib, "curl_multi_init", api.multiInit) && find(lib, "curl_multi_add_handle", api.add) && find(lib, "curl_multi_remove_handle", api.removeHandle) &&
          find(lib, "curl_multi_perform", api.perform) && find(lib, "curl_multi_poll", api.poll) && find(lib, "curl_multi_info_read", api.read) &&
@@ -335,8 +362,16 @@ public:
         if (!detail::wellFormed(r)) out.error = NetError::BadRequest;
         else if (stop) out.error = NetError::Stopped;
         else if (const curl::Api* api = curl::load()) {
-            Transfer t{ *api, out };
-            out.error = t.run(r, onBody, stop);
+            auto t = std::make_unique<Transfer>(*api);
+            const NetError error = t->run(r, onBody, stop);
+            out = t->out;
+            out.error = error;
+            // Before 7.87 the clean-up waits for a slow name lookup, and Stop or closing CppDesk must not. There is one only
+            // while no answer has begun. The thread owns everything that libcurl still points to, and the library stays loaded.
+            if (error != NetError::None && out.status == 0) {
+                try { std::thread([t = std::move(t)]() mutable { t.reset(); }).detach(); }
+                catch (const std::system_error&) {}   // then it is cleaned up here
+            }
         } else out.error = NetError::NoLibrary;
         return out;
     }
@@ -344,16 +379,22 @@ public:
 private:
     struct Transfer {
         const curl::Api& api;
-        HttpResult& out;
+        HttpResult out{};
+        std::string body{};
         void* easy = nullptr;
         void* multi = nullptr;
         bool added = false;
         curl::List* headers = nullptr;
         std::string fresh{};   // arrived, not handed on yet
 
+        explicit Transfer(const curl::Api& a) : api(a) {}
+        Transfer(const Transfer&) = delete;
+        Transfer& operator=(const Transfer&) = delete;
         ~Transfer() {
+            detail::wipeText(fresh);
             if (added) api.removeHandle(multi, easy);
             if (easy) api.easyCleanup(easy);
+            detail::wipeText(body);   // a sign-in has its codes in there
             if (multi) api.multiCleanup(multi);
             for (curl::List* l = headers; l; l = l->next) crypto_secure_zero(l->data, std::char_traits<char>::length(l->data));   // the key is in one of them
             api.freeList(headers);
@@ -379,7 +420,7 @@ private:
 
         static size_t onData(char* data, size_t one, size_t n, void* self) {
             auto& t = *static_cast<Transfer*>(self);
-            t.fresh.append(data, one * n);
+            detail::addWiped(t.fresh, { data, one * n });
             return t.fresh.size() > 2 * kMaxAnswerBytes ? 0 : one * n;
         }
         static size_t onHeader(char* data, size_t one, size_t n, void* self) {
@@ -398,18 +439,19 @@ private:
         }
 
         bool prepare(const HttpRequest& r, const detail::Endpoint& to) {
+            body = r.body;
             easy = api.easyInit();
             multi = api.multiInit();
             if (!easy || !multi) return false;
             const std::string scheme = to.secure ? "https" : "http";
             // Every one of these must hold, or nothing is sent
-            if (!set(curl::kFollowLocation, 0L) || !set(curl::kNetrc, 0L) || !set(curl::kSslVerifyPeer, 1L) || !set(curl::kSslVerifyHost, 2L) || !set(curl::kNoSignal, 1L)) return false;
+            if (!set(curl::kFollowLocation, 0L) || !set(curl::kNetrc, 0L) || !set(curl::kSslVerifyPeer, 1L) || !set(curl::kSslVerifyHost, 2L) || !set(curl::kNoSignal, 1L) || !set(curl::kSuppressConnectHeaders, 1L)) return false;
             if (!set(curl::kProtocolsText, scheme.c_str()) && !set(curl::kProtocols, to.secure ? curl::kProtocolHttps : curl::kProtocolHttp)) return false;   // the text form is 7.85 and later
             if (!set(curl::kUrl, (scheme + "://" + to.host + ":" + std::to_string(to.port) + r.path).c_str()) || !set(curl::kUserAgent, "CppDesk") || !set(curl::kConnectTimeout, 15L)) return false;
             set(curl::kQuickExit, 1L);   // 7.87 and later: Stop does not wait for a slow name lookup
             if (!to.secure && !set(curl::kNoProxy, "*")) return false;
             if (r.method != "GET") {
-                if (api.set(easy, curl::kPostFieldSize, static_cast<int64_t>(r.body.size())) != 0 || api.set(easy, curl::kPostFields, r.body.c_str()) != 0 ||
+                if (api.set(easy, curl::kPostFieldSize, static_cast<int64_t>(body.size())) != 0 || api.set(easy, curl::kPostFields, body.c_str()) != 0 ||
                     !set(curl::kCustomRequest, r.method.c_str())) return false;
             }
             for (const auto& [name, value] : r.headers) if (!addHeader(name, "", value)) return false;
@@ -434,7 +476,7 @@ private:
                 if (api.perform(multi, &running) != 0) return NetError::NoNetwork;
                 const NetError error = detail::passOn(fresh, out.status, total, onBody, stop);
                 if (error != NetError::None) return error;
-                fresh.clear();
+                detail::wipeText(fresh);
                 if (running == 0) return finished();
                 if (Clock::now() >= deadline) return NetError::TimedOut;
                 api.poll(multi, nullptr, 0, 100, nullptr);
@@ -445,6 +487,8 @@ private:
             int left = 0;
             const curl::Message* m = api.read(multi, &left);
             if (!m || m->kind != curl::kMessageDone) return NetError::NoNetwork;
+            long proxy = 0;
+            if (m->data.result != 0 && api.getInfo(easy, curl::kInfoConnectCode, &proxy) == 0 && proxy == 407) return NetError::Proxy;
             switch (m->data.result) {
                 case 0: return NetError::None;
                 case curl::kTimedOut: return NetError::TimedOut;

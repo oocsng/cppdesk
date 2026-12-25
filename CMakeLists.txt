@@ -21,6 +21,9 @@ set(CORE_SOURCES
     src/ai/secret_store.cpp
     src/ai/https_client.cpp
     src/ai/ai_service.cpp
+    src/ai/claude_api.cpp
+    src/ai/json_text.cpp
+    src/ai/openai_api.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp
@@ -200,6 +203,9 @@ elseif(UNIX AND NOT APPLE)
     pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
     # The desktop portals are reached over D-Bus with GDBus; gio-unix carries the file descriptor of the video connection.
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+    # Static and not exported: the AppImage would carry an old libcrypto.so.3, and the system's libcurl (loaded at run time, see
+    # src/ai/https_client.cpp) does not load beside one that is older than its own.
+    set(OPENSSL_USE_STATIC_LIBS ON)
     find_package(OpenSSL REQUIRED)
     find_library(LIB_ZSTD zstd REQUIRED)
     find_library(LIB_XTST Xtst)
@@ -236,6 +242,7 @@ elseif(UNIX AND NOT APPLE)
     set(PLATFORM_LIBS
         ${LIB_ZSTD}
         OpenSSL::Crypto
+        -Wl,--exclude-libs,libcrypto.a
         PkgConfig::CAIRO
         PkgConfig::PANGOCAIRO
         PkgConfig::FONTCONFIG
@@ -338,6 +345,13 @@ if(CPPDESK_FUZZ)
         src/core/totp_manager.cpp
         src/net/updater.cpp
         src/net/linux_updater.cpp
+        src/core/secret_text.cpp
+        src/ai/ai_service.cpp
+        src/ai/claude_api.cpp
+        src/ai/https_client.cpp
+        src/ai/json_text.cpp
+        src/ai/openai_api.cpp
+        src/ai/secret_store.cpp
         tests/fuzz_packets.cpp
     )
     target_compile_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
@@ -362,7 +376,9 @@ elseif(APPLE)
         src/ui/ui_window_mac.mm
         ${APP_ICON_CPP}
         src/main.cpp
+        assets/licenses/OpenSSL-LICENSE.txt   # it is built in
     )
+    set_source_files_properties(assets/licenses/OpenSSL-LICENSE.txt PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(CppDesk PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "CppDesk"
         MACOSX_BUNDLE_BUNDLE_IDENTIFIER "com.oocsng.cppdesk"
@@ -389,7 +405,8 @@ elseif(UNIX AND NOT APPLE)
     install(PROGRAMS $<TARGET_FILE:CppDesk> DESTINATION bin RENAME cppdesk)
     install(FILES platform/linux/cppdesk.desktop DESTINATION share/applications)
     install(FILES assets/icon.png DESTINATION share/icons/hicolor/256x256/apps RENAME cppdesk.png)
-    install(FILES assets/fonts/Inter-LICENSE.txt DESTINATION share/doc/cppdesk)   # for the built-in font
+    # For the built-in font and the built-in OpenSSL
+    install(FILES assets/fonts/Inter-LICENSE.txt assets/licenses/OpenSSL-LICENSE.txt DESTINATION share/doc/cppdesk)
 
     set(CPACK_GENERATOR DEB)
     set(CPACK_PACKAGE_NAME cppdesk)

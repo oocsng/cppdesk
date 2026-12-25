@@ -137,6 +137,20 @@ void testAiStore() {
     TEST_ASSERT(ai::SecretStore(blocked).save("claude-key", ai::Secret{ kAiKey }) == ai::Kept::UntilClose);
     TEST_ASSERT(aiLoads(blocked, "claude-key", kAiKey) && aiLoads(dir.path, "claude-key", "") && dir.files().size() == 1);
     TEST_ASSERT(ai::SecretStore(blocked).remove("claude-key") && aiLoads(blocked, "claude-key", ""));
+    TEST_ASSERT(!ai::SecretStore(dir.path / "file").remove("claude-key"));   // a place that cannot be looked through
+
+    // The new key cannot be sealed: the old one must not come back after a restart, or the person hears of it
+    const std::filesystem::path sealed = dir.path / "claude-key.sealed", next = sealed.string() + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+    for (const bool stuck : { false, true }) {
+        TEST_ASSERT(store.save("claude-key", ai::Secret{ kAiKey }) == ai::Kept::Sealed && std::filesystem::exists(sealed));
+        std::filesystem::create_directory(next);
+        if (stuck) SetFileAttributesW(sealed.c_str(), FILE_ATTRIBUTE_READONLY);
+        TEST_ASSERT(store.save("claude-key", ai::Secret{ kAiOtherKey }) == (stuck ? ai::Kept::OldKeyLeft : ai::Kept::UntilClose));
+        TEST_ASSERT(aiLoads(dir.path, "claude-key", kAiOtherKey) && std::filesystem::exists(sealed) == stuck);
+        SetFileAttributesW(sealed.c_str(), FILE_ATTRIBUTE_NORMAL);
+        std::filesystem::remove(next);
+        TEST_ASSERT(store.remove("claude-key") && aiLoads(dir.path, "claude-key", ""));
+    }
 #else
     ai::SecretStore store(dir.path);
     TEST_ASSERT(store.save("claude-key", ai::Secret{ kAiKey }) == ai::Kept::UntilClose);
@@ -150,7 +164,8 @@ void testAiStore() {
 #if defined(__linux__)
 // A stand-in for the desktop's keyring (org.freedesktop.secrets) on a private bus
 struct FakeKeyring {
-    bool offersEncryption = true, locked = false, refuses = false;
+    bool offersEncryption = true, locked = false, refuses = false, full = false;
+    std::atomic<bool> silent{ false }, asked{ false };   // its window is never answered; it is open
     std::mutex mu;
     std::string seen;                           // every argument that came over the bus
     std::map<std::string, std::string> items;   // name -> secret, as the keyring understood it
@@ -232,9 +247,13 @@ struct FakeKeyring {
             reply(g_variant_new("(@aoo)", me.locked ? g_variant_new_objv(nullptr, 0) : g_variant_get_child_value(args, 0), me.locked ? "/prompt" : "/"));
         } else if (m == "Prompt") {
             reply(nullptr);
+            me.asked = true;
+            if (me.silent) return;
             if (!me.refuses) me.locked = false;
             g_dbus_connection_emit_signal(bus, sender, "/prompt", "org.freedesktop.Secret.Prompt", "Completed",
                                           g_variant_new("(bv)", me.refuses, g_variant_new_string("")), nullptr);
+        } else if (m == "CreateItem" && me.full) {
+            g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.Failed", "no");
         } else if (m == "CreateItem") {
             GVariant *props = nullptr, *iv = nullptr, *value = nullptr, *attributes = nullptr;
             g_variant_get(args, "(@a{sv}(&o@ay@ay&s)b)", &props, nullptr, &iv, &value, nullptr, nullptr);
@@ -315,7 +334,7 @@ void testAiKeyring() {
         }
         TEST_ASSERT(ai::SecretStore().save("claude-key", ai::Secret{ kAiKey }) == ai::Kept::UntilClose);
         TEST_ASSERT(aiLoads({}, "claude-key", kAiKey) && home.files().empty());
-        TEST_ASSERT(ai::SecretStore().remove("claude-key") && aiLoads({}, "claude-key", ""));
+        TEST_ASSERT(!ai::SecretStore().remove("claude-key") && aiLoads({}, "claude-key", ""));   // gone here; what a keyring has is not known
         for (const char* n : { "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME" }) {
             if (saved.count(n)) setenv(n, saved[n].c_str(), 1);
             else unsetenv(n);
@@ -339,8 +358,25 @@ void testAiKeyring() {
         TEST_ASSERT(aiLoads({}, "openai-key", "") && !ai::SecretStore().remove("openai-key") && ring.items.size() == 1);
         TEST_ASSERT(ai::SecretStore().save("claude-key", ai::Secret{ kAiKey }) == ai::Kept::UntilClose);
         TEST_ASSERT(aiLoads({}, "claude-key", kAiKey) && ring.items.size() == 1);
-        ring.locked = ring.refuses = false;
-        TEST_ASSERT(ai::SecretStore().remove("claude-key") && aiLoads({}, "claude-key", ""));
+        TEST_ASSERT(ai::SecretStore().save("openai-key", ai::Secret{ kAiKey }) == ai::Kept::OldKeyLeft);   // there is an older one in it
+        ring.locked = false;
+        ring.full = true;                                           // open, but takes nothing new: the old one goes
+        TEST_ASSERT(ai::SecretStore().save("openai-key", ai::Secret{ kAiKey }) == ai::Kept::UntilClose && ring.items.empty());
+        ring.refuses = ring.full = false;
+        TEST_ASSERT(ai::SecretStore().remove("claude-key") && ai::SecretStore().remove("openai-key") && aiLoads({}, "claude-key", ""));
+
+        // Its window stays open and nobody answers: closing CppDesk does not wait for that
+        TEST_ASSERT(ai::SecretStore().save("claude-key", ai::Secret{ kAiKey }) == ai::Kept::Keyring);
+        ring.locked = ring.silent = true;
+        ai::SecretStore store;
+        std::thread waiting([&] { TEST_ASSERT(!store.load("claude-key")); });
+        TEST_ASSERT(aiWait([&] { return ring.asked.load(); }));
+        const auto t0 = std::chrono::steady_clock::now();
+        store.cancel();
+        waiting.join();
+        TEST_ASSERT(!store.load("claude-key") && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
+        ring.locked = ring.silent = false;
+        TEST_ASSERT(ai::SecretStore().remove("claude-key"));
     }
 }
 #endif
@@ -452,6 +488,9 @@ void testAiAddresses() {
     for (const auto& [host, name] : hosts) {
         const auto e = ai::detail::makerEndpoint(host);
         TEST_ASSERT(e.host == name && e.port == 443 && e.secure);
+#if defined(_WIN32)
+        TEST_ASSERT(ai::detail::requestFlags(e) == WINHTTP_FLAG_SECURE);   // tests themselves only ever use http
+#endif
         ai::setTestServer(0);   // and a test cannot reach any of them
         AiCall c;
         c.request.host = host;
@@ -487,6 +526,7 @@ void testAiStreaming() {
     const auto set = ai::lastOptions();
     auto is = [&](long option, const char* value) { return set.count(option) && set.at(option) == value; };
     TEST_ASSERT(is(64, "1") && is(81, "2"));    // SSL_VERIFYPEER, SSL_VERIFYHOST
+    TEST_ASSERT(is(265, "1"));                  // SUPPRESS_CONNECT_HEADERS: a proxy's answer is not the maker's
     TEST_ASSERT(is(52, "0") && is(51, "0"));    // FOLLOWLOCATION, NETRC
     TEST_ASSERT(is(10318, "http") || is(181, "1"));   // PROTOCOLS: the scheme of the address and no other
     TEST_ASSERT(!set.count(41));                // VERBOSE
@@ -560,6 +600,19 @@ void testAiRedirect() {
     TEST_ASSERT(r.status == 401 && r.error == ai::NetError::None && c.body == "bad" && asks.seen().size() == 1);
 }
 
+void testAiProxy() {
+    AiServer proxy([](socket_t s) { aiSay(s, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: NTLM\r\nContent-Length: 4\r\n\r\npage"); });
+    AiCall c;
+    const auto r = c.go(proxy.at.port);
+    TEST_ASSERT(r.error == ai::NetError::Proxy && c.pieces.empty() && proxy.seen().size() == 1);
+
+    std::string text = "a";
+    for (int i = 0; i < 3000; ++i) ai::detail::addWiped(text, "0123456789");
+    TEST_ASSERT(text.size() == 30001 && text.starts_with("a0123") && text.ends_with("6789"));
+    ai::detail::wipeText(text);
+    TEST_ASSERT(text.empty());
+}
+
 void testAiLimits() {
     const std::string mb(1024 * 1024, 'm');
     for (const int size : { 4, 5 }) {
@@ -629,6 +682,7 @@ void testAskAiNet() {
     testAiStreaming();
     testAiStop();
     testAiRedirect();
+    testAiProxy();
     testAiLimits();
     testAiBroken();
 }

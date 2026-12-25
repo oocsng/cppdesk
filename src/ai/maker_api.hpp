@@ -1,0 +1,91 @@
+#pragma once
+
+// What the two makers have in common inside src/ai: the rest of the app uses ai_service.hpp.
+
+#include "ai_service.hpp"
+#include "https_client.hpp"
+#include "json_text.hpp"
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cppdesk::ai::detail {
+
+constexpr size_t kMaxText = 32 * 1024;   // a question, a text of the other computer, an answer
+constexpr size_t kMaxTalk = 200 * 1024;  // all text of the turns that are sent
+constexpr size_t kMaxTurns = 10;
+constexpr int kAnswerSeconds = 300;
+
+// What an answer has said so far
+struct Reply {
+    std::string text;      // as it came; whoever takes it cleans it
+    bool ended = false;    // the maker said that this is the end
+    AiFail fail = AiFail::None;   // with ended
+    std::string code;      // the maker's own name for a fault, as it came
+    uint32_t tokensIn = 0, tokensOut = 0;
+
+    void end(AiFail why) {
+        ended = true;
+        fail = why;
+    }
+};
+
+// One maker: what to send, without the key, and how to read what comes back
+struct MakerApi {
+    AiModel defaultModel;
+    HttpRequest (*modelsRequest)(bool europe);
+    HttpRequest (*askRequest)(const AiAsk& ask, const std::string& model, bool europe);
+    std::vector<AiModel> (*readModels)(const Json& list);     // only known families that read pictures
+    void (*readEvent)(const Json& event, Reply& reply);       // unknown events change nothing
+    AiFail (*readError)(int status, const Json& body, std::string& code);   // code: the maker's own name for it, as it came
+};
+const MakerApi& makerApi(Maker maker);
+const MakerApi& openAiApi();
+const MakerApi& claudeApi();
+
+// A turn as it is sent, cleaned and without keys
+struct SentTurn {
+    std::string question;               // with what CppDesk says about itself in front
+    std::string shown;                  // JSON about the other computer; empty: nothing was shown
+    const AiPicture* picture = nullptr; // only in the newest turn that has one
+    std::string answer;                 // empty in the last turn only
+};
+std::vector<SentTurn> sentTurns(const AiAsk& ask);
+bool tooLong(const AiTurn& turn);   // it would not be sent in full
+std::string rulesFor(Subject subject);
+
+// What the other computer shows is given as the result of this tool, because both makers teach their models to distrust such
+// results. No model may call it (tool_choice "none"), and nothing would happen if one did.
+extern const char* const kShownTool;
+extern const char* const kShownToolAbout;
+extern const char* const kShownBefore;   // the person's words before it
+
+std::string base64(const std::vector<uint8_t>& bytes);
+
+// The events of one answer, from pieces cut anywhere
+class AnswerReader {
+public:
+    explicit AnswerReader(Maker maker) : maker_(maker) {}
+
+    std::string feed(std::string_view piece);   // text that can be shown
+    bool ended() const { return reply_.ended; } // the rest is of no interest
+    AiUpdate finish(const HttpResult& result);  // the last update, without its talk
+
+private:
+    void event(std::string_view data);
+    std::string takeClean(bool last);
+
+    Maker maker_;
+    Reply reply_;
+    std::string line_, data_, start_;   // an unfinished line, the event so far, the first bytes for an error without events
+    std::string held_;                  // clean text whose last word may still turn into a key
+    size_t shownBytes_ = 0;
+    bool anyEvent_ = false;
+};
+
+// client: a fake one in tests
+std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys);
+
+} // namespace cppdesk::ai::detail

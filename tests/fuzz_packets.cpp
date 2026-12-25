@@ -1,18 +1,46 @@
-// libFuzzer entry point for the parsers of peer packets and of the update JSON (CMake option CPPDESK_FUZZ).
+// libFuzzer entry point for the parsers of peer packets, of the update JSON and of the AI makers' answers (CMake option CPPDESK_FUZZ).
 // The first byte picks the parser and the rest is its input, so a saved crash file replays as it is.
 
 #include "packet_targets.hpp"
+#include "../src/ai/maker_api.hpp"
 #include "../src/net/updater.hpp"
+
+#include <cstdlib>
+
+// The first byte says how long the pieces are in which the answer arrives
+static void readAnswer(cppdesk::ai::Maker maker, std::string_view in) {
+    using namespace cppdesk::ai;
+    if (in.empty()) return;
+    const size_t step = static_cast<unsigned char>(in[0]) + size_t(1);
+    in.remove_prefix(1);
+    if (const auto json = readJson(in)) {
+        (void)detail::makerApi(maker).readModels(*json);
+        std::string code;
+        (void)detail::makerApi(maker).readError(400, *json, code);
+        (void)failText(AiFail::NotAccepted, maker, 0, code);
+    }
+    detail::AnswerReader reader(maker);
+    std::string text;
+    for (size_t at = 0; at < in.size() && !reader.ended(); at += step) text += reader.feed(in.substr(at, step));
+    HttpResult whole;
+    whole.status = 200;
+    text += reader.finish(whole).moreText;
+    if (text.size() > detail::kMaxText || cleanText(text, detail::kMaxText) != text) std::abort();
+}
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     static const std::vector<PacketTarget> targets = packetTargets();
     if (size == 0) return 0;
 
-    const size_t pick = data[0] % (targets.size() + 1);
+    const size_t pick = data[0] % (targets.size() + 3);
     ++data;
     --size;
     if (pick < targets.size()) {
         targets[pick](data, size);
+        return 0;
+    }
+    if (pick > targets.size()) {
+        readAnswer(pick == targets.size() + 1 ? cppdesk::ai::Maker::OpenAI : cppdesk::ai::Maker::Claude, { reinterpret_cast<const char*>(data), size });
         return 0;
     }
 

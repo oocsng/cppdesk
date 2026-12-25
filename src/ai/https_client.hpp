@@ -28,8 +28,10 @@ struct HttpRequest {
     int maxSeconds = 180;             // for the whole request, a silent maker included
 };
 
+// NoLibrary: Linux only, no libcurl or one that is too old
 // BadRequest: a header, path or key with a line break or another character that has no place there; nothing was sent
-enum class NetError : uint8_t { None, NoNetwork, Certificate, Redirect, TooLarge, TimedOut, Stopped, NoLibrary, BadRequest };
+// Proxy: a proxy on the way wants a password
+enum class NetError : uint8_t { None, NoNetwork, Certificate, Redirect, TooLarge, TimedOut, Stopped, NoLibrary, BadRequest, Proxy };
 
 struct HttpResult {
     int status = 0;   // also set when the answer broke off
@@ -65,6 +67,14 @@ bool wellFormed(const HttpRequest& r);
 NetError passOn(std::string_view piece, int status, size_t& total, const std::function<void(std::string_view)>& onBody,
                 const std::atomic<bool>& stop);
 void addHeaderLine(std::string_view line, HttpResult& out);   // "Name: value"
+
+// For answers, which can hold a login: no copy is left behind when the text grows or goes
+void addWiped(std::string& to, std::string_view more);
+void wipeText(std::string& text);
+
+#if defined(_WIN32)
+unsigned long requestFlags(const Endpoint& to);   // for WinHttpOpenRequest
+#endif
 
 } // namespace detail
 

@@ -18,6 +18,7 @@ struct Shared {
     cppdesk::ai::HttpResult head;
     bool done = false;
     cppdesk::ai::NetError error = cppdesk::ai::NetError::None;
+    ~Shared() { cppdesk::ai::detail::wipeText(fresh); }
 };
 
 } // namespace
@@ -53,7 +54,7 @@ struct Shared {
 - (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task didReceiveData:(NSData*)data {
     std::lock_guard<std::mutex> lk(shared->mu);
     if (shared->fresh.size() > cppdesk::ai::kMaxAnswerBytes) return;   // already too much
-    shared->fresh.append(static_cast<const char*>(data.bytes), data.length);
+    cppdesk::ai::detail::addWiped(shared->fresh, { static_cast<const char*>(data.bytes), data.length });
     shared->cv.notify_all();
 }
 
@@ -136,6 +137,7 @@ public:
                     out.headers = shared->head.headers;
                 }
                 const NetError passed = detail::passOn(piece, out.status, total, onBody, stop);
+                detail::wipeText(piece);
                 if (passed != NetError::None) error = passed;
                 else if (!done && std::chrono::steady_clock::now() >= deadline) error = NetError::TimedOut;
                 else if (!done) continue;

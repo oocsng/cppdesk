@@ -35,8 +35,9 @@ struct AiTurn {
     std::string answer;
 };
 
+// NotAccepted: the maker refuses this request, whatever is in it. TooLong: not sent, the question or its text is over the limit.
 enum class AiFail : uint8_t { None, KeyWrong, KeyNoRight, NoCredit, SpendLimit, TooFast, PlanLimit, SignInAgain, NotAvailable, ModelGone,
-                              Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy };
+                              Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy, Proxy, NotAccepted, TooLong };
 
 enum class Subject : uint8_t { CppDesk, OtherComputer };
 
