@@ -51,6 +51,7 @@ $CoreSources = @(
 "src/capture/mac_frame.cpp",
 "src/capture/wayland_helpers.cpp",
 "src/ui/host_permissions.cpp",
+    "src/core/secret_text.cpp",
     "src/core/totp_manager.cpp",
     "src/core/qr_matrix.cpp",
     "src/ai/secret_store.cpp",
