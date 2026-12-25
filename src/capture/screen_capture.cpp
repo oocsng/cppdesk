@@ -2151,10 +2151,9 @@ bool ScreenCapturer::captureDirtyTiles(
     std::vector<RECT> dxgiDirtyRects;
     bool hasExplicitDirtyRects = false;
     bool retaking = false;
-    uint64_t since = 0;
     privacyCloak_.watch();
+    const uint64_t since = privacyCloak_.clock();
 #if defined(_WIN32)
-    since = GetTickCount64();
     followMonitor();
     retaking = retake_;
 #endif

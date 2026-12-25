@@ -8,6 +8,7 @@
 #else
 #include "../core/win_compat.hpp"
 #endif
+#include <atomic>
 #include <vector>
 #include <string>
 #include <mutex>
@@ -56,8 +57,11 @@ public:
     // Call before taking a picture. Follows the sensitive windows from then on while the cloak is enabled; the first call
     // waits until it can speak for the recent past.
     void watch();
-    // Call after taking a picture. since is the GetTickCount64 from just before it was taken.
+    // Counts the milliseconds Windows' compositor has worked, while a cover lingers. 0 when the cloak is not in use.
+    uint64_t clock() const;
+    // Call after taking a picture. since is the clock() from just before it was taken.
     Cover cover(uint64_t since);
+    void stopCompositorClockForTest(bool stop) { clockStopped_ = stop; }
 
     // Redacts sensitive rectangles directly within raw BGRA capture frame
     void redactCaptureBuffer(
@@ -73,6 +77,7 @@ private:
     uint8_t redactionStyle_ = 0; // 0 = Solid Charcoal, 1 = Mosaic
     std::vector<std::wstring> keywords_;
     mutable std::mutex mutex_;
+    std::atomic<bool> clockStopped_{ false };
     class WindowWatch;
     std::unique_ptr<WindowWatch> watch_;   // Windows only, while in use; for the capturing thread alone
 };

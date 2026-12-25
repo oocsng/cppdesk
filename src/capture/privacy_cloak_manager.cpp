@@ -183,20 +183,28 @@ bool PrivacyCloakManager::matchesSensitiveTitle(const std::wstring& title) const
 // has been taken, so everywhere they have been lately is covered too.
 class PrivacyCloakManager::WindowWatch {
 public:
-    // Windows still draws a window after it has closed (165 ms measured) or changed size (300 ms)
+    // Windows still draws a window after it has closed (165 ms measured) or changed size (300 ms). On a busy PC the
+    // compositor can stand still for 2.4 s and draws all that afterwards, so only the time it works counts.
     static constexpr uint64_t kLingerMs = 400;
-    // With every processor busy the closing animation came up to 2.4 s late
-    static constexpr uint64_t kClosedLingerMs = 3000;
 
     explicit WindowWatch(const PrivacyCloakManager& cloak) : cloak_(cloak) {
         thread_ = std::thread([this] { run(); });
         std::unique_lock<std::mutex> lock(mutex_);
         changed_.wait(lock, [this] { return threadId_ != 0; });
+        clockThread_ = std::thread([this] { runClock(); });
     }
     ~WindowWatch() {
         PostThreadMessageW(threadId_, WM_QUIT, 0, 0);
         thread_.join();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            quit_ = true;
+        }
+        lingers_.notify_one();
+        clockThread_.join();
     }
+
+    uint64_t clock() const { return composed_; }
 
     Cover cover(uint64_t since) {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -234,18 +242,46 @@ private:
         return w;
     }
 
+    // The clock's time until which what has just changed may still be drawn
+    uint64_t linger() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        lingerEnd_ = composed_ + kLingerMs;
+        lingers_.notify_one();
+        return lingerEnd_;
+    }
+
+    void runClock() {
+        using namespace std::chrono;
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (true) {
+            lingers_.wait(lock, [this] { return quit_ || composed_ <= lingerEnd_; });
+            if (quit_) return;
+            lock.unlock();
+            DwmFlush();   // returns when the compositor has done its next round
+            auto last = steady_clock::now();
+            while (!quit_ && composed_ <= lingerEnd_) {
+                const bool worked = SUCCEEDED(DwmFlush()) && !cloak_.clockStopped_;
+                const auto passed = duration_cast<milliseconds>(steady_clock::now() - last);
+                last += passed;
+                if (worked) composed_ += std::min<uint64_t>(passed.count(), 34);   // a longer round is a standstill
+                else Sleep(10);
+            }
+            lock.lock();
+        }
+    }
+
     void look(HWND hwnd) {
         const Window is = read(hwnd);
         const auto known = windows_.find(hwnd);
         const Window was = known == windows_.end() ? Window{} : known->second;
         if (is.state == was.state && EqualRect(&is.rect, &was.rect)) return;
-        const uint64_t now = GetTickCount64();
         if (was.state == State::Shown) {
-            std::erase_if(past_, [&](const Past& p) { return p.until + 5000 < now; });
-            past_.push_back({ hwnd, was.rect, now + (IsWindowVisible(hwnd) ? kLingerMs : kClosedLingerMs) });
+            std::erase_if(past_, [&](const Past& p) { return p.until + 5000 < composed_; });
+            past_.push_back({ hwnd, was.rect, linger() });
         }
         // Windows draws it flying to or from the taskbar, or sliding in with its desktop
-        if (was.state != State::Gone && is.state != State::Gone && is.state != was.state) flight_ = now;
+        if (was.state != State::Gone && is.state != State::Gone && is.state != was.state) flightEnd_ = linger();
         if (is.state == State::Gone) windows_.erase(known);
         else windows_[hwnd] = is;
     }
@@ -284,7 +320,7 @@ private:
             cover.lingers = true;
         }
         for (const auto& [hwnd, box] : boxes) cover.rects.push_back(box);
-        cover.skip = flight_ != 0 && flight_ + kLingerMs >= since;
+        cover.skip = flightEnd_ >= since;
         lock.lock();
         answer_ = std::move(cover);
         answered_ = asked;
@@ -297,7 +333,7 @@ private:
         const auto onEvent = [](HWINEVENTHOOK, DWORD event, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
             // The window may be hidden again by now, and then its state says nothing about the flight
             if (event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND) {
-                if (current_->windows_.contains(hwnd) || current_->matches(hwnd)) current_->flight_ = GetTickCount64();
+                if (current_->windows_.contains(hwnd) || current_->matches(hwnd)) current_->flightEnd_ = current_->linger();
             }
             if (hwnd && object == OBJID_WINDOW && child == CHILDID_SELF && (current_->windows_.contains(hwnd) || GetAncestor(hwnd, GA_ROOT) == hwnd)) current_->look(hwnd);
         };
@@ -328,7 +364,7 @@ private:
     // The watching thread's own
     std::map<HWND, Window> windows_;
     std::vector<Past> past_;
-    uint64_t flight_ = 0;
+    uint64_t flightEnd_ = 0;
 
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -336,6 +372,11 @@ private:
     uint64_t asked_ = 0, answered_ = 0, since_ = 0;
     Cover answer_;
     std::thread thread_;
+
+    std::condition_variable lingers_;
+    std::atomic<bool> quit_{ false };
+    std::atomic<uint64_t> composed_{ 1 }, lingerEnd_{ 0 };
+    std::thread clockThread_;
 };
 
 void PrivacyCloakManager::watch() {
@@ -343,10 +384,12 @@ void PrivacyCloakManager::watch() {
         watch_.reset();
     } else if (!watch_) {
         watch_ = std::make_unique<WindowWatch>(*this);
-        watch_->cover(GetTickCount64());   // the windows that are open now
+        watch_->cover(watch_->clock());   // the windows that are open now
         Sleep(static_cast<DWORD>(WindowWatch::kLingerMs));
     }
 }
+
+uint64_t PrivacyCloakManager::clock() const { return watch_ ? watch_->clock() : 0; }
 
 PrivacyCloakManager::Cover PrivacyCloakManager::cover(uint64_t since) {
     return watch_ ? watch_->cover(since) : Cover{};
@@ -354,6 +397,7 @@ PrivacyCloakManager::Cover PrivacyCloakManager::cover(uint64_t since) {
 #else
 class PrivacyCloakManager::WindowWatch {};
 void PrivacyCloakManager::watch() {}
+uint64_t PrivacyCloakManager::clock() const { return 0; }
 PrivacyCloakManager::Cover PrivacyCloakManager::cover(uint64_t) { return {}; }
 #endif
 

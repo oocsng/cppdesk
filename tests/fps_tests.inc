@@ -347,7 +347,7 @@ struct FpsHiddenWindow {
         stop = gone = true;
         thread.join();
     }
-    static int magentaPixels(const ScreenCapturer& c) {
+    static int magentaPixels(const ScreenCapturer& c, RECT* where = nullptr) {
         const uint8_t* p = c.currentFrameBgra().data();
         const MonitorDesc m = c.currentMonitor();
         const int right = m.x + c.frameWidth(), bottom = m.y + c.frameHeight();
@@ -356,7 +356,10 @@ struct FpsHiddenWindow {
             for (int x = m.x; x < right; ++x, p += 4) {
                 if (p[0] <= 12 || p[2] <= 12 || p[1] >= p[0] / 3) continue;
                 // On the black one also while Windows fades it; the desktop around may have pixels a bit like it
-                n += PtInRect(&kBack, { x, y }) || (p[0] > 250 && p[2] > 250 && p[1] < 5);
+                if (!PtInRect(&kBack, { x, y }) && (p[0] <= 250 || p[2] <= 250 || p[1] >= 5)) continue;
+                const RECT pixel{ x, y, x + 1, y + 1 };
+                if (where) UnionRect(where, where, &pixel);
+                ++n;
             }
         }
         return n;
@@ -380,6 +383,7 @@ void testHiddenWindowNeverShows() {
             g.once(true);
             FpsHiddenWindow window(does);
             int pictures = 0, tries = 0, shown = 0, viaWgc = 0, viaDuplication = 0;
+            RECT where{};
             for (const int turns : { 3, 6, 9, 12 }) {   // on a busy PC it takes as long as it takes
                 if (!wgc) g.capturer.refuseDuplicationForTest(false);
                 const uint64_t from = GetTickCount64();
@@ -389,10 +393,11 @@ void testHiddenWindowNeverShows() {
                     ++pictures;
                     viaWgc += g.capturer.usingWgc();
                     viaDuplication += g.capturer.usingDxgi();
-                    shown += FpsHiddenWindow::magentaPixels(g.capturer) > 0;
+                    shown += FpsHiddenWindow::magentaPixels(g.capturer, &where) > 0;
                 }
             }
             std::cout << "[FPS] a hidden window " << name << ", " << (wgc ? "WGC" : "GDI") << ": in " << shown << " of " << pictures << " pictures, " << tries - pictures << " skipped; WGC ran for " << viaWgc << ", duplication for " << viaDuplication << "\n" << std::flush;
+            if (shown) std::cout << "  between " << where.left << "," << where.top << " and " << where.right << "," << where.bottom << "\n";
             TEST_ASSERT(shown == 0);
             TEST_ASSERT(pictures >= 12 && window.turns >= 12);
 
@@ -423,6 +428,33 @@ void testMonitorPlaceWithoutWgc() {
     TEST_ASSERT(g.once() && !g.capturer.usingWgc());
     TEST_ASSERT(g.capturer.currentMonitor().x == place.x && g.capturer.currentMonitor().y == place.y);
     TEST_ASSERT(window.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E), place));
+}
+
+// Windows' compositor can stand still for seconds on a busy PC and draws the closing animation after that
+void testCoverWaitsForTheCompositor() {
+    std::cout << "[FPS] the cover of a closed window lasts as long as Windows needs...\n" << std::flush;
+    const COLORREF red = RGB(200, 40, 90);
+    FpsColourWindow behind(L"fps", red);
+    FpsGrab g;
+    PrivacyCloakManager& cloak = g.capturer.privacyCloak();
+    cloak.setCustomKeywords("fps payroll");
+    cloak.setEnabled(true);
+    const auto covered = [&] { return behind.shownIn(g.capturer, RGB(0x1E, 0x1E, 0x1E)); };
+    const auto uncovered = [&] { return behind.shownIn(g.capturer, red); };
+    {
+        FpsColourWindow hidden(L"fps payroll", RGB(30, 60, 220));
+        TEST_ASSERT(g.until(covered));
+    }
+    TEST_ASSERT(g.once() && covered());
+    TEST_ASSERT(g.until(uncovered, 2000));
+    {
+        FpsColourWindow hidden(L"fps payroll", RGB(30, 60, 220));
+        TEST_ASSERT(g.until(covered));
+        cloak.stopCompositorClockForTest(true);
+    }
+    TEST_ASSERT(!g.until(uncovered, 4000));
+    cloak.stopCompositorClockForTest(false);
+    TEST_ASSERT(g.until(uncovered, 2000));
 }
 
 void testCaptureAfterMonitorMoved() {
@@ -477,6 +509,7 @@ void testFps() {
     testCloakCoversWgc();
     testHiddenWindowNeverShows();
     testMonitorPlaceWithoutWgc();
+    testCoverWaitsForTheCompositor();
     testCaptureAfterMonitorMoved();
     testFrameSizeAfterDrop();
 #endif
