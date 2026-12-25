@@ -27,6 +27,7 @@
 #endif
 
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -74,6 +75,7 @@ struct ChatMessageEntry {
     std::string text;
     bool        fromLocal = false;
     uint64_t    timestampMs = 0;
+    std::time_t at = std::time(nullptr);   // when it was sent or came in, by this PC's clock
     bool        hasImage = false;
     std::vector<uint8_t> imageJpegData;
     uint32_t    imgWidth = 0;
@@ -522,6 +524,7 @@ public:
     bool isDiagnosticsActive() const { return viewerDiagnosticsActive_.load(); }
     void sendProcessKill(uint32_t pid);
     SystemDiagnosticsPayload latestDiagnostics() const;
+    void injectDiagnosticsForTest(const SystemDiagnosticsPayload& d) { std::lock_guard<std::mutex> lk(diagnosticsMutex_); latestDiagnostics_ = d; }
 
     // Interactive Remote Process Launching
     bool executeProcessLaunch(const std::string& commandLine, const std::string& workingDir, uint8_t callerPermissions, uint32_t& outPid, std::string& outError);

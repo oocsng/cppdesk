@@ -362,7 +362,7 @@ void testQolShortcutsWindow() {
     const struct { const char* key; const char* what; } rows[] = {
         { "F2", "Rename & tags" }, { "F5", "Look for desks on this network" },
         { "Ctrl + F", "Search" }, { "Ctrl + Backspace", "Delete the last word" },
-        { "Ctrl + Alt + S", "Screenshot" }, { "Ctrl + Alt + C", "Chat" } };
+        { "Space", "Play or pause a recording" }, { "Ctrl + Alt + S", "Screenshot" }, { "Ctrl + Alt + C", "Chat" } };
     for (const auto& r : rows) TEST_ASSERT(drawsText(ops, r.key) && drawsText(ops, r.what));
     TEST_ASSERT((drawsText(ops, "Delete") || drawsText(ops, "Fn + Delete")) && drawsText(ops, "Remove the selected desk"));   // the second on a Mac
     // From the title on, every text is on screen and fits its place

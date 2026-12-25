@@ -398,6 +398,11 @@ private:
     void drawFileBrowserActionModal(float width, float height, float modalProgress);
     void navigateFilePane(int pane, const std::string& path);
     void activateFilePaneEntry(int pane, int index);
+    void openFilePaneEntry(int pane, int index);       // a folder opens, a file goes to the other desk
+    void sendPaneFile(int pane);                       // 0 = upload, 1 = download: the selected file
+    void refreshFilePane(int pane);
+    void filePaneUp(int pane);
+    bool explorerKey(uint16_t vk);                     // true: it was for the Explorer
     void openFileBrowserModal(int pane, int action);   // action: 0 = new folder, 1 = rename, 2 = delete
     void submitFileBrowserModal();
     void closeFileBrowserModal();
@@ -406,6 +411,7 @@ private:
     void drawClipboardTransferPill(float width, float height);
     void drawShortcutsModal(float width, float height, float modalProgress);
     void drawPortForwardModal(float width, float height, float modalProgress);
+    void addForwardRule();
     void drawAddressBookModal(float width, float height, float modalProgress);
     void drawPairOfferModal(float width, float height, float modalProgress);
     void drawLinkConnectModal(float width, float height, float modalProgress);
@@ -577,6 +583,7 @@ private:
     ProcessSortColumn       processSortColumn_ = ProcessSortColumn::Memory;
     bool                    processSortAsc_ = false;
     uint32_t                selectedProcessPid_ = 0;
+    std::pair<uint32_t, std::string> endAsk_;   // the program whose "End ...?" is showing; its name too, as a PID is used again
     bool                    showRunTaskModal_ = false;
     float                   runTaskModalAnimT_ = 0.0f;
     float                   runTaskModalAnimVel_ = 0.0f;
@@ -601,6 +608,7 @@ private:
     int                     fileBrowserModalKind_ = 0;        // 0 = new folder, 1 = rename, 2 = delete; kept while the modal fades out
     std::string             fileBrowserModalTargetPath_;      // item being renamed or deleted
     std::string             fileBrowserModalTargetName_;
+    int                     filePaneRows_ = 1;                // rows a pane has room for, as last drawn
     float                   filePaneSplitX_ = 0.0f;           // x between the two panes; routes the mouse wheel
 
     // Pending incoming request local permission checkboxes
@@ -672,7 +680,8 @@ private:
     float                   toastAnimVel_ = 0.0f;
     float                   toastWidth_ = 280.0f;
     float                   toastWidthVel_ = 0.0f;
-    float                   transferProgSmooth_[16]{};
+    std::vector<float>      transferProgSmooth_;      // one per row of the list
+    int                     transferScroll_ = 0;      // rows above the first one shown
 
     // Toast notification
     std::string             toastText_;

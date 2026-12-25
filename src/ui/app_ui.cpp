@@ -71,6 +71,18 @@ bool stepExp(float& current, float target, float speed, float dt) {
     return true;
 }
 
+// Local time as strftime writes it; empty when it cannot be told
+std::string localTime(std::time_t at, const char* format) {
+    std::tm st{};
+#if defined(_WIN32)
+    const bool tmOk = (localtime_s(&st, &at) == 0);
+#else
+    const bool tmOk = (localtime_r(&at, &st) != nullptr);
+#endif
+    char buf[96];
+    return tmOk ? std::string(buf, std::strftime(buf, sizeof(buf), format, &st)) : std::string();
+}
+
 float smoothStepEase(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
@@ -105,6 +117,7 @@ void AppUi::hardResetViewerUiState() {
     showRewindScrubber_ = false;
     remoteCanvasPressedMask_ = 0;
     whiteboardStrokeActive_ = false;
+    endAsk_ = {};
 
     // Drain any stale remote file/process responses so they never bleed into the next session
     if (network_.hasNewRemoteFileList()) (void)network_.latestRemoteFileList();
@@ -4069,6 +4082,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         return [this, tab = t.tab, act = t.onClick]() {
             if (drawerTab_ == DrawerTab::Diagnostics && tab != DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
             focusedField_ = FocusedField::None;   // a box on the page before this one is out of sight
+            endAsk_ = {};
             act();
         };
     };
@@ -4150,8 +4164,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             drawText("Files you send or receive appear here.", { x, y + 12.0f, rx, y + 32.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
         } else {
-            for (size_t i = 0; i < items.size() && i < 16; ++i) {
-                if (y + 52.0f > r.bottom - 14.0f) break;
+            const float rowH = 56.0f, listTop = y;
+            const int total = static_cast<int>(items.size());
+            const int visible = std::max(1, static_cast<int>((r.bottom - 10.0f - y) / rowH));
+            const int maxScroll = std::max(0, total - visible);
+            transferScroll_ = std::clamp(transferScroll_, 0, maxScroll);
+            if (transferProgSmooth_.size() < items.size()) transferProgSmooth_.resize(items.size());
+            for (size_t i = static_cast<size_t>(transferScroll_); i < items.size() && i < static_cast<size_t>(transferScroll_ + visible); ++i) {
                 const auto& it = items[i];
 
                 if (stepExp(transferProgSmooth_[i], std::clamp(it.progressFraction(), 0.0f, 1.0f), 18.0f, lastDt_)) {
@@ -4169,7 +4188,8 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 canvas_->drawLine(bx - 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
                 canvas_->drawLine(bx + 4.5f, by + 1.5f * dir, bx, by + 6.0f * dir, tone, 1.6f);
 
-                const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress ? 66.0f : 0.0f);
+                const bool show = done && !it.isOutgoing && !it.savedPath.empty();
+                const float textL = x + 42.0f, textR = rx - (it.status == TransferStatus::InProgress || show ? 66.0f : 0.0f);
                 drawText(it.fileName, { textL, y + 2.0f, textR, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
                 drawText(it.statusText, { textL, y + 20.0f, textR, y + 36.0f }, ui::FontRole::Small, failed ? COL_DANGER_TEXT : COL_TEXT_SECONDARY);
 
@@ -4181,6 +4201,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                                    network_.cancelFileTransfer(tid, from);
                                    showToast("Transfer cancelled");
                                }, ui::FontRole::Small, COL_DANGER_TEXT);
+                } else if (show) {
+                    drawButton("xfer_show_" + std::to_string(it.transferId), { rx - 60.0f, y + 4.0f, rx, y + 30.0f }, "Show",
+                               ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 6.0f,
+                               [this, path = it.savedPath]() { shell_->openFolder(std::filesystem::absolute(path).parent_path()); }, ui::FontRole::Small);
                 }
                 if (!done && !failed) {
                     const UiRect progBg = { textL, y + 40.0f, rx, y + 43.0f };
@@ -4189,7 +4213,14 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     if (fillW > 1.0f) fillRoundRect({ progBg.left, progBg.top, progBg.left + fillW, progBg.bottom }, 1.5f, tone);
                 }
                 fillRoundRect({ textL, y + 50.0f, rx, y + 51.0f }, 0.0f, COL_BORDER);
-                y += 56.0f;
+                y += rowH;
+            }
+            if (maxScroll > 0) {
+                const UiRect track = { rx + 6.0f, listTop, rx + 9.0f, listTop + rowH * static_cast<float>(visible) - 6.0f };
+                fillRoundRect(track, 1.5f, withAlpha(COL_BORDER, 0.5f));
+                const float thumbH = std::max(18.0f, track.height() * static_cast<float>(visible) / static_cast<float>(total));
+                const float thumbTop = track.top + (track.height() - thumbH) * static_cast<float>(transferScroll_) / static_cast<float>(maxScroll);
+                fillRoundRect({ track.left, thumbTop, track.right, thumbTop + thumbH }, 1.5f, COL_TEXT_MUTED);
             }
         }
     } else if (drawerTab_ == DrawerTab::LiveChat) {
@@ -4233,8 +4264,10 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
                 const std::string sender = profile::splitWireName(m.senderName).name;
                 drawAvatar(bubble.left + 20.0f, bubble.top + 12.0f, 10.0f, m.fromLocal ? identity_.deskId() : chatPeerDesk, sender, 1.0f);
-                drawText(sender, { bubble.left + 36.0f, bubble.top + 4.0f, bubble.right - 10.0f, bubble.top + 20.0f },
+                drawText(sender, { bubble.left + 36.0f, bubble.top + 4.0f, bubble.right - 54.0f, bubble.top + 20.0f },
                          ui::FontRole::Small, m.fromLocal ? COL_PRIMARY_ACCENT : COL_TEXT_ACCENT);
+                drawText(localTime(m.at, "%H:%M"), { bubble.right - 50.0f, bubble.top + 4.0f, bubble.right - 10.0f, bubble.top + 20.0f },
+                         ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
 
                 if (m.hasImage) {
                     UiRect imgBadge = { bubble.left + 10.0f, bubble.top + 20.0f, bubble.right - 10.0f, bubble.top + 56.0f };
@@ -4573,6 +4606,21 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                     selectedProcessPid_ = pid;
                 }, false });
 
+                if (endAsk_ == std::pair(proc.pid, proc.name)) {   // Cancel is where End was, so a double click ends nothing
+                    drawText("End " + proc.name + "?", { rowRect.left + 8.0f, rowRect.top + 2.0f, rowRect.right - 134.0f, rowRect.bottom },
+                             ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+                    drawButton("proc_end_yes", { rowRect.right - 126.0f, rowRect.top + 2.0f, rowRect.right - 68.0f, rowRect.bottom - 2.0f }, "End",
+                               COL_DANGER, COL_DANGER_HV, COL_TEXT_ON_ACCENT, 5.0f, [this]() {
+                                   const auto [pid, name] = std::exchange(endAsk_, {});
+                                   network_.sendProcessKill(pid);
+                                   showToast("Ending " + name + " (PID " + std::to_string(pid) + ")...");
+                               }, ui::FontRole::Small);
+                    drawButton("proc_end_no", { rowRect.right - 62.0f, rowRect.top + 2.0f, rowRect.right - 4.0f, rowRect.bottom - 2.0f }, "Cancel",
+                               COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this]() { endAsk_ = {}; }, ui::FontRole::Small);
+                    py += rowH;
+                    continue;
+                }
+
                 // Process Name
                 drawText(proc.name, { rowRect.left + 8.0f, rowRect.top + 2.0f, rowRect.right - 200.0f, rowRect.bottom },
                          ui::FontRole::BodyBold, COL_TEXT_PRIMARY, ui::HAlign::Leading);
@@ -4595,10 +4643,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 std::string targetName = proc.name;
 
                 drawButton(kBtnId, killBtn, "End", COL_SEC_BTN_BG, COL_DANGER, COL_TEXT_PRIMARY, 5.0f,
-                           [this, targetPid, targetName]() {
-                               network_.sendProcessKill(targetPid);
-                               showToast("Ending " + targetName + " (PID " + std::to_string(targetPid) + ")...");
-                           }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
+                           [this, targetPid, targetName]() { endAsk_ = { targetPid, targetName }; }, ui::FontRole::Small, COL_TEXT_ON_ACCENT);
 
                 py += rowH;
             }
@@ -4625,7 +4670,8 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
         auto histItems = network_.clipboardManager().history().search(clipSearchQuery_);
         if (histItems.empty()) {
-            drawText("Text you copy during a session appears here.",
+            const bool noneAtAll = network_.clipboardManager().history().items().empty();
+            drawText(noneAtAll ? "Text you copy during a session appears here." : "Nothing matches",
                      { listBox.left + 14.0f, listBox.centerY() - 14.0f, listBox.right - 14.0f, listBox.centerY() + 14.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
         } else {
@@ -4643,6 +4689,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 UiRect card = { listBox.left + 8.0f, cy, listBox.right - 8.0f, cy + cardH };
                 fillRoundRect(card, 8.0f, COL_BG_CARD);
                 strokeRoundRect(card, 8.0f, COL_BORDER);
+                const uint32_t iid = item.id;
+                const auto copyItem = [this, iid]() {
+                    if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
+                        showToast("Copied to clipboard");
+                    }
+                };
+                if (showFileDrawer_) clickRegions_.push_back({ card, "clip_card_" + std::to_string(iid), copyItem, false });   // under its buttons
 
                 // Type badge pill
                 float bx = card.left + 8.0f;
@@ -4658,14 +4711,9 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                          ui::FontRole::Small, COL_TEXT_MUTED);
 
                 // Copy button
-                uint32_t iid = item.id;
                 UiRect copyBtn = { card.right - 82.0f, card.top + 6.0f, card.right - 36.0f, card.top + 26.0f };
                 drawButton("clip_copy_" + std::to_string(iid), copyBtn, "Copy",
-                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this, iid]() {
-                               if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
-                                   showToast("Copied to clipboard");
-                               }
-                           }, ui::FontRole::Small);
+                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, copyItem, ui::FontRole::Small);
 
                 // Delete button
                 UiRect delBtn = { card.right - 30.0f, card.top + 6.0f, card.right - 6.0f, card.top + 26.0f };
@@ -4729,11 +4777,25 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         drawText(displayText, { textBox.left + 8.0f, textBox.top + 8.0f, textBox.right - 8.0f, textBox.bottom - 8.0f },
                  ui::FontRole::Small, textCol, ui::HAlign::Leading, ui::VAlign::Top);
 
+        drawButton("btn_scratch_copy", { rx - 146.0f, r.bottom - 40.0f, rx - 76.0f, r.bottom - 12.0f }, "Copy", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
+                   COL_TEXT_SECONDARY, 6.0f, [this]() {
+            if (!scratchpadTextEdit_.empty()) copyText(scratchpadTextEdit_, "Notes copied");
+        }, ui::FontRole::Small);
+
         // Clear button
         UiRect clrBtn = { rx - 70.0f, r.bottom - 40.0f, rx, r.bottom - 12.0f };
         drawButton("btn_scratch_clear", clrBtn, "Clear", ui::Color{ 0, 0, 0, 0 }, withAlpha(COL_DANGER, 0.12f), COL_TEXT_SECONDARY, 6.0f, [this]() {
+            const std::string was = network_.scratchpadManager().getText();   // with what the other desk typed last
             scratchpadTextEdit_.clear();
             network_.sendScratchpadText("");
+            if (was.empty()) return;
+            showToast("Notes cleared", false, 6000);
+            toastAction_ = { "Undo", [this, was]() {
+                std::string now = network_.scratchpadManager().getText();   // typed since, here or on the other desk: it stays, below
+                if (now.find(was) == std::string::npos) now = now.empty() ? was : was + "\n" + now;
+                scratchpadTextEdit_ = now;
+                network_.sendScratchpadText(now);
+            } };
         }, ui::FontRole::Small, COL_DANGER_TEXT);
     }
 }
@@ -5359,6 +5421,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
 #endif
         { "F5", "Look for desks on this network" },
         { "Ctrl + Backspace", "Delete the last word" },
+        { "Space", "Play or pause a recording" },
         { "F11", "Full screen" },
         { "Ctrl + Alt + Enter", "Full screen, also in a session" },
         { "F1  or  ?", "Keyboard shortcuts" },
@@ -5377,7 +5440,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     };
 
     float rowH = 30.0f;
-    const size_t firstCol = 9;
+    const size_t firstCol = 10;
     const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
@@ -5399,6 +5462,25 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
+}
+
+void AppUi::addForwardRule() {
+    try {
+        int lp = std::stoi(forwardLocalPortEdit_);
+        int tp = std::stoi(forwardTargetPortEdit_);
+        if (lp > 0 && lp <= 65535 && tp > 0 && tp <= 65535) {
+            network_.addPortForwardRule(static_cast<uint16_t>(lp), static_cast<uint16_t>(tp), forwardDescEdit_, true);
+            showToast("Rule added: " + std::to_string(lp) + " -> " + std::to_string(tp));
+            forwardLocalPortEdit_.clear();
+            forwardTargetPortEdit_.clear();
+            forwardDescEdit_.clear();
+            focusedField_ = FocusedField::ForwardLocal;
+        } else {
+            showToast("Ports must be between 1 and 65535", true);
+        }
+    } catch (...) {
+        showToast("Enter a valid port number", true);
+    }
 }
 
 void AppUi::drawPortForwardModal(float width, float height, float modalProgress) {
@@ -5495,20 +5577,8 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
     drawTextField("field_fwd_desc", FocusedField::ForwardDesc, rDesc, forwardDescEdit_, "Description (optional)", false);
 
     UiRect rAdd = { rDesc.right + 8.0f, my, mrx, my + 32.0f };
-    drawButton("btn_add_fwd_rule", rAdd, "Add", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f, [this]() {
-        try {
-            int lp = std::stoi(forwardLocalPortEdit_);
-            int tp = std::stoi(forwardTargetPortEdit_);
-            if (lp > 0 && lp <= 65535 && tp > 0 && tp <= 65535) {
-                network_.addPortForwardRule(static_cast<uint16_t>(lp), static_cast<uint16_t>(tp), forwardDescEdit_, true);
-                showToast("Rule added: " + std::to_string(lp) + " -> " + std::to_string(tp));
-            } else {
-                showToast("Ports must be between 1 and 65535", true);
-            }
-        } catch (...) {
-            showToast("Enter a valid port number", true);
-        }
-    }, ui::FontRole::Small);
+    drawButton("btn_add_fwd_rule", rAdd, "Add", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 7.5f,
+               [this]() { addForwardRule(); }, ui::FontRole::Small);
 
     my += 44.0f;
 
@@ -5534,10 +5604,12 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
             UiRect cardR = { tableBox.left + 8.0f, rTop, tableBox.right - 8.0f, rTop + itemH - 4.0f };
             fillRoundRect(cardR, 8.0f, COL_BG_CARD);
             strokeRoundRect(cardR, 8.0f, COL_BORDER);
+            const std::string localAddr = "127.0.0.1:" + std::to_string(r.localPort);
+            clickRegions_.push_back({ cardR, "rule_copy_" + std::to_string(r.ruleId), [this, localAddr]() { copyText(localAddr, "Address copied"); }, false });
 
             drawPulseDot(cardR.left + 14.0f, cardR.centerY(), 3.5f, r.active ? COL_SUCCESS : COL_TEXT_MUTED);
 
-            std::string routeStr = "127.0.0.1:" + std::to_string(r.localPort) + "  ➔  Remote :" + std::to_string(r.targetPort);
+            std::string routeStr = localAddr + "  ➔  Remote :" + std::to_string(r.targetPort);
             drawText(routeStr, { cardR.left + 26.0f, cardR.top + 4.0f, cardR.right - 140.0f, cardR.top + 22.0f },
                      ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
 
@@ -5961,6 +6033,7 @@ void AppUi::navigateFilePane(int pane, const std::string& path) {
 void AppUi::activateFilePaneEntry(int pane, int index) {
     FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
     activeFilePane_ = pane;
+    focusedField_ = FocusedField::None;   // the keys are for the list now
     if (index < 0 || index >= static_cast<int>(st.entries.size())) return;
 
     const uint64_t now = shell_->nowMs();
@@ -5969,13 +6042,91 @@ void AppUi::activateFilePaneEntry(int pane, int index) {
     st.lastClickTick = now;
     st.selectedIndex = index;
     if (!doubleClick) return;
+    st.lastClickIndex = -1;   // a third click does not send the file again
+    openFilePaneEntry(pane, index);
+}
 
+void AppUi::openFilePaneEntry(int pane, int index) {
+    const FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
     const FileBrowserItemEntry entry = st.entries[index];  // copy: navigating replaces the entry list
-    if (!entry.isDirectory) return;
-    const std::string target = (entry.name == "..")
-        ? RemoteFileBrowserManager::getParentDirectory(st.currentPath)
-        : RemoteFileBrowserManager::joinPath(st.currentPath, entry.name);
-    navigateFilePane(pane, target);
+    if (!entry.isDirectory) {
+        sendPaneFile(pane);
+        return;
+    }
+    if (entry.name == "..") filePaneUp(pane);
+    else navigateFilePane(pane, RemoteFileBrowserManager::joinPath(st.currentPath, entry.name));
+}
+
+void AppUi::sendPaneFile(int pane) {
+    const FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
+    const FileBrowserItemEntry* sel = st.selectedEntry();
+    if (!sel || sel->isDirectory) {
+        showToast(pane == 0 ? "Select a file on this desk to upload" : "Select a file on the remote desk to download", true);
+        return;
+    }
+    const std::string name = sel->name;
+    const std::string full = RemoteFileBrowserManager::joinPath(st.currentPath, name);
+    if (pane == 1) {
+        network_.sendRemoteFileDownload(full, name);
+        showToast("Requested " + name + ". Progress is in the Files tab.");
+    } else if (network_.sendFilePath(std::filesystem::path(std::u8string(full.begin(), full.end()))) > 0) {
+        showToast("Uploading " + name);
+    } else {
+        showToast("Couldn't send " + name, true);
+    }
+}
+
+void AppUi::refreshFilePane(int pane) {
+    const std::string cur = ((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath;
+    navigateFilePane(pane, cur.empty() ? "$DRIVES$" : cur);
+}
+
+void AppUi::filePaneUp(int pane) {
+    navigateFilePane(pane, RemoteFileBrowserManager::getParentDirectory(((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath));
+}
+
+bool AppUi::explorerKey(uint16_t vk) {
+    if (!showFileDrawer_ || drawerTab_ != DrawerTab::FileManager || activeTab_ == ActiveTab::Fleet || focusedField_ != FocusedField::None ||
+        anyModalActive() || showFileBrowserDeleteModal_ || deskPopover_ || userMenu_ || sessMore_ || sideOpen_) return false;
+    const bool ctrl = shell_->isKeyDown(VK_CONTROL);
+    if (shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU) || (ctrl && vk != 'C')) return false;
+
+    FileBrowserPaneState& st = (activeFilePane_ == 0) ? localFilePane_ : remoteFilePane_;
+    const int last = static_cast<int>(st.entries.size()) - 1;
+    int to = st.selectedIndex;
+    switch (vk) {
+    case VK_UP:   to = std::max(0, to - 1); break;
+    case VK_DOWN: to = std::min(last, to + 1); break;
+    case VK_HOME: to = 0; break;
+    case VK_END:  to = last; break;
+    case VK_RETURN:
+        guideKeyHeld_ = VK_RETURN;   // held, it opens or sends one thing
+        if (!st.isLoading && st.selectedEntry()) openFilePaneEntry(activeFilePane_, st.selectedIndex);
+        return true;
+    case VK_BACK:
+        if (!st.isLoading) filePaneUp(activeFilePane_);
+        return true;
+    case VK_F5:
+        if (!st.isLoading) refreshFilePane(activeFilePane_);
+        return true;
+    case VK_F2:
+    case VK_DELETE:
+        if (!st.isLoading) openFileBrowserModal(activeFilePane_, vk == VK_F2 ? 1 : 2);
+        return true;
+    case 'C':
+        if (!ctrl) return false;
+        if (const FileBrowserItemEntry* sel = st.selectedEntry(); sel && sel->name != "..")
+            copyText(RemoteFileBrowserManager::joinPath(st.currentPath, sel->name), "Path copied");
+        return true;
+    default:
+        return false;
+    }
+    if (st.isLoading || last < 0) return true;
+    st.selectedIndex = to;
+    if (static_cast<float>(to) < st.scrollOffset) st.scrollOffset = static_cast<float>(to);
+    else if (static_cast<float>(to) >= st.scrollOffset + static_cast<float>(filePaneRows_)) st.scrollOffset = static_cast<float>(to - filePaneRows_ + 1);
+    shell_->invalidate();
+    return true;
 }
 
 void AppUi::openFileBrowserModal(int pane, int action) {
@@ -6098,7 +6249,10 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         fillRoundRect(area, 10.0f, COL_BG_SUBTLE);
         strokeRoundRect(area, 10.0f, active ? COL_PRIMARY_ACCENT : COL_BORDER, active ? 1.4f : 1.0f);
         // Registered first so rows and buttons drawn after it win the hit test.
-        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() { activeFilePane_ = paneIdx; }, false });
+        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() {
+            activeFilePane_ = paneIdx;
+            focusedField_ = FocusedField::None;
+        }, false });
 
         const float px = area.left + 8.0f;
         const float prx = area.right - 8.0f;
@@ -6110,15 +6264,13 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         UiRect upBtn = { px, py, px + 26.0f, py + 28.0f };
         drawButton(idp + "up", upBtn, "↑", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, paneIdx]() {
             activeFilePane_ = paneIdx;
-            const FileBrowserPaneState& s = (paneIdx == 0) ? localFilePane_ : remoteFilePane_;
-            navigateFilePane(paneIdx, RemoteFileBrowserManager::getParentDirectory(s.currentPath));
+            filePaneUp(paneIdx);
         }, ui::FontRole::Small);
 
         UiRect refreshBtn = { prx - 26.0f, py, prx, py + 28.0f };
         drawButton(idp + "refresh", refreshBtn, "↺", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, paneIdx]() {
             activeFilePane_ = paneIdx;
-            const std::string cur = ((paneIdx == 0) ? localFilePane_ : remoteFilePane_).currentPath;
-            navigateFilePane(paneIdx, cur.empty() ? "$DRIVES$" : cur);
+            refreshFilePane(paneIdx);
         }, ui::FontRole::Small);
 
         UiRect pathField = { upBtn.right + 4.0f, py, refreshBtn.left - 4.0f, py + 28.0f };
@@ -6132,6 +6284,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
 
         const float rowH = 24.0f;
         const int visible = std::max(1, static_cast<int>((listBox.height() - 4.0f) / rowH));
+        filePaneRows_ = visible;
         const int total = static_cast<int>(st.entries.size());
         const int maxScroll = std::max(0, total - visible);
         st.scrollOffset = std::clamp(st.scrollOffset, 0.0f, static_cast<float>(maxScroll));
@@ -6200,28 +6353,11 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
     auto btnRect = [&](int i) { return UiRect{ contentRect.left + i * (bw + btnGap), by, contentRect.left + i * (bw + btnGap) + bw, by + actionBarH }; };
 
     const bool arrows = bw >= 88.0f;   // a narrow window has room for the word only
-    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-        const FileBrowserItemEntry* sel = localFilePane_.selectedEntry();
-        if (!sel || sel->isDirectory) {
-            showToast("Select a file on this desk to upload", true);
-            return;
-        }
-        const std::string name = sel->name;
-        const std::string full = RemoteFileBrowserManager::joinPath(localFilePane_.currentPath, name);
-        if (network_.sendFilePath(std::filesystem::path(std::u8string(full.begin(), full.end()))) > 0) showToast("Uploading " + name);
-        else showToast("Couldn't send " + name, true);
-    }, ui::FontRole::Small);
+    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { sendPaneFile(0); }, ui::FontRole::Small);
 
-    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-        const FileBrowserItemEntry* sel = remoteFilePane_.selectedEntry();
-        if (!sel || sel->isDirectory) {
-            showToast("Select a file on the remote desk to download", true);
-            return;
-        }
-        const std::string name = sel->name;
-        network_.sendRemoteFileDownload(RemoteFileBrowserManager::joinPath(remoteFilePane_.currentPath, name), name);
-        showToast("Requested " + name + ". Progress is in the Files tab.");
-    }, ui::FontRole::Small);
+    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { sendPaneFile(1); }, ui::FontRole::Small);
 
     drawButton("fm_newdir", btnRect(2), "New folder", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
                [this]() { openFileBrowserModal(activeFilePane_, 0); }, ui::FontRole::Small);
@@ -8202,7 +8338,10 @@ void AppUi::onMouseWheel(int delta) {
         float w = clientSizeDips().width;
         float drawerW = std::min(drawerWidth_, w * 0.48f);
         if (mouseX_ >= (w - drawerW - 14.0f)) {
-            if (drawerTab_ == DrawerTab::LiveChat) {
+            if (drawerTab_ == DrawerTab::FilesAndClip) {   // the upper bound is clamped while drawing
+                transferScroll_ = std::max(0, transferScroll_ + (delta > 0 ? -1 : 1));
+                shell_->invalidate();
+            } else if (drawerTab_ == DrawerTab::LiveChat) {
                 chatScrollOffset_ += (delta > 0 ? 1 : -1);
                 if (chatScrollOffset_ < 0) chatScrollOffset_ = 0;
                 shell_->invalidate();
@@ -8382,6 +8521,10 @@ void AppUi::onCharInput(char16_t ch) {
             } else {
                 totpModalError_ = "Enter all 6 digits.";
             }
+        } else if (showPortForwardModal_) {
+            addForwardRule();
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it adds one rule
+            return;
         } else if (showAddressBookEditModal_) {
             saveDeskEdit();
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not go on to connect to the selected desk
@@ -8492,6 +8635,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
         }
+        if (explorerKey(vk)) return;
         if (focusedField_ == FocusedField::TerminalInput && (vk == VK_UP || vk == VK_DOWN)) {
             stepTerminalHistory(vk == VK_UP);
             return;
@@ -8561,6 +8705,15 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
 
+        if (showPortForwardModal_ && vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL)) {
+            const bool back = shell_->isKeyDown(VK_SHIFT);
+            if (focusedField_ == FocusedField::ForwardLocal) focusedField_ = back ? FocusedField::ForwardDesc : FocusedField::ForwardTarget;
+            else if (focusedField_ == FocusedField::ForwardTarget) focusedField_ = back ? FocusedField::ForwardLocal : FocusedField::ForwardDesc;
+            else focusedField_ = back ? FocusedField::ForwardTarget : FocusedField::ForwardLocal;
+            shell_->invalidate();
+            return;
+        }
+
         if (showOmnibarModal_) {
             if (vk == VK_UP) {
                 if (omnibarSelectedIndex_ > 0) omnibarSelectedIndex_--;
@@ -8602,6 +8755,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             }
             if (!settingsAsk_.empty()) {
                 settingsAsk_.clear();
+                shell_->invalidate();
+                return;
+            }
+            if (endAsk_.first != 0 && showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics && !anyModalActive()) {
+                endAsk_ = {};
                 shell_->invalidate();
                 return;
             }
@@ -9069,17 +9227,8 @@ void AppUi::openPickFolderDialog(std::string& outPath) {
 
 // 2026-12-25_12-03-10, for file names
 std::string AppUi::fileTimeStamp() const {
-    std::time_t nowT = std::time(nullptr);
-    std::tm st{};
-#if defined(_WIN32)
-    const bool tmOk = (localtime_s(&st, &nowT) == 0);
-#else
-    const bool tmOk = (localtime_r(&nowT, &st) != nullptr);
-#endif
-    if (!tmOk) return std::to_string(shell_->nowMs());
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d_%02d-%02d-%02d", st.tm_year + 1900, st.tm_mon + 1, st.tm_mday, st.tm_hour, st.tm_min, st.tm_sec);
-    return buf;
+    const std::string now = localTime(std::time(nullptr), "%Y-%m-%d_%H-%M-%S");
+    return now.empty() ? std::to_string(shell_->nowMs()) : now;
 }
 
 bool AppUi::saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h,

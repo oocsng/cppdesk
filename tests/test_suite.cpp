@@ -13235,6 +13235,7 @@ void testOsAssignedPorts() {
 #include "qol_home_tests.inc"
 #include "qol_session_tests.inc"
 #include "theme_circle_tests.inc"
+#include "qol_files_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
 
@@ -14123,6 +14124,7 @@ int main(int argc, char** argv) {
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
+        testQolFiles(); std::cout << "Files, chat and tools tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
