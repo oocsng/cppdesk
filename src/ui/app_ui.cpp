@@ -2474,25 +2474,23 @@ void AppUi::buildSessionMenu(const ViewerSessionStats& stats) {
         sessMoreItems_.push_back({ id, std::move(label), false, std::move(act), group, on });
     };
     const ConnectionProfile curProf = stats.connectionProfile;
-    const char* profLabel = curProf == ConnectionProfile::LowBandwidth ? "Low bandwidth" : curProf == ConnectionProfile::BalancedBandwidth ? "Balanced" :
-                            curProf == ConnectionProfile::HighBandwidth ? "High" : curProf == ConnectionProfile::VeryHighBandwidth ? "Very high" : "Custom";
-    item("Picture", "sess_profile", std::string("Quality: ") + profLabel, false, [this, curProf]() {
-        ConnectionProfile nextProf;
-        if (curProf == ConnectionProfile::VeryHighBandwidth) nextProf = ConnectionProfile::HighBandwidth;
-        else if (curProf == ConnectionProfile::HighBandwidth) nextProf = ConnectionProfile::BalancedBandwidth;
-        else if (curProf == ConnectionProfile::BalancedBandwidth) nextProf = ConnectionProfile::LowBandwidth;
-        else nextProf = ConnectionProfile::VeryHighBandwidth;
-        network_.applyConnectionProfile(nextProf);
-        AppSettings ns = identity_.settings();
-        ns.connectionProfile = nextProf;
-        QualityPreset qp; uint8_t fps; bool adap;
-        getProfileSettings(nextProf, qp, fps, adap);
-        ns.defaultQuality = qp;
-        ns.targetFps = fps;
-        ns.adaptiveFps = adap;
-        identity_.updateSettings(ns);
-        showToast(std::string("Quality: ") + connectionProfileName(nextProf));
-    });
+    if (!isFullscreen_) {   // full screen has this choice in its own Quality menu, and little room here
+        for (const auto& [id, prof] : { std::pair{ "sess_q_low", ConnectionProfile::LowBandwidth }, std::pair{ "sess_q_bal", ConnectionProfile::BalancedBandwidth },
+                                        std::pair{ "sess_q_high", ConnectionProfile::HighBandwidth }, std::pair{ "sess_q_ultra", ConnectionProfile::VeryHighBandwidth } }) {
+            QualityPreset qp; uint8_t fps; bool adap;
+            getProfileSettings(prof, qp, fps, adap);
+            item("Picture", id, std::string(connectionProfileName(prof)) + ", " + std::to_string(fps) + " FPS", curProf == prof, [this, prof = prof, qp, fps, adap]() {
+                network_.applyConnectionProfile(prof);
+                AppSettings ns = identity_.settings();
+                ns.connectionProfile = prof;
+                ns.defaultQuality = qp;
+                ns.targetFps = fps;
+                ns.adaptiveFps = adap;
+                identity_.updateSettings(ns);
+                showToast(std::string("Quality: ") + connectionProfileName(prof));
+            });
+        }
+    }
     const char* scaleLabel = scaleMode_ == ScaleMode::FitAspect ? "Fit" : scaleMode_ == ScaleMode::FillAspect ? "Fill" : scaleMode_ == ScaleMode::Stretch ? "Stretch" : "1:1";
     item("Picture", "sess_scale", std::string("Scale: ") + scaleLabel, false, [this]() {
         if (scaleMode_ == ScaleMode::FitAspect) scaleMode_ = ScaleMode::FillAspect;
@@ -7543,12 +7541,22 @@ void AppUi::drawWhiteboardOverlay(const UiRect& canvasRect) {
                }, ui::FontRole::BodyBold);
 }
 
+bool frameRateLow(float fps, uint8_t chosen) { return fps < static_cast<float>(chosen) * 25.0f / 30.0f; }
+
+std::string formatElapsed(uint64_t ms) {
+    const unsigned long long sec = ms / 1000;
+    char buf[40];
+    if (sec >= 3600) std::snprintf(buf, sizeof(buf), "%llu:%02llu:%02llu", sec / 3600, sec / 60 % 60, sec % 60);
+    else std::snprintf(buf, sizeof(buf), "%llu:%02llu", sec / 60, sec % 60);
+    return buf;
+}
+
 void AppUi::drawPerformanceHud(const UiRect& stageRect, float alpha) {
     if (hudAnimT_ <= 0.01f || alpha <= 0.01f) return;
     const float t = std::clamp(hudAnimT_, 0.0f, 1.0f) * std::clamp(alpha, 0.0f, 1.0f);
     const ViewerSessionStats stats = network_.viewerStats();
 
-    const UiRect card = { stageRect.right - 264.0f, stageRect.top + 14.0f, stageRect.right - 14.0f, stageRect.top + 206.0f };
+    const UiRect card = { stageRect.right - 264.0f, stageRect.top + 14.0f, stageRect.right - 14.0f, stageRect.top + 227.0f };
     const float s = 0.96f + 0.04f * t;
     canvas_->setTransform(ui::Transform2D::scale(s, s, card.right, card.top));
     canvas_->pushOpacity(t);
@@ -7568,8 +7576,11 @@ void AppUi::drawPerformanceHud(const UiRect& stageRect, float alpha) {
         y += 21.0f;
     };
     char buf[96];
-    std::snprintf(buf, sizeof(buf), "%.0f FPS", stats.fps);
-    row("Frame rate", buf, stats.frameWidth > 0 && stats.fps < 25.0f);
+    const SessionTab* tab = sessionTabs_.activeTab();
+    row("Connected", tab && stats.state == ViewerConnectionState::Connected && tab->connectedSinceTickMs != 0
+                         ? formatElapsed(shell_->nowMs() - tab->connectedSinceTickMs) : "-");
+    std::snprintf(buf, sizeof(buf), "%.0f of %u FPS", stats.fps, static_cast<unsigned>(stats.targetFps));
+    row("Frame rate", buf, stats.frameWidth > 0 && frameRateLow(stats.fps, stats.targetFps));
     std::snprintf(buf, sizeof(buf), "%d x %d", stats.frameWidth, stats.frameHeight);
     row("Picture", buf);
     std::snprintf(buf, sizeof(buf), "%u ms", stats.rttMs);

@@ -119,6 +119,11 @@ std::vector<UiRect> fleetGridLayout(size_t count, const UiRect& area, float gap)
 // The index of the tile under (x, y), or -1.
 int fleetTileAt(const std::vector<UiRect>& tiles, float x, float y);
 
+// Well under the chosen rate: below 25 of 30, 50 of 60
+bool frameRateLow(float fps, uint8_t chosen);
+// 0:42, 12:05, 1:03:20
+std::string formatElapsed(uint64_t ms);
+
 struct ClickRegion {
     UiRect                rect;
     std::string           id;
