@@ -6,6 +6,7 @@
 #include "canvas.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -65,6 +66,7 @@ public:
                                 const std::string& filterPattern, ChosenPath chosen) = 0;
     virtual void chooseFolder(const std::string& title, ChosenPath chosen) = 0;
     virtual void openUrl(const std::string& url) = 0;
+    virtual void openFolder(const std::filesystem::path& folder) = 0;   // in the system's file manager
     // Start a fresh copy of the app and close this one.
     virtual void relaunchApp() = 0;
 

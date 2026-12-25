@@ -150,6 +150,9 @@ public:
         if (!UiPlatform::isSafeExternalUrl(url)) return;
         ShellExecuteW(nullptr, L"open", utf8ToWide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+    void openFolder(const std::filesystem::path& folder) override {
+        ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);   // "explore" never runs a file
+    }
 
     // Starting a second copy now would hit the single-instance mutex; WinMain launches it after CloseHandle.
     void relaunchApp() override {

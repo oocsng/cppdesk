@@ -9164,6 +9164,8 @@ public:
     std::vector<std::string> openedUrls, updateDownloads;
     bool autoUpdate = true;
     void openUrl(const std::string& url) override { openedUrls.push_back(url); }
+    std::vector<std::filesystem::path> openedFolders;
+    void openFolder(const std::filesystem::path& folder) override { openedFolders.push_back(folder); }
     int relaunches = 0;
     void relaunchApp() override { ++relaunches; }
     void setFrameIntervalMs(unsigned) override {}
@@ -13175,6 +13177,7 @@ void testOsAssignedPorts() {
 #include "minimal_ui_tests.inc"
 #include "tour_tests.inc"
 #include "qol_home_tests.inc"
+#include "qol_session_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
 
@@ -14061,6 +14064,7 @@ int main(int argc, char** argv) {
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
+        testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";

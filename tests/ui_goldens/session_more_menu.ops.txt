@@ -36,32 +36,36 @@ popClip
 strokePath M1254.00,14.60 A1261.40,22.00,4.95,ccw,small A1254.00,14.60,7.40,cw,large c0.35,0.35,0.36,1.00 w1.50
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 pushOpacity 1.00
-fillRoundRect 952.00 36.00 1192.00 632.00 r24.00 c0.00,0.00,0.00,0.02
-fillRoundRect 956.00 38.00 1188.00 626.00 r20.00 c0.00,0.00,0.00,0.02
-fillRoundRect 959.00 39.50 1185.00 621.50 r17.00 c0.00,0.00,0.00,0.02
-fillRoundRect 962.00 41.00 1182.00 617.00 r14.00 c0.00,0.00,0.00,0.02
-fillRoundRect 964.00 42.00 1180.00 614.00 r12.00 c0.00,0.00,0.00,0.02
-fillRoundRect 965.50 42.75 1178.50 611.75 r10.50 c0.00,0.00,0.00,0.02
-fillRoundRect 966.00 42.00 1178.00 610.00 r10.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 966.00 42.00 1178.00 610.00 r10.00 c0.91,0.91,0.92,1.00 w1.00
+fillRoundRect 952.00 36.00 1192.00 728.00 r24.00 c0.00,0.00,0.00,0.02
+fillRoundRect 956.00 38.00 1188.00 722.00 r20.00 c0.00,0.00,0.00,0.02
+fillRoundRect 959.00 39.50 1185.00 717.50 r17.00 c0.00,0.00,0.00,0.02
+fillRoundRect 962.00 41.00 1182.00 713.00 r14.00 c0.00,0.00,0.00,0.02
+fillRoundRect 964.00 42.00 1180.00 710.00 r12.00 c0.00,0.00,0.00,0.02
+fillRoundRect 965.50 42.75 1178.50 707.75 r10.50 c0.00,0.00,0.00,0.02
+fillRoundRect 966.00 42.00 1178.00 706.00 r10.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 966.00 42.00 1178.00 706.00 r10.00 c0.91,0.91,0.92,1.00 w1.00
 drawText 982.00 53.00 1172.00 75.00 Small LC c0.39,0.39,0.41,1.00 |Picture
-drawText 982.00 75.00 1162.00 107.00 Body LC c0.11,0.11,0.12,1.00 |Quality: Balanced
-drawText 982.00 107.00 1162.00 139.00 Body LC c0.11,0.11,0.12,1.00 |Scale: Fit
-drawText 982.00 139.00 1162.00 171.00 Body LC c0.11,0.11,0.12,1.00 |Match resolution
-drawText 982.00 171.00 1162.00 203.00 Body LC c0.11,0.11,0.12,1.00 |Statistics
-drawText 982.00 208.00 1172.00 230.00 Small LC c0.39,0.39,0.41,1.00 |Tools
-drawText 982.00 230.00 1162.00 262.00 Body LC c0.11,0.11,0.12,1.00 |Task manager
-drawText 982.00 262.00 1162.00 294.00 Body LC c0.11,0.11,0.12,1.00 |Whiteboard
-drawText 982.00 294.00 1162.00 326.00 Body LC c0.11,0.11,0.12,1.00 |Port forwarding
-drawText 982.00 326.00 1162.00 358.00 Body LC c0.11,0.11,0.12,1.00 |Privacy screen
-drawText 982.00 358.00 1162.00 390.00 Body LC c0.11,0.11,0.12,1.00 |Intercom
-drawText 982.00 390.00 1162.00 422.00 Body LC c0.11,0.11,0.12,1.00 |Commands
-drawText 982.00 427.00 1172.00 449.00 Small LC c0.39,0.39,0.41,1.00 |Capture
-drawText 982.00 449.00 1162.00 481.00 Body LC c0.11,0.11,0.12,1.00 |Screenshot
-drawText 982.00 481.00 1162.00 513.00 Body LC c0.11,0.11,0.12,1.00 |Record
-drawText 982.00 513.00 1162.00 545.00 Body LC c0.11,0.11,0.12,1.00 |Rewind
-drawText 982.00 550.00 1172.00 572.00 Small LC c0.39,0.39,0.41,1.00 |This bar
-drawText 982.00 572.00 1162.00 604.00 Body LC c0.11,0.11,0.12,1.00 |Keyboard shortcuts
+drawText 982.00 75.00 1162.00 107.00 Body LC c0.11,0.11,0.12,1.00 |Low bandwidth, 15 FPS
+drawText 982.00 107.00 1142.00 139.00 Body LC c0.11,0.11,0.12,1.00 |Balanced, 30 FPS
+strokePath M1151.50,123.18 L1154.56,126.24 L1160.68,119.58 c0.66,0.26,0.12,1.00 w1.35
+drawText 982.00 139.00 1162.00 171.00 Body LC c0.11,0.11,0.12,1.00 |High, 45 FPS
+drawText 982.00 171.00 1162.00 203.00 Body LC c0.11,0.11,0.12,1.00 |Very high, 60 FPS
+drawText 982.00 203.00 1162.00 235.00 Body LC c0.11,0.11,0.12,1.00 |Scale: Fit
+drawText 982.00 235.00 1162.00 267.00 Body LC c0.11,0.11,0.12,1.00 |Match resolution
+drawText 982.00 267.00 1162.00 299.00 Body LC c0.11,0.11,0.12,1.00 |Statistics
+drawText 982.00 304.00 1172.00 326.00 Small LC c0.39,0.39,0.41,1.00 |Tools
+drawText 982.00 326.00 1162.00 358.00 Body LC c0.11,0.11,0.12,1.00 |Task manager
+drawText 982.00 358.00 1162.00 390.00 Body LC c0.11,0.11,0.12,1.00 |Whiteboard
+drawText 982.00 390.00 1162.00 422.00 Body LC c0.11,0.11,0.12,1.00 |Port forwarding
+drawText 982.00 422.00 1162.00 454.00 Body LC c0.11,0.11,0.12,1.00 |Privacy screen
+drawText 982.00 454.00 1162.00 486.00 Body LC c0.11,0.11,0.12,1.00 |Intercom
+drawText 982.00 486.00 1162.00 518.00 Body LC c0.11,0.11,0.12,1.00 |Commands
+drawText 982.00 523.00 1172.00 545.00 Small LC c0.39,0.39,0.41,1.00 |Capture
+drawText 982.00 545.00 1162.00 577.00 Body LC c0.11,0.11,0.12,1.00 |Screenshot
+drawText 982.00 577.00 1162.00 609.00 Body LC c0.11,0.11,0.12,1.00 |Record
+drawText 982.00 609.00 1162.00 641.00 Body LC c0.11,0.11,0.12,1.00 |Rewind
+drawText 982.00 646.00 1172.00 668.00 Small LC c0.39,0.39,0.41,1.00 |This bar
+drawText 982.00 668.00 1162.00 700.00 Body LC c0.11,0.11,0.12,1.00 |Keyboard shortcuts
 popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

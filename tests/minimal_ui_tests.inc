@@ -360,7 +360,7 @@ void testUiSessionBar() {
     }
     TEST_ASSERT(b.click("sess_more"));
     std::string ops = b.settle();
-    for (const char* id : { "sess_profile", "sess_scale", "sess_match_res", "sess_hud_btn", "sess_taskmgr", "sess_whiteboard_btn", "sess_tunnels_btn",
+    for (const char* id : { "sess_q_low", "sess_q_bal", "sess_q_high", "sess_q_ultra", "sess_scale", "sess_match_res", "sess_hud_btn", "sess_taskmgr", "sess_whiteboard_btn", "sess_tunnels_btn",
                             "sess_voice_intercom", "sess_palette", "sess_screenshot", "sess_record", "sess_rewind" }) TEST_ASSERT(b.has(id));
     TEST_ASSERT(drawsText(ops, "Picture") && drawsText(ops, "Tools") && drawsText(ops, "Capture"));
     TEST_ASSERT(b.click("sess_whiteboard_btn"));   // it runs, the menu closes, and it is ticked next time

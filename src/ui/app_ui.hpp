@@ -119,6 +119,11 @@ std::vector<UiRect> fleetGridLayout(size_t count, const UiRect& area, float gap)
 // The index of the tile under (x, y), or -1.
 int fleetTileAt(const std::vector<UiRect>& tiles, float x, float y);
 
+// Well under the chosen rate: below 25 of 30, 50 of 60
+bool frameRateLow(float fps, uint8_t chosen);
+// 0:42, 12:05, 1:03:20
+std::string formatElapsed(uint64_t ms);
+
 struct ClickRegion {
     UiRect                rect;
     std::string           id;
@@ -340,7 +345,7 @@ private:
     void connectHomeRow(const HomeRow& row, bool keepPassword);
     void connectFromHomeBar();
     void removeHomeDesk(const HomeRow& row);
-    void undoHomeRemove();
+    void undoHomeRemove(const RecentSessionEntry& e);
     void openHomeMenu(const HomeRow& row, float x, float y);
     void openDeskEdit(const HomeRow& row);   // "Rename & tags"
     void closeDeskEdit();
@@ -497,11 +502,16 @@ private:
     std::string keepTail(std::string path, float maxW);
     bool saveBgraSnapshotToBmp(const uint8_t* bgra, size_t bgraSize, int w, int h, const std::string& prefix, std::string& outFileName);
     void saveRemoteScreenshot();
+    std::string fileTimeStamp() const;
+    float toastActionWidth() const;
     void refreshSystemServiceCache();
     void toggleScreenRecording();
     void sendChatFromInput();
     void showChatNotSent();
     void sendTerminalFromInput();
+    void runTerminalCommand(const std::string& cmd);
+    void stepTerminalHistory(bool older);
+    void toggleChat();
     void toggleFullscreen();
     void toggleShortcutsModal();
     void openRecordingPlayer(const std::string& filePath = "");
@@ -659,6 +669,8 @@ private:
     std::string             toastText_;
     bool                    toastIsError_ = false;
     uint64_t                toastExpireTick_ = 0;
+    struct ToastAction { std::string label; std::function<void()> run; };
+    std::optional<ToastAction> toastAction_;          // the toast's button; set after showToast, which drops the last one
 
     // Fullscreen Dynamic Island Toolbar state
     float                   floatingToolbarY_ = -64.0f;
@@ -796,7 +808,6 @@ private:
     float                   homeMoreAnimT_ = 0.0f;
     float                   homeMoreAnimVel_ = 0.0f;
     bool                    editingLocalPass_ = false;
-    std::optional<RecentSessionEntry> undoRemoved_;    // the desk the toast's Undo puts back
     bool                    showAddressBookEditModal_ = false;
     float                   addressBookModalAnimT_ = 0.0f;
     float                   addressBookModalAnimVel_ = 0.0f;
@@ -881,6 +892,7 @@ private:
     bool                    showWelcome_ = false;
     float                   welcomeAnimT_ = 0.0f;
     float                   welcomeAnimVel_ = 0.0f;
+    uint16_t                shortcutHeld_ = 0;         // Ctrl+Alt+S or C, until the letter goes up
     uint16_t                guideKeyHeld_ = 0;         // the Enter or Esc that answered it must not reach the page under it
 
     // The tour

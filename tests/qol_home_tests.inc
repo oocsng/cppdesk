@@ -91,7 +91,7 @@ void testQolHomeKeys() {
     qolKey(b, VK_DELETE);   // held: only the one desk
     b.settle();
     TEST_ASSERT(qolDesks(b) == all - 1 && qolAlias(b, first) == "(none)");
-    TEST_ASSERT(b.click("toast_undo") && qolDesks(b) == all && qolAlias(b, first) == "Office");
+    TEST_ASSERT(b.click("toast_action") && qolDesks(b) == all && qolAlias(b, first) == "Office");
     b.settle();
 
     qolKey(b, 0x74);
