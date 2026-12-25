@@ -13306,6 +13306,7 @@ void testOsAssignedPorts() {
 #include "fps_tests.inc"
 #include "ask_ai_net_tests.inc"
 #include "ask_ai_tests.inc"
+#include "ask_ai_panel_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14194,6 +14195,7 @@ int main(int argc, char** argv) {
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
+        testAskAiPanel(); std::cout << "Ask AI panel tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
