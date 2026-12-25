@@ -1,5 +1,6 @@
 // "Find in CppDesk": the search, the Help panel, and every place it can show.
 #include "../src/ui/help_places.hpp"
+#include "fake_ai_service.hpp"
 
 namespace {
 
@@ -26,7 +27,7 @@ void testHelpSearch() {
         { "delete a computer", "rename" }, { "remove a computer", "rename" }, { "delete history", "clear_history" }, { "cant connect", "connect" }, { "can't connect", "connect" },
         { "where is my id", "my_id" }, { "share a file", "send_file" }, { "change my name", "profile" }, { "not working", "test_connection" },
         { "help", "tutorial" }, { "bigger", "text_size" }, { "laggy", "quality" }, { "lagging", "quality" },
-        { "exit", "end" }, { "logout", "end" }, { "log out", "end" }, { "sync", "sync" }, { "shared folder", "sync_folder" }, { "tray", "tray" } };
+        { "exit", "end" }, { "logout", "end" }, { "log out", "end" }, { "sync", "sync" }, { "shared folder", "sync_folder" }, { "tray", "tray" }, { "api key", "ai_helper" }, { "claude", "ai_helper" } };
     for (const auto& c : cases) {
         const auto found = findPlaces(c.typed);
         const bool right = !found.empty() && found.front()->id == c.first;
@@ -159,6 +160,7 @@ void testHelpPlacesFound() {
             for (const HelpPlace& p : helpPlaces()) {
                 UiBench b(5504, "dashboard_light");
                 tourSettings(b.id, [&](AppSettings& s) { s.textSize = text; });
+                b.app->setAiService(std::make_unique<FakeAiService>());
                 b.app->showPlace(p.id);
                 ui::RecordingCanvas& canvas = text == 3 ? wide : b.rc;
                 for (int f = 0; f < 90; ++f) b.app->render(canvas, w, h, 1.0 / 60.0);

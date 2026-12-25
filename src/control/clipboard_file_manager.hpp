@@ -92,6 +92,7 @@ public:
 
     static std::string getClipboardUtf8();
     static bool setClipboardUtf8(const std::string& utf8Text);
+    static bool clearClipboard();
     static bool getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim = 640);
 
     // Returns true if user copied new text locally (ignores changes we applied from remote)

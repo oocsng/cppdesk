@@ -465,6 +465,11 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
     return ok;
 }
 
+bool ClipboardManager::clearClipboard() {
+    const OpenedClipboard clipboard(8);
+    return clipboard && EmptyClipboard();
+}
+
 bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim) {
     if (!IsClipboardFormatAvailable(CF_BITMAP)) {
         return false;
@@ -594,6 +599,8 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
     g_posixClipboardText = utf8Text;
     return true;
 }
+
+bool ClipboardManager::clearClipboard() { return setClipboardUtf8(""); }
 
 bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& /*outJpeg*/, uint32_t& /*outW*/, uint32_t& /*outH*/, int /*maxDim*/) {
     return false;

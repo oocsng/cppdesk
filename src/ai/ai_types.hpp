@@ -21,6 +21,7 @@ struct AiChoice {
     std::string openAiModel, claudeModel;   // empty: the default
     bool europe = false;                    // the address for OpenAI keys of a European project
     bool openAiKey = false, claudeKey = false;   // a key is kept from an earlier run: only then is it looked for at the start
+    bool operator==(const AiChoice&) const = default;
 };
 
 struct AiPicture {
