@@ -4643,7 +4643,8 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
         auto histItems = network_.clipboardManager().history().search(clipSearchQuery_);
         if (histItems.empty()) {
-            drawText("Text you copy during a session appears here.",
+            const bool noneAtAll = network_.clipboardManager().history().items().empty();
+            drawText(noneAtAll ? "Text you copy during a session appears here." : "Nothing matches",
                      { listBox.left + 14.0f, listBox.centerY() - 14.0f, listBox.right - 14.0f, listBox.centerY() + 14.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
         } else {
@@ -4661,6 +4662,13 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 UiRect card = { listBox.left + 8.0f, cy, listBox.right - 8.0f, cy + cardH };
                 fillRoundRect(card, 8.0f, COL_BG_CARD);
                 strokeRoundRect(card, 8.0f, COL_BORDER);
+                const uint32_t iid = item.id;
+                const auto copyItem = [this, iid]() {
+                    if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
+                        showToast("Copied to clipboard");
+                    }
+                };
+                if (showFileDrawer_) clickRegions_.push_back({ card, "clip_card_" + std::to_string(iid), copyItem, false });   // under its buttons
 
                 // Type badge pill
                 float bx = card.left + 8.0f;
@@ -4676,14 +4684,9 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                          ui::FontRole::Small, COL_TEXT_MUTED);
 
                 // Copy button
-                uint32_t iid = item.id;
                 UiRect copyBtn = { card.right - 82.0f, card.top + 6.0f, card.right - 36.0f, card.top + 26.0f };
                 drawButton("clip_copy_" + std::to_string(iid), copyBtn, "Copy",
-                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, [this, iid]() {
-                               if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
-                                   showToast("Copied to clipboard");
-                               }
-                           }, ui::FontRole::Small);
+                           COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 5.0f, copyItem, ui::FontRole::Small);
 
                 // Delete button
                 UiRect delBtn = { card.right - 30.0f, card.top + 6.0f, card.right - 6.0f, card.top + 26.0f };

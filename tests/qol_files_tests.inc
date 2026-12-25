@@ -192,6 +192,27 @@ void testQolNotes() {
     TEST_ASSERT(b.click("toast_action") && pad.getText() == "our notes\ntheirs and more");
 }
 
+void testQolClipboardCards() {
+    UiBench b(5546, "drawer_file_transfer");
+    auto& history = b.net->clipboardManager().history();
+    history.addItem("first text", true);
+    history.addItem("second text", false);
+    TEST_ASSERT(b.click("drawer_tab_hist"));
+    b.settle();
+    const QolClipboard clipboard;
+    TEST_ASSERT(b.click("clip_card_1"));
+    if (clipboard.ready) TEST_ASSERT(drawsText(b.settle(), "Copied to clipboard") && ClipboardManager::getClipboardUtf8() == "first text");
+    b.app->onText("zzz");
+    const std::string none = b.settle();
+    TEST_ASSERT(drawsText(none, "Nothing matches") && !drawsText(none, "Text you copy during a session appears here."));
+    b.app->onText("\x01");
+    b.settle();
+    TEST_ASSERT(b.click("clip_del_1") && history.items().size() == 1);
+    history.clear();
+    b.app->onText("zzz");
+    TEST_ASSERT(drawsText(b.settle(), "Text you copy during a session appears here."));
+}
+
 } // namespace
 
 void testQolFiles() {
@@ -200,4 +221,5 @@ void testQolFiles() {
     testQolFilesInSession();
     testQolTransferList();
     testQolNotes();
+    testQolClipboardCards();
 }
