@@ -431,6 +431,9 @@ private:
     bool homeFree() const;   // Home, with no dialog, menu or panel open
     bool homeIdle() const;
     void drawAudioVolumePopup(float anchorX, float anchorY);
+    int sliderPercent(const UiRect& track) const;
+    void startVolumeDrag(std::function<void()> follow);
+    void endVolumeDrag();
     void drawRecordingPlayerModal(float width, float height, float modalProgress);
     void drawToastBanner(float width, float height, float toastProgress);
     void drawRewindScrubberBar(const UiRect& stage);
@@ -1013,6 +1016,9 @@ private:
     int64_t                 rewindOffsetMs_ = 0;
     bool                    rewindFrozen_ = false;
     bool                    draggingRewindScrubber_ = false;
+    std::function<void()>   volumeDrag_;               // sets the volume to where the pointer is, while a slider is held
+    std::optional<int>      defaultVolumeEdit_;        // the default volume while its slider is held
+    int                     volumeWheel_ = 0;          // wheel travel that is not a whole step yet
     UiRect                  rewindScrubberTrackRect_{};
     std::vector<uint8_t>    rewindCachedFrameBgra_;
     int                     rewindCachedW_ = 0;

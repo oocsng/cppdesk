@@ -3592,18 +3592,19 @@ void AppUi::drawSettingsPictureSound(float x, float rx, float& y) {
                        [this]() { shell_->playAlertSound(); }, ui::FontRole::Small);
         }),
         controlRow("Default volume", wide, [=, this](const UiRect& c) {
+            const int shown = defaultVolumeEdit_.value_or(s.defaultAudioVolume);
             const UiRect track = { c.left + 8.0f, c.centerY() - 2.0f, c.right - 52.0f, c.centerY() + 2.0f };
-            const float at = track.left + track.width() * (static_cast<float>(s.defaultAudioVolume) / 100.0f);
+            const float at = track.left + track.width() * (static_cast<float>(shown) / 100.0f);
             fillRoundRect(track, 2.0f, COL_SEC_BTN_HV);
             fillRoundRect({ track.left, track.top, at, track.bottom }, 2.0f, COL_PRIMARY_ACCENT);
             canvas_->fillEllipse(at, c.centerY() + 1.0f, 9.0f, 9.0f, rgba(0, 0, 0, 0.16f));
             canvas_->fillEllipse(at, c.centerY(), 8.5f, 8.5f, rgba(255, 255, 255));
-            drawText(std::to_string(s.defaultAudioVolume) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
+            drawText(std::to_string(shown) + "%", { track.right + 12.0f, c.top, c.right, c.bottom }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
             clickRegions_.push_back(ClickRegion{ track.inflate(8.0f, 12.0f), "sett_audio_vol_slider", [this, track]() {
-                const int vol = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
-                changeSettings([&](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(vol); });
-                identity_.saveConfig();
-                network_.setAudioVolume(vol);
+                startVolumeDrag([this, track]() {
+                    defaultVolumeEdit_ = sliderPercent(track);   // saved once, when it is let go
+                    network_.setAudioVolume(*defaultVolumeEdit_);
+                });
             }, false });
         }),
         switchRow("sett_audio_mute_default", "Mute remote audio by default", s.audioMutedDefault, [this]() {
@@ -7680,6 +7681,22 @@ float AppUi::toastActionWidth() const {
     return toastAction_ ? std::max(76.0f, static_cast<float>(toastAction_->label.size()) * 7.6f + 24.0f) : 0.0f;
 }
 
+int AppUi::sliderPercent(const UiRect& track) const {
+    return std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
+}
+
+void AppUi::startVolumeDrag(std::function<void()> follow) {
+    volumeDrag_ = std::move(follow);
+    shell_->setMouseCapture(true);
+    volumeDrag_();
+}
+
+void AppUi::endVolumeDrag() {
+    volumeDrag_ = nullptr;
+    if (defaultVolumeEdit_) changeSettings([this](AppSettings& ns) { ns.defaultAudioVolume = static_cast<uint8_t>(*defaultVolumeEdit_); });
+    defaultVolumeEdit_.reset();
+}
+
 void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     if (audioPopAnimT_ <= 0.005f) return;
     const float t = std::clamp(audioPopAnimT_, 0.0f, 1.0f);
@@ -7714,9 +7731,11 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     drawText(muted ? "Off" : std::to_string(vol) + "%", { rx - 44.0f, cy - 10.0f, rx, cy + 10.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Trailing);
     if (showAudioVolumePopup_) {
         clickRegions_.push_back({ track.inflate(8.0f, 12.0f), "audio_pop_slider", [this, track]() {
-            const int v = std::clamp(static_cast<int>((mouseX_ - track.left) / std::max(1.0f, track.width()) * 100.0f + 0.5f), 0, 100);
-            network_.setAudioVolume(v);
-            if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
+            startVolumeDrag([this, track]() {
+                const int v = sliderPercent(track);
+                network_.setAudioVolume(v);
+                if (network_.isAudioMuted() && v > 0) network_.setAudioMuted(false);
+            });
         }, false });
     }
     drawToggleSwitch("audio_pop_mute_btn", { x, pop.top + 54.0f, rx, pop.bottom - 10.0f }, muted, "Mute", [this, muted]() { network_.setAudioMuted(!muted); });
@@ -7850,6 +7869,18 @@ void AppUi::onMouseMove(float x, float y) {
         }
     }
 
+    if (volumeDrag_) {
+        if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
+            endVolumeDrag();
+            shell_->setMouseCapture(false);
+            shell_->invalidate();
+        } else {
+            volumeDrag_();
+            shell_->invalidate();
+            return;
+        }
+    }
+
     if (draggingPlayerScrubber_) {
         if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
             draggingPlayerScrubber_ = false;
@@ -7939,6 +7970,15 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     if (btn == MouseButtonId::Left && !isDown && draggingSettingsScrollbar_) {
         mouseLeftDown_ = false;
         draggingSettingsScrollbar_ = false;
+        shell_->setMouseCapture(false);
+        shell_->invalidate();
+        return;
+    }
+
+    if (btn == MouseButtonId::Left && !isDown && volumeDrag_) {
+        mouseLeftDown_ = false;
+        pressedWidgetId_.clear();
+        endVolumeDrag();
         shell_->setMouseCapture(false);
         shell_->invalidate();
         return;
@@ -8180,6 +8220,18 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
 void AppUi::onMouseWheel(int delta) {
     if (anyModalActive()) return;
+    // Over the sound button or its open slider: the volume. The cover behind the open slider does not count.
+    const auto under = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(),
+                                    [this](const ClickRegion& c) { return c.id != "audio_pop_scrim" && c.rect.contains(mouseX_, mouseY_); });
+    if (under != clickRegions_.rend() && (under->id == "sess_audio_btn" || under->id == "island_audio_btn" || under->id.starts_with("audio_pop_"))) {
+        volumeWheel_ += delta;
+        const int steps = volumeWheel_ / 120;   // a touchpad sends parts of a step
+        volumeWheel_ %= 120;
+        if (steps != 0) network_.setAudioVolume(network_.audioVolume() + steps * 5);
+        if (steps > 0 && network_.isAudioMuted()) network_.setAudioMuted(false);
+        shell_->invalidate();
+        return;
+    }
     if (showAudioInputMenu_ || showAudioOutputMenu_ || pickOpen_) {
         showAudioInputMenu_ = false;
         showAudioOutputMenu_ = false;
@@ -9733,6 +9785,7 @@ void AppUi::onFocusChanged(bool focused) {
         guideKeyHeld_ = 0;
         shortcutHeld_ = 0;
         mouseLeftDown_ = false;
+        endVolumeDrag();
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;
         draggingSettingsScrollbar_ = false;
@@ -9778,6 +9831,7 @@ void AppUi::onMouseLeave() {
 
 void AppUi::onCaptureLost() {
     mouseLeftDown_ = false;
+    endVolumeDrag();
     draggingRewindScrubber_ = false;
     draggingPlayerScrubber_ = false;
     draggingSettingsScrollbar_ = false;

@@ -100,9 +100,66 @@ void testSetRecordingPlayer() {
     TEST_ASSERT(drawsText(b.settle(), "Desk ID or name"));
 }
 
+void testSetVolume() {
+    UiBench b(5602, "session_view");
+    b.net->setAudioVolume(50);
+    auto wheel = [&](const char* id, float dy) {
+        const auto r = b.app->regionRect(id);
+        TEST_ASSERT(r.has_value());
+        if (r) b.app->onWheel(0.0f, dy, r->centerX(), r->centerY());
+        return b.net->audioVolume();
+    };
+    TEST_ASSERT(wheel("sess_audio_btn", 120.0f) == 55 && wheel("sess_audio_btn", -120.0f) == 50);
+    TEST_ASSERT(wheel("sess_audio_btn", 40.0f) == 50 && wheel("sess_audio_btn", 40.0f) == 50 && wheel("sess_audio_btn", 40.0f) == 55);   // a touchpad sends parts
+    TEST_ASSERT(wheel("sess_chat", 120.0f) == 55);
+    const auto button = b.app->regionRect("sess_audio_btn");
+    TEST_ASSERT(b.click("sess_audio_btn"));
+    b.settle();
+    TEST_ASSERT(wheel("audio_pop_slider", 240.0f) == 65 && wheel("audio_pop_mute_btn", -120.0f) == 60);
+    b.app->onWheel(0.0f, 120.0f, button->centerX(), button->centerY());   // still the sound button, under the open slider's cover
+    TEST_ASSERT(b.net->audioVolume() == 65);
+    b.net->setAudioMuted(true);
+    TEST_ASSERT(wheel("audio_pop_slider", -120.0f) == 60 && b.net->isAudioMuted());
+    TEST_ASSERT(wheel("audio_pop_slider", 120.0f) == 65 && !b.net->isAudioMuted());
+
+    // The slider follows the pointer while it is held, also past its ends, and not after
+    auto drag = [&](UiBench& u, const char* id, auto value) {
+        const auto r = u.app->regionRect(id);
+        TEST_ASSERT(r.has_value());
+        if (!r) return;
+        const float y = r->centerY();
+        u.shell.held = { VK_LBUTTON };
+        u.moveTo(r->left + 9.0f, y);
+        u.app->onMouseButton(MouseButtonId::Left, true, r->left + 9.0f, y);
+        u.settle();
+        TEST_ASSERT(u.net->audioVolume() <= 2);
+        u.moveTo(r->centerX(), y);
+        u.settle();
+        TEST_ASSERT(std::abs(u.net->audioVolume() - 50) <= 1);
+        u.moveTo(r->right + 200.0f, y + 90.0f);
+        u.settle();
+        TEST_ASSERT(u.net->audioVolume() == 100);
+        u.shell.held.clear();
+        u.app->onMouseButton(MouseButtonId::Left, false, r->right + 200.0f, y + 90.0f);
+        TEST_ASSERT(value() == 100);
+        u.moveTo(r->centerX(), y);
+        TEST_ASSERT(u.net->audioVolume() == 100);
+    };
+    drag(b, "audio_pop_slider", [&] { return b.net->audioVolume(); });
+    b.settle();
+    TEST_ASSERT(b.has("audio_pop_slider"));   // letting go outside does not close it
+
+    UiBench p(5603, "settings_display");
+    p.h = 1600.0f;
+    p.settle();
+    drag(p, "sett_audio_vol_slider", [&] { return static_cast<int>(p.id.settings().defaultAudioVolume); });
+    TEST_ASSERT(drawsText(p.settle(), "100%"));
+}
+
 } // namespace
 
 void testQolSettings() {
     std::cout << "[QOL SETTINGS] Settings, recordings and connecting..." << std::endl;
     testSetRecordingPlayer();
+    testSetVolume();
 }
