@@ -1,7 +1,7 @@
 // The session view: small things that make it quicker to use.
 namespace {
 
-void qolKey(UiBench& b, uint16_t vk, const std::vector<uint16_t>& mods = {}) {
+void qolPress(UiBench& b, uint16_t vk, const std::vector<uint16_t>& mods = {}) {
     for (uint16_t m : mods) { b.shell.held.insert(m); b.app->onKey({ m, 0, true, false }); }
     b.app->onKey({ vk, 0, true, false });
     b.app->onKey({ vk, 0, false, false });
@@ -57,9 +57,9 @@ struct QolSession {
         TEST_ASSERT(fixHWait([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected; }, 5000));
         b.app->onTick();
         b.settle();
-        if (drawsText(b.settle(), "Not now")) { qolKey(b, VK_ESCAPE); b.settle(); }
+        if (drawsText(b.settle(), "Not now")) { qolPress(b, VK_ESCAPE); b.settle(); }
         if (!control) return;   // this PC is the other one too, so the session starts in view only
-        qolKey(b, VK_F8);
+        qolPress(b, VK_F8);
         b.settle();
         TEST_ASSERT(controls());
     }
@@ -69,7 +69,7 @@ struct QolSession {
     }
     bool controls() {
         { std::lock_guard<std::mutex> lk(m); keys.clear(); }
-        qolKey(b, 'Q');
+        qolPress(b, 'Q');
         return fixHWait([&] { return saw('Q', true); }, 2000);
     }
 };
@@ -106,7 +106,7 @@ void testQolQualityChoice() {
             }
             TEST_ASSERT(tick == (other.profile == c.profile));
         }
-        qolKey(b, VK_ESCAPE);
+        qolPress(b, VK_ESCAPE);
         b.settle();
     }
 }
@@ -141,7 +141,7 @@ void testQolStatistics() {
 void testQolScreenshots() {
     UiBench b(5504, "session_view");
     QolFolder folder(b, "cppdesk_qol_shots");
-    qolKey(b, 'S', { VK_CONTROL, VK_MENU });
+    qolPress(b, 'S', { VK_CONTROL, VK_MENU });
     auto files = folder.files();
     TEST_ASSERT(files.size() == 1);
     int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0, end = 0;
@@ -150,7 +150,7 @@ void testQolScreenshots() {
     TEST_ASSERT(!files.empty() && drawsText(b.settle(), "Saved " + files[0]));
 
     // Several in one second are all kept
-    for (int i = 0; i < 4; ++i) qolKey(b, 'S', { VK_CONTROL, VK_MENU });
+    for (int i = 0; i < 4; ++i) qolPress(b, 'S', { VK_CONTROL, VK_MENU });
     TEST_ASSERT(folder.files().size() == 5);
 
     // Held down it takes one picture, and AltGr+S is a letter
@@ -159,7 +159,7 @@ void testQolScreenshots() {
     b.app->onKey({ 'S', 0, false, false });
     b.shell.held.clear();
     TEST_ASSERT(folder.files().size() == 6);
-    qolKey(b, 'S', { VK_CONTROL, VK_MENU, VK_RMENU });
+    qolPress(b, 'S', { VK_CONTROL, VK_MENU, VK_RMENU });
     TEST_ASSERT(folder.files().size() == 6);
 
     // The button opens the folder the file is in, and the toast goes
@@ -186,7 +186,7 @@ void testQolKeysWhileControlling() {
     QolFolder folder(b, "cppdesk_qol_live");
     TEST_ASSERT(fixHWait([&] { b.frame(); return b.net->viewerStats().frameWidth > 0; }, 5000));
     b.settle();
-    qolKey(b, 'S', { VK_CONTROL, VK_MENU });
+    qolPress(b, 'S', { VK_CONTROL, VK_MENU });
     TEST_ASSERT(folder.files().size() == 1 && !s.saw('S', true));
 
     // The chat takes the keyboard, so what is held on the other PC is let go. The key types nothing in the box.
@@ -204,7 +204,7 @@ void testQolKeysWhileControlling() {
     TEST_ASSERT(b.app->isTextInputFocused() && drawsText(b.settle(), "Message...") && b.has("field_chat_input"));
 
     // Again closes it, and the other PC has the keyboard back
-    qolKey(b, 'C', { VK_CONTROL, VK_MENU });
+    qolPress(b, 'C', { VK_CONTROL, VK_MENU });
     b.settle();
     TEST_ASSERT(!b.has("field_chat_input") && s.controls());
 }
@@ -244,20 +244,20 @@ void testQolTerminalHistory() {
     UiBench b(5508, "session_tabs_3");
     openTerminal(b);
     auto shows = [&](const std::string& text) { return drawsText(b.settle(), text); };
-    qolKey(b, VK_UP);   // nothing yet
+    qolPress(b, VK_UP);   // nothing yet
     TEST_ASSERT(shows("Command..."));
     for (const char* c : { "dir one", "dir two", "dir two" }) b.app->onText(std::string(c) + "\r");
     b.app->onText("half ty");
-    qolKey(b, VK_UP);
+    qolPress(b, VK_UP);
     TEST_ASSERT(shows("dir two") && !shows("half ty"));
-    qolKey(b, VK_UP);
+    qolPress(b, VK_UP);
     TEST_ASSERT(shows("dir one"));   // the same command twice is one step
-    qolKey(b, VK_UP);
+    qolPress(b, VK_UP);
     TEST_ASSERT(shows("dir one"));
-    qolKey(b, VK_DOWN);
-    qolKey(b, VK_DOWN);
+    qolPress(b, VK_DOWN);
+    qolPress(b, VK_DOWN);
     TEST_ASSERT(shows("half ty"));
-    qolKey(b, VK_DOWN);
+    qolPress(b, VK_DOWN);
     TEST_ASSERT(shows("half ty"));
 
     // Another tab has its own
