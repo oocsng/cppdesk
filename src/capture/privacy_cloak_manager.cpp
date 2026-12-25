@@ -253,6 +253,7 @@ private:
     void runClock() {
         using namespace std::chrono;
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        uint64_t failing = 0;
         std::unique_lock<std::mutex> lock(mutex_);
         while (true) {
             lingers_.wait(lock, [this] { return quit_ || composed_ <= lingerEnd_; });
@@ -261,11 +262,23 @@ private:
             DwmFlush();   // returns when the compositor has done its next round
             auto last = steady_clock::now();
             while (!quit_ && composed_ <= lingerEnd_) {
-                const bool worked = SUCCEEDED(DwmFlush()) && !cloak_.clockStopped_;
+                const bool flushed = SUCCEEDED(DwmFlush()), stopped = cloak_.clockStopped_;
                 const auto passed = duration_cast<milliseconds>(steady_clock::now() - last);
                 last += passed;
-                if (worked) composed_ += std::min<uint64_t>(passed.count(), 34);   // a longer round is a standstill
-                else Sleep(10);
+                const uint64_t round = std::min<uint64_t>(passed.count(), 34);   // a longer round is a standstill
+                if (flushed && !stopped) {
+                    failing = 0;
+                    composed_ += round;
+                    if (round == 0) Sleep(1);
+                } else {
+                    // An error is not a standstill: after 5 s of them the time counts again, or the picture would never move
+                    if (!stopped) {
+                        if (failing == 0) OutputDebugStringW(L"CppDesk: DwmFlush failed\n");
+                        failing += round + 1;
+                        if (failing > 5000) composed_ += round;
+                    }
+                    Sleep(10);
+                }
             }
             lock.lock();
         }

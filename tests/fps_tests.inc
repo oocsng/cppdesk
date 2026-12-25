@@ -446,7 +446,7 @@ void testCoverWaitsForTheCompositor() {
         TEST_ASSERT(g.until(covered));
     }
     TEST_ASSERT(g.once() && covered());
-    TEST_ASSERT(g.until(uncovered, 2000));
+    TEST_ASSERT(g.until(uncovered, 10000));
     {
         FpsColourWindow hidden(L"fps payroll", RGB(30, 60, 220));
         TEST_ASSERT(g.until(covered));
@@ -454,7 +454,7 @@ void testCoverWaitsForTheCompositor() {
     }
     TEST_ASSERT(!g.until(uncovered, 4000));
     cloak.stopCompositorClockForTest(false);
-    TEST_ASSERT(g.until(uncovered, 2000));
+    TEST_ASSERT(g.until(uncovered, 10000));
 }
 
 void testCaptureAfterMonitorMoved() {
