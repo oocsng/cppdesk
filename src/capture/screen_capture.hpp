@@ -171,6 +171,13 @@ public:
     void triggerDxgiAccessLostForTest();
 #if defined(_WIN32)
     void refuseDuplicationForTest(bool wgcStarts);   // as on a PC that refuses duplication, or where WGC just failed too
+    void holdWgcPictureForTest() { wgc_.withholdPicturesForTest(true); }   // the picture that waits now is the last one
+    void gdiFailsForTest(bool fails) { gdiFails_ = fails; }                // as on a locked desktop
+    void dropPictureForTest(int w, int h) {                                // as when a picture of a new size was dropped
+        frameW_ = activeMonitor_.width = w;
+        frameH_ = activeMonitor_.height = h;
+        retake_ = true;
+    }
 #endif
     void misplaceMonitorForTest() { activeMonitor_.x -= 640; }   // as when the monitor has moved since the last picture
 
@@ -227,8 +234,11 @@ private:
     uint64_t                  lastDxgiAttemptTick_ = 0;
 #if defined(_WIN32)
     WgcCapture                wgc_;                         // used while duplicationRefused_
-    bool                      duplicationRefused_ = false;  // Windows never allows it here, or it cannot do the screen's format
+    bool                      duplicationRefused_ = false;  // Windows never allows it here, or it cannot do this monitor or its format
     uint64_t                  lastWgcAttemptTick_ = 0;
+    HMONITOR                  sharedMonitor_ = nullptr;     // null for all displays and for a virtual one
+    bool                      gdiFails_ = false;            // tests only
+    void followMonitor();   // reads where the shared monitor is now; in another place it asks for a retake
 #endif
     bool                      hasValidFrame_ = false;
 #if defined(__APPLE__)
@@ -275,6 +285,8 @@ private:
     int                       prevH_ = 0;
     bool                      frameWritten_ = false;   // the last capture brought a new frame
     bool                      wasRedacted_ = false;    // the privacy cloak covered something in it
+    bool                      coverLingers_ = false;   // some of that for a window that was gone by then
+    bool                      retake_ = false;         // WGC and duplication give each picture once: GDI takes the next one
     float                     lastCaptureLatencyMs_ = 0.0f;
     float                     lastEncodeLatencyMs_ = 0.0f;
 

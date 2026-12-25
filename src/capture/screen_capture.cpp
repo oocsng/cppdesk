@@ -1221,6 +1221,7 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
     wgc_.stop();
     duplicationRefused_ = false;
     lastWgcAttemptTick_ = 0;
+    sharedMonitor_ = nullptr;
 #endif
 
     if (monitorIndex == -1) {
@@ -1290,6 +1291,9 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
 
     dxgiRecoveryState_ = DxgiRecoveryState::Active;
     lastDxgiAttemptTick_ = 0;
+#if defined(_WIN32)
+    sharedMonitor_ = MonitorFromPoint({ activeMonitor_.x, activeMonitor_.y }, MONITOR_DEFAULTTONEAREST);
+#endif
 
     initDxgiForMonitor(monitorIndex);
     return true;
@@ -1360,21 +1364,39 @@ static bool readPlace(HMONITOR monitor, MonitorDesc& desc) {
     return true;
 }
 
+// WGC and duplication stay with their monitor when the layout changes, so the cover and the pointer must too
+void ScreenCapturer::followMonitor() {
+    if (!sharedMonitor_) return;
+    const POINT was{ activeMonitor_.x, activeMonitor_.y };
+    const bool there = readPlace(sharedMonitor_, activeMonitor_);
+    if (there && activeMonitor_.x == was.x && activeMonitor_.y == was.y) return;
+    if (!there) {
+        sharedMonitor_ = MonitorFromPoint(was, MONITOR_DEFAULTTONEAREST);
+        readPlace(sharedMonitor_, activeMonitor_);
+    }
+    // A picture of the old layout may still be waiting: GDI takes the next one, and the others start again at once
+    retake_ = true;
+    if (wgc_.running()) {
+        wgc_.stop();
+        lastWgcAttemptTick_ = 0;
+    }
+    if (dxgiInitialized_) {
+        releaseDxgi();
+        dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;
+        lastDxgiAttemptTick_ = 0;
+    }
+}
+
 bool ScreenCapturer::captureViaWgc() {
     if (!duplicationRefused_) return false;
     if (!wgc_.running()) {
         const uint64_t now = GetTickCount64();
         if (now - lastWgcAttemptTick_ < 2000) return false;
         lastWgcAttemptTick_ = now;
-        // The attached monitor at (or nearest) the cached place, as for duplication
-        if (!wgc_.start(MonitorFromPoint({ activeMonitor_.x, activeMonitor_.y }, MONITOR_DEFAULTTONEAREST))) return false;
+        if (!wgc_.start(sharedMonitor_)) return false;
     }
-    const HMONITOR monitor = wgc_.monitor();
     int w = frameW_, h = frameH_;
-    const bool copied = wgc_.copyLatest(currentFrame_, w, h, frameWritten_);
-    // The picture follows the monitor when the layout changes, so the cover and the pointer must too. GDI copies from there.
-    if (!readPlace(monitor, activeMonitor_)) wgc_.stop();
-    if (!copied || !wgc_.running()) return false;
+    if (!wgc_.copyLatest(currentFrame_, w, h, frameWritten_)) return false;
     if (w != frameW_ || h != frameH_) {
         frameW_ = activeMonitor_.width = w;
         frameH_ = activeMonitor_.height = h;
@@ -1396,41 +1418,30 @@ bool ScreenCapturer::initDxgiForMonitor(int monitorIndex) {
     IDXGIOutput* matchedOutput = nullptr;
     (void)monitorIndex;
 
-    // Take the attached output whose top-left corner is nearest the cached one. The size is not compared: a
-    // viewer-requested resolution change alters it (and moves the origin of a monitor left of or above the
-    // primary), and an exact match would then fail forever and leave capture on GDI.
-    long long bestScore = -1;
-    for (UINT a = 0; ; ++a) {
+    // The very monitor whose place the cover and the pointer use. Its size and place may have changed since it was chosen.
+    for (UINT a = 0; !matchedOutput; ++a) {
         IDXGIAdapter1* adapter = nullptr;
         if (factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) break;
 
-        for (UINT o = 0; ; ++o) {
+        for (UINT o = 0; !matchedOutput; ++o) {
             IDXGIOutput* output = nullptr;
             if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND) break;
             DXGI_OUTPUT_DESC outDesc{};
-            if (SUCCEEDED(output->GetDesc(&outDesc)) && outDesc.AttachedToDesktop) {
-                const long long score =
-                    std::llabs(static_cast<long long>(outDesc.DesktopCoordinates.left) - activeMonitor_.x) +
-                    std::llabs(static_cast<long long>(outDesc.DesktopCoordinates.top) - activeMonitor_.y);
-                if (bestScore < 0 || score < bestScore) {
-                    if (matchedOutput) matchedOutput->Release();
-                    if (matchedAdapter) matchedAdapter->Release();
-                    adapter->AddRef();
-                    matchedAdapter = adapter;
-                    matchedOutput = output;   // keeps the reference taken by EnumOutputs
-                    bestScore = score;
-                    continue;
-                }
+            if (SUCCEEDED(output->GetDesc(&outDesc)) && outDesc.AttachedToDesktop && outDesc.Monitor == sharedMonitor_) {
+                adapter->AddRef();
+                matchedAdapter = adapter;
+                matchedOutput = output;   // keeps the reference taken by EnumOutputs
+            } else {
+                output->Release();
             }
-            output->Release();
         }
         adapter->Release();
     }
     factory->Release();
 
-    if (!matchedAdapter || !matchedOutput) {
-        if (matchedOutput) matchedOutput->Release();
-        if (matchedAdapter) matchedAdapter->Release();
+    if (!matchedOutput) {
+        dxgiRecoveryState_ = DxgiRecoveryState::FallbackGdi;
+        duplicationRefused_ = true;   // WGC may know this monitor
         return false;
     }
 
@@ -1720,7 +1731,7 @@ bool ScreenCapturer::captureViaGdi() {
         gdiHeight_ = h;
     }
 
-    BOOL bltOk = BitBlt(gdiMemDC_, 0, 0, w, h, hScreenDC, activeMonitor_.x, activeMonitor_.y, SRCCOPY);
+    const BOOL bltOk = !gdiFails_ && BitBlt(gdiMemDC_, 0, 0, w, h, hScreenDC, activeMonitor_.x, activeMonitor_.y, SRCCOPY);
     GdiFlush();
     releaseScreenDC();
 
@@ -2203,6 +2214,13 @@ bool ScreenCapturer::captureDirtyTiles(
     bool captured = false;
     std::vector<RECT> dxgiDirtyRects;
     bool hasExplicitDirtyRects = false;
+    bool retaking = false;
+    privacyCloak_.watch();
+    const uint64_t since = privacyCloak_.clock();
+#if defined(_WIN32)
+    followMonitor();
+    retaking = retake_;
+#endif
 
     // Check if background recovery from FallbackGdi should be attempted (500ms cooldown)
     if (dxgiRecoveryState_ == DxgiRecoveryState::FallbackGdi && activeMonitorIdx_ >= 0 && !activeMonitor_.isVirtual) {
@@ -2246,7 +2264,9 @@ bool ScreenCapturer::captureDirtyTiles(
     } else {
 #if defined(_WIN32)
         frameWritten_ = false;
-        if (dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active) {
+        if (retaking) {
+            // GDI, below
+        } else if (dxgiInitialized_ && dxgiRecoveryState_ == DxgiRecoveryState::Active) {
             captured = captureViaDxgi(dxgiUpdated, dxgiDirtyRects, hasExplicitDirtyRects);
             frameWritten_ = dxgiUpdated;
         } else if (captureViaWgc()) {
@@ -2272,14 +2292,25 @@ bool ScreenCapturer::captureDirtyTiles(
         }
 #endif
     }
+    PrivacyCloakManager::Cover cover;
+    if (privacyCloak_.isEnabled()) cover = privacyCloak_.cover(since);
+    retake_ = cover.skip || (retaking && !frameWritten_);   // owed until GDI has taken one
+#if defined(_WIN32)
+    followMonitor();   // it may have moved while the picture was taken
+#endif
+    if (retake_) return false;
     swapBack.captured = true;
     swapBack.settle();
+    if (currentFrame_.size() != static_cast<size_t>(frameW_) * frameH_ * 4) {   // no new picture came, and the size is a newer one
+        retake_ = true;
+        return false;
+    }
     auto tCapEnd = std::chrono::steady_clock::now();
     lastCaptureLatencyMs_ = std::chrono::duration<float, std::milli>(tCapEnd - tCapStart).count();
 
     bool redacted = false;
     if (privacyCloak_.isEnabled() && !currentFrame_.empty() && frameW_ > 0 && frameH_ > 0) {
-        auto rects = privacyCloak_.findSensitiveWindowRects();
+        const auto& rects = cover.rects;
         if (!rects.empty()) {
             redacted = true;
             privacyCloak_.redactCaptureBuffer(
@@ -2299,6 +2330,9 @@ bool ScreenCapturer::captureDirtyTiles(
 
     // What a cover hid comes back without Windows calling it changed: look at every tile
     if (redacted || wasRedacted_) hasExplicitDirtyRects = false;
+    // A cover for a window that is gone is in the picture now, and on a still screen no other picture comes
+    retake_ = !frameWritten_ && !cover.lingers && (coverLingers_ || (wasRedacted_ && !redacted));
+    coverLingers_ = cover.lingers || (coverLingers_ && !frameWritten_);
     wasRedacted_ = redacted || (wasRedacted_ && !frameWritten_);
 
     outCursor = captureCursorState();
