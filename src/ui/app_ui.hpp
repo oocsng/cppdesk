@@ -21,6 +21,7 @@
 #include "host_permissions.hpp"
 #include "../net/updater.hpp"
 #include "glide.hpp"
+#include "../ai/ai_service.hpp"
 
 #include <string>
 #include <vector>
@@ -62,7 +63,7 @@ enum class ActiveTab : uint8_t {
     Fleet         = 3     // "Group control": a grid of paired PCs
 };
 
-enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide };
+enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide, AiHelper };
 
 enum class FocusedField : uint8_t {
     None            = 0,
@@ -225,6 +226,13 @@ public:
     void openHelp();
     void showPlace(const std::string& id);   // a HelpPlace; an unknown id does nothing
 
+    // The AI helper (app_ui_ai_settings.cpp). Without a service the app shows nothing of it.
+    void setAiService(std::unique_ptr<ai::AiService> service) { ai_ = std::move(service); }
+    bool aiReady() const;                    // set up, and nobody is connected to this PC
+    void openAiSettings();
+    bool aiNoteSeen(ai::Maker maker, ai::Way way) const;   // the line that says who gets a question
+    void setAiNoteSeen(ai::Maker maker, ai::Way way);
+
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
     NotificationManager* notifications() const { return notificationMgr_.get(); }
@@ -251,9 +259,11 @@ public:
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
-    void showGuestForTest(const std::string& name) {
+    void showGuestForTest(const std::string& name, uint8_t permissions = PERM_ALL, bool paired = false) {   // no name: they left
         snapshotHostStatus_.emplace();
-        snapshotHostStatus_->active = true;
+        snapshotHostStatus_->active = !name.empty();
+        snapshotHostStatus_->permissions = permissions;
+        snapshotHostStatus_->paired = paired;
         snapshotHostStatus_->viewerHostname = name;
     }
 
@@ -963,6 +973,11 @@ private:
         float settingsScroll = 0.0f, sideScroll = 0.0f;
         bool drawer = false, gridSelect = false;
     } tourReturn_;
+
+    // The AI helper
+    std::unique_ptr<ai::AiService> ai_;
+    void tickAi();                                       // from onTick
+    void onAiUpdate(const ai::AiUpdate& u);              // a piece of an answer, for the talk it names
 
     // The Help panel, and the place it shows: a tour of one step
     bool                    showHelp_ = false;

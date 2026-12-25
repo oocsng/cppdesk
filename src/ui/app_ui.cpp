@@ -4107,7 +4107,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
     const float start = bounds.top + std::min(20.0f, bounds.height() * 0.03f) - settingsScrollOffset_;
     float y = start;
     settingsJumpY_.reset();
-    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide" };
+    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide", "AI helper" };
     drawText(titles[static_cast<size_t>(settingsPage_)], { x, y, rx, y + 38.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     y += 56.0f;
     switch (settingsPage_) {
@@ -4116,6 +4116,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         case SettingsPage::Access:       drawSettingsAccess(x, rx, y); break;
         case SettingsPage::Network:      drawSettingsNetwork(x, rx, y); break;
         case SettingsPage::Glide:        drawGlideSettings(x, rx, y); break;
+        case SettingsPage::AiHelper:     break;
     }
     if (alpha < 0.995f) canvas_->popOpacity();
     canvas_->popClip();
@@ -10274,6 +10275,7 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
+    tickAi();
     // Only the window locks, and not during a session. An unattended PC still answers, so it can be updated from afar.
     if (latestUpdateInfo_.mandatory && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
         showUpdateRequiredModal_ = true;
