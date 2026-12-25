@@ -1,0 +1,105 @@
+// Files, chat and tools in the side panel: small things that make them quicker to use.
+namespace {
+
+std::string qolUtf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return { s.begin(), s.end() };
+}
+
+// A folder of the test's own: "sub" with inner.txt, and f00.txt to f29.txt
+struct QolTree {
+    std::filesystem::path dir;
+    explicit QolTree(const std::string& name) : dir(std::filesystem::temp_directory_path() / name) {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir / "sub", ec);
+        add("sub/inner.txt");
+        for (int i = 0; i < 30; ++i) add(std::string(i < 10 ? "f0" : "f") + std::to_string(i) + ".txt");
+    }
+    ~QolTree() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    void add(const std::string& name) const { std::ofstream(dir / name) << "x"; }
+};
+
+// Types the folder into the path box of a side: l is this desk, r the remote one
+void qolGoTo(UiBench& b, const std::string& side, const std::filesystem::path& dir) {
+    TEST_ASSERT(b.click("fm_" + side + "_path"));
+    b.app->onText("\x01" + qolUtf8(dir) + "\r");
+    b.settle();
+}
+
+bool qolTwice(UiBench& b, const std::string& id) {
+    b.shell.clock += 1000;   // not a double click with the one before
+    return b.click(id) && b.click(id);
+}
+
+void testQolExplorerKeys() {
+    UiBench b(5541, "drawer_file_transfer");
+    const QolTree t("cppdesk_qol_tree");
+    TEST_ASSERT(b.click("drawer_tab_filemgr"));
+    b.settle();
+    qolGoTo(b, "l", t.dir);
+    auto selected = [&](const std::string& name) { return b.settle().find("|" + name + "  ") != std::string::npos; };   // the line under the list
+    qolKey(b, VK_DOWN);   // the path box has the cursor
+    qolKey(b, VK_DELETE);
+    TEST_ASSERT(drawsText(b.settle(), "31 items") && !b.has("modal_fileaction_confirm"));
+
+    TEST_ASSERT(b.click("fm_l_row_2"));
+    TEST_ASSERT(selected("f00.txt"));
+    qolKey(b, VK_DOWN);
+    TEST_ASSERT(selected("f01.txt"));
+    qolKey(b, VK_UP);
+    TEST_ASSERT(selected("f00.txt"));
+    TEST_ASSERT(!b.has("fm_l_row_31"));
+    qolKey(b, VK_END);
+    TEST_ASSERT(selected("f29.txt") && b.has("fm_l_row_31"));
+    qolKey(b, VK_DOWN);
+    TEST_ASSERT(selected("f29.txt"));
+    qolKey(b, VK_HOME);
+    b.settle();
+    TEST_ASSERT(b.has("fm_l_row_0"));
+    qolKey(b, VK_DOWN);
+    qolKey(b, VK_RETURN);   // the folder "sub"
+    TEST_ASSERT(drawsText(b.settle(), "inner.txt"));
+    qolKey(b, VK_BACK);
+    TEST_ASSERT(drawsText(b.settle(), "31 items"));
+    t.add("new.txt");
+    qolKey(b, VK_F5);
+    TEST_ASSERT(drawsText(b.settle(), "32 items"));
+
+    b.shell.clock += 1000;
+    TEST_ASSERT(b.click("fm_l_row_2"));
+    qolKey(b, VK_F2);
+    b.settle();
+    TEST_ASSERT(b.has("field_fileaction_rename"));
+    qolKey(b, VK_ESCAPE);
+    b.settle();
+    qolKey(b, VK_DELETE);
+    qolKey(b, VK_RETURN);   // asked, though not drawn yet
+    TEST_ASSERT(drawsText(b.settle(), "Permanently delete \"f00.txt\" from this desk?") && std::filesystem::exists(t.dir / "f00.txt"));
+    TEST_ASSERT(!drawsText(b.settle(), "Couldn't send f00.txt"));
+    qolKey(b, VK_ESCAPE);
+    b.settle();
+
+    // Enter sends the file, once however long it is held; without a session it says that it couldn't
+    b.app->onKey(KeyEvent{ VK_RETURN, 0, true, false });
+    TEST_ASSERT(drawsText(b.settle(), "Couldn't send f00.txt") && b.click("toast"));
+    b.app->onKey(KeyEvent{ VK_RETURN, 0, true, false });
+    TEST_ASSERT(!drawsText(b.settle(), "Couldn't send f00.txt"));
+    b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
+
+    const QolClipboard clipboard;
+    if (clipboard.ready) {
+        qolKey(b, 'C', { VK_CONTROL });
+        TEST_ASSERT(drawsText(b.settle(), "Path copied") && ClipboardManager::getClipboardUtf8() == qolUtf8(t.dir / "f00.txt"));
+    }
+}
+
+} // namespace
+
+void testQolFiles() {
+    std::cout << "[QOL FILES] Explorer, transfers, chat, notes, clipboard, task manager, port forwarding..." << std::endl;
+    testQolExplorerKeys();
+}

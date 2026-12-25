@@ -396,6 +396,11 @@ private:
     void drawFileBrowserActionModal(float width, float height, float modalProgress);
     void navigateFilePane(int pane, const std::string& path);
     void activateFilePaneEntry(int pane, int index);
+    void openFilePaneEntry(int pane, int index);       // a folder opens, a file goes to the other desk
+    void sendPaneFile(int pane);                       // 0 = upload, 1 = download: the selected file
+    void refreshFilePane(int pane);
+    void filePaneUp(int pane);
+    bool explorerKey(uint16_t vk);                     // true: it was for the Explorer
     void openFileBrowserModal(int pane, int action);   // action: 0 = new folder, 1 = rename, 2 = delete
     void submitFileBrowserModal();
     void closeFileBrowserModal();
@@ -599,6 +604,7 @@ private:
     int                     fileBrowserModalKind_ = 0;        // 0 = new folder, 1 = rename, 2 = delete; kept while the modal fades out
     std::string             fileBrowserModalTargetPath_;      // item being renamed or deleted
     std::string             fileBrowserModalTargetName_;
+    int                     filePaneRows_ = 1;                // rows a pane has room for, as last drawn
     float                   filePaneSplitX_ = 0.0f;           // x between the two panes; routes the mouse wheel
 
     // Pending incoming request local permission checkboxes

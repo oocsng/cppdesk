@@ -5948,6 +5948,7 @@ void AppUi::navigateFilePane(int pane, const std::string& path) {
 void AppUi::activateFilePaneEntry(int pane, int index) {
     FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
     activeFilePane_ = pane;
+    focusedField_ = FocusedField::None;   // the keys are for the list now
     if (index < 0 || index >= static_cast<int>(st.entries.size())) return;
 
     const uint64_t now = shell_->nowMs();
@@ -5956,13 +5957,91 @@ void AppUi::activateFilePaneEntry(int pane, int index) {
     st.lastClickTick = now;
     st.selectedIndex = index;
     if (!doubleClick) return;
+    st.lastClickIndex = -1;   // a third click does not send the file again
+    openFilePaneEntry(pane, index);
+}
 
+void AppUi::openFilePaneEntry(int pane, int index) {
+    const FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
     const FileBrowserItemEntry entry = st.entries[index];  // copy: navigating replaces the entry list
-    if (!entry.isDirectory) return;
-    const std::string target = (entry.name == "..")
-        ? RemoteFileBrowserManager::getParentDirectory(st.currentPath)
-        : RemoteFileBrowserManager::joinPath(st.currentPath, entry.name);
-    navigateFilePane(pane, target);
+    if (!entry.isDirectory) {
+        sendPaneFile(pane);
+        return;
+    }
+    if (entry.name == "..") filePaneUp(pane);
+    else navigateFilePane(pane, RemoteFileBrowserManager::joinPath(st.currentPath, entry.name));
+}
+
+void AppUi::sendPaneFile(int pane) {
+    const FileBrowserPaneState& st = (pane == 0) ? localFilePane_ : remoteFilePane_;
+    const FileBrowserItemEntry* sel = st.selectedEntry();
+    if (!sel || sel->isDirectory) {
+        showToast(pane == 0 ? "Select a file on this desk to upload" : "Select a file on the remote desk to download", true);
+        return;
+    }
+    const std::string name = sel->name;
+    const std::string full = RemoteFileBrowserManager::joinPath(st.currentPath, name);
+    if (pane == 1) {
+        network_.sendRemoteFileDownload(full, name);
+        showToast("Requested " + name + ". Progress is in the Files tab.");
+    } else if (network_.sendFilePath(std::filesystem::path(std::u8string(full.begin(), full.end()))) > 0) {
+        showToast("Uploading " + name);
+    } else {
+        showToast("Couldn't send " + name, true);
+    }
+}
+
+void AppUi::refreshFilePane(int pane) {
+    const std::string cur = ((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath;
+    navigateFilePane(pane, cur.empty() ? "$DRIVES$" : cur);
+}
+
+void AppUi::filePaneUp(int pane) {
+    navigateFilePane(pane, RemoteFileBrowserManager::getParentDirectory(((pane == 0) ? localFilePane_ : remoteFilePane_).currentPath));
+}
+
+bool AppUi::explorerKey(uint16_t vk) {
+    if (!showFileDrawer_ || drawerTab_ != DrawerTab::FileManager || activeTab_ == ActiveTab::Fleet || focusedField_ != FocusedField::None ||
+        anyModalActive() || showFileBrowserDeleteModal_ || deskPopover_ || userMenu_ || sessMore_ || sideOpen_) return false;
+    const bool ctrl = shell_->isKeyDown(VK_CONTROL);
+    if (shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU) || (ctrl && vk != 'C')) return false;
+
+    FileBrowserPaneState& st = (activeFilePane_ == 0) ? localFilePane_ : remoteFilePane_;
+    const int last = static_cast<int>(st.entries.size()) - 1;
+    int to = st.selectedIndex;
+    switch (vk) {
+    case VK_UP:   to = std::max(0, to - 1); break;
+    case VK_DOWN: to = std::min(last, to + 1); break;
+    case VK_HOME: to = 0; break;
+    case VK_END:  to = last; break;
+    case VK_RETURN:
+        guideKeyHeld_ = VK_RETURN;   // held, it opens or sends one thing
+        if (!st.isLoading && st.selectedEntry()) openFilePaneEntry(activeFilePane_, st.selectedIndex);
+        return true;
+    case VK_BACK:
+        if (!st.isLoading) filePaneUp(activeFilePane_);
+        return true;
+    case VK_F5:
+        if (!st.isLoading) refreshFilePane(activeFilePane_);
+        return true;
+    case VK_F2:
+    case VK_DELETE:
+        if (!st.isLoading) openFileBrowserModal(activeFilePane_, vk == VK_F2 ? 1 : 2);
+        return true;
+    case 'C':
+        if (!ctrl) return false;
+        if (const FileBrowserItemEntry* sel = st.selectedEntry(); sel && sel->name != "..")
+            copyText(RemoteFileBrowserManager::joinPath(st.currentPath, sel->name), "Path copied");
+        return true;
+    default:
+        return false;
+    }
+    if (st.isLoading || last < 0) return true;
+    st.selectedIndex = to;
+    if (static_cast<float>(to) < st.scrollOffset) st.scrollOffset = static_cast<float>(to);
+    else if (static_cast<float>(to) >= st.scrollOffset + static_cast<float>(filePaneRows_)) st.scrollOffset = static_cast<float>(to - filePaneRows_ + 1);
+    shell_->invalidate();
+    return true;
 }
 
 void AppUi::openFileBrowserModal(int pane, int action) {
@@ -6085,7 +6164,10 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         fillRoundRect(area, 10.0f, COL_BG_SUBTLE);
         strokeRoundRect(area, 10.0f, active ? COL_PRIMARY_ACCENT : COL_BORDER, active ? 1.4f : 1.0f);
         // Registered first so rows and buttons drawn after it win the hit test.
-        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() { activeFilePane_ = paneIdx; }, false });
+        clickRegions_.push_back({ area, idp + "area", [this, paneIdx]() {
+            activeFilePane_ = paneIdx;
+            focusedField_ = FocusedField::None;
+        }, false });
 
         const float px = area.left + 8.0f;
         const float prx = area.right - 8.0f;
@@ -6097,15 +6179,13 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
         UiRect upBtn = { px, py, px + 26.0f, py + 28.0f };
         drawButton(idp + "up", upBtn, "↑", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, paneIdx]() {
             activeFilePane_ = paneIdx;
-            const FileBrowserPaneState& s = (paneIdx == 0) ? localFilePane_ : remoteFilePane_;
-            navigateFilePane(paneIdx, RemoteFileBrowserManager::getParentDirectory(s.currentPath));
+            filePaneUp(paneIdx);
         }, ui::FontRole::Small);
 
         UiRect refreshBtn = { prx - 26.0f, py, prx, py + 28.0f };
         drawButton(idp + "refresh", refreshBtn, "↺", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 6.0f, [this, paneIdx]() {
             activeFilePane_ = paneIdx;
-            const std::string cur = ((paneIdx == 0) ? localFilePane_ : remoteFilePane_).currentPath;
-            navigateFilePane(paneIdx, cur.empty() ? "$DRIVES$" : cur);
+            refreshFilePane(paneIdx);
         }, ui::FontRole::Small);
 
         UiRect pathField = { upBtn.right + 4.0f, py, refreshBtn.left - 4.0f, py + 28.0f };
@@ -6119,6 +6199,7 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
 
         const float rowH = 24.0f;
         const int visible = std::max(1, static_cast<int>((listBox.height() - 4.0f) / rowH));
+        filePaneRows_ = visible;
         const int total = static_cast<int>(st.entries.size());
         const int maxScroll = std::max(0, total - visible);
         st.scrollOffset = std::clamp(st.scrollOffset, 0.0f, static_cast<float>(maxScroll));
@@ -6187,28 +6268,11 @@ void AppUi::drawFileManagerDrawer(const UiRect& contentRect) {
     auto btnRect = [&](int i) { return UiRect{ contentRect.left + i * (bw + btnGap), by, contentRect.left + i * (bw + btnGap) + bw, by + actionBarH }; };
 
     const bool arrows = bw >= 88.0f;   // a narrow window has room for the word only
-    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-        const FileBrowserItemEntry* sel = localFilePane_.selectedEntry();
-        if (!sel || sel->isDirectory) {
-            showToast("Select a file on this desk to upload", true);
-            return;
-        }
-        const std::string name = sel->name;
-        const std::string full = RemoteFileBrowserManager::joinPath(localFilePane_.currentPath, name);
-        if (network_.sendFilePath(std::filesystem::path(std::u8string(full.begin(), full.end()))) > 0) showToast("Uploading " + name);
-        else showToast("Couldn't send " + name, true);
-    }, ui::FontRole::Small);
+    drawButton("fm_upload", btnRect(0), arrows ? "Upload \xE2\x86\x92" : "Upload", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { sendPaneFile(0); }, ui::FontRole::Small);
 
-    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
-        const FileBrowserItemEntry* sel = remoteFilePane_.selectedEntry();
-        if (!sel || sel->isDirectory) {
-            showToast("Select a file on the remote desk to download", true);
-            return;
-        }
-        const std::string name = sel->name;
-        network_.sendRemoteFileDownload(RemoteFileBrowserManager::joinPath(remoteFilePane_.currentPath, name), name);
-        showToast("Requested " + name + ". Progress is in the Files tab.");
-    }, ui::FontRole::Small);
+    drawButton("fm_download", btnRect(1), arrows ? "← Download" : "Download", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { sendPaneFile(1); }, ui::FontRole::Small);
 
     drawButton("fm_newdir", btnRect(2), "New folder", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
                [this]() { openFileBrowserModal(activeFilePane_, 0); }, ui::FontRole::Small);
@@ -8479,6 +8543,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
         }
+        if (explorerKey(vk)) return;
         if (focusedField_ == FocusedField::TerminalInput && (vk == VK_UP || vk == VK_DOWN)) {
             stepTerminalHistory(vk == VK_UP);
             return;
