@@ -361,6 +361,8 @@ void testAskKeyboard() {
     tourKey(s.b, VK_ESCAPE);
     s.b.settle();
     TEST_ASSERT(!s.b.has("field_ask_question"));
+    s.click("sess_more");
+    TEST_ASSERT(s.click("island_help_btn") && drawsText(s.b.settle(), "Ctrl + Alt + A"));
 }
 
 void testAskGuest() {

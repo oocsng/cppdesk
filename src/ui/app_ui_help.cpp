@@ -205,10 +205,10 @@ void AppUi::drawHelp(float width, float height, float progress) {
     drawButton("help_guide", { mx - 12.0f, my + 17.0f, mx - 12.0f + guideW, my + 47.0f }, guide, on ? COL_BG_SELECTED : ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
                COL_TEXT_ACCENT, 7.0f, [this]() { openGuide(); }, ui::FontRole::Small);
     if (ai_ && ai_->ready()) {
-        const bool can = aiReady() && helpQuery_.find_first_not_of(' ') != std::string::npos && !askTalk(kHelpTalk).running;
+        const bool can = aiReady() && helpQuery_.find_first_not_of(' ') != std::string::npos && !askTalk(kHelpTalk).running && !askTalk(kHelpTalk).notes;
         const UiRect r = { mrx - 74.0f, my + 17.0f, mrx, my + 47.0f };
-        drawButton("help_ask", r, "Ask AI", can ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, can ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG,
-                   can ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 7.0f, [this]() { askFromHelp(); }, ui::FontRole::Small);
+        drawButton("help_ask", r, "Ask AI", COL_SEC_BTN_BG, can ? COL_SEC_BTN_HV : COL_SEC_BTN_BG,
+                   can ? COL_TEXT_PRIMARY : COL_TEXT_MUTED, 7.0f, [this]() { askFromHelp(); }, ui::FontRole::Small);
         if (helpSel_ > static_cast<int>(found.size())) strokeRoundRect(r.inflate(3.0f, 3.0f), 10.0f, COL_BORDER_FOCUS, 2.0f);
         const char* const why = someoneOnThisDesk() ? "Off while somebody is connected to this PC." : askTalk(kHelpTalk).keyOut ? "A key was taken out of the text." : nullptr;
         if (why) drawText(why, { mx + guideW, r.top, r.left - 12.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Trailing);

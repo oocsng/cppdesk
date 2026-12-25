@@ -572,7 +572,7 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         const UiRect bubble = { view.left, y, view.right, y + qh + 16.0f + (with.empty() ? 0.0f : 18.0f) };
         fillRoundRect(bubble, 9.5f, COL_BG_CARD_ALT);
         words(a.question, { bubble.left + 12.0f, y + 8.0f, bubble.right - 12.0f, y + 8.0f + qh }, COL_TEXT_PRIMARY);
-        if (!with.empty()) drawText(with, { bubble.left + 12.0f, bubble.bottom - 24.0f, bubble.right - 12.0f, bubble.bottom - 6.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        if (!with.empty()) drawText(with, { bubble.left + 12.0f, bubble.bottom - 24.0f, bubble.right - 12.0f, bubble.bottom - 6.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         y = bubble.bottom + 10.0f;
         if (!a.answer.empty()) {
             const float h = high(a.answer, w);
@@ -580,7 +580,7 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             y += h + 8.0f;
         }
         if (writing) {
-            if (a.answer.empty()) drawText("Waiting for the answer\xE2\x80\xA6", { view.left, y, view.right - 60.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+            if (a.answer.empty()) drawText("Waiting for the answer\xE2\x80\xA6", { view.left, y, view.right - 60.0f, y + 26.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
             button("ask_stop", view.right - 20.0f - std::ceil(canvas_->measureTextWidth("Stop", ui::FontRole::Small)), y, "Stop", [this, key]() { stopAsk(key); });
             y += 34.0f;
         } else {
@@ -603,7 +603,7 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             if (a.unfinished && last) button("ask_again", x, y, "Try again", [this, key]() { askAgain(key); });
             y += 32.0f;
             if (last) {
-                drawText("Clipboard sync also sends it to the other computer", { view.left, y - 2.0f, view.right, y + 14.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
+                drawText("Clipboard sync also sends it to the other computer", { view.left, y - 2.0f, view.right, y + 14.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
                 y += 18.0f;
             }
         }
@@ -648,9 +648,9 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
 
     if (t.noteOpen) {
         drawText("Session note", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-        drawText("Yours to change. It is kept nowhere: copy it when it is done.", { x, y + 20.0f, rx, y + 38.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        drawText("Yours to change. It is kept nowhere: copy it when it is done.", { x, y + 20.0f, rx, y + 38.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         drawAskBox("field_ask_note", FocusedField::AiNote, { x, y + 48.0f, rx, bottom - 66.0f }, t.note, "");
-        drawText("Clipboard sync also sends it to the other computer", { x, bottom - 58.0f, rx, bottom - 40.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
+        drawText("Clipboard sync also sends it to the other computer", { x, bottom - 58.0f, rx, bottom - 40.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         drawButton("ask_note_back", { x, bottom - 32.0f, x + 70.0f, bottom }, "Back", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
             if (AskTalk* t = sessionTalk()) t->noteOpen = false;
             focusedField_ = FocusedField::AiQuestion;
@@ -659,8 +659,8 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
                    [this]() { if (AskTalk* t = sessionTalk()) copyText(t->note, "Note copied"); }, ui::FontRole::Small);
     } else {
         // From the bottom up
-        const bool canSend = !t.running && aiReady() && !blank(t.question);
-        drawText(kCheckLine, { x, bottom - 16.0f, rx, bottom + 2.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+        const bool canSend = !t.running && !t.notes && aiReady() && !blank(t.question);
+        drawText(kCheckLine, { x, bottom - 16.0f, rx, bottom + 2.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         const UiRect box = { x, bottom - 86.0f, rx - 74.0f, bottom - 24.0f };
 
         std::vector<std::pair<std::string, ui::Color>> hints;
@@ -754,7 +754,7 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
                 cy += h + 4.0f;
             }
         }
-        drawAskBox("field_ask_question", FocusedField::AiQuestion, box, t.question, t.turns.empty() ? "Your question" : "Ask on");
+        drawAskBox("field_ask_question", FocusedField::AiQuestion, box, t.question, t.turns.empty() ? "Your question" : "Ask something else");
         drawButton("ask_send", { rx - 64.0f, box.bottom - 34.0f, rx, box.bottom }, "Send", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
                    canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 8.0f, [this, key]() { sendAsk(key); }, ui::FontRole::Small);
     }
@@ -887,7 +887,7 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
     canvas_->popClip();
     if (sh > 0.0f) drawButton("help_ask_settings", { area.left, view.bottom, area.left + 116.0f, view.bottom + 28.0f }, "Open Settings", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
                               [this]() { openAiSettings(); }, ui::FontRole::Small);
-    if (!failed) drawText(kCheckLine, { area.left, area.bottom - 22.0f, area.right, area.bottom - 4.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    if (!failed) drawText(kCheckLine, { area.left, area.bottom - 22.0f, area.right, area.bottom - 4.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     return area.height();
 }
 

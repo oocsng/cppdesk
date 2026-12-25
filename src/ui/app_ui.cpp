@@ -5655,6 +5655,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         { "Ctrl + Shift + O", "Statistics" },
         { "Ctrl + Shift + M", "Mute" }
     };
+    if (ai_ && ai_->ready()) rows.push_back({ "Ctrl + Alt + A", "Ask AI" });
 
     float rowH = 30.0f;
     const size_t firstCol = 11;
