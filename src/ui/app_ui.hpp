@@ -526,6 +526,7 @@ private:
     void openRecordingPlayer(const std::string& filePath = "");
     void closeRecordingPlayer();
     void switchToSessionTab(uint32_t tabId, bool force = false, bool silent = false);
+    void retryTab(uint32_t tabId);
     void stepSessionTab(bool back);
     bool controllingRemote() const;
     void closeSessionTab(uint32_t tabId, bool quiet = false);   // quiet: no view switch or toast
@@ -1023,6 +1024,7 @@ private:
     bool                    draggingRewindScrubber_ = false;
     std::function<void()>   volumeDrag_;               // sets the volume to where the pointer is, while a slider is held
     std::optional<int>      defaultVolumeEdit_;        // the default volume while its slider is held
+    uint64_t                retryClickUntilMs_ = 0;    // until then a click on Cancel is the second half of a double click on Try again
     int                     volumeWheel_ = 0;          // wheel travel that is not a whole step yet
     UiRect                  rewindScrubberTrackRect_{};
     std::vector<uint8_t>    rewindCachedFrameBgra_;

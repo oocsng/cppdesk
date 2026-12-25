@@ -173,8 +173,8 @@ struct SetLockedHost {
     }
     ~SetLockedHost() { host.net->stop(); }
     // Types the address and a password on Home. A second tab keeps the failed one on screen.
-    bool dial(UiBench& b, const std::string& password) {
-        if (b.app->sessionTabsForTest().tabCount() == 0) {
+    bool dial(UiBench& b, const std::string& password, bool secondTab = true) {
+        if (secondTab && b.app->sessionTabsForTest().tabCount() == 0) {
             b.app->connectTo("127.0.0.1:1");   // fixed-port-ok: nothing answers there
             TEST_ASSERT(waitFor(b, ViewerConnectionState::Error));
         }
@@ -194,6 +194,112 @@ struct SetLockedHost {
     }
 };
 
+// With one tab the app goes back to Home, so the message there has the button
+void testSetTryAgainFromHome() {
+    {
+        SetLockedHost host(5616, true);
+        UiBench b(5617);
+        b.net->setClipboardSyncEnabled(false);
+        TEST_ASSERT(b.net->startViewerOnly() && host.dial(b, "Qol-Secret#26", false));
+        const auto& tabs = b.app->sessionTabsForTest();
+        for (int i = 0; i < 2; ++i) {   // it can fail, and be tried again, more than once
+            TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));
+            TEST_ASSERT(b.settle().find(" needs a code\n") != std::string::npos && tabs.tabCount() == 1);   // the session view
+            qolPress(b, VK_ESCAPE);
+            TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Error));
+            TEST_ASSERT(b.has("field_remote_id") && drawsText(b.settle(), "Try again"));
+            const auto r = b.app->regionRect("toast_action");
+            TEST_ASSERT(b.click("toast_action"));
+            b.frame();
+            if (r) {   // a double click
+                b.app->onMouseButton(MouseButtonId::Left, true, r->centerX(), r->centerY());
+                b.app->onMouseButton(MouseButtonId::Left, false, r->centerX(), r->centerY());
+            }
+        }
+        TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));
+        b.net->disconnectViewer();
+    }
+    SetLockedHost host(5618, false);
+    UiBench b(5619);
+    TEST_ASSERT(b.net->startViewerOnly() && host.dial(b, "wrong", false));
+    TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Error));
+    TEST_ASSERT(b.has("field_remote_id") && b.has("toast") && !b.has("toast_action"));
+    b.net->disconnectViewer();
+}
+
+// A desk that says no before the login: with another version nothing but an update helps
+void testSetRefusedEarly() {
+    UiBench b(5620);
+    TEST_ASSERT(b.net->startViewerOnly());
+    for (const auto answer : { AuthResultCode::ProtocolError, AuthResultCode::HostBusy }) {
+        FixHListener l;
+        FixHWire w;
+        b.app->connectTo("127.0.0.1:" + std::to_string(l.port));
+        w.sock = l.accept(8000);
+        FrameHeader h{};
+        std::vector<uint8_t> p;
+        TEST_ASSERT(w.readable(5000) && NetworkEngine::recvFrame(w.sock, h, p));
+        ByteWriter no;
+        no.writeU8(static_cast<uint8_t>(answer));
+        no.writeU8(0);
+        no.writeString("The desk said no.");
+        TEST_ASSERT(NetworkEngine::sendFrame(w.sock, PacketType::AUTH_RESULT, 0, no.buffer().data(), no.buffer().size(), w.mu));
+        TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Error));
+        TEST_ASSERT(b.net->viewerStats().statusMessage == "The desk said no.");
+        TEST_ASSERT(b.net->viewerStats().retryHelps == (answer == AuthResultCode::HostBusy));
+    }
+    b.net->disconnectViewer();
+}
+
+// The code is on its way when the person presses Esc: the answer no longer lets them in
+void testSetCancelWhileChecking() {
+    FixHHost me(5621);
+    TEST_ASSERT(me.net->startViewerOnly());
+    FixHListener l;
+    FixHWire host;
+    uint8_t mode = 0;
+    std::string digest;
+    me.net->connectToRemote("127.0.0.1:" + std::to_string(l.port), "");
+    TEST_ASSERT(host.loginAsHost(l.accept(8000), 500000041ULL, AuthResultCode::TotpRequired, mode, digest));
+    TEST_ASSERT(fixHWait([&] { return me.net->isWaitingForTotp(); }, 5000));
+    me.net->submitViewerTotpCode("123456");
+    TEST_ASSERT(host.waitFor(PacketType::TOTP_VERIFY, 5000));
+    me.net->cancelViewerTotp();
+    ByteWriter yes;
+    yes.writeU8(static_cast<uint8_t>(AuthResultCode::Accepted));
+    yes.writeU8(PERM_ALL);
+    yes.writeString("");
+    TEST_ASSERT(host.send(PacketType::AUTH_RESULT, yes.buffer()));
+    TEST_ASSERT(fixHWait([&] { return me.net->viewerStats().state == ViewerConnectionState::Error; }, 3000));
+    me.net->disconnectViewer();
+}
+
+// The link drops while a code is checked, and the next question comes before anything was drawn
+void testSetCodeAskedAgainUnseen() {
+    UiBench b(5622);
+    TEST_ASSERT(b.net->startViewerOnly());
+    FixHListener l;
+    FixHWire host;
+    uint8_t mode = 0;
+    std::string digest;
+    auto serve = [&](AuthResultCode answer) {
+        const uintptr_t s = l.accept(10000);
+        return s != ~uintptr_t(0) && host.loginAsHost(s, 500000042ULL, answer, mode, digest);
+    };
+    b.app->connectTo("127.0.0.1:" + std::to_string(l.port));
+    TEST_ASSERT(serve(AuthResultCode::Accepted) && SetLockedHost::waitFor(b, ViewerConnectionState::Connected));
+    host.close();
+    TEST_ASSERT(serve(AuthResultCode::TotpRequired) && SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));
+    b.app->onText("123456");
+    TEST_ASSERT(host.waitFor(PacketType::TOTP_VERIFY, 5000));
+    host.close();
+    TEST_ASSERT(serve(AuthResultCode::TotpRequired) && fixHWait([&] { return b.net->isWaitingForTotp(); }, 5000));
+    b.settle();
+    b.app->onText("654321");
+    TEST_ASSERT(host.waitFor(PacketType::TOTP_VERIFY, 3000));
+    b.net->disconnectViewer();
+}
+
 void testSetTryAgain() {
     {
         SetLockedHost host(5604, true);
@@ -206,7 +312,14 @@ void testSetTryAgain() {
         const auto& tabs = b.app->sessionTabsForTest();
         const uint32_t id = tabs.activeTabId();
         TEST_ASSERT(b.has("sess_state_close") && b.settle().find("Qol-Secret") == std::string::npos);
-        TEST_ASSERT(b.click("sess_state_retry"));
+        const auto r = b.app->regionRect("sess_state_retry");
+        TEST_ASSERT(r.has_value());
+        for (int i = 0; r && i < 2; ++i) {   // a double click, on the side where Cancel comes next
+            b.moveTo(r->right - 8.0f, r->centerY());
+            b.app->onMouseButton(MouseButtonId::Left, true, r->right - 8.0f, r->centerY());
+            b.app->onMouseButton(MouseButtonId::Left, false, r->right - 8.0f, r->centerY());
+            b.frame();
+        }
         TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));   // the password was right again
         TEST_ASSERT(tabs.tabCount() == 2 && tabs.activeTabId() == id);
         b.net->disconnectViewer();
@@ -297,6 +410,11 @@ void testSetNetworkPage() {
     TEST_ASSERT(b.id.settings().relayServer == "10.0.0.9:50999" && b.id.settings().relayAuthKey == "key-12" && !unsaved());
     b.app->onText("\x01\r");
     TEST_ASSERT(b.id.settings().relayServer.empty() && !unsaved());
+    b.shell.held.insert(VK_RETURN);   // held down it saves, and reconnects, once
+    b.app->onText("a\r");
+    TEST_ASSERT(!unsaved());
+    b.app->onText("b\r");
+    TEST_ASSERT(unsaved());
 }
 
 void testSetWindowTitles() {
@@ -354,6 +472,10 @@ void testQolSettings() {
     testSetRecordingPlayer();
     testSetVolume();
     testSetTryAgain();
+    testSetTryAgainFromHome();
+    testSetRefusedEarly();
+    testSetCancelWhileChecking();
+    testSetCodeAskedAgainUnseen();
     testSetForgetAsks();
     testSetTwoFactorAsks();
     testSetNetworkPage();
