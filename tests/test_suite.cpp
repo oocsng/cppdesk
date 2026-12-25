@@ -143,6 +143,31 @@ namespace {
 int g_passed = 0;
 int g_failed = 0;
 
+// Windows: while it lives, this program has a clipboard of its own (every window station has one), so a test that copies
+// does not touch what the user has copied. GDI screen capture gets no picture meanwhile. Elsewhere it does nothing.
+struct PrivateClipboard {
+#if defined(_WIN32)
+    HWINSTA was = GetProcessWindowStation(), own = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+    PrivateClipboard() {
+        if (!own || !SetProcessWindowStation(own)) throw std::runtime_error("no window station for the clipboard tests");
+    }
+    ~PrivateClipboard() {
+        SetProcessWindowStation(was);
+        CloseWindowStation(own);
+    }
+#else
+    PrivateClipboard() {}
+#endif
+};
+
+// Two engines in this program share the user's clipboard: what the user copies during the test would come back over the
+// session and be written again as plain text. For tests of other things, on Windows.
+void leaveClipboardAlone([[maybe_unused]] NetworkEngine& viewer) {
+#if defined(_WIN32)
+    viewer.setClipboardSyncEnabled(false);
+#endif
+}
+
 void check(bool cond, const char* expr, const char* file, int line) {
     if (cond) {
         ++g_passed;
@@ -320,6 +345,7 @@ void testEndToEndSessionAndFileTransfer() {
 
     NetworkEngine hostNet(hostIdentity);
     NetworkEngine viewerNet(viewerIdentity);
+    leaveClipboardAlone(viewerNet);
 
     // Configure isolated temp receive directory for file transfer verification
     std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "AeroDesk_Test_Xfer";
@@ -2139,6 +2165,7 @@ void testNativeClipboardFileTransfer() {
         std::filesystem::remove_all(testDir);
     }
 
+    const PrivateClipboard clipboard;   // the lists below are put on it
     // 4. On-Demand Chunk Request & SHA-256 Hash Verification in ClipboardFileTransferManager
     {
         ClipboardFileTransferManager mgr;
@@ -2622,6 +2649,7 @@ void testRichChatMediaAndClipboardHistoryHub() {
 
     // 3. ClipboardManager image extraction and history recording integration
     {
+        const PrivateClipboard clipboard;
         ClipboardManager clip;
         TEST_ASSERT(clip.history().count() == 0);
 
@@ -5245,6 +5273,7 @@ void testTwoFactorAuthTotpAndQrMatrix() {
         IdentityManager viewerId(1012);
         viewerId.loadOrCreate();
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(viewerNet.start());
 
         std::string target = "127.0.0.1:" + std::to_string(hostPort);
@@ -5671,6 +5700,7 @@ void testRemoteFileSyncAndFolderMirroring() {
         TEST_ASSERT(hostPort > 0);
 
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(viewerNet.start());
 
         std::string target = "127.0.0.1:" + std::to_string(hostPort);
@@ -6865,6 +6895,7 @@ void testLinuxPlatformSupport() {
 
     // 2. ShellClipboard text get/set interface validation
     {
+        const PrivateClipboard clipboard;
         std::string testString = "CppDesk Linux X11 Clipboard Test Text - UTF-8: \xE6\xB5\x8B\xE8\xAF\x95";
         bool setOk = ShellClipboard::setLocalClipboardText(testString);
         TEST_ASSERT(setOk);
@@ -9945,6 +9976,7 @@ void testPairedLogin() {
 
         NetworkEngine hostNet(hostId);
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(hostNet.start());
         TEST_ASSERT(viewerNet.start());
         const std::string target = "127.0.0.1:" + std::to_string(hostNet.hostListenPort());
@@ -10156,6 +10188,7 @@ void testPairingOffer() {
         TEST_ASSERT(attackerId.pairingKey().publicKey() != rig.viewerId.pairingKey().publicKey());
         {
             NetworkEngine attackerNet(attackerId);
+            leaveClipboardAlone(attackerNet);
             TEST_ASSERT(attackerNet.start());
             attackerNet.connectToRemote(rig.target, "HostPw1");
             ViewerSessionStats st;
@@ -10386,6 +10419,7 @@ void testFleetManager() {
         TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 4000));
         {
             NetworkEngine normal(viewerId);
+            leaveClipboardAlone(normal);
             TEST_ASSERT(normal.start());
             normal.connectToRemote("127.0.0.1:" + std::to_string(hostB.hostListenPort()), "");
             TEST_ASSERT(waitFor([&] { return normal.viewerStats().state == C; }, 4000));
@@ -10529,6 +10563,7 @@ void testFleetUi() {
         TEST_ASSERT(host.start());
         host.setHostKeySinkForTest([&](uint16_t vk, bool down) { std::lock_guard<std::mutex> lk(m); keys.emplace_back(vk, down); });
         NetworkEngine viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         struct ShiftHeldShell : FakeShell {
             bool isKeyDown(uint16_t vk) const override { return vk == VK_SHIFT; }
         } shiftShell;
@@ -11188,6 +11223,7 @@ void testPairingOfferEveryConnection() {
             h->updateSettings(s);
         }
         NetworkEngine hostA(hostAId), hostB(hostBId), viewerNet(viewerId);
+        leaveClipboardAlone(viewerNet);
         TEST_ASSERT(hostA.start() && hostB.start() && viewerNet.start());
         FakeShell shell;
         AppUi app(viewerId, viewerNet, shell, "127.0.0.1:" + std::to_string(hostA.hostListenPort()));
@@ -13016,6 +13052,7 @@ void testMuteStateAndHostMicSign() {
     viewerId.loadOrCreate();
     NetworkEngine hostNet(hostId);
     NetworkEngine viewerNet(viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.startLocalRelayServer(DEFAULT_RELAY_PORT));
     const std::string relayAddr = "127.0.0.1:" + std::to_string(hostNet.localRelayPort());
     hostId.setRelayServerAddress(relayAddr);
@@ -13390,6 +13427,7 @@ void testWireNameOnTheWire() {
 
     NetworkEngine hostNet(hostId);
     NetworkEngine viewerNet(viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     const std::string target = "127.0.0.1:" + std::to_string(hostNet.hostListenPort());
 
@@ -13508,6 +13546,7 @@ void testPeerPictureCachedOnlyAfterAccept() {
 
     NetworkEngine hostNet(rig.hostId);
     NetworkEngine viewerNet(rig.viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     const std::string target = "127.0.0.1:" + std::to_string(hostNet.hostListenPort());
 
@@ -13558,6 +13597,7 @@ void testProfilePictureRejectsHostile() {
 
     NetworkEngine hostNet(rig.hostId);
     NetworkEngine viewerNet(rig.viewerId);
+    leaveClipboardAlone(viewerNet);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     TEST_ASSERT(viewerNet.connectToRemote("127.0.0.1:" + std::to_string(hostNet.hostListenPort()), "HostPw1"));
     TEST_ASSERT(waitFor([&] { return viewerNet.viewerStats().state == ViewerConnectionState::Connected; }));

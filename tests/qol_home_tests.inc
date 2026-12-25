@@ -33,16 +33,11 @@ void qolNearby(UiBench& b, const std::string& hostname = "NEW-PC") {
     b.settle();
 }
 
-// While it lives, copying does not touch what the user has on the clipboard. A window station has a clipboard of its own;
-// elsewhere only text can be put back.
+// While it lives, copying does not touch what the user has on the clipboard; outside Windows only text can be put back
 struct QolClipboard {
 #if defined(_WIN32)
-    HWINSTA was = GetProcessWindowStation(), own = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
-    const bool ready = own && SetProcessWindowStation(own);
-    ~QolClipboard() {
-        SetProcessWindowStation(was);
-        if (own) CloseWindowStation(own);
-    }
+    PrivateClipboard own;
+    const bool ready = true;
 #else
     const std::string was = ClipboardManager::getClipboardUtf8();
     const bool ready = ClipboardManager::setClipboardUtf8(was);   // no display, no clipboard

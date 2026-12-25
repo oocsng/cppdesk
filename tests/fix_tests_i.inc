@@ -1051,6 +1051,7 @@ void testFixesI_Clipboard(const std::filesystem::path& base) {
 
 void testFixesI() {
     std::cout << "[TEST FIXES I] File transfer and clipboard..." << std::endl;
+    const PrivateClipboard clipboard;
     const auto base = std::filesystem::temp_directory_path() / "cppdesk_fix_tests_i";
     std::error_code ec;
     std::filesystem::remove_all(base, ec);

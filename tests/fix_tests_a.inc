@@ -404,6 +404,7 @@ static void testFixesA_HandshakeAndRateLimiter() {
 
     NetworkEngine hostEng(hostId);
     NetworkEngine viewerEng(viewerId);
+    leaveClipboardAlone(viewerEng);
     hostEng.setAutoAcceptIncoming(false);
     TEST_ASSERT(hostEng.start());
     TEST_ASSERT(viewerEng.start());

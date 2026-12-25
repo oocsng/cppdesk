@@ -449,10 +449,11 @@ void testSetCodeSendsItself() {
         TEST_ASSERT(drawsText(b.settle(), "Incorrect code. Try again."));
     }
     TEST_ASSERT(wrong > 0);
-    const std::string was = ClipboardManager::getClipboardUtf8();
-    ClipboardManager::setClipboardUtf8(right.substr(0, 3) + " " + right.substr(3));
-    b.app->onText("\x16");
-    ClipboardManager::setClipboardUtf8(was);
+    {
+        const QolClipboard clipboard;
+        ClipboardManager::setClipboardUtf8(right.substr(0, 3) + " " + right.substr(3));
+        b.app->onText("\x16");
+    }
     TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Connected));   // three tries are all it allows
     b.net->disconnectViewer();
 }
