@@ -156,10 +156,78 @@ void testSetVolume() {
     TEST_ASSERT(drawsText(p.settle(), "100%"));
 }
 
+// A desk of the test's own that wants a password and, if asked, a code
+struct SetLockedHost {
+    FixHHost host;
+    SetLockedHost(int inst, bool code) : host(inst) {
+        host.id.setUnattendedEnabled(true);
+        host.id.setUnattendedPassword("Qol-Secret#26");
+        if (code) {
+            host.id.totpManager().generateNewSecret();
+            AppSettings s = host.id.settings();
+            s.totpSecret = host.id.totpManager().getSecretBase32();
+            s.totpEnabled = true;
+            host.id.updateSettings(s);
+        }
+        TEST_ASSERT(host.net->start());
+    }
+    ~SetLockedHost() { host.net->stop(); }
+    // Types the address and a password on Home. A second tab keeps the failed one on screen.
+    bool dial(UiBench& b, const std::string& password) {
+        if (b.app->sessionTabsForTest().tabCount() == 0) {
+            b.app->connectTo("127.0.0.1:1");   // fixed-port-ok: nothing answers there
+            TEST_ASSERT(waitFor(b, ViewerConnectionState::Error));
+        }
+        b.settle();
+        if (!b.click("field_remote_id")) return false;
+        b.app->onText("\x01" "127.0.0.1:" + std::to_string(host.net->hostListenPort()));
+        b.settle();
+        if (!b.click("field_remote_pw")) return false;
+        b.app->onText(password + "\r");
+        return true;
+    }
+    static bool waitFor(UiBench& b, ViewerConnectionState state) {
+        const bool ok = fixHWait([&] { return b.net->viewerStats().state == state; }, 8000);
+        b.app->onTick();
+        b.settle();
+        return ok;
+    }
+};
+
+void testSetTryAgain() {
+    {
+        SetLockedHost host(5604, true);
+        UiBench b(5605);
+        b.net->setClipboardSyncEnabled(false);
+        TEST_ASSERT(b.net->startViewerOnly() && host.dial(b, "Qol-Secret#26"));
+        TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));
+        qolPress(b, VK_ESCAPE);   // no code at hand
+        TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Error));
+        const auto& tabs = b.app->sessionTabsForTest();
+        const uint32_t id = tabs.activeTabId();
+        TEST_ASSERT(b.has("sess_state_close") && b.settle().find("Qol-Secret") == std::string::npos);
+        TEST_ASSERT(b.click("sess_state_retry"));
+        TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::WaitingTotp));   // the password was right again
+        TEST_ASSERT(tabs.tabCount() == 2 && tabs.activeTabId() == id);
+        b.net->disconnectViewer();
+    }
+    {   // The same wrong password again would only be wrong again
+        SetLockedHost host(5606, false);
+        UiBench b(5607);
+        TEST_ASSERT(b.net->startViewerOnly() && host.dial(b, "wrong"));
+        TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Error));
+        TEST_ASSERT(b.has("sess_state_close") && !b.has("sess_state_retry"));
+        b.net->disconnectViewer();
+    }
+    UiBench w(5608, "session_waiting");
+    TEST_ASSERT(w.has("sess_state_close") && !w.has("sess_state_retry"));
+}
+
 } // namespace
 
 void testQolSettings() {
     std::cout << "[QOL SETTINGS] Settings, recordings and connecting..." << std::endl;
     testSetRecordingPlayer();
     testSetVolume();
+    testSetTryAgain();
 }

@@ -2667,7 +2667,13 @@ void AppUi::drawSessionState(const UiRect& stage, const ViewerSessionStats& stat
                  ui::HAlign::Center);
     }
     if (active) {
-        drawButton("sess_state_close", { cx - 52.0f, y + 164.0f, cx + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
+        const bool retry = stats.state == ViewerConnectionState::Error && stats.retryHelps && tab && !tab->targetInput.empty() && !glide_;
+        const float closeX = retry ? cx + 56.0f : cx;
+        if (retry) {
+            drawButton("sess_state_retry", { cx - 108.0f, y + 164.0f, cx - 4.0f, y + 196.0f }, "Try again", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV,
+                       COL_TEXT_ON_ACCENT, 7.0f, [this, id = tab->id]() { switchToSessionTab(id, true, true); });
+        }
+        drawButton("sess_state_close", { closeX - 52.0f, y + 164.0f, closeX + 52.0f, y + 196.0f }, over ? "Close" : "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV,
                    COL_TEXT_PRIMARY, 7.0f, [this]() { endSession(); });
     }
     canvas_->popOpacity();
