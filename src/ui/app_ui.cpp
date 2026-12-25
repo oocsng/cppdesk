@@ -5408,6 +5408,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
 #endif
         { "F5", "Look for desks on this network" },
         { "Ctrl + Backspace", "Delete the last word" },
+        { "Space", "Play or pause a recording" },
         { "F11", "Full screen" },
         { "Ctrl + Alt + Enter", "Full screen, also in a session" },
         { "F1  or  ?", "Keyboard shortcuts" },
@@ -5426,7 +5427,7 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     };
 
     float rowH = 30.0f;
-    const size_t firstCol = 9;
+    const size_t firstCol = 10;
     const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
