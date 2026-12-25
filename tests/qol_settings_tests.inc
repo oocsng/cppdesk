@@ -339,6 +339,14 @@ void testSetCodeSendsItself() {
     b.net->disconnectViewer();
 }
 
+void testSetGroupCount() {
+    for (const float w : { 1280.0f, 900.0f }) {
+        UiBench b(5615, "fleet_grid");
+        b.w = w;
+        TEST_ASSERT(drawsText(b.settle(), "2 of 4 live"));
+    }
+}
+
 } // namespace
 
 void testQolSettings() {
@@ -351,4 +359,5 @@ void testQolSettings() {
     testSetNetworkPage();
     testSetWindowTitles();
     testSetCodeSendsItself();
+    testSetGroupCount();
 }

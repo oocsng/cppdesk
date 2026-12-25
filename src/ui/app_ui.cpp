@@ -5845,11 +5845,20 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
     const float pad = 24.0f;
     const float lx = bounds.left + pad, rx = bounds.right - pad, y = bounds.top + 4.0f;
 
+    // status() also keeps each live PC on the low-bandwidth preset, so it is asked every frame.
+    auto tiles = fleet_.status();
+    if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
+
     // Toolbar
     drawText("Group control", { lx, y, rx - 460.0f, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
     const char* typing = fleetTypeAll_ ? "Typing goes to every desk." : "Typing goes to the highlighted desk. Click a desk to select it.";
     if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > rx - 460.0f - lx) typing = "Click a desk to type in it.";
-    drawText(typing, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    const auto live = std::count_if(tiles.begin(), tiles.end(), [](const FleetTileStatus& t) { return t.state == ViewerConnectionState::Connected; });
+    const std::string count = std::to_string(live) + " of " + std::to_string(tiles.size()) + " live";
+    const float countX = lx + canvas_->measureTextWidth("Group control", ui::FontRole::Heading) + 12.0f;
+    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= rx - 376.0f;   // up to "Type on all"
+    if (beside) drawText(count, { countX, y + 2.0f, rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     UiRect closeBtn = { rx - 80.0f, y + 4.0f, rx, y + 36.0f };
     drawButton("fleet_close", closeBtn, "Close",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.5f, [this]() {
@@ -5871,9 +5880,7 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
                          if (!fleetTypeAll_) fleet_.releaseModifiers(0);   // no PC keeps a held Ctrl or Shift
                      });
 
-    // Grid. status() also keeps each live PC on the low-bandwidth preset, so it is asked every frame.
-    auto tiles = fleet_.status();
-    if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
+    // Grid
     const UiRect area = { lx, y + 58.0f, rx, bounds.bottom - pad };
     fleetTileRects_ = fleetGridLayout(tiles.size(), area, 12.0f);
     if (!tiles.empty() && std::none_of(tiles.begin(), tiles.end(), [&](const FleetTileStatus& t) { return t.deskId == fleetFocused_; }))
