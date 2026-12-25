@@ -8632,16 +8632,24 @@ void testX11Clipboard() {
     // Another app copies; CppDesk reads its text.
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
     XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
-    std::atomic<bool> stop{false}, password{false};
+    std::atomic<bool> stop{false}, password{false}, mute{false}, moveOwner{false};
+    std::atomic<long> copiedAt{0};   // 0: this app does not say
+    const Window second = XCreateSimpleWindow(peer, DefaultRootWindow(peer), 0, 0, 1, 1, 0, 0, 0);
+    const Atom timestamp = XInternAtom(peer, "TIMESTAMP", False);
     const Atom hint = XInternAtom(peer, "x-kde-passwordManagerHint", False);
     std::thread server([&] {
         const std::string theirs = "from another app", secret = "secret";
         while (!stop.load()) {
+            if (moveOwner.exchange(false)) {
+                XSetSelectionOwner(peer, clip, XGetSelectionOwner(peer, clip) == pw ? second : pw, CurrentTime);
+                XSync(peer, False);
+            }
             XEvent ev;
-            if (!XCheckTypedWindowEvent(peer, pw, SelectionRequest, &ev)) {
+            if (!XCheckTypedEvent(peer, SelectionRequest, &ev)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            if (mute.load()) continue;
             XSelectionRequestEvent& req = ev.xselectionrequest;
             XEvent reply{};
             reply.xselection.type = SelectionNotify;
@@ -8650,7 +8658,12 @@ void testX11Clipboard() {
             reply.xselection.target = req.target;
             reply.xselection.time = req.time;
             reply.xselection.property = None;
-            if (req.target == utf8) {
+            if (req.target == timestamp && copiedAt.load()) {
+                const long at = copiedAt.load();
+                XChangeProperty(peer, req.requestor, req.property, XA_INTEGER, 32, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(&at), 1);
+                reply.xselection.property = req.property;
+            } else if (req.target == utf8) {
                 XChangeProperty(peer, req.requestor, req.property, utf8, 8, PropModeReplace,
                                 reinterpret_cast<const unsigned char*>(theirs.data()), static_cast<int>(theirs.size()));
                 reply.xselection.property = req.property;
@@ -8670,7 +8683,7 @@ void testX11Clipboard() {
         password = true;
         ClipboardManager marked;
         TEST_ASSERT(!marked.pollLocalChange(got) && got.empty());
-        marked.noteSentByHand("from another app");
+        marked.noteSentByHand("from another app", ClipboardManager::holdsPassword());
         TEST_ASSERT(marked.history().count() == 0);
         password = false;
         ClipboardManager plain;
@@ -8678,6 +8691,39 @@ void testX11Clipboard() {
         ClipboardManager later;
         later.startOfSession();
         TEST_ASSERT(!later.pollLocalChange(got));
+    }
+    // The same text again: the same app says that it copied anew; another app may only keep what the first one left behind
+    {
+        auto passOn = [&] {
+            const uint64_t from = ClipboardCopy::current().owner;
+            moveOwner = true;
+            for (int i = 0; i < 400 && ClipboardCopy::current().owner == from; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            TEST_ASSERT(ClipboardCopy::current().owner != from);
+        };
+        std::string got;
+        ClipboardManager clipboard;
+        copiedAt = 100;
+        clipboard.startOfSession();
+        TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::No);
+        copiedAt = 200;
+        TEST_ASSERT(clipboard.pollLocalChange(got) && got == "from another app");
+        TEST_ASSERT(!clipboard.pollLocalChange(got));
+        clipboard.startOfSession();
+        passOn();
+        TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::CopiedBefore);
+        TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::No);
+
+        // An app that did not answer at the start: its text is old, another app's is not
+        for (const bool another : { false, true }) {
+            mute = true;
+            ClipboardManager late;
+            late.startOfSession();
+            mute = false;
+            if (another) passOn();
+            TEST_ASSERT(late.pollLocalChange(got) == another);
+            TEST_ASSERT(!late.pollLocalChange(got));
+        }
+        if (ClipboardCopy::current().owner != pw) passOn();   // the rest of this test asks and answers with pw
     }
     // A UI paste and a clipboard-sync poll can read at the same time; each must get the text.
     {
@@ -8837,6 +8883,16 @@ void testX11ClipboardFiles() {
     TEST_ASSERT(ShellClipboard::getLocalClipboardFiles(files, paths));
     TEST_ASSERT(files.size() == 1 && files[0].fileName == L"a b.txt" && files[0].fileSize == 5);
     TEST_ASSERT(paths.size() == 1 && std::filesystem::path(paths[0]) == dir / "a b.txt");
+    {
+        int offers = 0;
+        auto send = [&](PacketType, const std::vector<uint8_t>&) { ++offers; return true; };
+        ClipboardFileTransferManager mgr;
+        mgr.startOfSession();   // what was copied before stays here, also when the session's own list is forgotten
+        TEST_ASSERT(!mgr.pollLocalClipboardFiles(send));
+        mgr.reset();
+        TEST_ASSERT(!mgr.pollLocalClipboardFiles(send) && offers == 0);
+        TEST_ASSERT(mgr.pollLocalClipboardFiles(send, SessionTarget::Auto, true) && offers == 1);   // by hand it goes
+    }
     stop = true;
     server.join();
 
@@ -10511,7 +10567,7 @@ void testFleetManager() {
             TEST_ASSERT(!everLive && tile().statusMessage.find("identity") != std::string::npos);
             fleet.sendKeyToAll(0x43, 0x2E, true, false);
             fleet.sendKeyTo(pId.deskId(), 0x43, 0x2E, false, false);
-            fleet.pushClipboardToAll();
+            fleet.pasteToAll(0x2F, false);
             TEST_ASSERT(fleet.sendFileToAll(src.string()) == 0 && !fleet.sendFileTo(pId.deskId(), src.string()));
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             TEST_ASSERT(!imposter->hostSessionStatus().active);

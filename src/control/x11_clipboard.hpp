@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -28,6 +29,10 @@ public:
     // The current clipboard text; nullopt when nobody offers text or the owner did not answer in time.
     // noAnswer: set to true when it was the latter.
     std::optional<std::string> getText(int timeoutMs = 500, bool* noAnswer = nullptr);
+    // The window that offers the clipboard, 0 for none.
+    unsigned long owner();
+    // When the owner copied (its own clock, only good for comparing); 0 when it does not say.
+    uint64_t copiedAt(int timeoutMs = 200);
     // True when another app marks what it copied as a password (KDE's hint, which password managers set).
     bool holdsPassword(int timeoutMs = 500);
 
@@ -38,7 +43,8 @@ public:
     // Gives up the clipboard if it still holds the files from setFiles.
     void clearFiles();
     // Local paths of the files another app copied; nullopt when it offers none, or when the files are CppDesk's own.
-    std::optional<std::vector<std::string>> getFiles(int timeoutMs = 500);
+    // noAnswer: set to true when the owner did not answer in time, or there is no owner.
+    std::optional<std::vector<std::string>> getFiles(int timeoutMs = 500, bool* noAnswer = nullptr);
 
 private:
     X11Clipboard();
@@ -49,12 +55,13 @@ private:
     Display* dpy_ = nullptr;
     unsigned long win_ = 0;
     unsigned long clip_ = 0, utf8_ = 0, targets_ = 0, text_ = 0, incr_ = 0, prop_ = 0, uriList_ = 0, gnomeFiles_ = 0,
-                  passwordHint_ = 0;
+                  passwordHint_ = 0, timestamp_ = 0;
 
     std::mutex getMutex_;   // serializes getText
     std::mutex m_;
     std::condition_variable cv_;
     std::string ours_;
+    uint64_t copies_ = 0;   // copiedAt for our own text
     FetchFiles files_;   // set while CppDesk offers files instead of text
     bool owned_ = false;
     bool waitingReply_ = false;

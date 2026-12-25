@@ -907,7 +907,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     // Before "Connected" shows: what is typed from then on is for this host
                     setNotesDesk(SessionTarget::Viewer, remoteId,
                                  viewerHostKeyVerified_ ? ScratchpadManager::DeskKey(viewerHostPairingKey_) : std::nullopt);
-                    if (!isReconnecting) clipboardManager_.startOfSession();   // before "Connected" shows, as what is copied then is for this host
+                    if (!isReconnecting) startOfClipboardSession();   // before "Connected" shows, as what is copied then is for this host
                     cancelAutoReconnection();   // before "Connected" shows, so it cannot wipe a reboot asked for right after
                     int activeMonIdx = 0;
                     {
@@ -1501,7 +1501,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             uint32_t tid = 0;
                             std::vector<VirtualFileEntry> files;
                             // Viewer-only: the host's copied files never take over this PC's clipboard.
-                            if (!clipboardSyncEnabled_.load()) {
+                            if (!clipboardSyncEnabled_.load() || ClipboardManager::syncPaused()) {
                                 // The peer has replaced the files it listed before: a paste of them ends instead of waiting
                                 clipFileMgr_.handleFileCancel(clipFileMgr_.activeTransferId(), 1, SessionTarget::Viewer);
                             } else if (!viewerOnly_.load() && deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {
@@ -1879,7 +1879,6 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
         CryptoUtils::secureZero(viewerSessionKey_.data(), viewerSessionKey_.size());
     }
     viewerActive_.store(false);
-    if (activeHostClientSock_.load() == ~uintptr_t(0)) clipboardManager_.history().clear();   // it goes with the last session
     fileManager_.abortActiveTransfers(SessionTarget::Viewer);
     {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);

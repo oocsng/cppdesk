@@ -2,6 +2,7 @@
 
 // The macOS general pasteboard: UTF-8 text and file URLs (implemented in mac_clipboard.mm).
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -12,6 +13,8 @@ namespace cppdesk {
 // False when the pasteboard holds no text.
 bool macClipboardGetText(std::string& utf8);
 bool macClipboardSetText(const std::string& utf8);
+// Rises with every copy, by any app.
+uint64_t macClipboardChangeCount();
 // True when the app that copied marks it as a password (org.nspasteboard.ConcealedType).
 bool macClipboardHoldsPassword();
 

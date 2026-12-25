@@ -114,7 +114,7 @@ HostSessionStatus NetworkEngine::hostSessionStatus() const {
 }
 
 void NetworkEngine::updateHostSessionPermissions(uint8_t newPermissions) {
-    if (newPermissions & ~hostLivePermissions_.load() & PERM_CLIPBOARD) clipboardManager_.startOfSession();   // what was copied before stays here
+    if (newPermissions & ~hostLivePermissions_.load() & PERM_CLIPBOARD) startOfClipboardSession();   // what was copied before stays here
     [[maybe_unused]] const uint8_t removed = hostLivePermissions_.exchange(newPermissions) & ~newPermissions;
 #if defined(_WIN32)
     if (removed) WindowsServiceManager::clearRebootToken();   // it would bring them back after the restart
@@ -728,7 +728,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         }
 
         // 4. Send AUTH_RESULT (encrypted)
-        if (accepted) clipboardManager_.startOfSession();   // before the viewer knows: what is copied from then on is for this session
+        if (accepted) startOfClipboardSession();   // before the viewer knows: what is copied from then on is for this session
         {
             ByteWriter w;
             w.writeU8(static_cast<uint8_t>(resultCode));
@@ -1309,7 +1309,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             if (perms & PERM_CLIPBOARD) {
                                 uint32_t tid = 0;
                                 std::vector<VirtualFileEntry> files;
-                                if (!clipboardSyncEnabled_.load()) {
+                                if (!clipboardSyncEnabled_.load() || ClipboardManager::syncPaused()) {
                                     // The peer has replaced the files it listed before: a paste of them ends instead of waiting
                                     clipFileMgr_.handleFileCancel(clipFileMgr_.activeTransferId(), 1, SessionTarget::Host);
                                 } else if (deserializeClipboardFileList(r.currentPtr(), r.remaining(), tid, files)) {

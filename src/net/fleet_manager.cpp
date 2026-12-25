@@ -129,10 +129,11 @@ void FleetManager::sendMouseButtonTo(uint64_t deskId, MouseButtonId b, bool isDo
     if (auto* e = m ? connected(*m) : nullptr) e->sendMouseButton(b, isDown, nx, ny);
 }
 
-void FleetManager::pushClipboardToAll() {
+void FleetManager::pasteToAll(uint16_t scan, bool isExtended) {
     const std::string text = ClipboardManager::getClipboardUtf8();   // read once, so every desk gets the same
+    const bool isPassword = ClipboardManager::holdsPassword();
     for (const auto& m : snapshot())
-        if (auto* e = connected(*m)) e->pushLocalClipboardNow(text);
+        if (auto* e = connected(*m); e && e->pushLocalClipboardNow(text, isPassword)) e->sendKeyEvent('V', scan, true, isExtended);
 }
 
 TextNotSent FleetManager::takeTextNotSent() {

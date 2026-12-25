@@ -165,8 +165,9 @@ public:
     static uint32_t getFileContentsFormat() { return 0; }
     static uint32_t getPreferredDropEffectFormat() { return 0; }
 
-    // Files another app copied (X11 text/uri-list, macOS file URLs); false when there are none.
-    static bool getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths);
+    // Files another app copied (X11 text/uri-list, macOS file URLs); false when there are none. outBusy: X11, that is not
+    // certain, as the owner did not answer or there is none for the moment.
+    static bool getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths, bool* outBusy = nullptr);
     // Offers the peer's files to other apps. Nothing is fetched until an app pastes; then every file is fetched
     // through chunkReader into a staging folder, which later pastes reuse.
     // outGeneration receives the offer's number, for clearClipboardIfCurrent.

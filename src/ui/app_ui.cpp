@@ -2432,6 +2432,17 @@ std::string AppUi::sessionTabTitle(const SessionTab& tab) {
     return !tab.title.empty() ? tab.title : !tab.targetInput.empty() ? tab.targetInput : "Desk " + std::to_string(tab.deskId);
 }
 
+// Files first: on Linux the file manager that copied them offers their paths as text too
+void AppUi::sendClipboard() {
+    if (network_.offerClipboardFilesNow()) {
+        showToast("Files are ready to paste on the other desk");
+        return;
+    }
+    std::string text = ClipboardManager::getClipboardUtf8();
+    if (text.empty()) showToast("Nothing was sent. Copied files need clipboard sharing on, and at most 2 GB.", true);
+    else if (network_.pushLocalClipboardNow(std::move(text))) showToast("Clipboard sent");
+}
+
 // Leaving a session: everything that runs on it stops first.
 void AppUi::endSession() {
     if (sessionRecorder_.isRecording()) sessionRecorder_.stopRecording();
@@ -2442,6 +2453,7 @@ void AppUi::endSession() {
     rewindOffsetMs_ = 0;
     if (network_.isRebootPending()) network_.cancelAutoReconnection();
     network_.disconnectViewer();
+    network_.forgetClipboardHistory();
     hardResetViewerUiState();
     if (sessionTabs_.tabCount() > 0) {
         closeSessionTab(sessionTabs_.activeTabId());
@@ -4294,7 +4306,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         const DrawerLink links[] = {
             { "drawer_open_dir", "Received files", [this]() { network_.fileTransferManager().openReceiveDirectoryInExplorer(); } },
             { "drawer_sync_clip", "Send clipboard", [this]() {
-                if (network_.pushLocalClipboardNow()) showToast("Clipboard sent");
+                sendClipboard();
             } },
             { "drawer_open_player", "Recordings\xE2\x80\xA6", [this]() { openRecordingPlayer(); } },
         };
@@ -9268,9 +9280,8 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
 
     if (activeTab_ == ActiveTab::Fleet && (!isDown || !anyModalActive())) {
         if (fleetTypeAll_) {
-            // Ctrl+V pastes this PC's clipboard everywhere: each PC gets the text before the V arrives
-            if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) fleet_.pushClipboardToAll();
-            fleet_.sendKeyToAll(vk, scan, isDown, isExtended);
+            if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) fleet_.pasteToAll(scan, isExtended);
+            else fleet_.sendKeyToAll(vk, scan, isDown, isExtended);
         } else if (fleetFocused_ != 0) {
             fleet_.sendKeyTo(fleetFocused_, vk, scan, isDown, isExtended);
         }
@@ -9417,6 +9428,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         }
         if (!quiet) showToast("Closed tab: " + tabName);
     } else {
+        network_.forgetClipboardHistory();
         frameBufferBgra_.clear();
         frameBufferW_ = 0;
         frameBufferH_ = 0;
@@ -10438,6 +10450,7 @@ void AppUi::onTick() {
         if (sessionTabs_.tabCount() <= 1) {
             hardResetViewerUiState();
             sessionTabs_.closeAllTabs();
+            network_.forgetClipboardHistory();
             switchTab(ActiveTab::Dashboard);
         }
     }
@@ -10548,12 +10561,17 @@ void AppUi::onTick() {
     }
     lastSeenUnreadChat_ = unreadChat;
 
+    if (network_.clipboardFileTransferManager().takeCopiedBefore()) network_.clipboardManager().noteTextNotSent(TextNotSent::CopiedBefore);
     const TextNotSent ownTextNotSent = network_.clipboardManager().takeTextNotSent();
     const TextNotSent fleetTextNotSent = fleet_.takeTextNotSent();
     const TextNotSent textNotSent = ownTextNotSent != TextNotSent::No ? ownTextNotSent : fleetTextNotSent;
     if (textNotSent != TextNotSent::No) {
         showToast(textNotSent == TextNotSent::Key
                       ? "Looks like a key, so CppDesk did not send it"
+                  : textNotSent == TextNotSent::Private
+                      ? "Marked as private, so CppDesk did not send it. Use Send clipboard to send it."
+                  : textNotSent == TextNotSent::CopiedBefore
+                      ? "Copied before the session. Use Send clipboard to send it."
                   : textNotSent == TextNotSent::TooLong
                       ? "The copied text is over 1 MB, so it was not sent"
                       : "The copied text is over 64 KB. Update CppDesk on the other desk to send it", true);

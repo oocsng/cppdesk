@@ -441,7 +441,7 @@ static bool openClipboardHoldsPassword() {
     return false;
 }
 
-static bool clipboardHoldsPassword() {
+bool ClipboardManager::holdsPassword() {
     const OpenedClipboard clipboard(8);
     return !clipboard || openClipboardHoldsPassword();
 }
@@ -585,30 +585,33 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint
     return true;
 }
 
-void ClipboardManager::noteSeenLocked() {
-    lastSeqNumber_ = GetClipboardSequenceNumber();
-    lastAppliedHash_.clear();   // the same text copied again is a new copy
+static std::string readSeenText(bool& unread) {
+    const std::string text = readClipboard(nullptr);
+    unread = text.empty() && IsClipboardFormatAvailable(CF_UNICODETEXT);   // busy
+    return text;
 }
 
-bool ClipboardManager::readChangedLocked(std::string& text, bool& isPassword) {
+bool ClipboardManager::readChangedLocked(std::string& text, std::string& hash, bool& isPassword) {
     uint32_t seq = GetClipboardSequenceNumber();
-    if (seq == lastSeqNumber_) {
+    if (seq == lastSeqNumber_ && !seenUnread_) {
         return false;
     }
     lastSeqNumber_ = seq;
 
     text = readClipboard(&isPassword);
     if (text.empty() && IsClipboardFormatAvailable(CF_UNICODETEXT)) lastSeqNumber_ = 0;   // busy: look again next time
-    return !text.empty();
+    if (text.empty()) return false;
+    hash = textHash(text);
+    return !isOldLocked(text, hash);
 }
 
 void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
     if (utf8Text.empty() || syncPaused()) return;
     std::lock_guard<std::mutex> lock(mutex_);
-    lastAppliedHash_ = CryptoUtils::sha256Hex(utf8Text);
     ++copies_;
-    setClipboardUtf8(utf8Text);
     history_.addItem(utf8Text, true);
+    if (!setClipboardUtf8(utf8Text)) return;   // what was there still is, and counts as it did
+    notePlacedLocked(textHash(utf8Text));
     lastSeqNumber_ = GetClipboardSequenceNumber();
 }
 
@@ -646,7 +649,7 @@ bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& /*outJpeg*/, 
     return false;
 }
 
-static bool clipboardHoldsPassword() {
+bool ClipboardManager::holdsPassword() {
 #if defined(__linux__)
     return X11Clipboard::instance().available() && X11Clipboard::instance().holdsPassword();
 #elif defined(__APPLE__)
@@ -656,56 +659,121 @@ static bool clipboardHoldsPassword() {
 #endif
 }
 
-void ClipboardManager::noteSeenLocked() {
-    std::string text;
-    seenUnread_ = false;
+static std::string readSeenText([[maybe_unused]] bool& unread) {
 #if defined(__linux__)
-    if (X11Clipboard::instance().available()) text = X11Clipboard::instance().getText(500, &seenUnread_).value_or("");
-    else
+    if (X11Clipboard::instance().available()) return X11Clipboard::instance().getText(500, &unread).value_or("");
 #endif
-    text = getClipboardUtf8();
-    lastAppliedHash_ = text.empty() ? "" : textHash(text);
+    return ClipboardManager::getClipboardUtf8();
 }
 
-bool ClipboardManager::readChangedLocked(std::string& text, bool& isPassword) {
+bool ClipboardManager::readChangedLocked(std::string& text, std::string& hash, bool& isPassword) {
     text = getClipboardUtf8();
     if (text.empty()) return false;
-    std::string h = textHash(text);
-    if (h == lastAppliedHash_) return false;
-    if (seenUnread_) {
-        seenUnread_ = false;
-        lastAppliedHash_ = std::move(h);
-        return false;
-    }
-    isPassword = clipboardHoldsPassword();
+    hash = textHash(text);
+    if (isOldLocked(text, hash)) return false;
+    isPassword = holdsPassword();
     return getClipboardUtf8() == text;   // replaced between the two looks: the mark may be the newer text's
 }
 
 void ClipboardManager::applyRemoteClipboard(const std::string& utf8Text) {
     if (utf8Text.empty() || syncPaused()) return;
     std::lock_guard<std::mutex> lock(mutex_);
-    lastAppliedHash_ = CryptoUtils::sha256Hex(utf8Text);
     ++copies_;
-    setClipboardUtf8(utf8Text);
     history_.addItem(utf8Text, true);
+    if (!setClipboardUtf8(utf8Text)) return;   // what was there still is, and counts as it did
+    notePlacedLocked(textHash(utf8Text));
     lastSeqNumber_++;
 }
 
 #endif
 
-void ClipboardManager::startOfSession() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    noteSeenLocked();
+ClipboardCopy ClipboardCopy::current() {
+    ClipboardCopy c;
+#if defined(_WIN32)
+    c.number = GetClipboardSequenceNumber();
+#elif defined(__APPLE__)
+    c.number = macClipboardChangeCount();
+#elif defined(__linux__)
+    if (X11Clipboard::instance().available()) {
+        c.owner = X11Clipboard::instance().owner();
+        c.number = X11Clipboard::instance().copiedAt();
+    }
+#endif
+    return c;
 }
 
-void ClipboardManager::pauseSync(bool pause) {
-    if (pause) {
-        ++g_pauses;
-    } else {
-        ++g_pausesEnded;   // first, so no engine looks at the clipboard without knowing of the pause
-        --g_pauses;
-    }
+ClipboardCopy::Now ClipboardCopy::now() const {
+#if defined(__linux__)
+    if (!X11Clipboard::instance().available()) return Now::Unknown;
+    if (X11Clipboard::instance().owner() != owner) return Now::Maybe;
+    const uint64_t at = number ? X11Clipboard::instance().copiedAt() : 0;   // an owner that did not say is not asked again
+    return !at ? Now::Unknown : at == number ? Now::Same : Now::New;
+#elif defined(__APPLE__)
+    return current().number == number ? Now::Same : Now::New;
+#else
+    return current().number == number ? Now::Same : Now::Maybe;
+#endif
 }
+
+void ClipboardManager::noteSeenLocked(bool newSession) {
+    std::string text;
+    bool unread = false;
+    ClipboardCopy copy = ClipboardCopy::current();
+    text = readSeenText(unread);
+#if defined(_WIN32)
+    // Reading can make the app that copied hand the text over, and the number rises: read again, to know the number after it
+    for (int i = 0; i < 2 && copy.now() != ClipboardCopy::Now::Same; ++i) {
+        copy = ClipboardCopy::current();
+        text = readSeenText(unread);
+    }
+    lastSeqNumber_ = static_cast<uint32_t>(copy.number);
+#endif
+    std::string hash = text.empty() ? "" : textHash(text);
+    if (!newSession && !unread && !seen_ && hash == lastAppliedHash_) return;   // sent or received in this session
+    if (newSession || hash != lastAppliedHash_) seenSaid_ = false;
+    lastAppliedHash_ = std::move(hash);
+    seen_ = true;
+    seenUnread_ = unread;
+    seenCopy_ = copy;
+}
+
+void ClipboardManager::notePlacedLocked(std::string hash) {
+    lastAppliedHash_ = std::move(hash);
+    seen_ = seenUnread_ = false;
+}
+
+bool ClipboardManager::isOldLocked(const std::string& text, const std::string& hash) {
+    using Now = ClipboardCopy::Now;
+    if (seenUnread_) {
+        seenUnread_ = false;
+        if (const Now now = seenCopy_.now(); now == Now::Same || now == Now::Unknown) {
+            lastAppliedHash_ = hash;
+            return true;
+        }
+    }
+    if (hash != lastAppliedHash_) return false;
+    if (!seen_) return true;
+    const Now now = seenCopy_.now();
+    if (now == Now::Maybe && !seenSaid_) {
+        seenSaid_ = true;
+        noteTextNotSent(isKey(text) ? TextNotSent::Key : text.size() > MAX_CLIPBOARD_TEXT ? TextNotSent::TooLong : TextNotSent::CopiedBefore);
+    }
+    return now != Now::New;
+}
+
+void ClipboardManager::startOfSession() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pausesSeen_ = pausesEnded();   // or the first look would take what is copied until then for a copy from the pause
+    noteSeenLocked(true);
+}
+
+ClipboardManager::Pause::Pause() { ++g_pauses; }
+ClipboardManager::Pause::~Pause() {
+    ++g_pausesEnded;   // first, so no engine looks at the clipboard without knowing of the pause
+    --g_pauses;
+}
+
+uint32_t ClipboardManager::pausesEnded() { return g_pausesEnded.load(); }
 
 bool ClipboardManager::syncPaused() { return g_pauses.load() > 0; }
 
@@ -730,38 +798,38 @@ bool ClipboardManager::isKey(const std::string& text) {
 bool ClipboardManager::pollLocalChange(std::string& outNewText) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (syncPaused()) return false;
-    if (const uint32_t ended = g_pausesEnded.load(); ended != pausesSeen_) {
+    if (const uint32_t ended = pausesEnded(); ended != pausesSeen_) {
         pausesSeen_ = ended;
-        noteSeenLocked();
+        noteSeenLocked(false);
         return false;
     }
-    std::string text;
+    std::string text, hash;
     bool isPassword = false;
-    if (!readChangedLocked(text, isPassword) || syncPaused()) return false;   // again: a pause may have begun before the read
-    return acceptLocalTextLocked(text, isPassword, outNewText);
+    if (!readChangedLocked(text, hash, isPassword) || syncPaused()) return false;   // again: a pause may have begun before the read
+    return acceptLocalTextLocked(text, std::move(hash), isPassword, outNewText);
 }
 
-void ClipboardManager::noteSentByHand(std::string text) {
+void ClipboardManager::noteSentByHand(const std::string& text, bool isPassword) {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::string unused;
-    acceptLocalTextLocked(text, clipboardHoldsPassword(), unused);
+    std::string hash = textHash(text);
+    if (!isPassword && (seen_ || hash != lastAppliedHash_)) history_.addItem(text, false);
+    notePlacedLocked(std::move(hash));
     ++copies_;
 }
 
-bool ClipboardManager::acceptLocalTextLocked(std::string& text, bool isPassword, std::string& outNewText) {
-    if (text.empty()) return false;
-    const bool tooLong = text.size() > MAX_CLIPBOARD_TEXT;
-    std::string h = textHash(text);
-    if (h == lastAppliedHash_) return false;
-    lastAppliedHash_ = std::move(h);
+bool ClipboardManager::acceptLocalTextLocked(std::string& text, std::string hash, bool isPassword, std::string& outNewText) {
+    notePlacedLocked(std::move(hash));
     ++copies_;
-    if (isPassword) return false;
+    if (isPassword) {
+        noteTextNotSent(TextNotSent::Private);
+        return false;
+    }
     if (isKey(text)) {
         noteTextNotSent(TextNotSent::Key);
         return false;
     }
     history_.addItem(text, false);
-    if (tooLong) {
+    if (text.size() > MAX_CLIPBOARD_TEXT) {
         noteTextNotSent(TextNotSent::TooLong);
         return false;
     }
@@ -1845,7 +1913,7 @@ std::filesystem::path privateStagingRoot() {
 #endif
 
 ClipboardFileTransferManager::ClipboardFileTransferManager()
-    : state_(std::make_shared<SharedState>()) {
+    : state_(std::make_shared<SharedState>()), pausesSeen_(ClipboardManager::pausesEnded()) {
     static std::atomic<uint32_t> instanceCount{0};
     std::error_code ec;
 #if defined(_WIN32)
@@ -1933,33 +2001,85 @@ void ClipboardFileTransferManager::purgeStaging() {
     }
 }
 
-bool ClipboardFileTransferManager::pollLocalClipboardFiles(const SendPacketFn& sendPacket, SessionTarget session) {
+void ClipboardFileTransferManager::noteSeen(bool newSession) {
+    const uint32_t pausesEnded = ClipboardManager::pausesEnded();
+    std::vector<VirtualFileEntry> files;
+    std::vector<std::wstring> paths;
+    bool unread = false;
+    ClipboardCopy copy = ClipboardCopy::current();
+    ShellClipboard::getLocalClipboardFiles(files, paths, &unread);
+#if defined(_WIN32)
+    for (int i = 0; i < 2 && copy.now() != ClipboardCopy::Now::Same; ++i) {   // as for text
+        copy = ClipboardCopy::current();
+        unread = false;
+        ShellClipboard::getLocalClipboardFiles(files, paths, &unread);
+    }
+#endif
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    lastSequenceNumber_ = static_cast<uint32_t>(copy.number);
+    pausesSeen_ = pausesEnded;
+    if (!newSession && !seen_ && !unread && paths == state_->outgoing.fullPaths) return;   // offered in this session
+    state_->outgoing.manifestHash.clear();   // the files offered before, copied again after these, are a new copy
+    seen_ = true;
+    seenUnread_ = unread;
+    seenSaid_ = false;
+    seenPaths_ = { paths.begin(), paths.end() };
+    seenCopy_ = copy;
+}
+
+bool ClipboardFileTransferManager::pollLocalClipboardFiles(const SendPacketFn& sendPacket, SessionTarget session, bool byHand) {
+    using Now = ClipboardCopy::Now;
+    if (!byHand && ClipboardManager::syncPaused()) return false;
     std::unique_lock<std::mutex> lock(state_->mutex);   // both sessions' threads poll
+    if (!byHand && ClipboardManager::pausesEnded() != pausesSeen_) {
+        lock.unlock();
+        noteSeen(false);
+        return false;
+    }
 #if defined(_WIN32)
     uint32_t seq = GetClipboardSequenceNumber();
-    if (seq == lastSequenceNumber_) return false;
+    if (seq == lastSequenceNumber_ && !seenUnread_ && !byHand) return false;
     lastSequenceNumber_ = seq;
 #endif
-    // Elsewhere there is no change counter: the files are read every poll and the manifest check below drops repeats.
+    // Elsewhere the files are read every poll and the manifest check below drops repeats.
+    const bool seen = seen_ && !byHand, seenUnread = seenUnread_;
+    const ClipboardCopy seenCopy = seenCopy_;
 
     std::vector<VirtualFileEntry> files;
     std::vector<std::wstring> fullPaths;
     lock.unlock();
-#if defined(_WIN32)
+    const Now now = seen ? seenCopy.now() : Now::New;
+    if (now == Now::Same && !seenUnread) return false;
     bool busy = false;
     const bool haveFiles = ShellClipboard::getLocalClipboardFiles(files, fullPaths, &busy);
-#else
-    const bool haveFiles = ShellClipboard::getLocalClipboardFiles(files, fullPaths);
-#endif
+    if (!byHand && ClipboardManager::syncPaused()) return false;   // again: a pause may have begun before the read
     lock.lock();
     if (!haveFiles) {
+        if (busy) {
+            lastSequenceNumber_ = 0;   // look again next time, or this copy would never be offered
+            return false;
+        }
 #if defined(_WIN32)
-        if (busy) lastSequenceNumber_ = 0;   // look again next time, or this copy would never be offered
         if (IsClipboardFormatAvailable(CF_HDROP)) return false;   // still files, only unreadable just now
 #endif
         state_->outgoing.manifestHash.clear();   // the same files copied again are a new copy
+        seen_ = seenUnread_ = false;
         return false;
     }
+    if (seen) {
+        if (seenUnread && (now == Now::Same || now == Now::Unknown)) {
+            seenPaths_ = { fullPaths.begin(), fullPaths.end() };
+            seenUnread_ = false;
+            return false;
+        }
+        // By path only, as a file may have grown since; one that is gone does not make the rest a new copy
+        const bool old = std::all_of(fullPaths.begin(), fullPaths.end(), [this](const std::wstring& p) { return seenPaths_.contains(p); });
+        if (old && now != Now::New) {
+            if (now == Now::Maybe && !std::exchange(seenSaid_, true)) copiedBefore_ = true;
+            return false;
+        }
+    }
+    seen_ = seenUnread_ = false;
 
     uint64_t totalBytes = 0;
     std::string manifest;
@@ -1973,7 +2093,7 @@ bool ClipboardFileTransferManager::pollLocalClipboardFiles(const SendPacketFn& s
         return false;
     }
 
-    if (manifest == state_->outgoing.manifestHash) {
+    if (manifest == state_->outgoing.manifestHash && !byHand) {
         return false;
     }
 
