@@ -34,11 +34,14 @@ void testSharedMonitorAfterChange() {
         return m;
     };
     const MonitorDesc was = monitor(1, "DP-1", 1920, 1920);
-    auto now = [&](const std::vector<MonitorDesc>& list) { return ScreenCapturer::findMonitorAgain(list, was); };
+    auto now = [&](const std::vector<MonitorDesc>& list, const char* picked = "DP-1") { return ScreenCapturer::findMonitorAgain(list, was, picked); };
     TEST_ASSERT(now({ monitor(0, "HDMI-1", 0, 1920), monitor(1, "DP-1", 1920, 1280) }) == 1);      // another size
     TEST_ASSERT(now({ monitor(0, "DP-1", 0, 1920) }) == 0);                                        // the one before it is gone
     TEST_ASSERT(now({ monitor(0, "eDP-1", 1920, 800), monitor(1, "HDMI-1", 2720, 1920), monitor(2, "DP-1", 0, 1920) }) == 2);
     TEST_ASSERT(now({ monitor(0, "eDP-1", 1600, 800), monitor(1, "HDMI-1", 0, 1600), monitor(2, "Virtual", 1920, 800, true) }) == 0);   // gone: the nearest
+    // DP-1 only stands in for the one last picked: that one is taken when it is back, and until then DP-1 stays
+    TEST_ASSERT(now({ monitor(0, "DP-1", 1920, 1920), monitor(1, "HDMI-1", 0, 1920) }, "HDMI-1") == 1);
+    TEST_ASSERT(now({ monitor(0, "eDP-1", 1920, 800), monitor(1, "DP-1", 0, 1920) }, "HDMI-1") == 1);
 
     MonitorDesc desc = was, moved = was;
     moved.index = 0;
@@ -251,6 +254,20 @@ void testX11CaptureReuse() {
                 TEST_ASSERT(pictured(w, h));
                 TEST_ASSERT(pointerFollows(w, h));
             }
+
+            // The monitor only moves: the viewer gets a fresh list, though the shared one keeps its number and size
+            auto place = [&](int x, int y) {
+                XRRSetCrtcConfig(dpy, res, output->crtc, CurrentTime, x, y, smallMode, crtc->rotation, res->outputs, 1);
+                XSync(dpy, False);
+            };
+            place(0, 0);
+            TEST_ASSERT(told(smallW, smallH));
+            place(200, 100);
+            TEST_ASSERT(v.waitFor(PacketType::MONITOR_LIST, 4000, [&](const std::vector<uint8_t>& p) {
+                std::vector<MonitorDesc> list;
+                return deserializeMonitorList(p.data(), p.size(), list) && list.size() == 1 && list[0].x == 200 && list[0].y == 100;
+            }));
+            resize(false);
         }
 
         if (smallMode) {

@@ -1978,6 +1978,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             const bool gotFrame = !pictureWaiting && capturer.captureDirtyTiles(wantKf, preset, dirtyTiles, isKf, curState);
             // The shared monitor got another number (one before it was unplugged): that is no wish for a different one
             if (const int now = capturer.currentMonitorIndex(); now != sharedMon) requestedMonitor.compare_exchange_strong(sharedMon, now);
+            if (capturer.takeMonitorsChange()) monitorListRequested.store(true);
             if (wantKf && !gotFrame) forceKeyframeFlag.store(true);   // still owed: moves count on the viewer having it
             shareHub_.setNotice(capturer.shareNotice());
             if (std::string shareToken; capturer.takeRestoreTokenChange(shareToken)) shareHub_.pushToken(shareToken);

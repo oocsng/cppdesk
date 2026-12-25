@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 #include <string>
 #include <memory>
@@ -148,13 +149,14 @@ public:
 
     const std::vector<MonitorDesc>& monitors() const { return monitors_; }   // as last enumerated
 
-    // Which of the monitors is the one that was shared: the same name, or else the nearest place, as on Windows
-    static int findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was);
+    // Which monitor to share now: the one last picked, else the one that was shared, else the nearest place, as on Windows
+    static int findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was, const std::string& picked);
 
     // Select active monitor index (0-based)
     bool selectMonitor(int monitorIndex);
     int currentMonitorIndex() const { return activeMonitorIdx_; }
     MonitorDesc currentMonitor() const { return activeMonitor_; }
+    bool takeMonitorsChange() { return std::exchange(monitorsChanged_, false); }   // X11: other monitors than last listed
 
     // Capture current screen and produce dirty tiles since previous frame
     bool captureDirtyTiles(
@@ -261,6 +263,8 @@ private:
     std::vector<MonitorDesc>  monitors_;
     int                       activeMonitorIdx_ = 0;
     MonitorDesc               activeMonitor_;
+    std::string               pickedMonitor_;             // the name of the one last picked; another may stand in for it
+    bool                      monitorsChanged_ = false;
 
     int                       frameW_ = 0;
     int                       frameH_ = 0;

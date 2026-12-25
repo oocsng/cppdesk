@@ -1267,6 +1267,7 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
     }
     activeMonitorIdx_ = monitorIndex;
     activeMonitor_ = monitors_[monitorIndex];
+    pickedMonitor_ = activeMonitor_.name;
 #if defined(__APPLE__)
     macLogicalW_ = activeMonitor_.width;
     macLogicalH_ = activeMonitor_.height;
@@ -1294,14 +1295,14 @@ bool ScreenCapturer::selectMonitor(int monitorIndex) {
     return true;
 }
 
-int ScreenCapturer::findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was) {
+int ScreenCapturer::findMonitorAgain(const std::vector<MonitorDesc>& monitors, const MonitorDesc& was, const std::string& picked) {
     int found = 0;
     long long best = -1;
     for (int i = 0; i < static_cast<int>(monitors.size()); ++i) {
         const MonitorDesc& m = monitors[i];
         if (m.isVirtual) continue;
-        if (m.name == was.name) return i;
-        const long long away = std::llabs(static_cast<long long>(m.x) - was.x) + std::llabs(static_cast<long long>(m.y) - was.y);
+        if (m.name == picked) return i;
+        const long long away = m.name == was.name ? 0 : 1 + std::llabs(static_cast<long long>(m.x) - was.x) + std::llabs(static_cast<long long>(m.y) - was.y);
         if (best < 0 || away < best) {
             best = away;
             found = i;
@@ -1312,13 +1313,17 @@ int ScreenCapturer::findMonitorAgain(const std::vector<MonitorDesc>& monitors, c
 
 void ScreenCapturer::followMonitorLayout() {
     const MonitorDesc was = activeMonitor_;
+    const std::vector<MonitorDesc> listed = monitors_;
+    const std::string picked = pickedMonitor_;
     enumerateMonitors();
-    const int index = activeMonitorIdx_ < 0 ? -1 : findMonitorAgain(monitors_, was);
+    if (monitors_ != listed) monitorsChanged_ = true;
+    const int index = activeMonitorIdx_ < 0 ? -1 : findMonitorAgain(monitors_, was, picked);
     if (index >= 0) {
         const MonitorDesc& now = monitors_[index];
         if (index == activeMonitorIdx_ && now.x == was.x && now.y == was.y && now.width == was.width && now.height == was.height) return;
     }
     selectMonitor(index);
+    pickedMonitor_ = picked;   // this one only stands in for it
 }
 
 void ScreenCapturer::releaseDxgi() {
