@@ -7,7 +7,10 @@
 #endif
 #include <cwctype>
 #include <algorithm>
+#include <condition_variable>
+#include <map>
 #include <sstream>
+#include <thread>
 
 namespace cppdesk {
 
@@ -179,47 +182,176 @@ bool PrivacyCloakManager::matchesSensitiveTitle(const std::wstring& title) const
     return false;
 }
 
-struct CloakEnumContext {
-    const PrivacyCloakManager* self = nullptr;
-    std::vector<RECT> rects;
+#if defined(_WIN32)
+// Follows the sensitive windows from a thread of its own. A picture shows them where they were, not where they are when it
+// has been taken, so everywhere they have been lately is covered too.
+class PrivacyCloakManager::WindowWatch {
+public:
+    // Windows still draws a window after it has closed (165 ms measured) or changed size (300 ms)
+    static constexpr uint64_t kLingerMs = 400;
+
+    explicit WindowWatch(const PrivacyCloakManager& cloak) : cloak_(cloak) {
+        thread_ = std::thread([this] { run(); });
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait(lock, [this] { return threadId_ != 0; });
+    }
+    ~WindowWatch() {
+        PostThreadMessageW(threadId_, WM_QUIT, 0, 0);
+        thread_.join();
+    }
+
+    Cover cover(uint64_t since) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        since_ = since;
+        const uint64_t mine = ++asked_;
+        PostThreadMessageW(threadId_, WM_APP, 0, 0);
+        if (!changed_.wait_for(lock, std::chrono::milliseconds(200), [&] { return answered_ >= mine; })) return { {}, false, true };
+        return answer_;
+    }
+
+private:
+    enum class State { Gone, Away, Shown };   // Away: minimized, or on another virtual desktop
+    struct Window {
+        State state = State::Gone;
+        RECT rect{};
+    };
+    struct Past {
+        HWND hwnd;
+        RECT rect;
+        uint64_t until;
+    };
+
+    Window read(HWND hwnd) const {
+        if (!IsWindowVisible(hwnd)) return {};
+        wchar_t title[256] = {};
+        // Not GetWindowText: that one waits for the window's thread when it is ours
+        if (InternalGetWindowText(hwnd, title, 256) <= 0 || !cloak_.matchesSensitiveTitle(title)) return {};
+        DWORD cloaked = 0;
+        if (IsIconic(hwnd) || (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) return { State::Away, {} };
+        Window w{ State::Shown, {} };
+        if (!GetWindowRect(hwnd, &w.rect) || IsRectEmpty(&w.rect)) return {};
+        return w;
+    }
+
+    void look(HWND hwnd) {
+        const Window is = read(hwnd);
+        const auto known = windows_.find(hwnd);
+        const Window was = known == windows_.end() ? Window{} : known->second;
+        if (is.state == was.state && EqualRect(&is.rect, &was.rect)) return;
+        const uint64_t now = GetTickCount64();
+        if (was.state == State::Shown) {
+            std::erase_if(past_, [&](const Past& p) { return p.until + 5000 < now; });
+            past_.push_back({ hwnd, was.rect, now });
+        }
+        // Windows draws it flying to or from the taskbar, or sliding in with its desktop
+        if (was.state != State::Gone && is.state != State::Gone && is.state != was.state) flight_ = now;
+        if (is.state == State::Gone) windows_.erase(known);
+        else windows_[hwnd] = is;
+    }
+
+    void answer() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        const uint64_t asked = asked_, since = since_;
+        lock.unlock();
+        // What happened before this question has left its events in the queue
+        MSG msg;
+        bool askedAgain = false;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) return PostQuitMessage(0);
+            askedAgain |= msg.message == WM_APP;
+        }
+        if (askedAgain) PostThreadMessageW(threadId_, WM_APP, 0, 0);
+        // Every window once more: the keywords may be new, and Windows may keep the events of some apps from us
+        std::vector<HWND> all;
+        for (const auto& [hwnd, window] : windows_) all.push_back(hwnd);
+        EnumWindows([](HWND hwnd, LPARAM out) -> BOOL {
+            reinterpret_cast<std::vector<HWND>*>(out)->push_back(hwnd);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&all));
+        for (const HWND hwnd : all) look(hwnd);
+
+        // One box per window, from the oldest place that may show to the newest: what lies between is covered too
+        std::map<HWND, RECT> boxes;
+        for (const auto& [hwnd, window] : windows_) {
+            if (window.state == State::Shown) boxes[hwnd] = window.rect;
+        }
+        Cover cover;
+        for (const Past& p : past_) {
+            if (p.until + kLingerMs < since) continue;
+            RECT& box = boxes[p.hwnd];
+            UnionRect(&box, &box, &p.rect);
+            cover.lingers = true;
+        }
+        for (const auto& [hwnd, box] : boxes) cover.rects.push_back(box);
+        cover.skip = flight_ != 0 && flight_ + kLingerMs >= since;
+        lock.lock();
+        answer_ = std::move(cover);
+        answered_ = asked;
+        changed_.notify_all();
+    }
+
+    void run() {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);   // to see each place before the next one
+        current_ = this;
+        const auto onEvent = [](HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
+            if (hwnd && object == OBJID_WINDOW && child == CHILDID_SELF && (current_->windows_.contains(hwnd) || GetAncestor(hwnd, GA_ROOT) == hwnd)) current_->look(hwnd);
+        };
+        HWINEVENTHOOK hooks[3];
+        size_t n = 0;
+        for (const auto& [first, last] : { std::pair<DWORD, DWORD>{ EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE }, { EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE },
+                                           { EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED } }) {
+            hooks[n++] = SetWinEventHook(first, last, nullptr, onEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+        }
+        MSG msg;
+        PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);   // makes the queue
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            threadId_ = GetCurrentThreadId();
+        }
+        changed_.notify_all();
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_APP) answer();
+        }
+        for (const HWINEVENTHOOK hook : hooks) {
+            if (hook) UnhookWinEvent(hook);
+        }
+    }
+
+    static inline thread_local WindowWatch* current_ = nullptr;
+    const PrivacyCloakManager& cloak_;
+    // The watching thread's own
+    std::map<HWND, Window> windows_;
+    std::vector<Past> past_;
+    uint64_t flight_ = 0;
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    DWORD threadId_ = 0;
+    uint64_t asked_ = 0, answered_ = 0, since_ = 0;
+    Cover answer_;
+    std::thread thread_;
 };
 
-std::vector<RECT> PrivacyCloakManager::findSensitiveWindowRects() const {
-#if !defined(_WIN32)
-    return {};
-#else
-    CloakEnumContext ctx;
-    ctx.self = this;
-
-    EnumWindows([](HWND hwnd, LPARAM lParam) -> BOOL {
-        auto* c = reinterpret_cast<CloakEnumContext*>(lParam);
-        if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
-            return TRUE;
-        }
-
-        DWORD cloaked = 0;
-        if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked)))) {
-            if (cloaked != 0) return TRUE;
-        }
-
-        RECT rc{};
-        if (!GetWindowRect(hwnd, &rc)) return TRUE;
-        if ((rc.right - rc.left) < 30 || (rc.bottom - rc.top) < 30) {
-            return TRUE;
-        }
-
-        wchar_t titleBuf[256] = {};
-        if (GetWindowTextW(hwnd, titleBuf, 256) > 0) {
-            if (c->self->matchesSensitiveTitle(titleBuf)) {
-                c->rects.push_back(rc);
-            }
-        }
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&ctx));
-
-    return ctx.rects;
-#endif
+void PrivacyCloakManager::watch() {
+    if (!isEnabled()) {
+        watch_.reset();
+    } else if (!watch_) {
+        watch_ = std::make_unique<WindowWatch>(*this);
+        watch_->cover(GetTickCount64());   // the windows that are open now
+        Sleep(static_cast<DWORD>(WindowWatch::kLingerMs));
+    }
 }
+
+PrivacyCloakManager::Cover PrivacyCloakManager::cover(uint64_t since) {
+    return watch_ ? watch_->cover(since) : Cover{};
+}
+#else
+class PrivacyCloakManager::WindowWatch {};
+void PrivacyCloakManager::watch() {}
+PrivacyCloakManager::Cover PrivacyCloakManager::cover(uint64_t) { return {}; }
+#endif
+
+PrivacyCloakManager::~PrivacyCloakManager() = default;
 
 void PrivacyCloakManager::redactCaptureBuffer(
     uint8_t* bgra,

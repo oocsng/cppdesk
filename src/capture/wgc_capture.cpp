@@ -205,8 +205,6 @@ void WgcCapture::stop() { impl_.reset(); }
 
 bool WgcCapture::running() const { return impl_ != nullptr; }
 
-HMONITOR WgcCapture::monitor() const { return impl_ ? impl_->monitor : nullptr; }
-
 void WgcCapture::withholdPicturesForTest() {
     impl_->pool->remove_FrameArrived(impl_->arrivedToken);
     impl_->newest->take(std::chrono::milliseconds(0));

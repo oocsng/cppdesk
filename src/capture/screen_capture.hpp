@@ -221,6 +221,8 @@ private:
     WgcCapture                wgc_;                         // used while duplicationRefused_
     bool                      duplicationRefused_ = false;  // Windows never allows it here, or it cannot do the screen's format
     uint64_t                  lastWgcAttemptTick_ = 0;
+    HMONITOR                  sharedMonitor_ = nullptr;     // null for all displays and for a virtual one
+    bool followMonitor();   // reads where the shared monitor is now; false when that is another place
 #endif
     bool                      hasValidFrame_ = false;
 #if defined(__APPLE__)
@@ -265,6 +267,8 @@ private:
     int                       prevH_ = 0;
     bool                      frameWritten_ = false;   // the last capture brought a new frame
     bool                      wasRedacted_ = false;    // the privacy cloak covered something in it
+    bool                      coverLingers_ = false;   // some of that for a window that was gone by then
+    bool                      retake_ = false;         // WGC and duplication give each picture once: GDI takes the next one
     float                     lastCaptureLatencyMs_ = 0.0f;
     float                     lastEncodeLatencyMs_ = 0.0f;
 
