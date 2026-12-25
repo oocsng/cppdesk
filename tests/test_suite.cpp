@@ -2,6 +2,7 @@
 #include "../src/core/protocol.hpp"
 #include "../src/core/crypto_identity.hpp"
 #include "../src/core/profile.hpp"
+#include "../src/core/secret_text.hpp"
 #include "packet_targets.hpp"
 #include "../src/capture/avatar_image.hpp"
 #include "../src/simd/simd_kernels.hpp"
@@ -13303,6 +13304,8 @@ void testOsAssignedPorts() {
 #include "qol_settings_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
+#include "ask_ai_net_tests.inc"
+#include "ask_ai_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14187,6 +14190,7 @@ int main(int argc, char** argv) {
         testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
         testFps(); std::cout << "FPS tests done\n" << std::flush;
+        testAskAiNet(); std::cout << "Ask AI network tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
@@ -14197,6 +14201,7 @@ int main(int argc, char** argv) {
         testNotesPerDesk(); std::cout << "Notes tests done\n" << std::flush;
         testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
+        testAskAi(); std::cout << "Ask AI tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";
