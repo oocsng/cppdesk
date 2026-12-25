@@ -650,9 +650,11 @@ float opacityAt(const std::string& ops, size_t at) {
 // A dialog and everything in it fade in together
 void testUiDialogFades() {
     UiBench b(5041, "dashboard_light");
-    b.app->onKey(KeyEvent{0x70, 0, true, false});   // F1
+    TEST_ASSERT(b.click("user_panel"));
+    b.settle();
+    TEST_ASSERT(b.click("user_shortcuts"));
     const std::string ops = b.frame();
-    const size_t text = ops.find("|Keyboard shortcuts");
+    const size_t text = ops.rfind("|Keyboard shortcuts");   // the menu with the same words is closing under it
     TEST_ASSERT(text != std::string::npos);
     const float inside = opacityAt(ops, text);
     TEST_ASSERT(inside > 0.0f && inside < 0.9f);
@@ -1135,7 +1137,7 @@ void testUiShortcutsGoRemote() {
         TEST_ASSERT(there);
     }
     TEST_ASSERT(tabs() == 1 && b.has("sess_disconnect") && !b.shell.fullscreen && !b.net->isAudioMuted());
-    TEST_ASSERT(!drawsText(b.settle(), "Keyboard shortcuts") && !b.app->isTextInputFocused());
+    TEST_ASSERT(!drawsText(b.settle(), "Keyboard shortcuts") && !drawsText(b.settle(), "Read the guide") && !b.app->isTextInputFocused());
 
     // Ctrl+Alt+Enter is the way in and out of full screen
     press(VK_RETURN, { VK_CONTROL, VK_MENU });
@@ -1365,7 +1367,8 @@ void testUiUserPanel() {
     b.settle();
     for (const char* c : items) TEST_ASSERT(!b.has(c));
     open();
-    TEST_ASSERT(b.click("user_help") && b.shell.openedUrls.size() == 1);
+    TEST_ASSERT(b.click("user_help") && drawsText(b.settle(), "Read the guide") && b.shell.openedUrls.empty());
+    TEST_ASSERT(b.click("help_close"));
     b.settle();
     open();
     TEST_ASSERT(b.click("user_updates") && b.shell.updateChecks == 1);

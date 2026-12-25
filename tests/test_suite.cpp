@@ -10602,13 +10602,13 @@ void testFleetUi() {
             app.onKey({VK_SHIFT, 0x2A, true, false});
             app.onKey({0xBF, 0x35, true, false});   // Shift+/ is "?" on the PC
             app.onKey({0xBF, 0x35, false, false});
-            app.onKey({VK_F1, 0x3B, true, false});  // the help sheet opens while Shift is still held
+            app.onKey({VK_F1, 0x3B, true, false});  // the Help panel opens while Shift is still held
             for (int i = 0; i < 10; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
-            TEST_ASSERT(rc.serialize().find("|Keyboard shortcuts") != std::string::npos);   // a modal is up
+            TEST_ASSERT(rc.serialize().find("|Read the guide") != std::string::npos);   // a modal is up
             app.onKey({VK_F1, 0x3B, false, false});
             app.onKey({VK_SHIFT, 0x2A, false, false});
             TEST_ASSERT(waitFor([&] { return saw(VK_SHIFT, true) && saw(0xBF, true) && saw(0xBF, false) && saw(VK_SHIFT, false); }, 2000));
-            TEST_ASSERT(!saw(VK_F1, true));   // the app kept F1 for its help sheet
+            TEST_ASSERT(!saw(VK_F1, true));   // the app kept F1 for its Help panel
         }
         host.setHostKeySinkForTest(nullptr);
 
@@ -13294,6 +13294,7 @@ void testOsAssignedPorts() {
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
 #include "tour_tests.inc"
+#include "ask_ai_help_tests.inc"
 #include "qol_home_tests.inc"
 #include "qol_session_tests.inc"
 #include "theme_circle_tests.inc"
@@ -14188,6 +14189,7 @@ int main(int argc, char** argv) {
         testFps(); std::cout << "FPS tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
+        testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;

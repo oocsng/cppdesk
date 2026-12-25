@@ -74,6 +74,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 ## Features
 
 - Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication on Windows (Windows Graphics Capture, then GDI, where that is refused), ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low bandwidth 15 FPS, Balanced 30 FPS, High 45 FPS, Very high 60 FPS).
+- Help: `F1`, or Help in the menu at the bottom left, finds a page, tool or setting by what you call it and shows you where it is. It works without internet.
 - Guided tour: A welcome card on first start offers a short tour of the app; Settings > General > About > Show tutorial plays it again.
 - Multi-session management: Tabbed interface for controlling multiple remote machines at once, with live ping indicators and unread chat counters.
 - Shortcuts: While you control a remote PC, `Ctrl+W`, `Ctrl+Tab`, `F11` and the like go to that PC; `Ctrl+Alt+Enter` switches full screen.

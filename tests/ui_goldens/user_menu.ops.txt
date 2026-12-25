@@ -93,7 +93,7 @@ drawText 24.00 580.00 204.00 612.00 Body LC c0.11,0.11,0.12,1.00 |Edit profile
 drawText 24.00 612.00 204.00 644.00 Body LC c0.11,0.11,0.12,1.00 |Settings
 drawText 24.00 644.00 204.00 676.00 Body LC c0.11,0.11,0.12,1.00 |Keyboard shortcuts
 drawText 24.00 676.00 204.00 708.00 Body LC c0.11,0.11,0.12,1.00 |Check for updates
-drawText 24.00 708.00 204.00 740.00 Body LC c0.11,0.11,0.12,1.00 |Get help
+drawText 24.00 708.00 204.00 740.00 Body LC c0.11,0.11,0.12,1.00 |Help
 popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

@@ -98,7 +98,8 @@ enum class FocusedField : uint8_t {
     FileBrowserRemotePath = 31,
     FileBrowserNewDir  = 32,
     FileBrowserRename  = 33,
-    DisplayName        = 34
+    DisplayName        = 34,
+    HelpSearch         = 35
 };
 
 enum class DrawerTab : uint8_t {
@@ -111,6 +112,8 @@ enum class DrawerTab : uint8_t {
     Notes            = 6,
     FileManager      = 7
 };
+
+struct HelpPlace;   // help_places.hpp
 
 // UiRect is provided by ui_platform.hpp (using UiRect = UiPlatformRect;)
 
@@ -217,6 +220,10 @@ public:
     UiRect tourTarget() const;     // what the step lights up, as drawn in this frame; empty when it is not there
     UiRect tourOpeningForTest() const { return tourOpening(tourPos_); }
     UiRect tourBoxForTest() const { return tourBox(tourPos_); }
+
+    // "Find in CppDesk": the search box, and one place framed with the tour's box.
+    void openHelp();
+    void showPlace(const std::string& id);   // a HelpPlace; an unknown id does nothing
 
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
@@ -442,8 +449,13 @@ private:
     void drawTour(float width, float height);
     void drawTourSample(const UiRect& bounds);
     void drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live);
+    void closeHelp();
+    void openGuide();
+    void helpKey(uint16_t vk);
+    void drawHelp(float width, float height, float progress);
     bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
     bool sessionRunning() const;                    // in either direction
+    bool answerNeeded() const;
     bool guideMustWait() const;                     // a session, or something that needs an answer
     bool homeFree() const;   // Home, with no dialog, menu or panel open
     bool homeIdle() const;
@@ -946,6 +958,15 @@ private:
         float settingsScroll = 0.0f, sideScroll = 0.0f;
         bool drawer = false, gridSelect = false;
     } tourReturn_;
+
+    // The Help panel, and the place it shows: a tour of one step
+    bool                    showHelp_ = false;
+    float                   helpAnimT_ = 0.0f;
+    float                   helpAnimVel_ = 0.0f;
+    std::string             helpQuery_;
+    int                     helpSel_ = -1;             // the result Enter shows; one past the last is the guide, -1 nothing
+    FocusedField            helpFocus_ = FocusedField::None;   // where the keyboard was
+    const HelpPlace*        helpPlace_ = nullptr;      // null: the box belongs to the tour; kept while it fades away
 
     // Mandatory Auto-Updater state (v3.0.0)
     bool                    showUpdateRequiredModal_ = false;
