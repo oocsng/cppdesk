@@ -5313,8 +5313,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         showShortcutsModal_ = false;
     }, false });
 
-    float mw = 560.0f;
-    float mh = 500.0f;
+    float mw = 868.0f;   // two columns: the smallest window is 900 x 600
+    float mh = 436.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
     clickRegions_.push_back({ modal, "modal_sc_absorb", []() {}, false });
@@ -5346,28 +5346,40 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         std::string desc;
     };
     std::vector<ShortcutRow> rows = {
+        { "Ctrl + F", "Search" },
+        { "F2", "Rename & tags" },
+        { "Delete", "Remove the selected desk" },
+        { "F5", "Look for desks on this network" },
+        { "Ctrl + Backspace", "Delete the last word" },
         { "F11", "Full screen" },
-        { "Ctrl + Alt + Enter", "Full screen, also while you control" },
+        { "Ctrl + Alt + Enter", "Full screen, also in a session" },
         { "F1  or  ?", "Keyboard shortcuts" },
-        { "F8", "Switch between control and view only" },
+        { "Esc", "Close a menu or leave full screen" },
+        // The second column: a session
+        { "F8", "Control or view only" },
         { "Ctrl + Alt + [1-9]", "Show one remote display" },
         { "Ctrl + Alt + 0", "Show all remote displays" },
         { "Ctrl + Alt + L", "Lock the remote desk" },
         { "Ctrl + Alt + D", "Show the remote desktop" },
         { "Ctrl + Alt + Del", "Task manager or lock screen" },
+        { "Ctrl + Alt + S", "Screenshot" },
+        { "Ctrl + Alt + C", "Chat" },
         { "Ctrl + Shift + O", "Statistics" },
-        { "Ctrl + Shift + M", "Mute" },
-        { "Esc", "Close a menu, a dialog or full screen" }
+        { "Ctrl + Shift + M", "Mute" }
     };
 
     float rowH = 30.0f;
+    const size_t firstCol = 9;
+    const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
-        UiRect badgeRect = { mx, my, mx + 160.0f, my + 24.0f };
+        const float x = i < firstCol ? mx : mx + colW + 20.0f;
+        if (i == firstCol) my = top;
+        UiRect badgeRect = { x, my, x + 148.0f, my + 24.0f };
         fillRoundRect(badgeRect, 6.0f, COL_BG_SUBTLE);
         drawText(r.key, badgeRect, ui::FontRole::Mono, COL_TEXT_PRIMARY, ui::HAlign::Center);
 
-        UiRect descRect = { mx + 172.0f, my, mrx, my + 24.0f };
+        UiRect descRect = { x + 160.0f, my, x + colW, my + 24.0f };
         drawText(r.desc, descRect, ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
 
         my += rowH;

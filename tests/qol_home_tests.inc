@@ -211,6 +211,34 @@ void testQolToasts() {
     TEST_ASSERT(!drawsText(b.settle(), "Enter a password first"));
 }
 
+// Every row of the shortcuts window is inside it, and it is inside the smallest window (900 x 600)
+void testQolShortcutsWindow() {
+    UiBench b(5508, "dashboard_light");
+    b.w = 900.0f;
+    b.h = 600.0f;
+    qolKey(b, VK_F1);
+    const std::string ops = b.settle();
+    const auto close = b.app->regionRect("modal_sc_close");
+    TEST_ASSERT(close && close->top >= 0.0f && close->right <= b.w);
+    const struct { const char* key; const char* what; } rows[] = {
+        { "F2", "Rename & tags" }, { "Delete", "Remove the selected desk" }, { "F5", "Look for desks on this network" },
+        { "Ctrl + F", "Search" }, { "Ctrl + Backspace", "Delete the last word" },
+        { "Ctrl + Alt + S", "Screenshot" }, { "Ctrl + Alt + C", "Chat" } };
+    for (const auto& r : rows) TEST_ASSERT(drawsText(ops, r.key) && drawsText(ops, r.what));
+    // From the title on, every text is on screen and fits its place
+    std::istringstream in(ops.substr(std::min(ops.size(), ops.find("|Keyboard shortcuts\n"))));
+    int seen = 0;
+    for (std::string line; std::getline(in, line);) {
+        float l = 0, t = 0, r = 0, bottom = 0;
+        if (std::sscanf(line.c_str(), "drawText %f %f %f %f", &l, &t, &r, &bottom) != 4) continue;
+        ++seen;
+        const std::string text = line.substr(line.find('|') + 1);
+        TEST_ASSERT(l >= 0.0f && t >= 0.0f && r <= b.w && bottom <= b.h);
+        if (line.find(" Body ") != std::string::npos) TEST_ASSERT(b.rc.measureTextWidth(text, ui::FontRole::Body) <= r - l);
+    }
+    TEST_ASSERT(seen >= 38);
+}
+
 } // namespace
 
 void testQolHome() {
@@ -220,4 +248,5 @@ void testQolHome() {
     testQolDeskDialog();
     testQolWordDelete();
     testQolToasts();
+    testQolShortcutsWindow();
 }
