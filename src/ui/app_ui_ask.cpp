@@ -1733,10 +1733,22 @@ void AppUi::drawAskPage(const UiRect& area) {
         drawIcon(UiIcon::Plus, plus.centerX(), plus.centerY(), COL_TEXT_SECONDARY);
         activeTooltips_.push_back({ plus, "Add something", "ask_plus" });
     }
-    std::string model = ai_->choice().*askModelField();
+    const std::string chosenId = ai_->choice().*askModelField();
+    std::string model = chosenId;
     const std::vector<ai::AiModel> models = ai_->models();
-    if (model.empty() && !models.empty()) model = models.front().name;
-    for (const ai::AiModel& m : models) if (m.id == model) model = m.name;
+    const ai::AiModel* activeModel = nullptr;
+    if (chosenId.empty() && !models.empty()) activeModel = &models.front();
+    for (const ai::AiModel& m : models) if (m.id == chosenId) activeModel = &m;
+    if (activeModel) {
+        model = activeModel->name;
+        if (!activeModel->efforts.empty()) {
+            const auto above = std::upper_bound(activeModel->efforts.begin(), activeModel->efforts.end(), ai_->choice().effort);
+            const ai::Effort eff = above == activeModel->efforts.begin() ? activeModel->efforts.front() : *std::prev(above);
+            const char* word = eff == ai::Effort::Low ? "Low" : eff == ai::Effort::Medium ? "Medium" : eff == ai::Effort::High ? "High"
+                             : eff == ai::Effort::XHigh ? "Extra high" : eff == ai::Effort::Max ? "Max" : "";
+            if (*word) model += std::string(", ") + word;
+        }
+    }
     if (model.empty()) model = "Model";
     const float modelW = std::min(std::ceil(canvas_->measureTextWidth(model, ui::FontRole::Small)) + 20.0f, go.left - plus.right - 12.0f);
     const UiRect mr = { go.left - 6.0f - modelW, go.top, go.left - 6.0f, go.bottom };

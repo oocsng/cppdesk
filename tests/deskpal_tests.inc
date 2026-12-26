@@ -1148,6 +1148,38 @@ void testDeskpalBoxNextQuestions() {
     TEST_ASSERT(!s.b.has("ask_next_0"));
 }
 
+// Box 9: model and effort in one menu ("Sonnet, Low"), only AiModel::efforts, model without levels shows name only, persisted in AiChoice::effort
+void testDeskpalBoxModelEffort() {
+    using Effort = cppdesk::ai::Effort;
+    AskBench s(5843);
+    s.ai->list = {
+        { "sonnet", "Sonnet", { Effort::Low, Effort::Medium, Effort::High, Effort::XHigh, Effort::Max } },
+        { "legacy", "Legacy", {} },
+        { "short", "Short", { Effort::Low, Effort::High } },
+    };
+    TEST_ASSERT(s.click("sess_deskpal"));
+    // First start: Low -> "Sonnet, Low"
+    TEST_ASSERT(drawsText(s.b.settle(), "Sonnet, Low"));
+    TEST_ASSERT(s.click("ask_model"));
+    std::string ops = s.b.settle();
+    TEST_ASSERT(s.b.has("askm_model_sonnet") && s.b.has("askm_model_legacy"));
+    for (const char* w : { "Low", "Medium", "High", "Extra high", "Max" }) TEST_ASSERT(drawsText(ops, w));
+    TEST_ASSERT(s.click("askm_effort_xhigh") && s.ai->chosen.effort == Effort::XHigh);
+    TEST_ASSERT(drawsText(s.b.settle(), "Sonnet, Extra high"));
+
+    // Switch to model with only Low and High -> shows "Short, High" (clamped down from XHigh) and menu only lists Low and High
+    TEST_ASSERT(s.click("ask_model") && s.click("askm_model_short"));
+    TEST_ASSERT(drawsText(s.b.settle(), "Short, High"));
+    TEST_ASSERT(s.click("ask_model"));
+    TEST_ASSERT(s.b.has("askm_effort_low") && s.b.has("askm_effort_high") && !s.b.has("askm_effort_medium") && !s.b.has("askm_effort_max"));
+
+    // Switch to model without levels -> shows name only, no effort items in menu
+    TEST_ASSERT(s.click("askm_model_legacy"));
+    ops = s.b.settle();
+    TEST_ASSERT(drawsText(ops, "Legacy") && !drawsPart(ops, "Legacy,"));
+    TEST_ASSERT(s.click("ask_model") && !s.b.has("askm_effort_low"));
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1169,4 +1201,5 @@ void testDeskpal() {
     testDeskpalBoxOwnPictures();
     testDeskpalQueue();
     testDeskpalBoxNextQuestions();
+    testDeskpalBoxModelEffort();
 }

@@ -20,6 +20,24 @@ const HelpPlace* placeOf(const std::string& id) {
     return nullptr;
 }
 
+const char* effortLabel(ai::Effort e) {
+    switch (e) {
+        case ai::Effort::Low:    return "Low";
+        case ai::Effort::Medium: return "Medium";
+        case ai::Effort::High:   return "High";
+        case ai::Effort::XHigh:  return "Extra high";
+        case ai::Effort::Max:    return "Max";
+        case ai::Effort::None:   return "";
+    }
+    return "";
+}
+
+ai::Effort effectiveEffort(const std::vector<ai::Effort>& has, ai::Effort wanted) {
+    if (has.empty()) return ai::Effort::None;
+    const auto above = std::upper_bound(has.begin(), has.end(), wanted);
+    return above == has.begin() ? has.front() : *std::prev(above);
+}
+
 } // namespace
 
 // ---- Its place
@@ -271,14 +289,27 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
             head = std::to_string(u.questions) + (u.questions == 1 ? " question, " : " questions, ") + std::to_string(u.tokensIn + u.tokensOut) + " tokens since CppDesk was started";
         }
         const std::vector<ai::AiModel> models = ai_->models();
+        const ai::AiModel* active = nullptr;
         for (const ai::AiModel& m : models) {
+            const bool on = chosen.empty() ? &m == &models.front() : m.id == chosen;
+            if (on) active = &m;
             items.push_back({ "askm_model_" + m.id, m.name, false, [this, field, id = m.id]() {
                 ai::AiChoice c = ai_->choice();
                 c.*field = id;
                 ai_->choose(c);
-            }, head, chosen.empty() ? &m == &models.front() : m.id == chosen });
+            }, head, on });
         }
         if (!chosen.empty() && std::none_of(items.begin(), items.end(), [](const MenuEntry& e) { return e.checked; })) items.push_back({ "askm_model_now", chosen, false, []() {}, head, true });
+        if (active && !active->efforts.empty()) {
+            const ai::Effort cur = effectiveEffort(active->efforts, ai_->choice().effort);
+            for (const ai::Effort e : active->efforts) {
+                items.push_back({ std::string("askm_effort_") + ai::effortWord(e), effortLabel(e), false, [this, e]() {
+                    ai::AiChoice c = ai_->choice();
+                    c.effort = e;
+                    ai_->choose(c);
+                }, "Effort", e == cur });
+            }
+        }
     }
     return items;
 }
