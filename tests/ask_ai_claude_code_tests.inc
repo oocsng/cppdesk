@@ -372,7 +372,7 @@ void testCodeQuestion() {
     for (const char* never : { "id_rsa", "whoami", "why?", "me@example.com" }) TEST_ASSERT(line.find(never) == std::string::npos);
 
     a.turns.back().picture->png.assign(8000000, 1);   // more than Claude Code takes
-    TEST_ASSERT(d.ask(a).fail == AiFail::NotAccepted && d.questions() == 2);
+    TEST_ASSERT(d.ask(a).fail == AiFail::TooLong && d.questions() == 2);
     ai::AiChoice c = d.ai->choice();
     c.claudeCodeModel = "opus";
     d.ai->choose(c);

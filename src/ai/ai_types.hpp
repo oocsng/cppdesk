@@ -55,6 +55,8 @@ struct AiPicture {
 
 constexpr size_t kMaxOwnPictures = 4;
 constexpr size_t kMaxPictureBytes = 16'000'000;   // PNG, of all pictures that go with a question
+constexpr size_t kMaxPictureBytesOfClaudeCode = 7'000'000;   // it reads 10 MB in all, and base64 makes a third more of them
+constexpr size_t maxPictureBytes(Maker maker, Way way) { return maker == Maker::Claude && way == Way::Account ? kMaxPictureBytesOfClaudeCode : kMaxPictureBytes; }
 
 struct AiTurn {
     std::string question;

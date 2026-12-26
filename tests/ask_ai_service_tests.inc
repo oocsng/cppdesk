@@ -167,9 +167,19 @@ void testDeskpalOwnPictures() {
     TEST_ASSERT(!tooManyPictures(talk));   // the older own one does not go
     talk.turns[0].picture->png.push_back(1);
     TEST_ASSERT(tooManyPictures(talk));    // the older screen does
+    {   // Claude Code reads less
+        CodeDesk code;
+        TEST_ASSERT(code.turnOn().on);
+        const size_t before = code.sent().size();
+        const auto over = code.ask(many(3'000'001, { 4'000'000 }));
+        TEST_ASSERT(over.fail == AiFail::TooLong && over.say.find("picture") != std::string::npos && code.sent().size() == before);
+        TEST_ASSERT(code.ask(many(3'000'000, { 4'000'000 })).fail == AiFail::None && code.sent().size() > before);
+    }
     AiDesk d;
-    TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && d.ai->ask(many(0, { 16'000'001 })) && d.done());
-    TEST_ASSERT(d.got.size() == 1 && d.got[0].fail == AiFail::TooLong && d.got[0].talk == 7 && d.got[0].say.find("picture") != std::string::npos && d.net->count() == 1);
+    TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && d.ai->ask(many(0, { 16'000'000 })) && d.done() && d.net->count() == 2);
+    d.got.clear();
+    TEST_ASSERT(d.ai->ask(many(0, { 16'000'001 })) && d.done());
+    TEST_ASSERT(d.got.size() == 1 && d.got[0].fail == AiFail::TooLong && d.got[0].talk == 7 && d.got[0].say.find("picture") != std::string::npos && d.net->count() == 2);
     d.ai->removeAccount(AiMaker::Claude);
     TEST_ASSERT(d.settled(AiMaker::Claude));
 }

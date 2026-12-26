@@ -100,14 +100,14 @@ bool tooLong(const AiTurn& turn) {
     return over(turn.question) || over(turn.untrusted);
 }
 
-bool tooManyPictures(const AiAsk& ask) {
+bool tooManyPictures(const AiAsk& ask, size_t maxBytes) {
     size_t bytes = 0;
     for (const SentTurn& t : sentTurns(ask)) {
         if (t.own.size() > kMaxOwnPictures) return true;
         if (t.picture) bytes += t.picture->png.size();
         for (const AiPicture* p : t.own) bytes += p->png.size();
     }
-    return bytes > kMaxPictureBytes;
+    return bytes > maxBytes;
 }
 
 std::vector<SentTurn> sentTurns(const AiAsk& ask) {
@@ -484,7 +484,7 @@ public:
         const auto answered = [](const AiTurn& t) { return !t.answer.empty(); };
         if (ask.sumUp ? std::none_of(ask.turns.begin(), ask.turns.end(), answered) : ask.turns.back().question.empty()) return false;
         const bool longText = tooLong(ask.turns.back());
-        if (longText || tooManyPictures(ask)) {
+        if (longText || tooManyPictures(ask, maxPictureBytes(maker, way))) {
             AiUpdate u;
             u.talk = ask.talk;
             u.done = true;

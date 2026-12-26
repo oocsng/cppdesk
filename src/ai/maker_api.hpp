@@ -66,7 +66,7 @@ struct SentTurn {
 };
 std::vector<SentTurn> sentTurns(const AiAsk& ask);
 bool tooLong(const AiTurn& turn);   // it would not be sent in full
-bool tooManyPictures(const AiAsk& ask);
+bool tooManyPictures(const AiAsk& ask, size_t maxBytes = kMaxPictureBytes);
 std::string rulesFor(Subject subject, bool sumUp = false);
 
 // The levels of each model family, in one place: empty for a model that is not in the table
