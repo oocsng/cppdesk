@@ -47,7 +47,9 @@ public:
     // Only lists models. A key that is accepted is kept, and its maker chosen; a refused one is forgotten and the key from
     // before stays. False: one is being tested, or blocked.
     virtual bool testKey(Maker maker, Secret key, bool europe) = 0;
-    // The same with the key that is kept; false: as above, or no key. The first question after a start does it by itself.
+    // That key is not kept, also when it is being saved just now. Neither a question nor listModels ends with it.
+    virtual void stopTest(Maker maker) = 0;
+    // As testKey, but with the key that is kept; false: as above, or no key. The first question after a start does it by itself.
     virtual bool listModels() = 0;
     virtual AiSetup setup(Maker maker) const = 0;
     // The key is not used from now on. When it could not be taken out of its place, setup() still has it as saved.

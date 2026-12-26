@@ -1003,6 +1003,8 @@ private:
     ai::Maker               aiShown_ = ai::Maker::OpenAI;   // the maker on the page; the one in use once it has a key
     bool                    aiEurope_ = false;           // for the key in the box, else for the one that is saved
     bool                    aiTesting_ = false;          // the key in the box is being tested
+    bool                    aiWorking_ = false;          // the service was at work for this maker at the last tick
+    bool                    aiPasted_ = false;           // and was not tested yet: what is said about its paste stays
     bool                    aiAccepted_ = false;         // it was, since the page or its maker was opened
     bool                    aiListed_ = false;           // the models were asked for since their menu was opened
     bool                    aiListSaid_[2] = {};         // by maker: what the service says is about that, not about a key

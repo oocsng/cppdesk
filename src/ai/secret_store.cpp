@@ -495,11 +495,13 @@ std::optional<Secret> SecretStore::load(const std::string& name, bool* unknown) 
 #endif
 }
 
+void SecretStore::forget(const std::string& name) {
+    std::lock_guard<std::mutex> lk(g_memoryMutex);
+    g_memory.erase({ folder_, name });
+}
+
 bool SecretStore::remove(const std::string& name, [[maybe_unused]] bool* unknown) {
-    {
-        std::lock_guard<std::mutex> lk(g_memoryMutex);
-        g_memory.erase({ folder_, name });
-    }
+    forget(name);
 #if defined(_WIN32)
     return removeFiles(folder_, name);
 #elif defined(__linux__)

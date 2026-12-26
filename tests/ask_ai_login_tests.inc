@@ -840,6 +840,26 @@ void testLoginKept() {
         const auto u = d.ai->takeUpdates();
         TEST_ASSERT(!u.empty() && u.back().done && u.back().fail == AiFail::Stopped && d.is(SignIn::None) && d.saved().empty());
     }
+    {   // Taking a key back from its test touches neither a sign-in nor the plan's list of models
+        LoginDesk d;
+        const std::string start = d.ai->startSignIn(false);
+        d.ai->stopTest(AiMaker::OpenAI);
+        TEST_ASSERT(d.ai->account().state == SignIn::Browser && d.back(start).starts_with("HTTP/1.1 200") && d.is(SignIn::IsThisYou));
+        d.ai->stopTest(AiMaker::OpenAI);
+        TEST_ASSERT(d.ai->account().state == SignIn::IsThisYou);
+        d.ai->answerIsThisYou(true);
+        TEST_ASSERT(d.is(SignIn::Done));
+        std::atomic<bool> go{ false };
+        d.net->seen = [&](const ai::HttpRequest& r) { if (r.path == "/v1/models") aiWait([&] { return go.load(); }); };
+        TEST_ASSERT(d.ai->listModels() && aiWait([&] { return d.net->count("/v1/models") == 1; }));
+        TEST_ASSERT(d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false));
+        d.ai->stopTest(AiMaker::OpenAI);
+        TEST_ASSERT(!d.ai->setup(AiMaker::OpenAI).working && d.ai->account().working && d.ai->account().state == SignIn::Done);
+        go = true;
+        TEST_ASSERT(d.is(SignIn::Done) && d.ai->models().size() == 2 && d.ai->way() == AiWay::Account && d.ask(*d.ai).fail == AiFail::None);
+        TEST_ASSERT(d.net->count("/v1/models") == 1 && !d.ai->setup(AiMaker::OpenAI).saved);   // the key was never sent
+        d.net->seen = nullptr;
+    }
     for (const bool safeLater : { false, true }) {   // In memory only: signing out ends the login that counts now, not the one before it
         LoginDesk d;
         d.net->expiresIn = 60;   // renewed before each question

@@ -23,6 +23,7 @@ struct FakeAiService : cppdesk::ai::AiService {
     bool said = false;                          // some of its answer has come
     bool refuseTest = false;                    // testKey() cannot start
     bool testedEurope = false;                  // given with the last of them
+    bool testStopped[2] = {};                   // by stopTest(): what the maker says after it is not heard
     int listed = 0;                             // calls of listModels()
     uint64_t talk = 0;
     bool isBlocked = false;
@@ -45,6 +46,7 @@ struct FakeAiService : cppdesk::ai::AiService {
     }
     // The key test ends
     void tellTest(Maker m, cppdesk::ai::AiFail fail = cppdesk::ai::AiFail::None, cppdesk::ai::Kept kept = cppdesk::ai::Kept::Sealed) {
+        if (testStopped[static_cast<int>(m)]) return;
         auto& s = setups[static_cast<int>(m)];
         s.working = false;
         s.fail = fail;
@@ -72,10 +74,16 @@ struct FakeAiService : cppdesk::ai::AiService {
         if (isBlocked || s.working || refuseTest) return false;
         tested.emplace_back(key.view());
         testedEurope = europe;
+        testStopped[static_cast<int>(m)] = false;
         s.working = true;
         s.fail = cppdesk::ai::AiFail::None;
         s.say.clear();
         return true;
+    }
+    void stopTest(Maker m) override {
+        auto& s = setups[static_cast<int>(m)];
+        testStopped[static_cast<int>(m)] = s.working;
+        s.working = false;
     }
     bool listModels() override {
         if (isBlocked || !ready()) return false;
