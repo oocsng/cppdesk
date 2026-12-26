@@ -99,6 +99,9 @@ int playClaudeCode(int argc, char** argv) {
     for (const auto& e : std::filesystem::recursive_directory_iterator(std::filesystem::current_path())) there += e.path().filename().string() + "\n";
     std::ofstream(dir / "there", std::ios::binary) << there;
     std::ofstream(dir / "in", std::ios::binary | std::ios::trunc);
+#if !defined(_WIN32)
+    if (how("slow", "") != "") for (const int asked : { SIGINT, SIGTERM }) signal(asked, SIG_IGN);   // it ends only when it is made to
+#endif
     const auto tell = [](const std::string& line) { std::cout << line << "\n" << std::flush; };
     if (how("child", "") != "") {
         const std::string me = codeOwnPath().string();
@@ -490,13 +493,30 @@ void testCodeAccount() {
     const std::string other = R"({"email":"work@example.com","subscriptionType":"team"})";
     d.play({ { "version", "2.1.355" }, { "account", other } });
     u = d.ask(aiQuestion("private"));
-    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && u.say.find("address") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.355");
+    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && u.say.find("If another address or rules are set in Claude Code,") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.355");
     TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
     d.start(d.ai->choice());
     d.play({ { "version", "2.1.356" }, { "account", other } });
     u = d.ask(aiQuestion("private"));
     TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.356");
     TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+#if !defined(_WIN32)   // on Windows it is gone at once, so there is no such moment to hit
+    {   // Stopped while the program with the new account is ending: the person never saw the words, so they are said at the next question
+        CodeDesk slow;
+        TEST_ASSERT(slow.turnOn().on);
+        slow.play({ { "account", other }, { "slow", "1" } });
+        std::filesystem::remove(slow.bin / "in");
+        TEST_ASSERT(slow.ai->ask(aiQuestion("private")) && aiWait([&] { return slow.file("in").find("initialize") != std::string::npos; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));   // it is ended for 800 ms
+        TEST_ASSERT(slow.running() == 1);
+        slow.ai->stop(7);
+        TEST_ASSERT(aiWait([&] { return slow.running() == 0; }, 3000));
+        slow.ai->takeUpdates();
+        slow.play({ { "account", other } });
+        u = slow.ask(aiQuestion("private"));
+        TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && slow.file("in").find("private") == std::string::npos);
+    }
+#endif
     // Credits that the check of an update hears of are shown too, and belong to that account only
     d.play({ { "version", "2.1.357" }, { "account", other }, { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } });
     u = d.ask(aiQuestion("private"));

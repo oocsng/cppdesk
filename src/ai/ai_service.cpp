@@ -820,9 +820,9 @@ private:
         {
             std::lock_guard<std::mutex> lk(mu_);
             nowCredits(run);
-            if (u.fail == AiFail::SendAgain) {
+            if (u.fail == AiFail::SendAgain && !job.stop->asked) {   // stopped: tell() drops the words, so the person did not see it
                 codeWho_ = run.who;
-                u.say = "Nothing was sent yet. Claude Code uses " + whoWithCredits(run.who) + ". Another address or rules set in Claude Code hold here too, so others may see your questions. Press Send again if that is right.";
+                u.say = sendAgainText(whoWithCredits(run.who));
             }
         }
         tell(job, std::move(u));
@@ -1244,6 +1244,10 @@ std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, Ai
 }
 
 } // namespace detail
+
+std::string sendAgainText(const std::string& who) {
+    return "Nothing was sent yet. Claude Code uses " + who + ". If another address or rules are set in Claude Code, they hold here too, and others may see your questions. Press Send again if that is right.";
+}
 
 std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::path keys) {
     return detail::makeAiService(systemHttpsClient(), std::move(choice), std::move(keys));
