@@ -51,7 +51,9 @@ public:
     void releaseModifiers(uint64_t deskId);                 // deskId 0 = all
     void sendMouseMoveTo(uint64_t deskId, float nx, float ny);
     void sendMouseButtonTo(uint64_t deskId, MouseButtonId b, bool isDown, float nx, float ny);
-    void pushClipboardToAll();
+    // Ctrl+V on every PC: each gets this PC's text before the V, and no V when its text did not go, or it would paste
+    // what it copied last. With no text here (files, a picture) V is all they get. False when the clipboard could not be read.
+    bool pasteToAll(uint16_t scan, bool isExtended);
     TextNotSent takeTextNotSent();                         // see ClipboardManager::takeTextNotSent
     size_t sendFileToAll(const std::string& path);          // returns how many PCs it was queued to
     bool sendFileTo(uint64_t deskId, const std::string& path);

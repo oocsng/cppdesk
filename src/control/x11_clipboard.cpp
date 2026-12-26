@@ -129,6 +129,8 @@ X11Clipboard::X11Clipboard() {
     prop_ = XInternAtom(dpy_, "CPPDESK_CLIPBOARD", False);
     uriList_ = XInternAtom(dpy_, "text/uri-list", False);
     gnomeFiles_ = XInternAtom(dpy_, "x-special/gnome-copied-files", False);
+    passwordHint_ = XInternAtom(dpy_, "x-kde-passwordManagerHint", False);
+    timestamp_ = XInternAtom(dpy_, "TIMESTAMP", False);
     XSelectInput(dpy_, win_, PropertyChangeMask);   // INCR replies arrive as property changes
     fetchWorker_ = std::thread([this] { runFetchWorker(); });
     thread_ = std::thread([this] { run(); });
@@ -182,6 +184,7 @@ bool X11Clipboard::setText(const std::string& utf8) {
     {
         std::lock_guard<std::mutex> lock(m_);
         ours_ = utf8;
+        ++copies_;
         files_ = nullptr;
         owned_ = true;
     }
@@ -224,22 +227,43 @@ void X11Clipboard::clearFiles() {
     XFlush(dpy_);
 }
 
-std::optional<std::vector<std::string>> X11Clipboard::getFiles(int timeoutMs) {
+std::optional<std::vector<std::string>> X11Clipboard::getFiles(int timeoutMs, bool* noAnswer) {
     if (!dpy_) return std::nullopt;
-    if (XGetSelectionOwner(dpy_, clip_) == win_) return std::nullopt;   // our own text or the peer's files
-    auto list = request(uriList_, timeoutMs);
+    const unsigned long from = owner();
+    if (from == win_) return std::nullopt;   // our own text or the peer's files
+    // An app has quit; another may be about to offer what it left. At the start of a session that then counts as new.
+    if (from == None && noAnswer) *noAnswer = true;
+    if (from == None) return std::nullopt;
+    auto list = request(uriList_, timeoutMs, noAnswer);
     if (!list) return std::nullopt;
     auto paths = pathsFromUriList(*list);
     if (paths.empty()) return std::nullopt;
     return paths;
 }
 
-std::optional<std::string> X11Clipboard::getText(int timeoutMs) {
+std::optional<std::string> X11Clipboard::getText(int timeoutMs, bool* noAnswer) {
     if (!dpy_) return std::nullopt;
-    return request(utf8_, timeoutMs);
+    return request(utf8_, timeoutMs, noAnswer);
 }
 
-std::optional<std::string> X11Clipboard::request(unsigned long target, int timeoutMs) {
+unsigned long X11Clipboard::owner() { return dpy_ ? XGetSelectionOwner(dpy_, clip_) : 0; }
+
+uint64_t X11Clipboard::copiedAt(int timeoutMs) {
+    if (!dpy_) return 0;
+    if (owner() == win_) {
+        std::lock_guard<std::mutex> lock(m_);
+        return copies_;
+    }
+    const std::string at = request(timestamp_, timeoutMs).value_or("");
+    return !at.empty() && at.find_first_not_of("0123456789") == std::string::npos ? std::stoull(at) : 0;
+}
+
+bool X11Clipboard::holdsPassword(int timeoutMs) {
+    if (!dpy_ || XGetSelectionOwner(dpy_, clip_) == win_) return false;
+    return request(passwordHint_, timeoutMs).value_or("").starts_with("secret");
+}
+
+std::optional<std::string> X11Clipboard::request(unsigned long target, int timeoutMs, bool* noAnswer) {
     // One request at a time: replies share one property and one reply slot.
     std::lock_guard<std::mutex> one(getMutex_);
     // Ask the server: our SelectionClear may not have been handled yet when another app has just copied.
@@ -259,6 +283,7 @@ std::optional<std::string> X11Clipboard::request(unsigned long target, int timeo
     pendingTarget_ = 0;
     incoming_ = false;
     incomingText_.clear();
+    if (!got && noAnswer) *noAnswer = true;
     if (!got) return std::nullopt;
     return reply_;
 }
@@ -431,6 +456,8 @@ void X11Clipboard::run() {
                     incr = type == incr_;
                     if (!incr && format == 8 && data && count <= kMaxIncrIncomingBytes) {
                         text.emplace(reinterpret_cast<char*>(data), count);
+                    } else if (!incr && format == 32 && data && count == 1 && ev.xselection.target == timestamp_) {
+                        text = std::to_string(*reinterpret_cast<unsigned long*>(data) & 0xFFFFFFFFul);   // Xlib gives 32 bits as a long
                     }
                 }
                 if (data) XFree(data);

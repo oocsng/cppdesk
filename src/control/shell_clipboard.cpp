@@ -164,7 +164,10 @@ bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFi
     }
 
     HANDLE hDrop = GetClipboardData(CF_HDROP);
-    if (!hDrop) return false;
+    if (!hDrop) {   // the app that copied them has not handed them over
+        if (outBusy) *outBusy = true;
+        return false;
+    }
 
     HDROP h = static_cast<HDROP>(hDrop);
     UINT count = DragQueryFileW(h, 0xFFFFFFFF, nullptr, 0);
@@ -352,14 +355,15 @@ std::optional<std::vector<std::string>> fetchOffered(uint64_t generation) {
 
 } // namespace
 
-bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths) {
+bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFiles, std::vector<std::wstring>& outFullPaths,
+                                            [[maybe_unused]] bool* outBusy) {
     outFiles.clear();
     outFullPaths.clear();
     std::vector<std::string> paths;
 #if defined(__APPLE__)
     if (!macClipboardGetFiles(paths)) return false;
 #elif defined(__linux__)
-    auto copied = X11Clipboard::instance().getFiles();
+    auto copied = X11Clipboard::instance().getFiles(500, outBusy);
     if (!copied) return false;
     paths = std::move(*copied);
 #else

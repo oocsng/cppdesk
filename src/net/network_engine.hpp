@@ -390,7 +390,15 @@ public:
     bool requestSetVirtualDisplayMode(uint32_t displayId, uint32_t width, uint32_t height, uint32_t refreshRate);
 
     bool isClipboardSyncEnabled() const { return clipboardSyncEnabled_.load(); }
-    void setClipboardSyncEnabled(bool enabled) { clipboardSyncEnabled_.store(enabled); }
+    void setClipboardSyncEnabled(bool enabled) {
+        if (enabled && !clipboardSyncEnabled_.load()) startOfClipboardSession();   // what was copied while it was off stays here
+        clipboardSyncEnabled_.store(enabled);
+    }
+    // The last session tab was closed, or the person ended the session. While someone views this PC the history stays, and
+    // goes with that session.
+    void forgetClipboardHistory() {
+        if (!hostSessionStatus().active) clipboardManager_.history().clear();
+    }
     ClipboardHistoryManager& clipboardHistory() { return clipboardManager_.history(); }
     const ClipboardHistoryManager& clipboardHistory() const { return clipboardManager_.history(); }
 
@@ -409,7 +417,9 @@ public:
                      float dropNx = 0.0f, float dropNy = 0.0f,
                      SessionTarget target = SessionTarget::Auto);
     bool cancelFileTransfer(uint32_t transferId, SessionTarget target);   // target: the item's session
-    bool pushLocalClipboardNow(std::string txt = ClipboardManager::getClipboardUtf8());   // false when the text is too long for some connected desk
+    // False when the text is a key, or too long for some connected desk. isPassword: for a caller that has looked already
+    bool pushLocalClipboardNow(std::string txt = ClipboardManager::getClipboardUtf8(), std::optional<bool> isPassword = std::nullopt);
+    bool offerClipboardFilesNow();   // false when there are no copied files, or the other side could not fetch them
     bool sendChatMessage(const std::string& text);
     bool sendChatImage(const std::vector<uint8_t>& jpegData, uint32_t w, uint32_t h, const std::string& caption = "");
     std::vector<ChatMessageEntry> chatMessages() const;
@@ -935,6 +945,10 @@ private:
     bool peerCanTakeText(const std::string& text, const std::atomic<bool>& peerTakesLongText);   // else notes why not
     std::atomic<uint32_t>                      clipboardTextId_{0};
     // The next packet of a session's waiting text; drops the text once a newer copy exists or sending is turned off
+    void startOfClipboardSession() {   // see ClipboardManager::startOfSession
+        clipboardManager_.startOfSession();
+        clipFileMgr_.startOfSession();
+    }
     std::optional<std::vector<uint8_t>> nextClipboardPacket(ClipboardTextSender& waiting, uint8_t permissions);
     std::atomic<bool>                          localIsOutdated_{false};
     std::atomic<bool>                          remoteIsOutdated_{false};
