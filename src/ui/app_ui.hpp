@@ -1019,8 +1019,7 @@ private:
     bool                    aiKeyNoteBad_ = false;
     std::string             aiKeyHash_;                  // SHA-256 of the last key that was on the clipboard
     bool                    aiPageWasOpen_ = false;
-    struct ClipboardPause {};                            // shortcut: does nothing until ClipboardManager::Pause takes its place
-    std::optional<ClipboardPause> aiClipHold_;           // while there is one, no copied text goes to or comes from any session
+    std::optional<ClipboardManager::Pause> aiClipHold_;  // while there is one, no copied text goes to or comes from any session
     uint64_t                aiClipLookMs_ = 0;
     bool                    aiVisitorHadInput_ = false;  // this visit: not paired, and may use mouse and keyboard
     bool                    aiVisitCard_ = false;

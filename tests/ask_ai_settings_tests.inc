@@ -432,6 +432,111 @@ void testAiPageLeft() {
     TEST_ASSERT(t.b.app->clipboardHeldForTest());
 }
 
+// While the page is open nothing copied is sent and nothing that arrives is placed; what was copied then stays here
+void testAiPageStopsSessions() {
+    AiBench t(5627);
+    FixHHost me(4985);
+    me.net->setClipboardSyncEnabled(true);
+    TEST_ASSERT(me.net->start());
+    FixHWire viewer;
+    TEST_ASSERT(viewer.loginAsViewer(me.net->hostListenPort()));
+    auto quiet = [&] { return !viewer.waitFor(PacketType::CLIPBOARD_TEXT, 1800); };
+    auto sent = [&](const std::string& text) {
+        return fixICopyText(text) && viewer.waitFor(PacketType::CLIPBOARD_TEXT, 4000, [&](const std::vector<uint8_t>& p) { return ByteReader(p).readString() == text; });
+    };
+    ByteWriter theirs;
+    theirs.writeString("from the other computer");
+
+    TEST_ASSERT(fixICopyText("copied on the page") && viewer.send(PacketType::CLIPBOARD_TEXT, theirs.buffer()));
+    TEST_ASSERT(quiet() && ClipboardManager::getClipboardUtf8() == "copied on the page");
+    TEST_ASSERT(t.b.click("sett_page_glide"));
+    t.tick();
+    TEST_ASSERT(quiet() && sent("copied after it"));
+    TEST_ASSERT(viewer.send(PacketType::CLIPBOARD_TEXT, theirs.buffer()));
+    TEST_ASSERT(fixIWait([] { return ClipboardManager::getClipboardUtf8() == "from the other computer"; }, 4000));
+
+    // A key that was pasted stays here, also when the page is left at once and it is copied again
+    TEST_ASSERT(t.b.click("sett_page_ai"));
+    t.tick();
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(t.b.click("sett_page_glide"));
+    t.tick();
+    TEST_ASSERT(quiet() && fixICopyText(kOpenAiKey) && quiet() && !askAiKept(me.net->clipboardManager(), kOpenAiKey));
+    viewer.close();
+    me.net->stop();
+}
+
+// Also a key without the usual shape of one, with or without the line end that was copied with it
+void testAiPastedKeyBlocked() {
+    const std::string plain = "sk-test-only-small-words-here";
+    AiBench t(5628);
+    ClipboardManager& clip = t.b.net->clipboardManager();
+    TEST_ASSERT(!looksLikeApiKey(plain));
+    clip.history().addItem(plain, false);   // copied in a session, before the page was opened
+    TEST_ASSERT(askAiKept(clip, plain));
+    TEST_ASSERT(drawsText(t.paste(plain + "\r\n"), kKeyDots) && !askAiKept(clip, plain));
+    TEST_ASSERT(t.b.click("sett_page_glide"));
+    t.tick();
+    TEST_ASSERT(askAiPolled(clip).empty());
+    for (const std::string& text : { plain + "\r\n", plain }) {
+        TEST_ASSERT(fixICopyText(text) && askAiPolled(clip).empty() && clip.takeTextNotSent() == TextNotSent::Key && !askAiKept(clip, text));
+    }
+    TEST_ASSERT(fixICopyText("something else") && askAiPolled(clip) == "something else");
+}
+
+#if defined(_WIN32)
+// Text that waits because another program had the clipboard open is not written over a key
+void testAiWaitingTextSparesKey() {
+    AiBench t(5629);
+    ClipboardManager& clip = t.b.net->clipboardManager();
+    auto show = [&](const char* page) {
+        TEST_ASSERT(t.b.click(page));
+        t.tick();
+    };
+    show("sett_page_glide");
+    askAiPolled(clip);
+    for (const bool pasted : { false, true }) {
+        TEST_ASSERT(fixICopyText(kOpenAiKey));
+        askAiPolled(clip);
+        askAiWhileHeld([&] { clip.applyRemoteClipboard("waits for the clipboard"); });
+        show("sett_page_ai");
+        TEST_ASSERT(askAiPolled(clip).empty() && ClipboardManager::getClipboardUtf8() == kOpenAiKey);
+        if (pasted) {
+            t.b.click("field_ai_key");
+            t.b.app->onText("\x16");
+            TEST_ASSERT(drawsText(t.b.settle(), kKeyDots));
+        }
+        // Left while yet another program has it open: that it cannot be read does not mean that the key is gone
+        if (pasted) show("sett_page_glide");
+        else askAiWhileHeld([&] { show("sett_page_glide"); });
+        TEST_ASSERT(ClipboardManager::syncPaused() != pasted);
+        for (int i = 0; i < 3; ++i) TEST_ASSERT(askAiPolled(clip).empty());
+        TEST_ASSERT(ClipboardManager::getClipboardUtf8() == (pasted ? "" : kOpenAiKey));
+    }
+}
+#endif
+
+// The sessions go on however the page is left
+void testAiPauseEnds() {
+    {
+        AiBench t(5630);
+        auto left = [&](const std::function<void(bool)>& leave) {
+            TEST_ASSERT(ClipboardManager::syncPaused());
+            leave(true);
+            t.tick();
+            TEST_ASSERT(!ClipboardManager::syncPaused());
+            leave(false);
+            t.tick();
+        };
+        left([&](bool go) { t.b.click(go ? "sett_page_glide" : "sett_page_ai"); });
+        left([&](bool go) { t.b.app->switchTabForTest(go ? ActiveTab::Dashboard : ActiveTab::Settings); });
+        left([&](bool go) { t.b.shell.presence = go ? ui::WindowPresence::Hidden : ui::WindowPresence::Shown; });
+        left([&](bool go) { t.b.app->showGuestForTest(go ? "Someone" : "", PERM_CLIPBOARD); });
+        TEST_ASSERT(ClipboardManager::syncPaused());
+    }
+    TEST_ASSERT(!ClipboardManager::syncPaused());   // closed
+}
+
 // While the service does something else than a test, the page does not speak of one
 void testAiServiceBusy() {
     AiBench t(5619);
@@ -745,6 +850,12 @@ void testAskAiSettings() {
     testAiKeyTakenBackReal();
     testAiHoldsClipboard();
     testAiPageLeft();
+    testAiPageStopsSessions();
+    testAiPastedKeyBlocked();
+#if defined(_WIN32)
+    testAiWaitingTextSparesKey();
+#endif
+    testAiPauseEnds();
     testAiServiceBusy();
     testAiKeyKeptNotUsable();
     testAiKeyNowhere();
