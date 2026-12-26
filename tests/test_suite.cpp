@@ -13396,6 +13396,11 @@ void testOsAssignedPorts() {
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
 #include "tour_tests.inc"
+#if defined(__linux__)
+#undef None   // Xlib's, which collide with ai::AiFail::None, ai::Json::Kind::Bool and ai::NetError::BadRequest from here on
+#undef Bool
+#undef BadRequest
+#endif
 #include "ask_ai_help_tests.inc"
 #include "qol_home_tests.inc"
 #include "qol_session_tests.inc"
