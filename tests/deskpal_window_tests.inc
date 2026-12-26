@@ -313,6 +313,14 @@ void testClipboardPicture() {
     const Bytes got = ClipboardManager::getClipboardPicture();
     TEST_ASSERT(got.size() >= png.size() && std::equal(png.begin(), png.end(), got.begin()));
 
+    // Over 31 MB: refused before copying
+    {
+        Bytes huge(31u * 1024u * 1024u + 64u, 0);
+        std::memcpy(huge.data(), png.data(), png.size());
+        copy([&] { putOnClipboard(RegisterClipboardFormatW(L"PNG"), huge.data(), huge.size()); });
+        TEST_ASSERT(ClipboardManager::getClipboardPicture().empty());
+    }
+
     // A bitmap: 24 bits, from the bottom up, rows filled to four bytes; then one with the see-through byte left at 0, as many programs do
     std::string why;
     Bytes shown, dib(sizeof(BITMAPINFOHEADER));

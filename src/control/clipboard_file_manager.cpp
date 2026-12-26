@@ -517,6 +517,7 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
 }
 
 std::vector<uint8_t> ClipboardManager::getClipboardPicture() try {
+    constexpr size_t kMaxPictureBytes = 31u * 1024u * 1024u;   // as X11: capped before copying
     static const UINT png = RegisterClipboardFormatW(L"PNG");
     std::vector<uint8_t> out;
     int w = 0, h = 0;
@@ -524,8 +525,10 @@ std::vector<uint8_t> ClipboardManager::getClipboardPicture() try {
         const OpenedClipboard clipboard(8);
         if (!clipboard) return {};
         if (const HANDLE data = IsClipboardFormatAvailable(png) ? GetClipboardData(png) : nullptr) {
+            const size_t size = GlobalSize(data);
+            if (size > kMaxPictureBytes) return {};
             if (const auto* bytes = static_cast<const uint8_t*>(GlobalLock(data))) {
-                out.assign(bytes, bytes + GlobalSize(data));
+                out.assign(bytes, bytes + size);
                 GlobalUnlock(data);
             }
             if (!out.empty()) return out;
