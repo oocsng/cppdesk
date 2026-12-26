@@ -1258,18 +1258,29 @@ void CppDeskWindow::close() {
     }
 }
 
-int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir) {
-    constexpr int kWidth = 1280, kHeight = 800;
+int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                                  int width, int height, int textSize) {
+    if ((width != 0 || height != 0) && (width < 640 || width > 3840 || height < 480 || height > 2160)) return 0;
+    if (textSize < -1 || textSize > 3) return 0;
+    const float dipW = width > 0 ? static_cast<float>(width) : 1280.0f;
+    const float dipH = height > 0 ? static_cast<float>(height) : 800.0f;
+    const float scale = textSize >= 0 ? textScale(static_cast<uint8_t>(textSize), 1.5f) : 1.0f;
+    const int pxW = static_cast<int>(std::lround(dipW * scale)), pxH = static_cast<int>(std::lround(dipH * scale));
+    if (textSize >= 0) {
+        AppSettings s = identity.settings();
+        s.textSize = static_cast<uint8_t>(textSize);
+        identity.updateSettings(s);
+    }
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
     LinuxShell shell(nullptr, true);
     int written = 0;
     std::string timings;   // average frame time per state
     for (const auto& name : AppUi::snapshotStateNames()) {
-        cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kWidth, kHeight);
+        cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pxW, pxH);
         {
             ui::CairoCanvas canvas;   // outlives the screens, which free their images through it
-            canvas.attach(surface, 1.0f);
+            canvas.attach(surface, scale);
             AppUi app(identity, network, shell, "");
             app.applySnapshotState(name);
             // Settle every spring at a fixed step, as the Windows snapshots do.
@@ -1277,7 +1288,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
             double drawMs = 0.0;
             for (int frame = 0; frame < kFrames; ++frame) {
                 const auto t0 = Clock::now();
-                app.render(canvas, kWidth, kHeight, 1.0 / 60.0);
+                app.render(canvas, dipW, dipH, 1.0 / 60.0);
                 if (frame >= kTimedFrom) drawMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             }
             char line[96];

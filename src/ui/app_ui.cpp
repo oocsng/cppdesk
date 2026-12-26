@@ -159,7 +159,10 @@ void AppUi::setNotes(const std::string& text) {
 void AppUi::switchTab(ActiveTab newTab) {
     if (activeTab_ == newTab) return;
     settingsAsk_.clear();
-    if (newTab == ActiveTab::Settings) settingsBack_ = activeTab_;
+    if (newTab == ActiveTab::Settings) {
+        settingsBack_ = activeTab_;
+        if (panelOpen_ && contentWidth() < 640.0f) closePanel();
+    }
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab
         if (fleetKeepOnLeave_ && fleet_.size() > 0) {
@@ -2077,11 +2080,16 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     const float pad = 6.0f, groupH = 27.0f;
     float w = 212.0f;
     for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.label, ui::FontRole::Body)) + 2.0f * pad + 20.0f + (e.checked ? 24.0f : 0.0f)));
-    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.group, ui::FontRole::Small)) + 2.0f * pad + 12.0f));
+    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.group, ui::FontRole::Small)) + 2.0f * pad + 20.0f));
     const bool sep = items.back().danger;
-    float groups = 0.0f;
-    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
-    const float fixedH = pad * 2.0f + groupH * groups + (sep ? 9.0f : 0.0f);
+    const float textW = w - 2.0f * pad - 20.0f;
+    auto groupWraps = [&](const std::string& g) { return canvas_->measureTextWidth(g, ui::FontRole::Small) > textW; };
+    auto groupHeight = [&](const std::string& g) {
+        return groupWraps(g) ? std::max(groupH, std::ceil(canvas_->measureTextBlock(g, ui::FontRole::Tooltip, textW).y) + 12.0f) : groupH;
+    };
+    float groupsH = 0.0f;
+    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groupsH += groupHeight(items[i].group);
+    const float fixedH = pad * 2.0f + groupsH + (sep ? 9.0f : 0.0f);
     const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
     const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
@@ -2106,8 +2114,10 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     for (const auto& e : items) {
         if (e.group != group) {
             group = e.group;
-            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad, y + groupH }, ui::FontRole::Small, COL_TEXT_MUTED);
-            y += groupH;
+            const float gh = groupHeight(group);
+            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad - 10.0f, y + gh },
+                     groupWraps(group) ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_MUTED);
+            y += gh;
         }
         if (e.danger) {
             fillRoundRect({ menu.left + 10.0f, y + 4.0f, menu.right - 10.0f, y + 5.0f }, 0.0f, COL_BORDER);
@@ -7085,7 +7095,8 @@ void AppUi::answerWelcome(bool tour) {
 
 void AppUi::startTour() {
     if (tourStep_ >= 0 || guideMustWait()) return;
-    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_ };
+    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_, panelOpen_ };
+    if (panelOpen_) closePanel();
     showFileDrawer_ = homeGridSelect_ = false;
     focusedField_ = FocusedField::None;
     tourW_ = 0.0f;
@@ -7133,6 +7144,7 @@ void AppUi::endTour() {
     sideScroll_ = tourReturn_.sideScroll;
     showFileDrawer_ = tourReturn_.drawer;
     homeGridSelect_ = tourReturn_.gridSelect;
+    if (tourReturn_.panelOpen && !panelOpen_) togglePanel();
     focusedField_ = tourReturn_.focus;
 }
 
@@ -11058,6 +11070,9 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "ask_picture", "ask_notes", "ask_answer", "ask_error", "help_ask", "ask_picture_dark", "ask_answer_dark", "help_ask_dark",
              "ask_plan", "ask_plan_limit", "ask_sign_in", "help_ask_plan", "ask_plan_dark", "ask_plan_limit_dark",
              "settings_claude_code", "settings_claude_code_on", "ask_claude_code", "ask_claude_code_again", "settings_claude_code_dark", "settings_claude_code_on_dark",
+             "deskpal_home", "deskpal_home_dark", "deskpal_home_ready", "deskpal_home_ready_dark", "deskpal_session", "deskpal_session_dark",
+             "deskpal_menu_maker", "deskpal_menu_maker_dark", "deskpal_menu_plus", "deskpal_menu_plus_dark", "deskpal_menu_model", "deskpal_menu_model_dark",
+             "deskpal_hidden_side", "deskpal_hidden_side_dark", "deskpal_fullscreen", "deskpal_fullscreen_dark", "deskpal_locked", "deskpal_locked_dark",
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
              "dashboard_mic_on" };
@@ -11194,7 +11209,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     } else if (name.starts_with("tour_")) {
         activeTab_ = ActiveTab::Dashboard;
         startTour();
-        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 4 : static_cast<int>(tourSteps().size()) - 1);
+        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 5 : static_cast<int>(tourSteps().size()) - 1);
     } else if (name == "help" || name == "help_none") {
         activeTab_ = ActiveTab::Dashboard;
         openHelp();
@@ -11210,7 +11225,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         userMenu_ = true;
     } else if (name == "sidebar_collapsed") {
         activeTab_ = ActiveTab::Dashboard;
-    } else if (name.starts_with("ask_") || name.starts_with("help_ask") || name.starts_with("settings_claude_code")) {
+    } else if (name.starts_with("ask_") || name.starts_with("help_ask") || name.starts_with("settings_claude_code") || name.starts_with("deskpal_")) {
         applyAskSnapshot(name);
     } else if (name == "home_more_menu") {
         activeTab_ = ActiveTab::Dashboard;

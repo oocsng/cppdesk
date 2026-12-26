@@ -317,6 +317,163 @@ void testDeskpalVisitor() {
     }
 }
 
+// Settings with the panel open: under 640 content width, Settings closes the panel and opening the panel leaves Settings
+void testDeskpalSettingsNarrow() {
+    // Panel open on Home at 900 wide -> opening Settings closes the panel and it stays closed after Back
+    for (int way = 0; way < 4; ++way) {
+        AskBench s(5813, "home_desks");
+        s.b.w = 900.0f;
+        s.b.h = 600.0f;
+        if (way == 2) s.ai->setups[0].saved = s.ai->setups[1].saved = false;   // Connect button in choice
+        s.b.settle();
+        TEST_ASSERT(s.click("side_deskpal") && s.b.app->panelOpen() && s.b.app->contentWidth() < 640.0f);
+        if (way == 0) {
+            s.b.app->switchTabForTest(ActiveTab::Settings);
+            s.b.settle();
+        } else if (way == 1) {   // Show me -> a Settings place
+            s.b.app->showPlace("theme");
+            s.b.settle();
+        } else if (way == 2) {   // Connect in the panel
+            TEST_ASSERT(s.click("ask_connect"));
+        } else {                 // Settings in the maker menu
+            TEST_ASSERT(s.click("ask_menu") && s.click("askm_settings"));
+        }
+        TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && !s.b.app->panelOpen());
+        if (way == 1) s.b.app->endTour();
+        s.b.settle();
+        TEST_ASSERT(s.click("side_back") && s.b.app->activeTabForTest() == ActiveTab::Dashboard && !s.b.app->panelOpen());
+    }
+
+    // Opening the panel while Settings is narrow leaves Settings for the page it came from
+    for (const bool fromSession : { false, true }) {
+        UiBench b(5814, fromSession ? "session_view" : "home_desks");
+        b.w = 900.0f;
+        b.h = 600.0f;
+        b.settle();
+        if (fromSession) {
+            TEST_ASSERT(b.click("sess_sidebar"));
+            b.settle();
+            TEST_ASSERT(b.openSettings());
+        } else {
+            TEST_ASSERT(b.openSettings());
+        }
+        b.settle();
+        TEST_ASSERT(b.app->activeTabForTest() == ActiveTab::Settings && !b.app->panelOpen());
+        TEST_ASSERT(b.click("side_deskpal") && b.app->panelOpen());
+        TEST_ASSERT(b.app->activeTabForTest() == (fromSession ? ActiveTab::RemoteSession : ActiveTab::Dashboard));
+    }
+
+    // Exact boundary: 1023 -> 639 (closes), 1024 -> 640 (stays), and when the window can widen at 900 it stays
+    for (const float w : { 1023.0f, 1024.0f }) {
+        UiBench b(5815, "home_desks");
+        b.w = w;
+        b.settle();
+        TEST_ASSERT(b.click("side_deskpal"));
+        b.app->switchTabForTest(ActiveTab::Settings);
+        b.settle();
+        TEST_ASSERT(b.app->panelOpen() == (w >= 1024.0f));
+    }
+    UiBench wide(5816, "home_desks");
+    wide.w = 900.0f;
+    wide.settle();
+    TEST_ASSERT(wide.openSettings());
+    wide.settle();
+    wide.shell.widens = true;
+    TEST_ASSERT(wide.click("side_deskpal") && wide.app->panelOpen() && wide.app->activeTabForTest() == ActiveTab::Settings);
+}
+
+// Task manager open, Deskpal's details wanted, drawer closed: the details are asked for again
+void testDeskpalDetailsAfterTaskManager() {
+    AskBench s(5817);
+    NetworkEngine& net = *s.b.net;
+    net.setClipboardSyncEnabled(false);
+    TEST_ASSERT(net.startViewerOnly());
+    FixHListener l;
+    FixHWire host;
+    TEST_ASSERT(fixL_ConnectToFake(net, l, host));
+    const auto tick = [&] {
+        s.b.app->showViewerStateForTest(net.viewerStats().state);
+        s.tick();
+    };
+    const auto waitDiag = [&](uint8_t want) {
+        return host.waitFor(PacketType::DIAGNOSTICS_REQ, 5000, [want](const std::vector<uint8_t>& p) { return p.size() == 1 && p[0] == want; });
+    };
+    tick();
+    TEST_ASSERT(s.click("sess_more") && s.click("sess_taskmgr"));
+    tick();
+    TEST_ASSERT(waitDiag(1));
+    TEST_ASSERT(s.click("sess_deskpal") && addToAsk(s.b, "details"));
+    tick();
+    TEST_ASSERT(s.click("drawer_close"));
+    TEST_ASSERT(waitDiag(0));
+    tick();
+    TEST_ASSERT(waitDiag(1));
+    SystemDiagnosticsPayload d;
+    d.osVersion = "Windows 11 Pro";
+    net.injectDiagnosticsForTest(d);
+    tick();
+    TEST_ASSERT(drawsPart(s.b.settle(), "Windows 11 Pro"));
+    net.disconnectViewer();
+    net.stop();
+}
+
+// With an AI connected, the tour still closes the panel, restores it afterwards, and never sends anything
+void testDeskpalTourWithAi() {
+    AskBench s(5818, "home_desks");
+    TEST_ASSERT(s.click("side_deskpal") && s.b.app->panelOpen());
+    s.b.app->startTour();
+    TEST_ASSERT(!s.b.app->panelOpen());
+    for (size_t i = 0; i < tourSteps().size(); ++i) {
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->panelOpen());
+        s.b.app->goToTourStep(static_cast<int>(i) + 1);
+    }
+    s.b.settle();
+    TEST_ASSERT(s.b.app->panelOpen() && s.ai->asked.empty());
+}
+
+// The 9 Deskpal snapshot states (and their dark twins) are listed and draw what they name
+void testDeskpalSnapshots() {
+    const auto names = AppUi::snapshotStateNames();
+    const char* const want[] = { "deskpal_home", "deskpal_home_ready", "deskpal_session", "deskpal_menu_maker", "deskpal_menu_plus",
+                                 "deskpal_menu_model", "deskpal_hidden_side", "deskpal_fullscreen", "deskpal_locked" };
+    for (const char* base : want) {
+        for (const std::string name : { std::string(base), std::string(base) + "_dark" }) {
+            TEST_ASSERT(std::find(names.begin(), names.end(), name) != names.end());
+            UiBench b(5819, name);
+            const std::string ops = b.settle();
+            TEST_ASSERT(b.app->panelOpen());
+            if (std::string(base) == "deskpal_home") TEST_ASSERT(b.has("ask_connect") && b.has("ask_pick_claude") && b.has("ask_pick_openai"));
+            else if (std::string(base) == "deskpal_home_ready") TEST_ASSERT(b.has("field_ask_question") && b.has("ask_show_connect") && drawsText(ops, "How can I help, Jane?"));
+            else if (std::string(base) == "deskpal_session") TEST_ASSERT(b.has("field_ask_question") && b.has("ask_plus") && b.has("ask_row_0"));
+            else if (std::string(base) == "deskpal_menu_maker") TEST_ASSERT(b.has("askm_new") && b.has("askm_settings"));
+            else if (std::string(base) == "deskpal_menu_plus") TEST_ASSERT(b.has("askm_part") && b.has("askm_screen") && b.has("askm_details"));
+            else if (std::string(base) == "deskpal_menu_model") {
+                TEST_ASSERT(drawsPart(ops, "tokens since CppDesk was started"));
+                WideCanvas wide;
+                for (int f = 0; f < 4; ++f) b.app->render(wide, b.w, b.h, 1.0 / 60.0);
+                const std::string wops = wide.serialize();
+                const size_t at = wops.find("tokens since CppDesk was started"), bol = wops.rfind('\n', at);
+                const std::string line = wops.substr(bol == std::string::npos ? 0 : bol + 1, wops.find('\n', at) - (bol == std::string::npos ? 0 : bol + 1));
+                float l = 0.0f, t = 0.0f, r = 0.0f, bt = 0.0f;
+                char font[16] = {};
+                TEST_ASSERT(std::sscanf(line.c_str(), "drawText %f %f %f %f %15s", &l, &t, &r, &bt, font) == 5);
+                const std::string text = line.substr(line.find('|') + 1);
+                TEST_ASSERT(std::string(font) == "Small" ? wide.measureTextWidth(text, ui::FontRole::Small) <= r - l + 1.0f
+                                                         : wide.measureTextBlock(text, ui::FontRole::Tooltip, r - l).y <= bt - t + 1.0f);
+            }
+            if (std::string(base).starts_with("deskpal_menu_")) {   // menus stay inside the panel, never over the other screen
+                const auto& regs = b.app->regionsForTest();
+                const auto it = std::find_if(regs.begin(), regs.end(), [](const ClickRegion& c) { return c.id == "askm_menu_absorb"; });
+                TEST_ASSERT(it != regs.end() && it->rect.left >= b.app->contentWidth() + 4.0f && it->rect.right <= b.w - 4.0f);
+            }
+            else if (std::string(base) == "deskpal_hidden_side") TEST_ASSERT(b.id.settings().sidebarCollapsed && b.has("side_deskpal") && b.has("field_ask_question"));
+            else if (std::string(base) == "deskpal_fullscreen") TEST_ASSERT(b.has("island_fs_btn") && b.has("sess_deskpal") && b.has("field_ask_question"));
+            else if (std::string(base) == "deskpal_locked") TEST_ASSERT(drawsText(ops, kAskGuest) && !b.has("field_ask_question"));
+        }
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -328,4 +485,8 @@ void testDeskpal() {
     testDeskpalBox();
     testDeskpalFromHelp();
     testDeskpalVisitor();
+    testDeskpalSettingsNarrow();
+    testDeskpalDetailsAfterTaskManager();
+    testDeskpalTourWithAi();
+    testDeskpalSnapshots();
 }

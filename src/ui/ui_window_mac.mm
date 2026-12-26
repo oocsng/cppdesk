@@ -1190,23 +1190,34 @@ void CppDeskWindow::close() {
     w.appDelegate = nil;
 }
 
-int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir) {
-    constexpr int kWidth = 1280, kHeight = 800;
+int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                                  int width, int height, int textSize) {
+    if ((width != 0 || height != 0) && (width < 640 || width > 3840 || height < 480 || height > 2160)) return 0;
+    if (textSize < -1 || textSize > 3) return 0;
+    const float dipW = width > 0 ? static_cast<float>(width) : 1280.0f;
+    const float dipH = height > 0 ? static_cast<float>(height) : 800.0f;
+    const float scale = textSize >= 0 ? textScale(static_cast<uint8_t>(textSize), 1.5f) : 1.0f;
+    const int pxW = static_cast<int>(std::lround(dipW * scale)), pxH = static_cast<int>(std::lround(dipH * scale));
+    if (textSize >= 0) {
+        AppSettings s = identity.settings();
+        s.textSize = static_cast<uint8_t>(textSize);
+        identity.updateSettings(s);
+    }
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
     MacShell shell(nullptr, true);
     int written = 0;
     std::string timings;   // average frame time per state
     for (const auto& name : AppUi::snapshotStateNames()) {
-        std::vector<uint8_t> pixels(static_cast<size_t>(kWidth) * kHeight * 4, 0);
+        std::vector<uint8_t> pixels(static_cast<size_t>(pxW) * pxH * 4, 0);
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGContextRef ctx = CGBitmapContextCreate(pixels.data(), kWidth, kHeight, 8, static_cast<size_t>(kWidth) * 4, space,
+        CGContextRef ctx = CGBitmapContextCreate(pixels.data(), pxW, pxH, 8, static_cast<size_t>(pxW) * 4, space,
                                                  kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
         CGColorSpaceRelease(space);
         if (!ctx) continue;
         {
             ui::CGCanvas canvas;   // outlives the screens, which free their images through it
-            canvas.attach(ctx, 1.0f);
+            canvas.attach(ctx, scale);
             AppUi app(identity, network, shell, "");
             app.applySnapshotState(name);
             // Settle every spring at a fixed step, as the Windows snapshots do.
@@ -1214,7 +1225,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
             double drawMs = 0.0;
             for (int frame = 0; frame < kFrames; ++frame) {
                 const auto t0 = Clock::now();
-                app.render(canvas, kWidth, kHeight, 1.0 / 60.0);
+                app.render(canvas, dipW, dipH, 1.0 / 60.0);
                 if (frame >= kTimedFrom) drawMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             }
             char line[96];

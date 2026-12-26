@@ -1138,7 +1138,7 @@ D2D1_SIZE_U CppDeskWindow::clientSizePx() const {
 }
 
 D2D1_SIZE_F CppDeskWindow::clientSizeDips() const {
-    if (snapshotMode_) return D2D1::SizeF(kSnapshotWidth, kSnapshotHeight);
+    if (snapshotMode_) return D2D1::SizeF(snapshotWidth_, snapshotHeight_);
     D2D1_SIZE_U px = clientSizePx();
     return D2D1::SizeF(pxToDip(static_cast<float>(px.width), dpi_), pxToDip(static_cast<float>(px.height), dpi_));
 }
@@ -1260,7 +1260,20 @@ bool writeBmp32(const std::wstring& path, const uint8_t* bgra, UINT width, UINT 
 } // namespace
 
 int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::wstring& outDir,
-                                  bool record) {
+                                  bool record, int width, int height, int textSize) {
+    if ((width != 0 || height != 0) && (width < 640 || width > 3840 || height < 480 || height > 2160)) return 0;
+    if (textSize < -1 || textSize > 3) return 0;
+    const float dipW = width > 0 ? static_cast<float>(width) : kSnapshotWidth;
+    const float dipH = height > 0 ? static_cast<float>(height) : kSnapshotHeight;
+    const float scale = textSize >= 0 ? textScale(static_cast<uint8_t>(textSize), 1.5f) : 1.0f;
+    const unsigned snapDpi = static_cast<unsigned>(std::lround(96.0f * scale));
+    const UINT pxW = static_cast<UINT>(dipToPx(dipW, snapDpi)), pxH = static_cast<UINT>(dipToPx(dipH, snapDpi));
+    if (textSize >= 0) {
+        AppSettings s = identity.settings();
+        s.textSize = static_cast<uint8_t>(textSize);
+        identity.updateSettings(s);
+    }
+
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
 
@@ -1275,16 +1288,18 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
     for (const auto& name : AppUi::snapshotStateNames()) {
         CppDeskWindow w(identity, network, "");
         w.snapshotMode_ = true;
-        w.dpi_ = 96;
+        w.snapshotWidth_ = dipW;
+        w.snapshotHeight_ = dipH;
+        w.dpi_ = snapDpi;
         if (!w.initGraphics()) continue;
 
         IWICBitmap* bitmap = nullptr;
-        wic->CreateBitmap(static_cast<UINT>(kSnapshotWidth), static_cast<UINT>(kSnapshotHeight),
-                          GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap);
+        wic->CreateBitmap(pxW, pxH, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap);
         if (!bitmap) continue;
         D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            static_cast<float>(snapDpi), static_cast<float>(snapDpi));
         if (FAILED(w.d2dFactory_->CreateWicBitmapRenderTarget(bitmap, props, &w.renderTarget_)) || !w.renderTarget_) {
             bitmap->Release();
             continue;
@@ -1302,7 +1317,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
         for (int frame = 0; frame < kFrames; ++frame) {
             LARGE_INTEGER t0{}, t1{};
             QueryPerformanceCounter(&t0);
-            w.app_->render(canvas, kSnapshotWidth, kSnapshotHeight, kDt);
+            w.app_->render(canvas, dipW, dipH, kDt);
             QueryPerformanceCounter(&t1);
             if (frame >= kTimedFrom && qpcFreq.QuadPart > 0) {
                 drawSeconds += static_cast<double>(t1.QuadPart - t0.QuadPart) / static_cast<double>(qpcFreq.QuadPart);
@@ -1317,7 +1332,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
             ops << recorder.serialize();
             if (ops) ++written;
         } else {
-            WICRect rc{ 0, 0, static_cast<INT>(kSnapshotWidth), static_cast<INT>(kSnapshotHeight) };
+            WICRect rc{ 0, 0, static_cast<INT>(pxW), static_cast<INT>(pxH) };
             IWICBitmapLock* lock = nullptr;
             if (SUCCEEDED(bitmap->Lock(&rc, WICBitmapLockRead, &lock)) && lock) {
                 UINT stride = 0, size = 0;

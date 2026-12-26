@@ -330,6 +330,44 @@ StartupOptions ShortcutManager::parseStartupOptions(const std::vector<std::wstri
             } catch (...) {}
         } else if (arg == L"--ui-snapshot" && hasValue) {
             o.uiSnapshotDir = args[++i];
+        } else if (arg == L"--ui-snapshot-size" && !o.uiSnapshotDir.empty()) {
+            o.uiSnapshotWidth = o.uiSnapshotHeight = 0;
+            if (!hasValue) {
+                o.uiSnapshotBad = true;
+            } else {
+                const std::wstring& v = args[++i];
+                const size_t x = v.find_first_of(L"xX");
+                auto num = [](const std::wstring& s) -> int {
+                    if (s.empty() || s.size() > 5) return -1;
+                    int n = 0;
+                    for (wchar_t c : s) {
+                        if (c < L'0' || c > L'9') return -1;
+                        n = n * 10 + (c - L'0');
+                    }
+                    return n;
+                };
+                const int w = x == std::wstring::npos ? -1 : num(v.substr(0, x));
+                const int h = x == std::wstring::npos ? -1 : num(v.substr(x + 1));
+                if (w >= 640 && w <= 3840 && h >= 480 && h <= 2160) {
+                    o.uiSnapshotWidth = w;
+                    o.uiSnapshotHeight = h;
+                } else {
+                    o.uiSnapshotBad = true;
+                }
+            }
+        } else if (arg == L"--ui-snapshot-text" && !o.uiSnapshotDir.empty()) {
+            o.uiSnapshotText = -1;
+            if (!hasValue) {
+                o.uiSnapshotBad = true;
+            } else {
+                std::wstring v = args[++i];
+                for (wchar_t& c : v) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+                if (v == L"small") o.uiSnapshotText = 0;
+                else if (v == L"medium") o.uiSnapshotText = 1;
+                else if (v == L"large") o.uiSnapshotText = 2;
+                else if (v == L"largest") o.uiSnapshotText = 3;
+                else o.uiSnapshotBad = true;
+            }
         } else if (arg == L"--record") {
             o.uiSnapshotRecord = true;
         } else if ((arg == L"--connect" || arg == L"-c") && hasValue) {

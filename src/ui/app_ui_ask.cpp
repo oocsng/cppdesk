@@ -83,6 +83,7 @@ template <class F> void eachPlace(const std::string& text, F found) {
 struct SnapshotAi : ai::AiService {
     bool usable = true, plan = false;
     bool codeOffered = false, codeOn = false;   // Claude Code
+    bool moreModels = false;
     bool ready() const override { return usable; }
     ai::AiChoice choice() const override {
         ai::AiChoice c;
@@ -115,7 +116,10 @@ struct SnapshotAi : ai::AiService {
         if (!codeOn) return {};
         return { true, false, "your Claude plan (pro), alex@example.com", ai::AiFail::None, "It works. Claude Code answers your questions now." };
     }
-    std::vector<ai::AiModel> models() const override { return { codeOn ? ai::AiModel{ "sonnet", "Claude Sonnet" } : ai::AiModel{ "model", "GPT" } }; }
+    std::vector<ai::AiModel> models() const override {
+        if (moreModels) return { { "model", "GPT" }, { "model-mini", "GPT Mini" } };
+        return { codeOn ? ai::AiModel{ "sonnet", "Claude Sonnet" } : ai::AiModel{ "model", "GPT" } };
+    }
     bool ask(ai::AiAsk) override { return false; }
     void stop(uint64_t) override {}
     void stopAll() override {}
@@ -1060,6 +1064,38 @@ std::string AppUi::askFacts() const {
 // ---- Pictures of the states
 
 void AppUi::applyAskSnapshot(const std::string& name) {
+    if (name.starts_with("deskpal_")) {
+        const bool home = name == "deskpal_home" || name == "deskpal_home_ready" || name == "deskpal_hidden_side" || name == "deskpal_locked";
+        applySnapshotState(home ? "home_desks" : name == "deskpal_fullscreen" ? "session_fullscreen" : "session_view");
+        if (name == "deskpal_hidden_side") {
+            AppSettings s = identity_.settings();
+            s.sidebarCollapsed = true;
+            identity_.updateSettings(s);
+        } else if (name == "deskpal_locked") {
+            HostSessionStatus viewer;
+            viewer.active = true;
+            viewer.viewerDeskId = 123456789;
+            viewer.viewerHostname = "Office";
+            viewer.viewerIp = "192.168.1.20";
+            snapshotHostStatus_ = viewer;
+        }
+        auto service = std::make_unique<SnapshotAi>();
+        service->usable = name != "deskpal_home";
+        service->moreModels = name == "deskpal_menu_model";
+        ai_ = std::move(service);
+        panelOpen_ = true;
+        focusedField_ = name == "deskpal_home" || name == "deskpal_locked" ? FocusedField::None : FocusedField::AiQuestion;
+        if (name == "deskpal_menu_maker" || name == "deskpal_menu_plus" || name == "deskpal_menu_model") {
+            const AskMenu menu = name == "deskpal_menu_maker" ? AskMenu::Maker : name == "deskpal_menu_plus" ? AskMenu::Plus : AskMenu::Model;
+            const std::string btn = menu == AskMenu::Maker ? "ask_menu" : menu == AskMenu::Plus ? "ask_plus" : "ask_model";
+            snapshotPerFrame_ = [menu, btn](AppUi& a) {
+                if (const auto r = a.regionRect(btn); r && !a.askMenuOpen_) a.openAskMenu(menu, *r);
+                a.askMenuT_ = 1.0f;
+                a.askMenuVel_ = 0.0f;
+            };
+        }
+        return;
+    }
     const bool settings = name.starts_with("settings_");
     if (!name.starts_with("help_")) applySnapshotState(settings ? "settings_glide" : "session_view");   // it takes the last one's AI away
     auto service = std::make_unique<SnapshotAi>();

@@ -21,6 +21,10 @@ struct StartupOptions {
     uint16_t      relayPort = 0;            // 0 = the default
     bool          uiSnapshotRecord = false;
     std::wstring  uiSnapshotDir;
+    int           uiSnapshotWidth = 0;      // 0 = default (1280); valid: 640..3840
+    int           uiSnapshotHeight = 0;     // 0 = default (800); valid: 480..2160
+    int           uiSnapshotText = -1;      // -1 = default; 0=small, 1=medium, 2=large, 3=largest
+    bool          uiSnapshotBad = false;    // invalid --ui-snapshot-size or --ui-snapshot-text
     std::wstring  updateTarget;
     unsigned long updateWaitPid = 0;
     std::string   connectTarget;            // a 9-digit desk ID, or whatever else followed --connect

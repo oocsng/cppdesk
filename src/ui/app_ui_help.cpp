@@ -91,6 +91,7 @@ void AppUi::showPlace(const std::string& id) {
     const bool live = liveSession();
     if (p.inSession && live && isFullscreen_) toggleFullscreen();   // the bar is not there in full screen
     switchTab(tabOf(p));
+    if (activeTab_ == ActiveTab::Settings && panelOpen_ && contentWidth() < 640.0f) closePanel();
     tourSample_ = p.inSession && !live;
     const bool inSession = tourSample_ || (live && activeTab_ == ActiveTab::RemoteSession);
 

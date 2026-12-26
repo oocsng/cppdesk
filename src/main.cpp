@@ -106,12 +106,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
     }
 
     if (!options.uiSnapshotDir.empty()) {
+        if (options.uiSnapshotBad) {
+            OleUninitialize();
+            return 1;
+        }
         // Fixed identity so every run draws the same pixels: its own instance, a known desk ID and session code.
         constexpr int kSnapshotInstance = 4243;
         cppdesk::IdentityManager snapIdentity(kSnapshotInstance);
         prepareSnapshotIdentity(snapIdentity);
         cppdesk::NetworkEngine snapNetwork(snapIdentity);
-        int written = cppdesk::CppDeskWindow::runUiSnapshots(snapIdentity, snapNetwork, options.uiSnapshotDir, options.uiSnapshotRecord);
+        int written = cppdesk::CppDeskWindow::runUiSnapshots(snapIdentity, snapNetwork, options.uiSnapshotDir, options.uiSnapshotRecord,
+                                                             options.uiSnapshotWidth, options.uiSnapshotHeight, options.uiSnapshotText);
         std::error_code ec;
         std::filesystem::remove(snapIdentity.configFilePath(), ec);
         OleUninitialize();
@@ -235,11 +240,13 @@ int main(int argc, char* argv[]) {
 
 #if defined(__linux__) || defined(__APPLE__)
     if (!uiSnapshotDir.empty()) {
+        if (options.uiSnapshotBad) return 1;
         constexpr int kSnapshotInstance = 4243;
         cppdesk::IdentityManager snapIdentity(kSnapshotInstance);
         prepareSnapshotIdentity(snapIdentity);
         cppdesk::NetworkEngine snapNetwork(snapIdentity);
-        int written = cppdesk::CppDeskWindow::runUiSnapshots(snapIdentity, snapNetwork, uiSnapshotDir);
+        int written = cppdesk::CppDeskWindow::runUiSnapshots(snapIdentity, snapNetwork, uiSnapshotDir,
+                                                             options.uiSnapshotWidth, options.uiSnapshotHeight, options.uiSnapshotText);
         std::error_code ec;
         std::filesystem::remove(snapIdentity.configFilePath(), ec);
         return written > 0 ? 0 : 1;

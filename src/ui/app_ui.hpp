@@ -306,6 +306,7 @@ private:
     float                   frameHeight_ = 800.0f;
     bool                    panelOpen_ = false;
     bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
+    void closePanel();
     void givePanelWidth();
     void drawPanel(const UiRect& r);
     float panelTop() const;                             // under the window's own buttons, where the app draws them
@@ -1011,7 +1012,7 @@ private:
         SettingsPage page = SettingsPage::General;
         FocusedField focus = FocusedField::None;
         float settingsScroll = 0.0f, sideScroll = 0.0f;
-        bool drawer = false, gridSelect = false;
+        bool drawer = false, gridSelect = false, panelOpen = false;
     } tourReturn_;
 
     // The AI helper
