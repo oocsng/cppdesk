@@ -1,12 +1,14 @@
 #include "picture.hpp"
+#include "../capture/screen_capture.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <string_view>
 
 #if defined(_WIN32)
-#include "../capture/screen_capture.hpp"
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -24,6 +26,10 @@ namespace {
 
 // Claude takes 10 MB of base64 for a picture
 constexpr size_t kMaxPng = 7'000'000;
+// A picture of the person's own
+constexpr size_t kMaxFile = 30u * 1024 * 1024;
+constexpr uint32_t kMaxSide = 16384;
+constexpr uint64_t kMaxPixels = 50'000'000;
 
 struct Pixels {
     std::vector<uint8_t> bgra;
@@ -108,7 +114,7 @@ std::vector<uint8_t> systemPng(Pixels& px) {
     return out;
 }
 
-// Only the parts a picture needs: the systems add their own (resolution, colour profile, EXIF)
+// Only the parts a picture needs: the systems add their own (resolution, colour profile, EXIF). Empty when it does not reach its end.
 std::vector<uint8_t> withoutMetadata(const std::vector<uint8_t>& png) {
     if (png.size() < 8) return {};
     std::vector<uint8_t> out(png.begin(), png.begin() + 8);
@@ -116,27 +122,323 @@ std::vector<uint8_t> withoutMetadata(const std::vector<uint8_t>& png) {
         const size_t len = (size_t(png[at]) << 24) | (size_t(png[at + 1]) << 16) | (size_t(png[at + 2]) << 8) | png[at + 3];
         if (len > png.size() - at - 12) return {};
         const std::string_view type(reinterpret_cast<const char*>(&png[at + 4]), 4);
-        if (type == "IHDR" || type == "PLTE" || type == "IDAT" || type == "IEND")
+        if (type == "IHDR" || type == "PLTE" || type == "tRNS" || type == "IDAT" || type == "IEND")
             out.insert(out.end(), png.begin() + static_cast<std::ptrdiff_t>(at), png.begin() + static_cast<std::ptrdiff_t>(at + 12 + len));
+        if (type == "IEND") return out;
         at += 12 + len;
+    }
+    return {};
+}
+
+#if defined(_WIN32)
+// See-through parts are on white, as on a page
+void ontoWhite(std::vector<uint8_t>& bgra) {
+    for (size_t i = 0; i < bgra.size(); i += 4) {
+        const unsigned a = bgra[i + 3];
+        for (size_t c = i; c < i + 3; ++c) bgra[c] = static_cast<uint8_t>((bgra[c] * a + 255 * (255 - a) + 127) / 255);
+    }
+}
+#endif
+
+// Whether the packed pixels of a PNG (from withoutMetadata) are as many as its header says. Windows and macOS make the missing ones black
+// and say nothing. Only the lengths are followed (RFC 1951), nothing is unpacked.
+bool holdsAllPixels(const std::vector<uint8_t>& png, uint32_t w, uint32_t h) {
+    const unsigned colours = png[25] == 2 ? 3 : png[25] == 4 ? 2 : png[25] == 6 ? 4 : 1;
+    const auto packed = [&](uint64_t pw, uint64_t ph) { return pw && ph ? ph * (1 + (pw * colours * png[24] + 7) / 8) : 0; };
+    uint64_t missing = 0;
+    if (png[28] == 0) missing = packed(w, h);
+    else for (const auto& [x, y, dx, dy] : { std::array<uint32_t, 4>{ 0, 0, 8, 8 }, { 4, 0, 8, 8 }, { 0, 4, 4, 8 }, { 2, 0, 4, 4 }, { 0, 2, 2, 4 }, { 1, 0, 2, 2 }, { 0, 1, 1, 2 } })
+        missing += packed((uint64_t(w) + dx - 1 - x) / dx, (uint64_t(h) + dy - 1 - y) / dy);
+
+    std::vector<uint8_t> z;
+    for (size_t at = 8; at + 12 <= png.size();) {
+        const size_t len = static_cast<size_t>(png[at]) << 24 | static_cast<size_t>(png[at + 1]) << 16 | static_cast<size_t>(png[at + 2]) << 8 | png[at + 3];
+        if (std::memcmp(&png[at + 4], "IDAT", 4) == 0) z.insert(z.end(), png.begin() + static_cast<std::ptrdiff_t>(at + 8), png.begin() + static_cast<std::ptrdiff_t>(at + 8 + len));
+        at += 12 + len;
+    }
+    size_t bit = 16;   // after the two bytes of zlib
+    bool ok = true;
+    const auto bits = [&](unsigned n) {
+        unsigned v = 0;
+        for (unsigned i = 0; i < n; ++i, ++bit) {
+            if (bit / 8 >= z.size()) { ok = false; return 0u; }
+            v |= (z[bit / 8] >> (bit % 8) & 1u) << i;
+        }
+        return v;
+    };
+    struct Codes { std::array<uint16_t, 16> count{}; std::array<uint16_t, 320> symbol{}; };
+    const auto codes = [](const uint8_t* lengths, size_t n) {
+        Codes c;
+        size_t at = 0;
+        for (size_t len = 1; len < 16; ++len)
+            for (size_t s = 0; s < n; ++s) if (lengths[s] == len) { ++c.count[len]; c.symbol[at++] = static_cast<uint16_t>(s); }
+        return c;
+    };
+    const auto next = [&](const Codes& c) {
+        int code = 0, first = 0, index = 0;
+        for (size_t len = 1; len < 16 && ok; ++len) {
+            code |= static_cast<int>(bits(1));
+            const int count = c.count[len];
+            if (code - count < first) return static_cast<unsigned>(c.symbol[static_cast<size_t>(index + code - first)]);
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        ok = false;
+        return 0u;
+    };
+    for (bool last = false; ok && !last && missing > 0;) {
+        last = bits(1) != 0;
+        const unsigned kind = bits(2);
+        if (kind == 0) {
+            bit = (bit + 7) / 8 * 8;
+            const unsigned len = bits(16);
+            bits(16);
+            if (len > z.size() - std::min(z.size(), bit / 8)) return false;
+            bit += size_t(len) * 8;
+            missing -= std::min<uint64_t>(missing, len);
+            continue;
+        }
+        std::array<uint8_t, 320> lengths{};
+        unsigned literals = 288, distances = 30;
+        if (kind == 1) {
+            std::fill_n(lengths.begin(), 288, uint8_t(8));
+            std::fill_n(lengths.begin() + 144, 112, uint8_t(9));
+            std::fill_n(lengths.begin() + 256, 24, uint8_t(7));
+            std::fill_n(lengths.begin() + 288, 30, uint8_t(5));
+        } else if (kind == 2) {
+            literals = bits(5) + 257;
+            distances = bits(5) + 1;
+            const unsigned some = bits(4) + 4;
+            constexpr uint8_t kOrder[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+            for (unsigned i = 0; i < some; ++i) lengths[kOrder[i]] = static_cast<uint8_t>(bits(3));
+            const Codes c = codes(lengths.data(), 19);
+            lengths = {};
+            for (unsigned i = 0; ok && i < literals + distances;) {
+                const unsigned s = next(c);
+                if (s < 16) { lengths[i++] = static_cast<uint8_t>(s); continue; }
+                if (s == 16 && i == 0) return false;
+                const uint8_t again = s == 16 ? lengths[i - 1] : uint8_t(0);
+                unsigned times = s == 16 ? 3 + bits(2) : s == 17 ? 3 + bits(3) : 11 + bits(7);
+                if (times > literals + distances - i) return false;
+                while (times--) lengths[i++] = again;
+            }
+        } else return false;
+        const Codes lit = codes(lengths.data(), literals), dist = codes(lengths.data() + literals, distances);
+        while (ok && missing > 0) {
+            const unsigned s = next(lit);
+            if (s == 256) break;
+            unsigned len = 1;
+            if (s > 256) {
+                const unsigned k = s - 257;
+                if (k > 28) return false;
+                const unsigned extra = k < 8 || k == 28 ? 0 : k / 4 - 1;
+                len = (k == 28 ? 258 : k < 8 ? 3 + k : 3 + ((4 + k % 4) << extra)) + bits(extra);
+                const unsigned d = next(dist);
+                if (d > 29) return false;
+                bits(d < 4 ? 0 : d / 2 - 1);
+            }
+            if (ok) missing -= std::min<uint64_t>(missing, len);
+        }
+    }
+    return missing == 0;
+}
+
+// png has w x h pixels by its header; false when the system's reader does not get all of them
+bool decodePng(const std::vector<uint8_t>& png, int w, int h, std::vector<uint8_t>& bgra) {
+    bool ok = false;
+#if defined(_WIN32)
+    TileCodec::initGdiPlus();
+    IStream* stream = SHCreateMemStream(png.data(), static_cast<UINT>(png.size()));
+    if (!stream) return false;
+    {
+        Gdiplus::Bitmap bmp(stream);
+        if (bmp.GetLastStatus() == Gdiplus::Ok && static_cast<int>(bmp.GetWidth()) == w && static_cast<int>(bmp.GetHeight()) == h) {
+            bgra.resize(static_cast<size_t>(w) * h * 4);
+            Gdiplus::Rect all(0, 0, w, h);
+            Gdiplus::BitmapData to{};
+            to.Width = static_cast<UINT>(w);
+            to.Height = static_cast<UINT>(h);
+            to.Stride = w * 4;
+            to.PixelFormat = PixelFormat32bppARGB;
+            to.Scan0 = bgra.data();
+            ok = bmp.LockBits(&all, Gdiplus::ImageLockModeRead | Gdiplus::ImageLockModeUserInputBuf, PixelFormat32bppARGB, &to) == Gdiplus::Ok;
+            if (ok) bmp.UnlockBits(&to);
+        }
+    }
+    stream->Release();
+    if (ok) ontoWhite(bgra);
+#elif defined(__APPLE__)
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, png.data(), static_cast<CFIndex>(png.size()));
+    CGImageSourceRef source = CGImageSourceCreateWithData(data, nullptr);
+    CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, nullptr) : nullptr;
+    if (image && static_cast<int>(CGImageGetWidth(image)) == w && static_cast<int>(CGImageGetHeight(image)) == h &&
+        CGImageSourceGetStatusAtIndex(source, 0) == kCGImageStatusComplete) {
+        bgra.assign(static_cast<size_t>(w) * h * 4, 255);   // white
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(bgra.data(), static_cast<size_t>(w), static_cast<size_t>(h), 8, static_cast<size_t>(w) * 4, space,
+                                                 static_cast<uint32_t>(kCGImageAlphaNoneSkipFirst) | static_cast<uint32_t>(kCGBitmapByteOrder32Little));
+        if (ctx) {
+            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+            CGContextRelease(ctx);
+            ok = true;
+        }
+        CGColorSpaceRelease(space);
+    }
+    if (image) CGImageRelease(image);
+    if (source) CFRelease(source);
+    CFRelease(data);
+#else
+    struct From { const std::vector<uint8_t>& png; size_t at; } from{ png, 0 };
+    cairo_surface_t* read = cairo_image_surface_create_from_png_stream([](void* f, unsigned char* to, unsigned int n) {
+        auto& in = *static_cast<From*>(f);
+        if (n > in.png.size() - in.at) return CAIRO_STATUS_READ_ERROR;
+        std::memcpy(to, in.png.data() + in.at, n);
+        in.at += n;
+        return CAIRO_STATUS_SUCCESS;
+    }, &from);
+    if (cairo_surface_status(read) == CAIRO_STATUS_SUCCESS && cairo_image_surface_get_width(read) == w && cairo_image_surface_get_height(read) == h) {
+        bgra.resize(static_cast<size_t>(w) * h * 4);
+        cairo_surface_t* s = cairo_image_surface_create_for_data(bgra.data(), CAIRO_FORMAT_RGB24, w, h, w * 4);
+        cairo_t* cr = cairo_create(s);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_paint(cr);
+        cairo_set_source_surface(cr, read, 0, 0);
+        cairo_paint(cr);
+        ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+        cairo_destroy(cr);
+        cairo_surface_destroy(s);
+    }
+    cairo_surface_destroy(read);
+#endif
+    return ok;
+}
+
+// The orientation in an EXIF block (a small TIFF file), 1 to 8; 1 when it does not say
+int orientationIn(const uint8_t* tiff, size_t size) {
+    if (size < 8 || (tiff[0] != 'I' && tiff[0] != 'M')) return 1;
+    const bool big = tiff[0] == 'M';
+    const auto u16 = [&](size_t at) { return static_cast<uint32_t>(big ? tiff[at] << 8 | tiff[at + 1] : tiff[at + 1] << 8 | tiff[at]); };
+    const auto u32 = [&](size_t at) { return big ? u16(at) << 16 | u16(at + 2) : u16(at + 2) << 16 | u16(at); };
+    size_t at = u32(4);
+    if (at > size - 2) return 1;
+    size_t entries = u16(at);
+    for (at += 2; entries > 0 && at + 12 <= size; --entries, at += 12) {
+        if (u16(at) != 0x0112) continue;
+        const uint32_t o = u16(at + 8);
+        return o >= 1 && o <= 8 ? static_cast<int>(o) : 1;
+    }
+    return 1;
+}
+
+// ends: its end mark is there, so the file was not cut off
+int jpegOrientation(const std::vector<uint8_t>& file, bool& ends) {
+    int orientation = 1;
+    ends = false;
+    for (size_t at = 2; at + 4 <= file.size() && file[at] == 0xFF;) {
+        const uint8_t marker = file[at + 1];
+        if (marker == 0xFF) { ++at; continue; }
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) { at += 2; continue; }
+        if (marker == 0xDA) {   // the pixels: from here on FF D9 is nothing but the end
+            constexpr uint8_t kEnd[] = { 0xFF, 0xD9 };
+            ends = std::search(file.begin() + static_cast<std::ptrdiff_t>(at), file.end(), std::begin(kEnd), std::end(kEnd)) != file.end();
+            break;
+        }
+        const size_t len = static_cast<size_t>(file[at + 2]) << 8 | file[at + 3];
+        if (len < 2 || len > file.size() - at - 2) break;
+        if (marker == 0xE1 && len > 8 && std::memcmp(&file[at + 4], "Exif\0", 6) == 0) orientation = orientationIn(&file[at + 10], len - 8);
+        at += 2 + len;
+    }
+    return orientation;
+}
+
+// Turned upright by its EXIF orientation
+Pixels upright(Pixels px, int orientation) {
+    if (orientation == 1) return px;
+    const bool turned = orientation >= 5;
+    Pixels out;
+    out.w = turned ? px.h : px.w;
+    out.h = turned ? px.w : px.h;
+    out.bgra.resize(px.bgra.size());
+    const bool fromRight = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
+    const bool fromBottom = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
+    for (int y = 0; y < out.h; ++y) {
+        for (int x = 0; x < out.w; ++x) {
+            const int col = turned ? y : x, row = turned ? x : y;
+            const size_t sx = static_cast<size_t>(fromRight ? px.w - 1 - col : col), sy = static_cast<size_t>(fromBottom ? px.h - 1 - row : row);
+            std::memcpy(&out.bgra[(static_cast<size_t>(y) * out.w + x) * 4], &px.bgra[(sy * px.w + sx) * 4], 4);
+        }
     }
     return out;
 }
 
 } // namespace
 
-AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int longSide, std::vector<uint8_t>* shown) {
+AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int longSide, std::vector<uint8_t>* shown, const std::vector<UiRect>& hidden) {
     if (!bgra || w <= 0 || h <= 0 || longSide <= 0) return {};
     const auto edge = [](float norm, int size) { return std::clamp(norm, 0.0f, 1.0f) * static_cast<float>(size); };
     const int x0 = std::min(w - 1, static_cast<int>(std::floor(edge(partNorm.left, w)))), y0 = std::min(h - 1, static_cast<int>(std::floor(edge(partNorm.top, h))));
     const int x1 = std::max(x0 + 1, static_cast<int>(std::ceil(edge(partNorm.right, w)))), y1 = std::max(y0 + 1, static_cast<int>(std::ceil(edge(partNorm.bottom, h))));
     for (;; longSide = longSide * 3 / 4) {   // a photo as large as the screen hardly packs
         Pixels px = shrink(bgra, w, x0, y0, x1 - x0, y1 - y0, longSide);
+        for (const UiRect& box : hidden) {   // after shrinking, and every pixel it only touches as well: nothing of it is mixed in at an edge
+            const auto line = [](double norm, int size, int from, int span, int to) { return std::clamp((norm * size - from) * to / span, 0.0, static_cast<double>(to)); };
+            const int left = static_cast<int>(std::floor(line(std::min(box.left, box.right), w, x0, x1 - x0, px.w)));
+            const int right = static_cast<int>(std::ceil(line(std::max(box.left, box.right), w, x0, x1 - x0, px.w)));
+            const int top = static_cast<int>(std::floor(line(std::min(box.top, box.bottom), h, y0, y1 - y0, px.h)));
+            const int bottom = static_cast<int>(std::ceil(line(std::max(box.top, box.bottom), h, y0, y1 - y0, px.h)));
+            for (int y = top; y < bottom; ++y)
+                for (int x = left; x < right; ++x) std::memcpy(&px.bgra[(static_cast<size_t>(y) * px.w + x) * 4], kHiddenBgr, 3);
+        }
         AiPicture out{ withoutMetadata(systemPng(px)), px.w, px.h };
         if (out.png.size() > kMaxPng) continue;
         if (out.png.empty()) return {};
         if (shown) *shown = std::move(px.bgra);
         return out;
+    }
+}
+
+AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown) {
+    constexpr uint8_t kPng[] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }, kJpeg[] = { 0xFF, 0xD8, 0xFF };
+    const auto starts = [&](const auto& mark) { return file.size() >= std::size(mark) && std::equal(std::begin(mark), std::end(mark), file.begin()); };
+    const bool png = starts(kPng);
+    const auto refuse = [&](const char* words) { why = words; return AiPicture{}; };
+    if (!png && !starts(kJpeg)) return refuse("This is not a PNG or JPEG picture.");
+    if (file.size() > kMaxFile) return refuse("This picture is too large.");
+    constexpr const char* kBroken = "This picture cannot be read.";
+
+    // The size it says it has, before any memory is taken for it
+    uint32_t w = 0, h = 0;
+    if (png) {
+        if (file.size() < 33 || std::memcmp(&file[8], "\0\0\0\rIHDR", 8) != 0) return refuse(kBroken);
+        const auto u32 = [&](size_t at) { return uint32_t(file[at]) << 24 | uint32_t(file[at + 1]) << 16 | uint32_t(file[at + 2]) << 8 | file[at + 3]; };
+        w = u32(16);
+        h = u32(20);
+    } else if (int jw = 0, jh = 0; TileCodec::jpegDimensions(file.data(), file.size(), jw, jh)) {
+        w = static_cast<uint32_t>(jw);
+        h = static_cast<uint32_t>(jh);
+    }
+    if (w == 0 || h == 0) return refuse(kBroken);
+    if (w > kMaxSide || h > kMaxSide || uint64_t(w) * h > kMaxPixels) return refuse("This picture is too large.");
+
+    try {
+        int orientation = 1, iw = static_cast<int>(w), ih = static_cast<int>(h);
+        std::vector<uint8_t> all;
+        if (png) {
+            const std::vector<uint8_t> plain = withoutMetadata(file);
+            if (plain.empty() || !holdsAllPixels(plain, w, h) || !decodePng(plain, iw, ih, all)) return refuse(kBroken);
+        } else {
+            bool ends = false;
+            orientation = jpegOrientation(file, ends);
+            if (!ends || !TileCodec::decodeJpeg(file.data(), file.size(), all, iw, ih, true)) return refuse(kBroken);
+        }
+        Pixels px = shrink(all.data(), iw, 0, 0, iw, ih, longSide);
+        all = {};
+        px = upright(std::move(px), orientation);
+        AiPicture out = makePicture(px.bgra.data(), px.w, px.h, { 0.0f, 0.0f, 1.0f, 1.0f }, longSide, shown);
+        return out.png.empty() ? refuse(kBroken) : out;
+    } catch (const std::bad_alloc&) {   // up to 200 MB for the pixels: a PC that is short of memory may not have them
+        return refuse("This picture is too large.");
     }
 }
 

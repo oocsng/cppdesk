@@ -13,6 +13,8 @@ namespace cppdesk {
 // False when the pasteboard holds no text.
 bool macClipboardGetText(std::string& utf8);
 bool macClipboardSetText(const std::string& utf8);
+// A copied picture as the bytes of a PNG or JPEG; empty when there is none.
+std::vector<uint8_t> macClipboardGetPicture();
 // Rises with every copy, by any app.
 uint64_t macClipboardChangeCount();
 // True when the app that copied marks it as a password (org.nspasteboard.ConcealedType).

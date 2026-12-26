@@ -365,7 +365,17 @@ if(CPPDESK_FUZZ)
         src/ai/json_text.cpp
         src/ai/openai_api.cpp
         src/ai/openai_plan.cpp
+        src/ai/picture.cpp
         src/ai/secret_store.cpp
+        src/capture/privacy_cloak_manager.cpp
+        src/capture/screen_capture.cpp
+        src/capture/virtual_display_manager.cpp
+        src/capture/wayland_helpers.cpp
+        src/capture/wayland_pipewire.cpp
+        src/capture/wayland_portal.cpp
+        src/capture/wayland_share.cpp
+        src/control/input_injector.cpp
+        src/simd/simd_fallback.cpp
         tests/fuzz_packets.cpp
     )
     target_compile_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)

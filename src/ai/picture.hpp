@@ -6,15 +6,24 @@
 #include "../ui/ui_platform.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace cppdesk::ai {
 
 constexpr int kPictureLongSide = 2048;   // both makers take it as it is; a larger one they would shrink themselves
+constexpr int kOwnPictureLongSide = 1568;
+constexpr uint8_t kHiddenBgr[3] = { 0x7E, 0x86, 0x8C };   // the warm grey of a hidden part
 
 // The part (0 to 1 on both axes) of a BGRA picture, at most longSide pixels long, as a PNG without metadata.
 // shown: its pixels as they are in the PNG, for the preview. An empty png: there was no picture.
-AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int longSide, std::vector<uint8_t>* shown = nullptr);
+// hidden: parts that must not be seen, painted over before it is packed. Measured as partNorm is: on the whole picture, not on the part.
+AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int longSide, std::vector<uint8_t>* shown = nullptr,
+                      const std::vector<UiRect>& hidden = {});
+
+// A picture of the person's own. file: the bytes of a PNG or JPEG; nothing of it but the pixels, turned upright, gets into the
+// result. why: for people, set when the result is empty.
+AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown = nullptr);
 
 // Nothing to see on it: the screen is off, locked or hidden
 bool isBlack(const std::vector<uint8_t>& bgra);
