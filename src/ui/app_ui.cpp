@@ -11063,6 +11063,9 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "ask_picture", "ask_notes", "ask_answer", "ask_error", "help_ask", "ask_picture_dark", "ask_answer_dark", "help_ask_dark",
              "ask_plan", "ask_plan_limit", "ask_sign_in", "help_ask_plan", "ask_plan_dark", "ask_plan_limit_dark",
              "settings_claude_code", "settings_claude_code_on", "ask_claude_code", "ask_claude_code_again", "settings_claude_code_dark", "settings_claude_code_on_dark",
+             "deskpal_home", "deskpal_home_dark", "deskpal_home_ready", "deskpal_home_ready_dark", "deskpal_session", "deskpal_session_dark",
+             "deskpal_menu_maker", "deskpal_menu_maker_dark", "deskpal_menu_plus", "deskpal_menu_plus_dark", "deskpal_menu_model", "deskpal_menu_model_dark",
+             "deskpal_hidden_side", "deskpal_hidden_side_dark", "deskpal_fullscreen", "deskpal_fullscreen_dark", "deskpal_locked", "deskpal_locked_dark",
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
              "dashboard_mic_on" };
@@ -11215,7 +11218,7 @@ void AppUi::applySnapshotState(const std::string& name) {
         userMenu_ = true;
     } else if (name == "sidebar_collapsed") {
         activeTab_ = ActiveTab::Dashboard;
-    } else if (name.starts_with("ask_") || name.starts_with("help_ask") || name.starts_with("settings_claude_code")) {
+    } else if (name.starts_with("ask_") || name.starts_with("help_ask") || name.starts_with("settings_claude_code") || name.starts_with("deskpal_")) {
         applyAskSnapshot(name);
     } else if (name == "home_more_menu") {
         activeTab_ = ActiveTab::Dashboard;

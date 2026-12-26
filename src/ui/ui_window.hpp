@@ -70,7 +70,7 @@ public:
     // Used to check that UI refactors leave the pixels unchanged.
     // With record set, each state is drawn through a RecordingCanvas and saved as <state>.ops.txt instead.
     static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::wstring& outDir,
-                              bool record = false);
+                              bool record = false, int width = 0, int height = 0, int textSize = -1);
     int messageLoop();
     void requestConnect(const std::string& deskId) { app_->askToConnect(deskId); }
     bool relaunchRequested() const { return relaunchRequested_; }
@@ -131,6 +131,8 @@ private:
     bool                    snapshotMode_ = false;     // drawing offscreen at a fixed size, no window
     static constexpr float  kSnapshotWidth = 1280.0f;
     static constexpr float  kSnapshotHeight = 800.0f;
+    float                   snapshotWidth_ = kSnapshotWidth;
+    float                   snapshotHeight_ = kSnapshotHeight;
     std::unique_ptr<ui::D2DCanvas> d2dCanvas_;         // the window's Direct2D canvas
     std::unique_ptr<ui::PlatformShell> shell_;         // WinShell for this window
     std::unique_ptr<AppUi>  app_;                      // every screen
@@ -152,7 +154,8 @@ public:
     void close();
     // Renders every fixed UI state offscreen to <outDir>/<state>.png and returns how many were written.
     // Needs no window server.
-    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir);
+    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                              int width = 0, int height = 0, int textSize = -1);
 
     // One loop iteration: waits up to timeoutMs for events, posted work, the tick or a due frame, and handles
     // them. messageLoop() calls it until it returns false (the window closed).
@@ -193,7 +196,8 @@ public:
     void close();
     // Renders every fixed UI state offscreen to <outDir>/<state>.png and returns how many were written.
     // Needs no X display.
-    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir);
+    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                              int width = 0, int height = 0, int textSize = -1);
 
     // One loop iteration: waits up to timeoutMs for X events, posted work, the tick or a due frame, and handles
     // them. messageLoop() calls it until it returns false (the window closed).

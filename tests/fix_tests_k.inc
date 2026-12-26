@@ -633,7 +633,29 @@ void testStartupOptionsK() {
     TEST_ASSERT(u.updateTarget == L"C:\\a b.exe" && u.updateWaitPid == 4294967295ul && !u.fromLink && u.instanceId == 1);
     const StartupOptions s = ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--record", L"--relay-server", L"--daemon", L"--instance", L"x" });
     TEST_ASSERT(s.uiSnapshotDir == L"out" && s.uiSnapshotRecord && s.relayServer && s.relayPort == 0 && s.hostOnly && s.instanceId == 1);
+    TEST_ASSERT(s.uiSnapshotWidth == 0 && s.uiSnapshotHeight == 0 && s.uiSnapshotText == -1 && !s.uiSnapshotBad);
     TEST_ASSERT(ShortcutManager::parseStartupOptions({ L"--service-run" }).serviceRun && ShortcutManager::parseStartupOptions({ L"--service-stop" }).serviceControl);
+
+    // Optional --ui-snapshot-size and --ui-snapshot-text after --ui-snapshot; out-of-range or unknown values are refused
+    const StartupOptions snap = ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-size", L"900x600", L"--ui-snapshot-text", L"largest" });
+    TEST_ASSERT(snap.uiSnapshotDir == L"out" && snap.uiSnapshotWidth == 900 && snap.uiSnapshotHeight == 600 && snap.uiSnapshotText == 3 && !snap.uiSnapshotBad);
+    const StartupOptions lo = ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-size", L"640x480", L"--ui-snapshot-text", L"small" });
+    TEST_ASSERT(lo.uiSnapshotWidth == 640 && lo.uiSnapshotHeight == 480 && lo.uiSnapshotText == 0 && !lo.uiSnapshotBad);
+    const StartupOptions hi = ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-size", L"3840x2160", L"--ui-snapshot-text", L"large" });
+    TEST_ASSERT(hi.uiSnapshotWidth == 3840 && hi.uiSnapshotHeight == 2160 && hi.uiSnapshotText == 2 && !hi.uiSnapshotBad);
+    TEST_ASSERT(ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-text", L"medium" }).uiSnapshotText == 1);
+    for (const wchar_t* badSize : { L"639x480", L"640x479", L"3841x2160", L"3840x2161", L"900", L"900x", L"x600", L"900x600px", L"-900x600" }) {
+        const StartupOptions r = ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-size", badSize });
+        TEST_ASSERT(r.uiSnapshotBad && r.uiSnapshotWidth == 0 && r.uiSnapshotHeight == 0);
+    }
+    TEST_ASSERT(ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-size" }).uiSnapshotBad);
+    TEST_ASSERT(ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-text", L"huge" }).uiSnapshotBad);
+    TEST_ASSERT(ShortcutManager::parseStartupOptions({ L"--ui-snapshot", L"out", L"--ui-snapshot-text" }).uiSnapshotBad);
+    // Without --ui-snapshot, or after a link, they do nothing
+    const StartupOptions alone = ShortcutManager::parseStartupOptions({ L"--ui-snapshot-size", L"900x600", L"--ui-snapshot-text", L"largest" });
+    TEST_ASSERT(alone.uiSnapshotDir.empty() && alone.uiSnapshotWidth == 0 && alone.uiSnapshotText == -1 && !alone.uiSnapshotBad);
+    const StartupOptions linked = ShortcutManager::parseStartupOptions({ L"cppdesk://401115368", L"--ui-snapshot", L"out", L"--ui-snapshot-size", L"900x600", L"--ui-snapshot-text", L"largest" });
+    TEST_ASSERT(linked.uiSnapshotDir.empty() && linked.uiSnapshotWidth == 0 && linked.uiSnapshotText == -1 && !linked.uiSnapshotBad);
 
     auto target = [](std::vector<std::wstring> args) { return ShortcutManager::parseStartupOptions(args).connectTarget; };
     TEST_ASSERT(target({ L"--connect", L"401 115 368" }) == "401115368" && target({ L"-c", L"401115368" }) == "401115368");

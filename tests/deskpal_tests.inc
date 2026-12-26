@@ -432,6 +432,30 @@ void testDeskpalTourWithAi() {
     TEST_ASSERT(s.b.app->panelOpen() && s.ai->asked.empty());
 }
 
+// The 9 Deskpal snapshot states (and their dark twins) are listed and draw what they name
+void testDeskpalSnapshots() {
+    const auto names = AppUi::snapshotStateNames();
+    const char* const want[] = { "deskpal_home", "deskpal_home_ready", "deskpal_session", "deskpal_menu_maker", "deskpal_menu_plus",
+                                 "deskpal_menu_model", "deskpal_hidden_side", "deskpal_fullscreen", "deskpal_locked" };
+    for (const char* base : want) {
+        for (const std::string name : { std::string(base), std::string(base) + "_dark" }) {
+            TEST_ASSERT(std::find(names.begin(), names.end(), name) != names.end());
+            UiBench b(5819, name);
+            const std::string ops = b.settle();
+            TEST_ASSERT(b.app->panelOpen());
+            if (std::string(base) == "deskpal_home") TEST_ASSERT(b.has("ask_connect") && b.has("ask_pick_claude") && b.has("ask_pick_openai"));
+            else if (std::string(base) == "deskpal_home_ready") TEST_ASSERT(b.has("field_ask_question") && b.has("ask_show_connect") && drawsText(ops, "How can I help, Jane?"));
+            else if (std::string(base) == "deskpal_session") TEST_ASSERT(b.has("field_ask_question") && b.has("ask_plus") && b.has("ask_row_0"));
+            else if (std::string(base) == "deskpal_menu_maker") TEST_ASSERT(b.has("askm_new") && b.has("askm_settings"));
+            else if (std::string(base) == "deskpal_menu_plus") TEST_ASSERT(b.has("askm_part") && b.has("askm_screen") && b.has("askm_details"));
+            else if (std::string(base) == "deskpal_menu_model") TEST_ASSERT(drawsPart(ops, "tokens since CppDesk was started"));
+            else if (std::string(base) == "deskpal_hidden_side") TEST_ASSERT(b.id.settings().sidebarCollapsed && b.has("side_deskpal") && b.has("field_ask_question"));
+            else if (std::string(base) == "deskpal_fullscreen") TEST_ASSERT(b.has("island_fs_btn") && b.has("sess_deskpal") && b.has("field_ask_question"));
+            else if (std::string(base) == "deskpal_locked") TEST_ASSERT(drawsText(ops, kAskGuest) && !b.has("field_ask_question"));
+        }
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -446,4 +470,5 @@ void testDeskpal() {
     testDeskpalSettingsNarrow();
     testDeskpalDetailsAfterTaskManager();
     testDeskpalTourWithAi();
+    testDeskpalSnapshots();
 }
