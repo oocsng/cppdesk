@@ -630,7 +630,7 @@ private:
         again();
         request.bearer = job.key.get();
         result = client_->send(request, onBody, job.stop->halt);
-        if (result.status == 401) job.loginFail = AiFail::NotAvailable;   // not the login's end: only a renewal can tell that
+        if (result.status == 401) job.loginFail = AiFail::Broken;   // why is not known; the login has not ended, only a renewal can tell that
         return result;
     }
 
@@ -943,7 +943,9 @@ private:
                 return AiFail::SignInAgain;
             }
             // Before anything else: the old login is worth nothing from now on
-            isSaved = (where = store_.save(kLoginName, packLogin(*next))) != Kept::UntilClose;   // also in memory: signing out looks there
+            // Also in memory: signing out looks there.
+            // shortcut: a login that was only in memory can take the place of one that another CppDesk of this PC saved since; look at the file first if that is ever seen
+            isSaved = (where = store_.save(kLoginName, packLogin(*next))) != Kept::UntilClose;
         }
         std::lock_guard<std::mutex> lk(mu_);
         if (login_ != have) return AiFail::SignInAgain;   // signed out meanwhile; that comes after this and ends the new one
@@ -979,7 +981,7 @@ private:
         std::lock_guard<std::mutex> lk(mu_);
         choice_.chatGpt = choice_.chatGpt && !removed;
         account_ = {};
-        account_.say = choice_.chatGpt ? "CppDesk does not use the login now, but it could not be removed from this PC. Sign out again." : "Signed out. CppDesk has no login for ChatGPT any more.";
+        account_.say = choice_.chatGpt ? "CppDesk does not use the login now, but it could not be removed from this PC. Restart CppDesk and sign out again." : "Signed out. CppDesk has no login for ChatGPT any more.";
         if (!ended) account_.say += " OpenAI did not confirm it. To make sure, open ChatGPT > Settings > Security and login > Sign in with ChatGPT, and disconnect CppDesk there (Disconnect).";
     }
 

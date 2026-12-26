@@ -860,7 +860,7 @@ void testLoginKept() {
         TEST_ASSERT(d.whole());
         d.net->instead = [](const ai::HttpRequest& r) { return r.path == "/v1/responses" ? std::optional(AiFakeNet::Answer{ 401, { "{\"detail\":\"RAW\"}" }, {}, {}, false }) : std::nullopt; };
         const auto u = d.ask(*d.ai);
-        TEST_ASSERT(u.fail == AiFail::NotAvailable && u.say.find("ended") == std::string::npos && d.net->renewals == 1);
+        TEST_ASSERT(u.fail == AiFail::Broken && u.say.find("RAW") == std::string::npos && d.net->renewals == 1);
         { std::lock_guard<std::mutex> lk(d.net->mu); d.net->instead = nullptr; }
         TEST_ASSERT(d.is(SignIn::Done) && d.ai->ready() && !d.saved().empty() && d.net->revoked.empty() && d.ask(*d.ai).fail == AiFail::None);
     }
@@ -894,7 +894,7 @@ void testLoginKept() {
         {   // Signing out then cannot know which login counts
             const HeldLogin held(d, 0);
             d.ai->signOut();
-            TEST_ASSERT(d.is(SignIn::None) && d.ai->choice().chatGpt && d.ai->account().say.find("Sign out again") != std::string::npos && d.ai->account().say.find("did not confirm") != std::string::npos);
+            TEST_ASSERT(d.is(SignIn::None) && d.ai->choice().chatGpt && d.ai->account().say.find("Restart CppDesk and sign out again") != std::string::npos && d.ai->account().say.find("did not confirm") != std::string::npos);
         }
         d.ai->signOut();
         TEST_ASSERT(d.is(SignIn::None) && d.saved().empty() && !d.ai->choice().chatGpt);

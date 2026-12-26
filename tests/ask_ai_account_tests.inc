@@ -136,6 +136,38 @@ void testAccountPlanSaid() {
     }
 }
 
+#if defined(_WIN32)
+// The login cannot be deleted: what the page then says to do has to work, with the page's own buttons
+void testAccountCannotRemove() {
+    LoginDesk d;
+    AccountBench t(5636);
+    UiBench& b = t.b;
+    TEST_ASSERT(d.whole());
+    const auto give = [&](std::unique_ptr<cppdesk::ai::AiService> service) {   // a start of CppDesk
+        auto* const ai = service.get();
+        b.app->setAiService(std::move(service));
+        TEST_ASSERT(aiWait([&] { return !ai->account().working; }));
+        t.tick();
+        return ai;
+    };
+    const auto signOut = [&](cppdesk::ai::AiService* ai) {
+        TEST_ASSERT(b.click("sett_gpt_out"));
+        b.settle();
+        TEST_ASSERT(b.click("sett_ask_yes") && aiWait([&] { return !ai->account().working; }));
+        return t.tick();
+    };
+    {
+        const HeldLogin held(d, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        const std::string ops = signOut(give(std::move(d.ai)));
+        TEST_ASSERT(ops.find("Restart CppDesk and sign out again.") != std::string::npos && !b.has("sett_gpt_out") && b.id.settings().ai.chatGpt);
+    }
+    auto* const again = give(d.copy(b.id.settings().ai));
+    TEST_ASSERT(b.has("sett_gpt_out"));
+    TEST_ASSERT(signOut(again).find("Signed out.") != std::string::npos && d.saved().empty() && !b.id.settings().ai.chatGpt);
+    b.app->setAiService(nullptr);
+}
+#endif
+
 // Every state in the smallest windows with the largest text
 void testAccountFits() {
     WideCanvas wide;
@@ -167,5 +199,8 @@ void testAskAiAccount() {
     testAccountOrKey();
     testAccountVisit();
     testAccountPlanSaid();
+#if defined(_WIN32)
+    testAccountCannotRemove();
+#endif
     testAccountFits();
 }
