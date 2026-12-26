@@ -46,6 +46,7 @@ float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - std::min(k
 
 void AppUi::closePanel() {
     if (!panelOpen_) return;
+    clearShownAskPoints();
     const bool had = panelFocus() || focusedField_ == FocusedField::None;
     panelOpen_ = false;
     askMenuOpen_ = false;

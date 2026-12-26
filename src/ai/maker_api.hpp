@@ -66,6 +66,7 @@ struct SentTurn {
 };
 std::vector<SentTurn> sentTurns(const AiAsk& ask);
 std::pair<int, int> sentPictureSize(const AiAsk& ask);   // of the picture that goes with ask; {0, 0} when none goes
+std::optional<AiPoint> sanitizeAiPoint(const AiPoint& pt, int picW, int picH);
 std::optional<AiPoint> parsePointLine(std::string_view line, int picW, int picH);
 bool tooLong(const AiTurn& turn);   // it would not be sent in full
 bool tooManyPictures(const AiAsk& ask, size_t maxBytes = kMaxPictureBytes);

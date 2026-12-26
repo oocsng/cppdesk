@@ -134,6 +134,13 @@ bool frameRateLow(float fps, uint8_t chosen);
 // 0:42, 12:05, 1:03:20
 std::string formatElapsed(uint64_t ms);
 
+// Deskpal pointing: maps a sent-picture box through its part to the whole screen, then to the rendered canvas.
+UiRect mapAiPointToWholeNorm(const ai::AiPoint& pt, int picW, int picH, const UiRect& part);
+UiRect mapWholeNormToCanvas(const UiRect& wholeNorm, const UiRect& renderedCanvas);
+bool rectsTouch(const UiRect& a, const UiRect& b);
+std::vector<uint8_t> sampleBgraRect(const std::vector<uint8_t>& bgra, int w, int h, const UiRect& normRect);
+bool sampleChanged(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b);
+
 struct ClickRegion {
     UiRect                rect;
     std::string           id;
@@ -252,6 +259,11 @@ public:
     void setAskMakingHookForTest(std::function<void()> fn) { askMakingHookForTest_ = std::move(fn); }
     bool askOwnReadingForTest() const { return !askOwnReading_.empty(); }
     uint32_t askPacksForTest() const { return askPacks_; }
+    std::optional<UiRect> askPointRectForTest() const { return lastPointOutline_; }
+    UiRect renderedCanvasRectForTest() const { return renderedCanvasRect_; }
+    UiRect stageRectForTest() const { return stageRect_; }
+    void setScaleModeForTest(ScaleMode m) { scaleMode_ = m; }
+    void setShowTotpModalForTest(bool on) { showTotpModal_ = on; totpModalAnimT_ = on ? 1.0f : 0.0f; }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
 
     // Tray and notifications.
@@ -1117,6 +1129,12 @@ private:
         bool     fromClipboard = false;
         std::future<std::pair<AskOwnPic, std::string>> done;
     };
+    struct AskPoint {
+        ai::AiPoint          point;
+        UiRect               wholeNorm{};
+        std::vector<uint8_t> sample;                     // askSample of wholeNorm at send time
+        bool                 changed = false;
+    };
     struct AskTurn {
         std::string question, message, details, answer;
         AskShot     shot;                                // the picture itself only of the newest one
@@ -1126,6 +1144,7 @@ private:
         size_t      ownCount = 0;
         bool        unfinished = false;
         uint32_t    no = 0;                              // in its talk, from 1
+        std::optional<AskPoint> point;                   // one place named by the AI, on this side only
     };
     struct AskPending {                                  // a question waiting for its screen picture to be packed
         std::string question, message, details;
@@ -1133,6 +1152,8 @@ private:
         bool        keyOut = false;
         std::optional<ui::Point> mouseNorm;
         std::vector<AskOwnPic> own;
+        std::vector<uint8_t> frameBgra;                  // whole remote frame at send time, for point change check
+        int         frameW = 0, frameH = 0;
     };
     struct AskQueued {                                   // a question waiting in the queue above the box
         std::string question, message, detailsText;
@@ -1179,6 +1200,9 @@ private:
         uint64_t             sentMs = 0, sendFromMs = 0;  // when it was sent; before sendFromMs a press was meant for Stop
         float                scroll = 0.0f, maxScroll = 0.0f, viewTop = 0.0f, viewH = 0.0f;
         bool                 follow = true;              // keep the newest question at the top
+        uint32_t             shownPointTurn = 0;         // turn.no whose point is drawn over the remote screen; 0 = none
+        std::vector<uint8_t> runningFrameBgra;           // whole remote frame while answering; cleared when done
+        int                  runningFrameW = 0, runningFrameH = 0;
     };
     static constexpr uint32_t kHelpTalk = UINT32_MAX;
     std::map<uint32_t, AskTalk> askTalks_;               // by session tab
@@ -1272,6 +1296,15 @@ private:
     bool askMouse(MouseButtonId btn, bool down, float x, float y);   // true: taken
     void askMove(float x, float y);
     std::vector<std::string> askNotes(uint32_t key, const AskTalk& t) const;   // what was not said yet
+    std::optional<UiRect>   lastPointOutline_;           // where the pointing outline was last drawn, for tests
+    bool askPointTouchesHidden(const AskTalk& t, const AskTurn& turn, const UiRect& wholeNorm) const;
+    bool askPointBlockedByUi() const;
+    void acceptAskPoint(uint32_t key, AskTalk& t, AskTurn& last, const ai::AiPoint& rawPoint);
+    void checkAskPointsChanged(AskTalk& t);
+    void clearShownAskPoints();
+    bool dismissAskPointOnEsc();
+    void onRemoteCanvasClickForPoint(float normX, float normY);
+    void drawAskPointOverlay();
     void drawAskPage(const UiRect& area);
     const ui::ImageId* askSmall(const AskShot& s);
     std::string askShotName(const AskShot& s) const;

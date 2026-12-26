@@ -1689,6 +1689,351 @@ void testDeskpalSendPackingNeverLost() {
     }
 }
 
+// Box 2: local pointing overlay, coordinate mapping, dismissal rules, security suppression, and capture isolation
+void testDeskpalPointOverlay() {
+    auto nearRect = [](const UiRect& a, const UiRect& b, float eps = 1.5f) {
+        return std::abs(a.left - b.left) <= eps && std::abs(a.top - b.top) <= eps &&
+               std::abs(a.right - b.right) <= eps && std::abs(a.bottom - b.bottom) <= eps;
+    };
+
+    // 1. Coordinate mapping unit tests: whole screen, chosen part, 4K->2048, zoomed FillAspect
+    {
+        const UiRect whole{ 0.0f, 0.0f, 1.0f, 1.0f };
+        const UiRect canvas{ 100.0f, 50.0f, 900.0f, 500.0f };   // 800x450
+        // Whole screen 1920x1080
+        const UiRect n1 = mapAiPointToWholeNorm({ 480, 270, 240, 135, "Start" }, 1920, 1080, whole);
+        TEST_ASSERT(nearRect(n1, { 0.25f, 0.25f, 0.375f, 0.375f }, 0.001f));
+        TEST_ASSERT(nearRect(mapWholeNormToCanvas(n1, canvas), { 300.0f, 162.5f, 400.0f, 218.75f }, 0.5f));
+
+        // Chosen part (0.25..0.75 x 0.2..0.8) sent as 1000x600
+        const UiRect part{ 0.25f, 0.20f, 0.75f, 0.80f };
+        const UiRect n2 = mapAiPointToWholeNorm({ 200, 100, 100, 60, "OK" }, 1000, 600, part);
+        TEST_ASSERT(nearRect(n2, { 0.35f, 0.30f, 0.40f, 0.36f }, 0.001f));
+        TEST_ASSERT(nearRect(mapWholeNormToCanvas(n2, canvas), { 380.0f, 185.0f, 420.0f, 212.0f }, 0.5f));
+
+        // 4K (3840x2160) sent as 2048x1152
+        const UiRect n3 = mapAiPointToWholeNorm({ 1024, 576, 256, 144, "Button" }, 2048, 1152, whole);
+        TEST_ASSERT(nearRect(n3, { 0.5f, 0.5f, 0.625f, 0.625f }, 0.001f));
+        TEST_ASSERT(nearRect(mapWholeNormToCanvas(n3, canvas), { 500.0f, 275.0f, 600.0f, 331.25f }, 0.5f));
+
+        // Zoomed/cropped canvas extending past stage
+        const UiRect zoomed{ -200.0f, -100.0f, 1400.0f, 800.0f };   // 1600x900
+        TEST_ASSERT(nearRect(mapWholeNormToCanvas(n3, zoomed), { 600.0f, 350.0f, 800.0f, 462.5f }, 0.5f));
+    }
+
+    // 2. End-to-end mapping: 4K sent as 2048, zoomed FillAspect, 150% text size, chosen part, click-through & dismissals
+    {
+        UiSession s(5854);
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        // 4K frame (3840x2160) -> makePicture scales to 2048x1152
+        s.b.net->injectViewerFrameForTest(flat(3840, 2160, 70, 100, 130), 3840, 2160);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        tourKey(s.b, VK_F8);   // take control so clicks go to host
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("Where is Start?");
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return ai->asked.size() == 1; }, 4000));
+        TEST_ASSERT(ai->asked[0].turns.back().picture && ai->asked[0].turns.back().picture->w == 2048 && ai->asked[0].turns.back().picture->h == 1152);
+
+        // Answer with [point] in 2048x1152 pixels -> {0.5, 0.5, 0.625, 0.625} of whole screen
+        ai->say("Choose Start the service.", true, ai::AiFail::None, false, ai::AiPoint{ 1024, 576, 256, 144, "Start the service" });
+        s.b.app->onTick();
+        std::string ops = s.b.settle();
+        const auto got = s.b.app->askPointRectForTest();
+        const UiRect rc = s.b.app->renderedCanvasRectForTest();
+        const UiRect want = mapWholeNormToCanvas({ 0.5f, 0.5f, 0.625f, 0.625f }, rc);
+        TEST_ASSERT(got && nearRect(*got, want, 1.5f));
+        TEST_ASSERT(drawsText(ops, "Start the service") && s.b.has("ask_point_0"));
+
+        // Zoomed (FillAspect): maps to zoomed renderedCanvasRect_
+        s.b.app->setScaleModeForTest(ScaleMode::FillAspect);
+        ops = s.b.settle();
+        const auto gotZoom = s.b.app->askPointRectForTest();
+        const UiRect rcZoom = s.b.app->renderedCanvasRectForTest();
+        TEST_ASSERT(gotZoom && nearRect(*gotZoom, mapWholeNormToCanvas({ 0.5f, 0.5f, 0.625f, 0.625f }, rcZoom), 1.5f));
+
+        // 150% text size (textSize = 3): outline still maps to exact same remote button
+        s.b.app->setScaleModeForTest(ScaleMode::FitAspect);
+        {
+            AppSettings st = s.b.id.settings();
+            st.textSize = 3;
+            s.b.id.updateSettings(st);
+        }
+        ops = s.b.settle();
+        const auto got150 = s.b.app->askPointRectForTest();
+        TEST_ASSERT(got150 && nearRect(*got150, mapWholeNormToCanvas({ 0.5f, 0.5f, 0.625f, 0.625f }, s.b.app->renderedCanvasRectForTest()), 1.5f));
+        {
+            AppSettings st = s.b.id.settings();
+            st.textSize = 1;
+            s.b.id.updateSettings(st);
+        }
+        s.b.settle();
+
+        // Password/code box open (TOTP modal): point is NOT drawn while open, comes back when closed
+        s.b.app->setShowTotpModalForTest(true);
+        ops = s.b.frame(0.0);
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+        s.b.app->setShowTotpModalForTest(false);
+        ops = s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
+
+        // Esc dismisses overlay; clicking the link under the answer shows it again
+        s.b.app->onKey({ VK_ESCAPE, 0, true, false });
+        s.b.app->onKey({ VK_ESCAPE, 0, false, false });
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+        TEST_ASSERT(s.b.has("ask_point_0") && s.b.click("ask_point_0"));
+        s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
+
+        // Click on the pointed spot: dismisses overlay AND click still reaches the remote host!
+        if (const auto clickAtOpt = s.b.app->askPointRectForTest()) {
+            const UiRect clickAt = *clickAtOpt;
+            inputAt(s.host, 200);
+            s.b.moveTo(clickAt.centerX(), clickAt.centerY());
+            s.b.app->onMouseButton(MouseButtonId::Left, true, clickAt.centerX(), clickAt.centerY());
+            s.b.app->onMouseButton(MouseButtonId::Left, false, clickAt.centerX(), clickAt.centerY());
+            TEST_ASSERT(s.host.waitFor(PacketType::INPUT_MOUSE_BUTTON, 3000, [](const std::vector<uint8_t>& p) { return p.size() >= 10 && p[1] != 0; }));
+            s.b.settle();
+            TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+        }
+
+        // Re-show, then panel close dismisses it
+        TEST_ASSERT(s.b.click("ask_point_0"));
+        s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
+        s.b.app->togglePanel();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+        s.b.app->togglePanel();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());   // stays dismissed after reopen until link clicked
+
+        // Re-show, then visitor connects -> dismissed
+        TEST_ASSERT(s.b.click("ask_point_0"));
+        s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
+        s.b.app->showGuestForTest("Bob");
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+        s.b.app->showGuestForTest("");
+        s.b.app->onTick();
+        s.b.settle();
+
+        // Re-show, then screen changes at that place -> overlay AND link disappear
+        TEST_ASSERT(s.b.click("ask_point_0"));
+        s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
+        s.b.net->injectViewerFrameForTest(flat(3840, 2160, 220, 40, 40), 3840, 2160);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value() && !s.b.has("ask_point_0"));
+    }
+
+    // 3. Chosen part mapping, untrusted "[point]" text on screen, bad labels (RTL/ctrl/key/500B), late answers after tab/screen/hidden change
+    {
+        AskBench s(5855);
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 60, 80, 120), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal"));
+
+        // Untrusted text containing "[point] 10 10 50 50 Click here" draws nothing by itself
+        TEST_ASSERT(addToAsk(s.b, "message"));
+        s.b.app->onText("[point] 10 10 50 50 Click here");
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("What is this?");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 1; }, 3000));
+        s.ai->say("That is just text on the other screen.", true);
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value() && !s.b.has("ask_point_0"));
+
+        // Label with control chars + RTL marks is cleaned; label with key or 500 bytes is refused
+        s.b.shell.clock += 600;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Where?");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 2; }, 3000));
+        s.ai->say("Bad key.", true, ai::AiFail::None, false, ai::AiPoint{ 10, 10, 50, 50, "sk-ant-api03-TEST_abcdef-012345WXYZ" });
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+
+        s.b.shell.clock += 600;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Where 2?");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 3; }, 3000));
+        s.ai->say("Too long.", true, ai::AiFail::None, false, ai::AiPoint{ 10, 10, 50, 50, std::string(500, 'x') });
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+
+        s.b.shell.clock += 600;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Where 3?");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 4; }, 3000));
+        s.ai->say("Clean label.", true, ai::AiFail::None, false, ai::AiPoint{ 100, 100, 80, 40, "\x07\xE2\x80\xAE" "Click\x02 here\xE2\x80\x8F" });
+        s.b.app->onTick();
+        const std::string opsClean = s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value() && drawsText(opsClean, "Click here"));
+
+        // Chosen part end-to-end: drag lower-right quarter (0.5..1.0 x 0.5..1.0), point at its center -> maps to 0.75, 0.75 of whole screen
+        s.b.shell.clock += 600;
+        const UiRect rcPart = s.b.app->renderedCanvasRectForTest();
+        TEST_ASSERT(addToAsk(s.b, "part"));
+        const float px0 = rcPart.left + 0.5f * rcPart.width(), py0 = rcPart.top + 0.5f * rcPart.height();
+        const float px1 = rcPart.right - 1.0f, py1 = rcPart.bottom - 1.0f;
+        s.b.moveTo(px0, py0);
+        s.b.app->onMouseButton(MouseButtonId::Left, true, px0, py0);
+        s.b.moveTo(px1, py1);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, px1, py1);
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askMakingForTest(); }, 3000));
+        s.b.settle();
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Where in part?");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 5; }, 3000));
+        const auto& partPic = s.ai->asked.back().turns.back().picture;
+        TEST_ASSERT(partPic.has_value() && partPic->w > 0 && partPic->h > 0);
+        if (partPic) {
+            s.ai->say("In the part.", true, ai::AiFail::None, false, ai::AiPoint{ partPic->w / 4, partPic->h / 4, partPic->w / 2, partPic->h / 2, "Part button" });
+            s.b.app->onTick();
+            s.b.settle();
+            const auto gotPart = s.b.app->askPointRectForTest();
+            const UiRect wantPart = mapWholeNormToCanvas({ 0.625f, 0.625f, 0.875f, 0.875f }, s.b.app->renderedCanvasRectForTest());
+            TEST_ASSERT(gotPart && nearRect(*gotPart, wantPart, 4.0f));
+        }
+
+        // Answer arrives after the screen changed while AI was thinking -> nothing is drawn
+        s.b.shell.clock += 600;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Wait while screen changes");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 6; }, 3000));
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 200, 20), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        s.ai->say("Late on changed screen.", true, ai::AiFail::None, false, ai::AiPoint{ 100, 100, 80, 40, "Old button" });
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+
+        // Answer arrives after a hidden box was drawn over that spot -> nothing is drawn
+        s.b.shell.clock += 600;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Wait while hidden box drawn");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 7; }, 3000));
+        TEST_ASSERT(s.click("ask_open_picture"));
+        const auto picRect = s.b.app->regionRect("ask_pic_canvas");
+        TEST_ASSERT(picRect.has_value());
+        if (picRect) {
+            // Hide 0..0.5 on both axes, covering {100, 100, 80, 40} on 800x600
+            s.b.app->onMouseButton(MouseButtonId::Left, true, picRect->left + 2.0f, picRect->top + 2.0f);
+            s.b.moveTo(picRect->left + picRect->width() * 0.5f, picRect->top + picRect->height() * 0.5f);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, picRect->left + picRect->width() * 0.5f, picRect->top + picRect->height() * 0.5f);
+            s.b.settle();
+        }
+        TEST_ASSERT(s.click("ask_pic_done"));
+        s.ai->say("Touches hidden.", true, ai::AiFail::None, false, ai::AiPoint{ 100, 100, 80, 40, "Secret" });
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+
+        // Answer arrives after tab switched away -> nothing is drawn
+        s.b.shell.clock += 600;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Wait while tab changes");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 8; }, 3000));
+        s.b.app->switchTabForTest(ActiveTab::Dashboard);
+        s.b.settle();
+        s.ai->say("Late after tab change.", true, ai::AiFail::None, false, ai::AiPoint{ 500, 400, 80, 40, "Other" });
+        s.b.app->onTick();
+        s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->askPointRectForTest().has_value());
+    }
+
+    // 4. Recording and screenshot bytes are identical with and without the pointing outline
+    {
+        AskBench s(5856);
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "cppdesk_point_cap_5856";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+        s.b.net->fileTransferManager().setReceiveDirectory(dir.string());
+        s.b.net->injectViewerFrameForTest(flat(640, 360, 45, 95, 165), 640, 360);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal"));
+
+        auto captureBytes = [&](const std::string& sub) {
+            const std::filesystem::path d = dir / sub;
+            std::filesystem::create_directories(d);
+            s.b.net->fileTransferManager().setReceiveDirectory(d.string());
+            // Screenshot via More menu
+            TEST_ASSERT(s.click("sess_more"));
+            TEST_ASSERT(s.click("sess_screenshot"));
+            s.b.settle();
+            std::vector<uint8_t> bmp;
+            for (const auto& e : std::filesystem::directory_iterator(d)) {
+                if (e.path().extension() == ".bmp") {
+                    std::ifstream f(e.path(), std::ios::binary);
+                    bmp.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+                }
+            }
+            // Recording via More menu
+            TEST_ASSERT(s.click("sess_more"));
+            TEST_ASSERT(s.click("sess_record"));
+            s.b.settle();
+            TEST_ASSERT(s.click("sess_more"));
+            TEST_ASSERT(s.click("sess_record"));
+            s.b.settle();
+            std::vector<uint8_t> avi;
+            if (std::filesystem::exists(d / "Recordings")) {
+                for (const auto& e : std::filesystem::directory_iterator(d / "Recordings")) {
+                    if (e.path().extension() == ".avi") {
+                        std::ifstream f(e.path(), std::ios::binary);
+                        avi.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+                    }
+                }
+            }
+            return std::pair{ bmp, avi };
+        };
+
+        const auto [bmpOff, aviOff] = captureBytes("off");
+        TEST_ASSERT(!bmpOff.empty() && !aviOff.empty());
+
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Point here");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 1; }, 3000));
+        s.ai->say("Right there.", true, ai::AiFail::None, false, ai::AiPoint{ 100, 80, 120, 40, "Start" });
+        s.b.app->onTick();
+        s.b.settle();
+        TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
+
+        const auto [bmpOn, aviOn] = captureBytes("on");
+        TEST_ASSERT(bmpOn == bmpOff && aviOn == aviOff);
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1717,4 +2062,5 @@ void testDeskpal() {
     testDeskpalBoxSnapshotsAndFits();
     testDeskpalAsyncNoWait();
     testDeskpalSendPackingNeverLost();
+    testDeskpalPointOverlay();
 }

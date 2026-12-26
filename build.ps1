@@ -80,6 +80,7 @@ $CoreSources = @(
     "src/ui/app_ui_ask.cpp",
     "src/ui/app_ui_deskpal.cpp",
     "src/ui/app_ui_deskpal_picture.cpp",
+    "src/ui/app_ui_deskpal_point.cpp",
     "src/ui/canvas_d2d.cpp",
     "src/ui/theme.cpp",
     "src/ui/glide.cpp"

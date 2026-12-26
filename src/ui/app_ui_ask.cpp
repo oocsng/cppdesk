@@ -341,11 +341,19 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     }
     // Once something was hidden, no new picture is taken by itself in that talk: exactly this picture goes, with later questions too
     if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) {
+        p.frameBgra = t.shot.sourceBgra;
+        p.frameW = t.shot.sourceW;
+        p.frameH = t.shot.sourceH;
         finishOrShrink(t.shot.forTurn());
         return;
     }
     if (q.shot.what == AskWhat::Part && !q.shot.pic.png.empty()) {
         if (q.shot.black) q.shot = {};
+        else {
+            p.frameBgra = q.shot.sourceBgra;
+            p.frameW = q.shot.sourceW;
+            p.frameH = q.shot.sourceH;
+        }
         finishOrShrink(q.shot.forTurn());
         return;
     }
@@ -359,6 +367,9 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     const bool old = showRewindScrubber_ && rewindFrozen_;
     const std::vector<uint8_t>& px = old ? rewindCachedFrameBgra_ : frameBufferBgra_;
     const int w = old ? rewindCachedW_ : frameBufferW_, h = old ? rewindCachedH_ : frameBufferH_;
+    p.frameBgra = px;
+    p.frameW = w;
+    p.frameH = h;
     AskShot shot;
     shot.what = AskWhat::Screen;
     shot.part = whole;
@@ -624,6 +635,10 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
     }
     t.running = true;
     t.stopping = false;
+    t.shownPointTurn = 0;
+    t.runningFrameBgra = std::move(p.frameBgra);
+    t.runningFrameW = p.frameW;
+    t.runningFrameH = p.frameH;
     t.next.clear();
     t.sentMs = shell_->nowMs();
     t.follow = true;
@@ -672,6 +687,9 @@ void AppUi::stopAsk(uint32_t key) {
     }
     if (!at->second.running || at->second.stopping) return;
     at->second.stopping = true;
+    at->second.runningFrameBgra.clear();
+    at->second.runningFrameBgra.shrink_to_fit();
+    at->second.runningFrameW = at->second.runningFrameH = 0;
     if (ai_) ai_->stop(at->second.number);
 }
 
@@ -711,7 +729,11 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
         for (const std::string& q : u.next) {
             if (t.next.size() < 2 && !blank(q)) t.next.push_back(q);
         }
+        if (u.point) acceptAskPoint(at->first, t, last, *u.point);
     }
+    t.runningFrameBgra.clear();
+    t.runningFrameBgra.shrink_to_fit();
+    t.runningFrameW = t.runningFrameH = 0;
     const bool hadSendNow = t.sendNow.has_value();
     if (u.fail == ai::AiFail::None || u.unfinished || (hadSendNow && u.fail == ai::AiFail::Stopped)) {
         last.unfinished = u.fail != ai::AiFail::None;
@@ -753,6 +775,7 @@ void AppUi::askTick() {
     const uint32_t active = sessionTabs_.activeTabId();
     std::vector<uint32_t> gone;
     std::vector<std::pair<uint32_t, std::string>> keepWords;
+    if (askLocked()) clearShownAskPoints();
     for (auto& [key, t] : askTalks_) {
         if (askLocked() && (t.pendingSend || t.sendNow || !t.queue.empty())) {
             drainQueueToBox(t);
@@ -800,14 +823,12 @@ void AppUi::askTick() {
     }
     if (t && !t->shot.pic.png.empty() && !t->shot.changed && shell_->nowMs() - askLookMs_ >= 1000) {
         askLookMs_ = shell_->nowMs();
-        const std::vector<uint8_t> now = askSample(t->shot.part);
-        size_t other = 0;
-        for (size_t i = 0; i < now.size() && now.size() == t->shot.sample.size(); ++i) other += std::abs(int(now[i]) - int(t->shot.sample[i])) > 24;
-        if (other * 20 > now.size()) {   // more than a clock or a cursor
+        if (sampleChanged(t->shot.sample, askSample(t->shot.part))) {
             t->shot.changed = true;
             shell_->invalidate();
         }
     }
+    if (AskTalk* activeSession = !ended && !askLocked() ? sessionTalk() : nullptr) checkAskPointsChanged(*activeSession);
 }
 
 // The keys go first: one that is cut in half may not look like a key any more
@@ -850,6 +871,8 @@ bool AppUi::askKey(uint16_t vk) {
             t.picDrag = false;
         } else if (!askLocked() && (t.notes || t.noteOpen)) {
             t.notes = t.noteOpen = false;
+        } else if (dismissAskPointOnEsc()) {
+            return true;
         } else {
             leavePanel();
             return true;
@@ -908,18 +931,7 @@ std::vector<uint8_t> AppUi::askSample(const UiRect& part) const {
     const bool old = showRewindScrubber_ && rewindFrozen_;
     const std::vector<uint8_t>& px = old ? rewindCachedFrameBgra_ : frameBufferBgra_;
     const int w = old ? rewindCachedW_ : frameBufferW_, h = old ? rewindCachedH_ : frameBufferH_;
-    std::vector<uint8_t> out;
-    if (w <= 0 || h <= 0 || px.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return out;
-    constexpr int n = 40;
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const float fx = part.left + part.width() * (static_cast<float>(i) + 0.5f) / n, fy = part.top + part.height() * (static_cast<float>(j) + 0.5f) / n;
-            const int x = std::clamp(static_cast<int>(fx * static_cast<float>(w)), 0, w - 1), y = std::clamp(static_cast<int>(fy * static_cast<float>(h)), 0, h - 1);
-            const uint8_t* p = &px[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4];
-            out.insert(out.end(), p, p + 3);
-        }
-    }
-    return out;
+    return sampleBgraRect(px, w, h, part);
 }
 
 bool AppUi::askMakingFor(uint64_t talk, bool forSend) const {
@@ -1463,6 +1475,23 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
                 y += kPanelRowH;
             }
             if (!places.empty()) y += 6.0f;
+            if (!app && a.point && !a.point->changed && !askPointTouchesHidden(t, a, a.point->wholeNorm)) {
+                const std::string& tag = a.point->point.label;
+                const std::string pid = "ask_point_" + std::to_string(i);
+                const float pw = std::min(w, 26.0f + std::ceil(canvas_->measureTextWidth(tag, ui::FontRole::Small)) + 10.0f);
+                const UiRect pr = { view.left, y, view.left + pw, y + 26.0f };
+                drawButton(pid, pr, "", { 0, 0, 0, 0 }, withAlpha(COL_PRIMARY_ACCENT, 0.12f), COL_TEXT_ACCENT, 7.0f,
+                           inView(pid, pr, [this, key, no = a.no]() {
+                               askTalk(key).shownPointTurn = no;
+                               shell_->invalidate();
+                           }), ui::FontRole::Small);
+                const float ax = pr.left + 8.0f, ay = pr.centerY() - 5.5f;
+                canvas_->fillPath(softShape({ { ax, ay }, { ax + 11.0f, ay + 4.0f }, { ax + 6.1f, ay + 6.1f }, { ax + 4.0f, ay + 11.0f } }, 0.9f), COL_PRIMARY_ACCENT);
+                canvas_->pushClip({ pr.left + 22.0f, pr.top, pr.right - 6.0f, pr.bottom });
+                drawText(tag, { pr.left + 22.0f, pr.top, pr.right - 6.0f, pr.bottom }, ui::FontRole::Small, COL_TEXT_ACCENT);
+                canvas_->popClip();
+                y += 30.0f;
+            }
             if (a.unfinished) {
                 const std::string s = "Unfinished." + (last && !t.say.empty() ? " " + t.say : "");
                 const float h = high(s, w);

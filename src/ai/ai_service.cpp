@@ -107,6 +107,23 @@ std::pair<int, int> sentPictureSize(const AiAsk& ask) {
     return { 0, 0 };
 }
 
+std::optional<AiPoint> sanitizeAiPoint(const AiPoint& pt, int picW, int picH) {
+    if (!kPointingAllowed || picW <= 0 || picH <= 0) return std::nullopt;
+    const int64_t x = pt.x, y = pt.y, w = pt.w, h = pt.h;
+    if (w <= 0 || h <= 0 || x < 0 || y < 0) return std::nullopt;
+    if (x + w > static_cast<int64_t>(picW) || y + h > static_cast<int64_t>(picH)) return std::nullopt;
+    if (w * h * 2 > static_cast<int64_t>(picW) * static_cast<int64_t>(picH)) return std::nullopt;
+    if (pt.label.find("[key removed]") != std::string::npos || looksLikeApiKey(pt.label)) return std::nullopt;
+    std::string label = cleanText(pt.label, std::string::npos);
+    for (char& c : label) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    const size_t first = label.find_first_not_of(' ');
+    if (first == std::string::npos) return std::nullopt;
+    label = label.substr(first, label.find_last_not_of(' ') - first + 1);
+    if (label.empty() || label.size() > 40) return std::nullopt;
+    if (label.find("[key removed]") != std::string::npos || looksLikeApiKey(label)) return std::nullopt;
+    return AiPoint{ pt.x, pt.y, pt.w, pt.h, std::move(label) };
+}
+
 std::optional<AiPoint> parsePointLine(std::string_view line, int picW, int picH) {
     if (!kPointingAllowed || picW <= 0 || picH <= 0) return std::nullopt;
     while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
@@ -135,21 +152,7 @@ std::optional<AiPoint> parsePointLine(std::string_view line, int picW, int picH)
     while (sp < line.size() && (line[sp] == ' ' || line[sp] == '\t')) ++sp;
     if (sp == 0) return std::nullopt;
     line.remove_prefix(sp);
-    const int64_t x = nums[0], y = nums[1], w = nums[2], h = nums[3];
-    if (w <= 0 || h <= 0 || x < 0 || y < 0) return std::nullopt;
-    if (x + w > static_cast<int64_t>(picW) || y + h > static_cast<int64_t>(picH)) return std::nullopt;
-    if (w * h * 2 > static_cast<int64_t>(picW) * static_cast<int64_t>(picH)) return std::nullopt;
-
-    std::string raw(line);
-    if (raw.find("[key removed]") != std::string::npos || looksLikeApiKey(raw)) return std::nullopt;
-    std::string label = cleanText(raw, std::string::npos);
-    for (char& c : label) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-    const size_t first = label.find_first_not_of(' ');
-    if (first == std::string::npos) return std::nullopt;
-    label = label.substr(first, label.find_last_not_of(' ') - first + 1);
-    if (label.empty() || label.size() > 40) return std::nullopt;
-    if (label.find("[key removed]") != std::string::npos || looksLikeApiKey(label)) return std::nullopt;
-    return AiPoint{ static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h), std::move(label) };
+    return sanitizeAiPoint(AiPoint{ static_cast<int>(nums[0]), static_cast<int>(nums[1]), static_cast<int>(nums[2]), static_cast<int>(nums[3]), std::string(line) }, picW, picH);
 }
 
 bool tooLong(const AiTurn& turn) {

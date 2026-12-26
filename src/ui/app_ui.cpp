@@ -158,6 +158,7 @@ void AppUi::setNotes(const std::string& text) {
 
 void AppUi::switchTab(ActiveTab newTab) {
     if (activeTab_ == newTab) return;
+    clearShownAskPoints();
     settingsAsk_.clear();
     if (newTab == ActiveTab::Settings) {
         settingsBack_ = activeTab_;
@@ -919,6 +920,7 @@ void AppUi::drawToggleSwitch(
 void AppUi::drawFrame(float frameWidth, float height) {
     const float width = contentWidth();
     clickRegions_.clear();
+    lastPointOutline_.reset();
     const bool placing = tourStep_ >= 0 && helpPlace_;   // a place may be in a session
     if (guiding() && (placing ? answerNeeded() : guideMustWait())) {   // off at once; the card comes back when Home is idle
         showWelcome_ = false;
@@ -3083,6 +3085,9 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
 
         // Draw Whiteboard overlay annotations and floating tool palette
         drawWhiteboardOverlay(renderedCanvasRect_);
+
+        // Deskpal pointing overlay (this side only; never alters frameBufferBgra_ or remote input)
+        drawAskPointOverlay();
 
         // 60-Second Visual Time-Machine Session Rewind Scrubber
         drawRewindScrubberBar(stageRect);
@@ -8659,6 +8664,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         float nx = 0.0f, ny = 0.0f;
         if (mapCanvasPointToNormalized(x, y, nx, ny)) {
             if (AskTalk* t = sessionTalk()) t->lastMouseNorm = ui::Point{ nx, ny };
+            if (isDown) onRemoteCanvasClickForPoint(nx, ny);
             if (focusedField_ != FocusedField::ChatInput || !insideDrawer) {
                 focusedField_ = FocusedField::RemoteCanvas;
             }
@@ -9290,6 +9296,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
+            if (dismissAskPointOnEsc()) return;
             if (homeGridSelect_ && activeTab_ == ActiveTab::Dashboard) {
                 homeGridSelect_ = false;
                 fleetPicked_.clear();
@@ -9497,6 +9504,7 @@ void AppUi::stepSessionTab(bool back) {
 void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
     if (tabId == 0) return;
     if (!force && tabId == sessionTabs_.activeTabId()) return;
+    clearShownAskPoints();
 
     // 1. Cache current active tab state and frame
     SessionTab* curTab = sessionTabs_.activeTab();
@@ -9584,6 +9592,7 @@ void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
 
 void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
     if (tabId == 0) return;
+    clearShownAskPoints();
 
     bool wasActive = (tabId == sessionTabs_.activeTabId());
     SessionTab* tab = sessionTabs_.getTab(tabId);

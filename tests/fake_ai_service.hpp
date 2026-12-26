@@ -36,13 +36,15 @@ struct FakeAiService : cppdesk::ai::AiService {
     cppdesk::ai::AiClaudeCode code;             // its state, but on follows the choice
 
     // An answer arrives
-    void say(std::string text, bool done = false, cppdesk::ai::AiFail fail = cppdesk::ai::AiFail::None, bool unfinished = false) {
+    void say(std::string text, bool done = false, cppdesk::ai::AiFail fail = cppdesk::ai::AiFail::None, bool unfinished = false,
+             std::optional<cppdesk::ai::AiPoint> point = std::nullopt) {
         cppdesk::ai::AiUpdate u;
         u.talk = talk;
         u.moreText = std::move(text);
         u.done = done;
         u.fail = fail;
         u.unfinished = unfinished;
+        u.point = std::move(point);
         u.say = cppdesk::ai::failText(fail, chosen.maker);
         if (!u.moreText.empty()) said = true;
         if (done) busy = false;
