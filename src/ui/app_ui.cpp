@@ -2439,6 +2439,11 @@ void AppUi::sendClipboard() {
         return;
     }
     std::string text = ClipboardManager::getClipboardUtf8();
+#if !defined(_WIN32)
+    std::vector<VirtualFileEntry> files;
+    std::vector<std::wstring> paths;
+    if (ShellClipboard::getLocalClipboardFiles(files, paths)) text.clear();   // their paths or names are not what was copied
+#endif
     if (text.empty()) showToast("Nothing was sent. Copied files need clipboard sharing on, and at most 2 GB.", true);
     else if (network_.pushLocalClipboardNow(std::move(text))) showToast("Clipboard sent");
 }
@@ -4866,7 +4871,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 strokeRoundRect(card, 8.0f, COL_BORDER);
                 const uint32_t iid = item.id;
                 const auto copyItem = [this, iid]() {
-                    if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
+                    if (network_.clipboardManager().copyFromHistory(iid)) {
                         showToast("Copied to clipboard");
                     }
                 };
@@ -9280,8 +9285,9 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
 
     if (activeTab_ == ActiveTab::Fleet && (!isDown || !anyModalActive())) {
         if (fleetTypeAll_) {
-            if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) fleet_.pasteToAll(scan, isExtended);
-            else fleet_.sendKeyToAll(vk, scan, isDown, isExtended);
+            if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) {
+                if (!fleet_.pasteToAll(scan, isExtended)) showToast("Couldn't paste. Another app is using the clipboard. Try again.", true);
+            } else fleet_.sendKeyToAll(vk, scan, isDown, isExtended);
         } else if (fleetFocused_ != 0) {
             fleet_.sendKeyTo(fleetFocused_, vk, scan, isDown, isExtended);
         }

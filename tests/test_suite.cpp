@@ -8845,22 +8845,25 @@ void testX11ClipboardFiles() {
     std::filesystem::create_directories(dir, ec);
     {
         std::ofstream(dir / "a b.txt") << "hello";
+        std::ofstream(dir / "second.txt") << "hello";
     }
     std::filesystem::create_directories(dir / "folder", ec);
 
     // A file manager copies a file and a folder; CppDesk offers the file to the peer (folders are not sent).
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
     XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, mute{false}, two{false};
     std::thread server([&] {
-        const std::string list = "# copied\r\nfile://" + dir.string() + "/a%20b.txt\r\nfile://localhost" + dir.string() +
-                                 "/folder\r\n";
+        const std::string one = "# copied\r\nfile://" + dir.string() + "/a%20b.txt\r\nfile://localhost" + dir.string() +
+                                "/folder\r\n";
         while (!stop.load()) {
             XEvent ev;
             if (!XCheckTypedWindowEvent(peer, pw, SelectionRequest, &ev)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            if (mute.load()) continue;
+            const std::string list = two.load() ? one + "file://" + dir.string() + "/second.txt\r\n" : one;
             XSelectionRequestEvent& req = ev.xselectionrequest;
             XEvent reply{};
             reply.xselection.type = SelectionNotify;
@@ -8892,6 +8895,21 @@ void testX11ClipboardFiles() {
         mgr.reset();
         TEST_ASSERT(!mgr.pollLocalClipboardFiles(send) && offers == 0);
         TEST_ASSERT(mgr.pollLocalClipboardFiles(send, SessionTarget::Auto, true) && offers == 1);   // by hand it goes
+
+        // The app did not answer at the start: its files are old all the same
+        mute = true;
+        ClipboardFileTransferManager late;
+        late.startOfSession();
+        mute = false;
+        TEST_ASSERT(!late.pollLocalClipboardFiles(send) && !late.pollLocalClipboardFiles(send) && offers == 1);
+
+        // One of two files from before is another selection, also from an app that does not say when it copied
+        two = true;
+        ClipboardFileTransferManager some;
+        some.startOfSession();
+        TEST_ASSERT(!some.pollLocalClipboardFiles(send));
+        two = false;
+        TEST_ASSERT(some.pollLocalClipboardFiles(send) && offers == 2);
     }
     stop = true;
     server.join();

@@ -62,6 +62,12 @@ void macCopyConcealed(const char* text) {
     [pb setString:@"" forType:@"org.nspasteboard.ConcealedType"];
 }
 
+void macCopyFile(const char* path) {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb writeObjects:@[ [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]] ]];
+}
+
 bool macWindowDrewVariedPixels(void* nsWindow) {
     NSWindow* window = (__bridge NSWindow*)nsWindow;
     NSView* view = window.contentView;

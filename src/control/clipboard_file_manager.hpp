@@ -90,15 +90,16 @@ enum class TextNotSent : uint8_t { No, TooLong, PeerOutdated, Key, Private, Copi
 
 // Which copy lies on the clipboard, to tell the same contents copied again from the old copy still lying there
 struct ClipboardCopy {
-    // Unknown: X11, the owner does not say when it copied. Maybe: Windows' number has risen, which it also does when the app
-    // that copied hands its text over late; or another X11 app owns the clipboard, which may only keep what an app that has
-    // quit left behind.
+    // Unknown: X11, the owner does not say when it copied, so the same text or files copied again are not noticed.
+    // Maybe: Windows' number has risen, which it also does when the app that copied closes and hands its text over; or another
+    // X11 app owns the clipboard, which may only keep what an app that has quit left behind.
     enum class Now : uint8_t { Same, Unknown, Maybe, New };
-    uint64_t owner = 0;    // X11: the window that offers it
+    uint64_t owner = 0;    // Windows, X11: the window that offers it, 0 for none
     uint64_t number = 0;   // Windows, macOS: the clipboard's counter; X11: when the owner copied it, 0 for unknown
 
     static ClipboardCopy current();
     Now now() const;
+    bool mayStillBeThere() const;   // for contents that could not be read when this was noted
 };
 
 class ClipboardManager {
@@ -106,6 +107,7 @@ public:
     ClipboardManager();
 
     static std::string getClipboardUtf8();
+    static std::string getClipboardUtf8(bool& unread);   // unread: set to true when there is text that could not be read just now
     static bool setClipboardUtf8(const std::string& utf8Text);
     static bool getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim = 640);
 
@@ -136,6 +138,8 @@ public:
     uint32_t copies() const { return copies_.load(); }
     // This text is about to be sent by hand: the session loops neither send it again nor go on with an older one
     void noteSentByHand(const std::string& text, bool isPassword);
+    // "Copy" in the history: a new copy, also when the text was there before the session
+    bool copyFromHistory(uint32_t id);
     // A password manager has marked what is on the clipboard now
     static bool holdsPassword();
 
@@ -150,7 +154,8 @@ public:
 
 private:
     void noteSeenLocked(bool newSession);
-    bool isOldLocked(const std::string& text, const std::string& hash);   // sent or received already, or from before the session
+    // unreadIsThis: this is the text that could not be read at the start
+    bool isOldLocked(const std::string& text, const std::string& hash, bool unreadIsThis);   // sent or received already, or from before the session
     bool readChangedLocked(std::string& text, std::string& hash, bool& isPassword);   // false when there is nothing new, or to look again
     bool acceptLocalTextLocked(std::string& text, std::string hash, bool isPassword, std::string& outNewText);
     void notePlacedLocked(std::string hash);   // this text is on both sides now
@@ -410,7 +415,8 @@ private:
     std::atomic<uint64_t>    offerGeneration_{0};   // the clipboard offer this manager made
     std::atomic<bool>        hasActiveOffer_{false};
     // The files that were there before the session; not in SharedState, as another session may be sending its own
-    bool                     seen_ = false, seenUnread_ = false, seenSaid_ = false;   // as in ClipboardManager
+    bool                     seen_ = false, seenUnread_ = false;   // as in ClipboardManager
+    size_t                   seenSaid_ = 0;   // how many files the list had that CopiedBefore was noted for
     std::set<std::wstring>   seenPaths_;
     ClipboardCopy            seenCopy_;
     uint32_t                 pausesSeen_;

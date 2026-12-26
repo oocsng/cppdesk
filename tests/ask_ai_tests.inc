@@ -92,16 +92,17 @@ void askAiWhileHeld(const std::function<void()>& body) {
 // An app that puts its text on the clipboard only when it is asked for, or when it closes, as Office does
 class AskAiLateOwner {
 public:
-    explicit AskAiLateOwner(const std::string& text) {
+    // For CF_HDROP the content is the path of a file
+    explicit AskAiLateOwner(std::wstring content, UINT format = CF_UNICODETEXT) : content_(std::move(content)), format_(format) {
         std::promise<bool> copied;
-        thread_ = std::thread([this, &copied, wide = std::wstring(text.begin(), text.end())] {
+        thread_ = std::thread([this, &copied] {
             HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
-            SetWindowLongPtrW(w, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&wide));
+            SetWindowLongPtrW(w, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             SetWindowLongPtrW(w, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&AskAiLateOwner::proc));
             const bool ok = fixIWait([w] { return OpenClipboard(w) != 0; }, 2000);
             if (ok) {
                 EmptyClipboard();
-                SetClipboardData(CF_UNICODETEXT, nullptr);
+                SetClipboardData(format_, nullptr);
                 SetClipboardData(privateFormat(), nullptr);
                 CloseClipboard();
             }
@@ -122,11 +123,17 @@ public:
 
 private:
     static UINT privateFormat() { return RegisterClipboardFormatW(L"CppDesk test late format"); }
+    static AskAiLateOwner& of(HWND w) { return *reinterpret_cast<AskAiLateOwner*>(GetWindowLongPtrW(w, GWLP_USERDATA)); }
     static void hand(HWND w, UINT format) {
-        const auto& text = *reinterpret_cast<const std::wstring*>(GetWindowLongPtrW(w, GWLP_USERDATA));
-        const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        std::memcpy(GlobalLock(mem), text.c_str(), bytes);
+        const std::wstring& content = of(w).content_;
+        const size_t head = format == CF_HDROP ? sizeof(DROPFILES) : 0;
+        HGLOBAL mem = GlobalAlloc(GHND, head + (content.size() + 2) * sizeof(wchar_t));
+        auto* to = static_cast<char*>(GlobalLock(mem));
+        if (head) {
+            reinterpret_cast<DROPFILES*>(to)->pFiles = sizeof(DROPFILES);
+            reinterpret_cast<DROPFILES*>(to)->fWide = TRUE;
+        }
+        std::memcpy(to + head, content.data(), content.size() * sizeof(wchar_t));
         GlobalUnlock(mem);
         SetClipboardData(format, mem);
     }
@@ -138,7 +145,7 @@ private:
         if (msg == WM_RENDERALLFORMATS) {
             if (OpenClipboard(w)) {
                 if (GetClipboardOwner() == w) {
-                    hand(w, CF_UNICODETEXT);
+                    hand(w, of(w).format_);
                     hand(w, privateFormat());
                 }
                 CloseClipboard();
@@ -147,6 +154,8 @@ private:
         }
         return DefWindowProcW(w, msg, wp, lp);
     }
+    const std::wstring content_;
+    const UINT format_;
     std::thread thread_;
     DWORD id_ = 0;
 };
@@ -217,7 +226,7 @@ void testAskAi_ClipboardManager() {
     // The app that copied hands the text over later: the clipboard's number rises without a copy
     {
         ClipboardManager clip;
-        AskAiLateOwner word("a late paragraph");
+        AskAiLateOwner word(L"a late paragraph");
         clip.startOfSession();
         TEST_ASSERT(askAiPolled(clip).empty() && clip.takeTextNotSent() == TextNotSent::No);
         TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "a late paragraph");   // a paste on this PC
@@ -239,6 +248,38 @@ void testAskAi_ClipboardManager() {
         TEST_ASSERT(fixICopyText("a new one"));
         TEST_ASSERT(askAiPolled(clip) == "a new one");
     }
+    // Both at once: reading the late text does not raise the number, closing the app that copied it does
+    for (const bool closes : { false, true }) {
+        ClipboardManager clip;
+        AskAiLateOwner word(L"late behind a closed door");
+        askAiWhileHeld([&] { clip.startOfSession(); });
+        const DWORD number = GetClipboardSequenceNumber();
+        if (closes) word.close();
+        TEST_ASSERT((GetClipboardSequenceNumber() != number) == closes);
+        TEST_ASSERT(askAiPolled(clip).empty() && clip.history().count() == 0);
+        TEST_ASSERT(clip.takeTextNotSent() == (closes ? TextNotSent::CopiedBefore : TextNotSent::No));   // it could be a copy: said
+        TEST_ASSERT(askAiPolled(clip).empty() && clip.takeTextNotSent() == TextNotSent::No);
+        TEST_ASSERT(fixICopyText("a new one"));
+        TEST_ASSERT(askAiPolled(clip) == "a new one");
+    }
+    // What another app copies before the first look after that is new
+    {
+        ClipboardManager clip;
+        AskAiLateOwner word(L"behind a closed door");
+        askAiWhileHeld([&] { clip.startOfSession(); });
+        AskAiLateOwner editor(L"copied elsewhere");
+        TEST_ASSERT(askAiPolled(clip) == "copied elsewhere" && clip.takeTextNotSent() == TextNotSent::No);
+    }
+    // Something else copied in between makes the same text a new copy
+    {
+        ClipboardManager clip;
+        TEST_ASSERT(fixICopyText("copied before"));
+        clip.startOfSession();
+        TEST_ASSERT(fixICopyFile(L"C:\\no such file.txt"));
+        TEST_ASSERT(askAiPolled(clip).empty());
+        TEST_ASSERT(fixICopyText("copied before"));
+        TEST_ASSERT(askAiPolled(clip) == "copied before" && clip.takeTextNotSent() == TextNotSent::No);
+    }
     // Nothing of a text that could not be put on the clipboard counts: the old one still lies there
     {
         ClipboardManager clip;
@@ -259,6 +300,16 @@ void testAskAi_ClipboardManager() {
         TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::No);
     }
 #endif
+    // "Copy" in the history is a copy, also of the text that was there before
+    {
+        ClipboardManager clip;
+        TEST_ASSERT(fixICopyText("from the history"));
+        TEST_ASSERT(askAiPolled(clip) == "from the history" && clip.history().count() == 1);
+        clip.startOfSession();
+        TEST_ASSERT(askAiPolled(clip).empty());
+        TEST_ASSERT(clip.copyFromHistory(clip.history().items().at(0).id));
+        TEST_ASSERT(askAiPolled(clip) == "from the history" && clip.takeTextNotSent() == TextNotSent::No);
+    }
     // A pause that ended while there was no session does not swallow the first copy of the next one
     {
         ClipboardManager clip;
@@ -408,7 +459,51 @@ void testAskAi_Files() {
     TEST_ASSERT(copy("old.txt"));
     askAiWhileHeld([&] { TEST_ASSERT(offered().empty()); });
     TEST_ASSERT(offered() == "old.txt");
+    for (const bool closes : { false, true }) {   // and the app that copied hands the list over late
+        AskAiLateOwner explorer((dir / "new.txt").wstring(), CF_HDROP);
+        askAiWhileHeld([&] { mgr.startOfSession(); });
+        if (closes) explorer.close();
+        TEST_ASSERT(offered().empty() && mgr.takeCopiedBefore() == closes);
+        TEST_ASSERT(offered().empty() && !mgr.takeCopiedBefore());
+    }
+
+    // Some of the files that were there before are another selection, so a new copy
+    const auto path = [&dir](const char* name) { return (dir / name).wstring(); };
+    const std::wstring two = path("old.txt") + L'\0' + path("new.txt"), three = two + L'\0' + path("third.txt");
+    fixIMakeFile(dir / "third.txt", 5);
+    TEST_ASSERT(fixICopyFile(three));
+    mgr.startOfSession();
+    TEST_ASSERT(offered().empty());
+    TEST_ASSERT(copy("new.txt"));
+    TEST_ASSERT(offered() == "new.txt" && !mgr.takeCopiedBefore());
+    // but not when the others are gone from the disk: that is what is left of the old copy. Each list is said once.
+    TEST_ASSERT(fixICopyFile(three));
+    mgr.startOfSession();
+    TEST_ASSERT(fixICopyFile(three));
+    TEST_ASSERT(offered().empty() && mgr.takeCopiedBefore());
+    fs::remove(dir / "third.txt");
+    TEST_ASSERT(fixICopyFile(three));
+    TEST_ASSERT(offered().empty() && mgr.takeCopiedBefore());
+    TEST_ASSERT(fixICopyFile(two));
+    TEST_ASSERT(offered().empty() && !mgr.takeCopiedBefore());
+    TEST_ASSERT(copy("old.txt"));
+    TEST_ASSERT(offered() == "old.txt");
     fs::remove_all(dir);
+}
+#elif defined(__APPLE__)
+// The pasteboard counts its copies, so the same file copied again is offered
+void testAskAi_Files() {
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "cppdesk_ask_ai_file.txt";
+    fixIMakeFile(file, 5);
+    ClipboardFileTransferManager mgr;
+    FixIWire wire;
+    macCopyFile(file.c_str());
+    mgr.startOfSession();
+    TEST_ASSERT(!mgr.pollLocalClipboardFiles(wire.sender()));
+    macCopyFile(file.c_str());
+    TEST_ASSERT(mgr.pollLocalClipboardFiles(wire.sender()) && wire.packets.size() == 1);
+    TEST_ASSERT(!mgr.pollLocalClipboardFiles(wire.sender()) && !mgr.takeCopiedBefore());
+    std::filesystem::remove(file);
 }
 #endif
 
@@ -476,6 +571,8 @@ void askAiSessionRules(NetworkEngine& net, FixHWire& wire, const std::string& be
     TEST_ASSERT(arrives(before));
     TEST_ASSERT(fixICopyText(before + ", then in the session"));
     TEST_ASSERT(arrives(before + ", then in the session"));
+    TEST_ASSERT(net.pushLocalClipboardNow("marked when the group read it", true));   // the mark goes with the text, whatever is copied since
+    TEST_ASSERT(arrives("marked when the group read it") && !askAiKept(clip, "marked when the group read it"));
 
     net.setClipboardSyncEnabled(false);
     TEST_ASSERT(fixICopyText("while sharing was off"));
@@ -575,10 +672,25 @@ void testAskAi_Sessions() {
     std::filesystem::remove(old);
 #endif
 
-    FixHListener listener;
-    FixHWire host;
     uint8_t mode = 0;
     std::string digest;
+#if defined(_WIN32)
+    {   // and for the start of viewing
+        fixIMakeFile(old, 5);
+        TEST_ASSERT(fixICopyFile(old.wstring()));
+        FixHListener there;
+        FixHWire viewed;
+        TEST_ASSERT(net.connectToRemote("127.0.0.1:" + std::to_string(there.port), "pw"));
+        const uintptr_t s = there.accept(8000);
+        TEST_ASSERT(s != ~uintptr_t(0) && viewed.loginAsHost(s, 500000025ULL, AuthResultCode::Accepted, mode, digest));
+        TEST_ASSERT(!viewed.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800));
+        TEST_ASSERT(net.viewerStats().state == ViewerConnectionState::Connected);
+        net.disconnectViewer();
+        std::filesystem::remove(old);
+    }
+#endif
+    FixHListener listener;
+    FixHWire host;
     TEST_ASSERT(fixICopyText("before viewing"));
     TEST_ASSERT(net.connectToRemote("127.0.0.1:" + std::to_string(listener.port), "pw"));
     const uintptr_t s = listener.accept(8000);
@@ -771,17 +883,23 @@ void testAskAi_GridPaste() {
                 app.onMouseButton(MouseButtonId::Left, false, all->centerX(), all->centerY());
             }
             uint16_t after = 'B';
-            // Ctrl+V, then another key: once that one has arrived, so would the V have
-            auto pastes = [&](const std::string& text) {
-                TEST_ASSERT(fixICopyText(text));
-                const auto had = count('V');
+            auto ctrlV = [&] {
                 app.onKey({ 'V', 0x2F, true, false });
                 app.onKey({ 'V', 0x2F, false, false });
+            };
+            // Ctrl+V, then another key: once that one has arrived, so would the V have
+            auto pressesV = [&](const std::function<void()>& press) {
+                const auto had = count('V');
+                press();
                 app.onKey({ after, 0x30, true, false });
                 app.onKey({ after, 0x30, false, false });
                 TEST_ASSERT(fixIWait([&] { return count(after) > 0; }, 4000));
                 ++after;
                 return count('V') > had;
+            };
+            auto pastes = [&](const std::string& text) {
+                TEST_ASSERT(fixICopyText(text));
+                return pressesV(ctrlV);
             };
             TEST_ASSERT(pastes("plain text"));
             TEST_ASSERT(!pastes(kAskAiFakeKey));
@@ -791,10 +909,14 @@ void testAskAi_GridPaste() {
             TEST_ASSERT(!pastes(std::string(MAX_CLIPBOARD_TEXT + 1, 'x')));
 #if defined(_WIN32)
             TEST_ASSERT(askAiCopyMarked("correct horse", L"ExcludeClipboardContentFromMonitorProcessing", 0));
-            const auto had = count('V');
-            app.onKey({ 'V', 0x2F, true, false });   // private text may go by hand
-            app.onKey({ 'V', 0x2F, false, false });
-            TEST_ASSERT(fixIWait([&] { return count('V') > had; }, 4000));
+            TEST_ASSERT(pressesV(ctrlV));   // private text may go by hand
+            TEST_ASSERT(fixICopyFile(L"C:\\no such file.txt"));
+            TEST_ASSERT(pressesV(ctrlV));   // no text to send: each PC pastes what it has
+            TEST_ASSERT(fixICopyText("behind a closed door"));
+            app.onTick();   // shows what was said before
+            TEST_ASSERT(!pressesV([&] { askAiWhileHeld(ctrlV); }));
+            for (int i = 0; i < 30; ++i) frame();
+            TEST_ASSERT(drawsText(frame(), "Couldn't paste. Another app is using the clipboard. Try again."));
 #endif
         }
         host.setHostKeySinkForTest(nullptr);
@@ -810,7 +932,7 @@ void testAskAi() {
     const PrivateClipboard clipboard;
     testAskAi_MarkedText();
     testAskAi_ClipboardManager();
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     testAskAi_Files();
 #endif
     testAskAi_Sessions();

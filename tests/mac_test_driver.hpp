@@ -20,5 +20,7 @@ void macPostCommandKey(const char* characters, uint16_t macKeyCode);
 bool macRequestTerminate();
 // Copies text with the mark password managers put on theirs (org.nspasteboard.ConcealedType).
 void macCopyConcealed(const char* text);
+// Copies a file the way Finder does.
+void macCopyFile(const char* path);
 // True when the window's content is drawn: not blank and not one flat colour.
 bool macWindowDrewVariedPixels(void* nsWindow);

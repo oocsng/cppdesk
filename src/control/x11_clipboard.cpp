@@ -231,7 +231,8 @@ std::optional<std::vector<std::string>> X11Clipboard::getFiles(int timeoutMs, bo
     if (!dpy_) return std::nullopt;
     const unsigned long from = owner();
     if (from == win_) return std::nullopt;   // our own text or the peer's files
-    if (from == None && noAnswer) *noAnswer = true;   // an app has quit; another may be about to offer what it left
+    // An app has quit; another may be about to offer what it left. At the start of a session that then counts as new.
+    if (from == None && noAnswer) *noAnswer = true;
     if (from == None) return std::nullopt;
     auto list = request(uriList_, timeoutMs, noAnswer);
     if (!list) return std::nullopt;
