@@ -327,13 +327,14 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         t.sentMs = shell_->nowMs();
         askMakingTalk_ = t.number;
         askMakingForSend_ = true;
-        askMaking_ = std::async(std::launch::async, [shot = std::move(readyShot), ownPics = std::move(ownPics), maxBytes]() mutable {
+        startAskMaking(std::async(std::launch::async, [shot = std::move(readyShot), ownPics = std::move(ownPics), maxBytes, hook = askMakingHookForTest_]() mutable {
+            if (hook) hook();
             std::optional<ai::AiPicture> screen;
             if (!shot.pic.png.empty()) screen = shot.pic;
             ai::fitPictures(screen, ownPics, maxBytes);
             if (screen) shot.pic = std::move(*screen);
             return AskPrepared{ std::move(shot), std::move(ownPics) };
-        });
+        }));
         if (snapshotFrozen_) {
             askMaking_.wait();
             askPictureMade();
@@ -376,7 +377,8 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     t.sentMs = shell_->nowMs();
     askMakingTalk_ = t.number;
     askMakingForSend_ = true;
-    askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), ownPics = std::move(ownPics), maxBytes]() mutable {
+    startAskMaking(std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), ownPics = std::move(ownPics), maxBytes, hook = askMakingHookForTest_]() mutable {
+        if (hook) hook();
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
         const ai::AiPicture small = ai::makePicture(bgra.data(), w, h, shot.part, kThumbSide, &shot.small);
@@ -393,7 +395,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
             }
         }
         return AskPrepared{ std::move(shot), std::move(ownPics) };
-    });
+    }));
     if (snapshotFrozen_) {
         askMaking_.wait();
         askPictureMade();
@@ -759,6 +761,9 @@ void AppUi::askTick() {
     const bool ended = askEnded();
     if (askChoosing_ && (activeTab_ != ActiveTab::RemoteSession || !sessionTabs_.activeTab() || anyModalActive() || ended || askLocked())) endChoosing();
     askPictureMade();
+    askMakingOld_.erase(std::remove_if(askMakingOld_.begin(), askMakingOld_.end(), [](std::future<AskPrepared>& f) {
+        return !f.valid() || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    }), askMakingOld_.end());
     askOwnPictureRead();
     const uint32_t active = sessionTabs_.activeTabId();
     std::vector<uint32_t> gone;
@@ -932,6 +937,11 @@ std::vector<uint8_t> AppUi::askSample(const UiRect& part) const {
     return out;
 }
 
+void AppUi::startAskMaking(std::future<AskPrepared> next) {
+    if (askMaking_.valid()) askMakingOld_.push_back(std::move(askMaking_));
+    askMaking_ = std::move(next);
+}
+
 void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
     AskTalk* t = sessionTalk();
     if (!t) return;
@@ -952,8 +962,8 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
     ++askPacks_;
     askMakingTalk_ = t->number;
     askMakingForSend_ = false;
-    // A 4K screen takes 100 to 250 ms. shortcut: a second picture before the first is done waits here for it, when anybody notices.
-    askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot)]() mutable {
+    startAskMaking(std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), hook = askMakingHookForTest_]() mutable {
+        if (hook) hook();
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
         const ai::AiPicture lg = ai::makePicture(bgra.data(), w, h, shot.part, 800, &shot.large);
@@ -967,7 +977,7 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
         shot.sourceW = w;
         shot.sourceH = h;
         return AskPrepared{ std::move(shot), {} };
-    });
+    }));
     if (snapshotFrozen_) {
         askMaking_.wait();
         askPictureMade();

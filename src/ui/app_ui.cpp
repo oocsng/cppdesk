@@ -11047,6 +11047,7 @@ AppUi::~AppUi() {
     }
     fleet_.closeAll();
     if (askMaking_.valid()) askMaking_.wait();
+    for (auto& f : askMakingOld_) if (f.valid()) f.wait();
     for (auto& r : askOwnReading_) if (r.done.valid()) r.done.wait();
     askOwnReading_.clear();
 }

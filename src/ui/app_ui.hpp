@@ -244,6 +244,8 @@ public:
     float askScrollForTest() { return panelTalk().scroll; }
     bool askImageForTest() const { return !askImages_.empty(); }
     bool askMakingForTest() const { return askMaking_.valid(); }
+    size_t askMakingOldCountForTest() const { return askMakingOld_.size(); }
+    void setAskMakingHookForTest(std::function<void()> fn) { askMakingHookForTest_ = std::move(fn); }
     bool askOwnReadingForTest() const { return !askOwnReading_.empty(); }
     uint32_t askPacksForTest() const { return askPacks_; }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
@@ -1184,6 +1186,8 @@ private:
         std::vector<ai::AiPicture> ownPics;              // shrunk own pictures, when fitPictures ran
     };
     std::future<AskPrepared> askMaking_;                 // the picture being cut, packed, or shrunk
+    std::vector<std::future<AskPrepared>> askMakingOld_; // superseded ones, kept until done so nothing waits on the UI thread
+    std::function<void()>   askMakingHookForTest_;
     uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
     bool                    askMakingForSend_ = false;   // true: send pendingSend when askMaking_ finishes
     std::vector<AskOwnRead> askOwnReading_;              // own pictures being read off the UI thread
@@ -1239,6 +1243,7 @@ private:
     bool askKey(uint16_t vk);
     void askWheel(int delta);
     void takeAskPicture(AskWhat what, const UiRect& part);
+    void startAskMaking(std::future<AskPrepared> next);
     void openAskPicture();
     void rebuildAskShot(AskTalk& t);
     void refreshAskPicture(AskTalk& t);

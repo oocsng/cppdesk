@@ -1450,6 +1450,97 @@ void testDeskpalBoxSnapshotsAndFits() {
     }
 }
 
+// Correction 3: replacing askMaking_ while still running (Send now or second takeAskPicture) must never block the UI thread
+void testDeskpalAsyncNoWait() {
+    // 1. Send now while a screen picture is being packed
+    {
+        UiSession s(5850);
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(640, 360, 80, 110, 140), 640, 360);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+
+        std::atomic<int> calls{ 0 };
+        std::atomic<bool> started{ false }, finished{ false };
+        std::promise<void> gate;
+        std::shared_future<void> sf = gate.get_future().share();
+        s.b.app->setAskMakingHookForTest([&]() {
+            if (calls.fetch_add(1) == 0) {
+                started.store(true);
+                sf.wait_for(std::chrono::milliseconds(400));
+                finished.store(true);
+            }
+        });
+
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("First question");
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.settle();
+        TEST_ASSERT(fixHWait([&] { return started.load(); }, 2000));
+
+        // Queue a second question and press Send now while the first picture is still being made
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("Urgent now\r");
+        s.b.settle();
+        TEST_ASSERT(s.b.has("queue_now_0"));
+        TEST_ASSERT(s.b.click("queue_now_0"));
+        TEST_ASSERT(!finished.load() && s.b.app->askMakingOldCountForTest() == 1);   // UI thread did NOT wait for the old future!
+
+        gate.set_value();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return finished.load() && s.b.app->askMakingOldCountForTest() == 0 && ai->asked.size() == 1; }, 3000));
+        TEST_ASSERT(ai->asked[0].turns.back().question == "Urgent now");
+        s.b.app->setAskMakingHookForTest({});
+    }
+
+    // 2. Second takeAskPicture while the first is still running
+    {
+        UiSession s(5851);
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(640, 360, 80, 110, 140), 640, 360);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+
+        std::atomic<int> calls{ 0 };
+        std::atomic<bool> started{ false }, finished{ false };
+        std::promise<void> gate;
+        std::shared_future<void> sf = gate.get_future().share();
+        s.b.app->setAskMakingHookForTest([&]() {
+            if (calls.fetch_add(1) == 0) {
+                started.store(true);
+                sf.wait_for(std::chrono::milliseconds(400));
+                finished.store(true);
+            }
+        });
+
+        auto pickPart = [&](float x1, float y1, float x2, float y2) {
+            if (!addToAsk(s.b, "part")) return false;
+            s.b.moveTo(x1, y1);
+            s.b.app->onMouseButton(MouseButtonId::Left, true, x1, y1);
+            s.b.moveTo(x2, y2);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, x2, y2);
+            s.b.settle();
+            return true;
+        };
+        TEST_ASSERT(pickPart(150.0f, 220.0f, 350.0f, 360.0f));
+        TEST_ASSERT(fixHWait([&] { return started.load(); }, 2000));
+        TEST_ASSERT(pickPart(250.0f, 260.0f, 500.0f, 440.0f));
+        TEST_ASSERT(!finished.load() && s.b.app->askMakingOldCountForTest() == 1);   // UI thread did NOT wait for the old future!
+
+        gate.set_value();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return finished.load() && s.b.app->askMakingOldCountForTest() == 0 && !s.b.app->askMakingForTest(); }, 3000));
+        s.b.app->setAskMakingHookForTest({});
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1476,4 +1567,5 @@ void testDeskpal() {
     testDeskpalBoxSumUp();
     testDeskpalBoxDeferredWidth();
     testDeskpalBoxSnapshotsAndFits();
+    testDeskpalAsyncNoWait();
 }
