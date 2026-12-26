@@ -194,7 +194,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     turn.no = ++t.asked;
     for (AskTurn& old : t.turns) {
         if (!turn.shot.pic.png.empty()) old.shot = {};   // only the newest picture goes again
-        old.shot.shown = {};
+        if (!old.unfinished) old.shot.shown = {};   // one that can be asked again has to be seen again
     }
     t.turns.push_back(std::move(turn));
     if (t.turns.size() > kMaxAskTurns) t.turns.erase(t.turns.begin());
@@ -222,6 +222,11 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     t.stopping = false;
     t.sentMs = shell_->nowMs();
     t.follow = true;
+}
+
+// Send comes to where Stop was the moment a question ends, and so does the keyboard
+void AppUi::sendTyped(uint32_t key) {
+    if (shell_->nowMs() >= askTalk(key).sendFromMs) sendAsk(key);
 }
 
 // The question that got no answer goes back into its box. When something was written there since, it stays in the talk with "Try again".
@@ -265,6 +270,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     shell_->invalidate();
     if (!u.done) return;
     t.running = t.stopping = false;
+    t.sendFromMs = shell_->nowMs() + 500;
     if (u.fail == ai::AiFail::None || u.unfinished) {
         if (u.fail == ai::AiFail::None) last.shot.shown = {};   // asked again, it has to be seen again
         last.unfinished = u.unfinished;
@@ -286,6 +292,13 @@ void AppUi::askTick() {
     const bool ended = askEnded();
     if (askChoosing_ && (activeTab_ != ActiveTab::RemoteSession || !sessionTabs_.activeTab() || anyModalActive() || ended || askLocked())) endChoosing();
     askPictureMade();
+    if (const auto at = askTalks_.find(kHelpTalk); showHelp_ && askLocked() && !askHelpBack_ && at != askTalks_.end() && !blank(helpQuery_) &&
+        (at->second.notes || helpQuery_ == at->second.question)) {   // it was asked: the visitor does not read it in the box
+        at->second.question = std::exchange(helpQuery_, {});
+        helpSel_ = -1;
+        askHelpBack_ = true;
+        shell_->invalidate();
+    }
     if (askHelpBack_ && !askLocked()) {
         askHelpBack_ = false;
         if (AskTalk& t = askTalk(kHelpTalk); showHelp_ && blank(helpQuery_) && !blank(t.question)) {
@@ -875,7 +888,7 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
             if (shell_->nowMs() - askTalk(key).sentMs >= 500) stopAsk(key);   // not the second half of a double click on Send
         }, ui::FontRole::Small);
         else drawButton("ask_send", go, "Send", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
-                   canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 8.0f, [this, key]() { sendAsk(key); }, ui::FontRole::Small);
+                   canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 8.0f, [this, key]() { sendTyped(key); }, ui::FontRole::Small);
     }
 
     if (!askTab_.empty()) {

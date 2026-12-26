@@ -241,6 +241,7 @@ public:
     float askViewForTest() { return askTalk(sessionTabs_.activeTabId()).viewH; }
     float askScrollForTest() { return askTalk(showHelp_ ? kHelpTalk : sessionTabs_.activeTabId()).scroll; }
     bool askImageForTest() const { return askImage_.valid(); }
+    bool askMakingForTest() const { return askMaking_.valid(); }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
 
     // Tray and notifications.
@@ -1027,7 +1028,7 @@ private:
         bool                 noteOpen = false;
         std::map<uint32_t, std::string> drafts;          // the session notes, by the number of their question
         uint32_t             noteOf = 0, asked = 0;
-        uint64_t             sentMs = 0;
+        uint64_t             sentMs = 0, sendFromMs = 0;  // when it was sent; before sendFromMs a press was meant for Stop
         float                scroll = 0.0f, maxScroll = 0.0f, viewTop = 0.0f, viewH = 0.0f;
         bool                 follow = true;              // keep the newest question at the top
     };
@@ -1055,6 +1056,7 @@ private:
     bool askEnded() const;                               // the session is over
     void toggleAsk();
     void sendAsk(uint32_t key, bool again = false);      // again: the last question once more, whatever is in the box
+    void sendTyped(uint32_t key);                        // Send, or Enter in the box
     void stopAsk(uint32_t key);
     void dropTalk(uint32_t key);
     void takeBack(AskTalk& t);

@@ -8803,7 +8803,7 @@ void AppUi::onCharInput(char16_t ch) {
         } else if (focusedField_ == FocusedField::TerminalInput) {
             sendTerminalFromInput();
         } else if (focusedField_ == FocusedField::AiQuestion && !shell_->isKeyDown(VK_SHIFT)) {
-            sendAsk(sessionTabs_.activeTabId());
+            sendTyped(sessionTabs_.activeTabId());
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not send again what came back at once
         } else if (focusedField_ == FocusedField::ScratchpadText || focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote) {
             if (target->size() < maxLen) {
