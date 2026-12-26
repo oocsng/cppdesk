@@ -1,22 +1,44 @@
-// Deskpal: the panel beside the content, at home and in a session.
+// Deskpal: the panel beside the content, at home and in a session. What it says is in app_ui_ask.cpp.
 
 #include "app_ui.hpp"
+#include "help_places.hpp"
+#include "text_input.hpp"
 #include "theme.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace cppdesk {
 
 namespace {
-constexpr float kPanelW = 384.0f;
+
+constexpr float kPanelW = 384.0f, kPanelBarH = 44.0f;
+constexpr ui::Color kClear{ 0, 0, 0, 0 };
+
+const HelpPlace* placeOf(const std::string& id) {
+    for (const HelpPlace& p : helpPlaces()) if (p.id == id) return &p;
+    return nullptr;
 }
+
+} // namespace
+
+// ---- Its place
 
 float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - std::min(kPanelW, frameWidth_ * 0.48f) : frameWidth_; }
 
 // The window gets wider by the panel where it can, so the content keeps its size; else the content gives way
 void AppUi::togglePanel() {
+    const bool had = panelFocus() || focusedField_ == FocusedField::None;
     panelOpen_ = !panelOpen_;
-    if (panelOpen_ && !panelWide_) panelWide_ = shell_->widenWindow(kPanelW);
+    askMenuOpen_ = false;
+    askMenuT_ = askMenuVel_ = 0.0f;
+    askDownOf_ = 0;   // the box is simply where it belongs
+    if (panelOpen_) {
+        if (!panelWide_) panelWide_ = shell_->widenWindow(kPanelW);
+        focusPanel();
+    } else if (had) {
+        leavePanel();   // not a box out of sight
+    }
     givePanelWidth();
     shell_->invalidate();
 }
@@ -26,11 +48,261 @@ void AppUi::givePanelWidth() {
     if (panelWide_ && !panelOpen_ && shell_->widenWindow(-kPanelW)) panelWide_ = false;
 }
 
+void AppUi::openPanelWith(const std::string& words) {
+    closeHelp();
+    askIntoBox(words);
+    if (!panelOpen_) togglePanel();
+    else focusPanel();
+    shell_->invalidate();
+}
+
+float AppUi::panelTop() const { return windowButtonsWidth() > 0.0f ? theme::barHeight : 0.0f; }
+
+// ---- Its keyboard
+
+bool AppUi::panelField() const {
+    return focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote;
+}
+
+bool AppUi::panelFocus() const { return panelOpen_ && !askChoosing_ && (panelField() || !askTab_.empty()); }
+
+void AppUi::focusPanel() {
+    if (focusedField_ == FocusedField::RemoteCanvas) network_.sendReleaseAllModifiers();   // the key-ups go to the question from here
+    if (activeTab_ == ActiveTab::Fleet) fleet_.releaseModifiers(0);
+    focusedField_ = panelTalk().noteOpen ? FocusedField::AiNote : FocusedField::AiQuestion;
+    askTab_.clear();
+}
+
+void AppUi::leavePanel() {
+    focusedField_ = panelKey() != kHelpTalk ? FocusedField::RemoteCanvas : FocusedField::None;
+    askTab_.clear();
+    askMenuOpen_ = false;
+}
+
+// ---- What it is made of
+
+// The second mouse pointer, its tip at x, y; never without the tag that says what it does
+void AppUi::drawPointerTag(float x, float y, const std::string& tag, float scale) {
+    const ui::Transform2D before = canvas_->transform();
+    canvas_->setTransform(ui::Transform2D::scale(scale, scale, x, y) * before);
+    const ui::Path arrow = softShape({ { x, y }, { x + 16.8f, y + 6.2f }, { x + 9.3f, y + 9.3f }, { x + 6.2f, y + 16.8f } }, 1.4f);
+    const UiRect box = { x + 12.0f, y + 14.0f, x + 28.0f + std::ceil(canvas_->measureTextWidth(tag, ui::FontRole::Small)), y + 36.0f };
+    canvas_->strokePath(arrow, COL_TEXT_ON_ACCENT, 2.0f);   // seen on any picture
+    canvas_->fillPath(arrow, COL_PRIMARY_ACCENT);
+    fillRoundRect(box, 7.0f, COL_PRIMARY_ACCENT);
+    drawText(tag, box, ui::FontRole::Small, COL_TEXT_ON_ACCENT, ui::HAlign::Center);
+    canvas_->setTransform(before);
+}
+
+// Opens and closes the panel: words where there is room for them, else the pointer alone
+void AppUi::drawDeskpalButton(const std::string& id, const UiRect& r, bool words) {
+    if (panelOpen_) fillRoundRect(getWidgetAnimRect(id, r), 7.0f, withAlpha(COL_PRIMARY_ACCENT, 0.12f));
+    drawButton(id, r, "", kClear, withAlpha(COL_PRIMARY_ACCENT, 0.12f), COL_TEXT_ACCENT, 7.0f, [this]() { togglePanel(); });
+    const UiRect at = getWidgetAnimRect(id, r);
+    strokeRoundRect(at, 7.0f, COL_PRIMARY_ACCENT, 1.0f);
+    drawIcon(UiIcon::Pointer, words ? at.left + 18.0f : at.centerX(), at.centerY(), COL_TEXT_ACCENT, words ? 0.85f : 0.95f, true);
+    if (words) drawText(ai::kDeskpal, { at.left + 33.0f, at.top, at.right, at.bottom }, ui::FontRole::Body, COL_TEXT_ACCENT);
+    else activeTooltips_.push_back({ r, ai::kDeskpal, id });
+}
+
+// The pointer with its name, and the question under it. Returns where it ends.
+float AppUi::drawGreeting(float x, float rx, float y) {
+    const float tagW = 28.0f + std::ceil(canvas_->measureTextWidth(ai::kDeskpal, ui::FontRole::Small));
+    drawPointerTag(std::floor((x + rx - tagW) * 0.5f), y, ai::kDeskpal, 1.0f);
+    std::string name = identity_.displayName(), end = "?", line;
+    for (;;) {
+        line = name.empty() ? "How can I help you?" : "How can I help, " + name + end;
+        if (name.empty() || canvas_->measureTextWidth(line, ui::FontRole::Title) <= rx - x) break;
+        textinput::popLastCodePoint(name);
+        while (name.ends_with(' ')) name.pop_back();
+        end = "\xE2\x80\xA6?";
+    }
+    drawText(line, { x - 8.0f, y + 46.0f, rx + 8.0f, y + 82.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY, ui::HAlign::Center);
+    return y + kGreetingH;
+}
+
+// One line between thin separators; a click anywhere on it does it
+void AppUi::drawPanelRow(const std::string& id, const UiRect& r, const std::string& words, bool first, const char* does, std::function<void()> act) {
+    if (!first) fillRoundRect({ r.left, r.top, r.right, r.top + 1.0f }, 0.0f, COL_BORDER);
+    drawButton(id, { r.left - 8.0f, r.top + 3.0f, r.right + 8.0f, r.bottom - 2.0f }, "", kClear, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, std::move(act));
+    const float w = does ? std::ceil(canvas_->measureTextWidth(does, ui::FontRole::Small)) + 10.0f : 0.0f;
+    drawText(words, { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+    if (does) drawText(does, { r.right - w, r.top, r.right, r.bottom }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
+}
+
+// What one can start with, while there is no talk: as many as there is room for
+float AppUi::drawStartRows(float x, float rx, float y, float bottom, bool measure) {
+    const float top = y;
+    if (panelKey() == kHelpTalk) {   // these need no AI
+        for (const auto& [id, words] : { std::pair{ "connect", "Connect to another PC" }, { "send_file", "Send a file" }, { "password", "Let someone connect while I am away" } }) {
+            const HelpPlace* p = placeOf(id);
+            if (!p || wouldEnd(*p) || y + kPanelRowH > bottom) continue;
+            if (!measure) drawPanelRow(std::string("ask_show_") + id, { x, y, rx, y + kPanelRowH }, words, y == top, "Show me", [this, id = std::string(id)]() { showPlace(id); });
+            y += kPanelRowH;
+        }
+    } else if (askSet()) {
+        int n = 0;
+        for (const char* words : { "Explain what I see", "Why is this PC slow?" }) {
+            if (y + kPanelRowH > bottom) break;
+            if (!measure) drawPanelRow("ask_row_" + std::to_string(n), { x, y, rx, y + kPanelRowH }, words, y == top, nullptr, [this, words]() {
+                panelTalk().question = words;
+                focusPanel();
+            });
+            y += kPanelRowH;
+            ++n;
+        }
+    }
+    return y;
+}
+
+// Nobody to ask yet
+void AppUi::drawAskChoice(const UiRect& area) {
+    const float x = area.left + 24.0f, rx = area.right - 24.0f, choiceH = ai_ ? 134.0f : 0.0f;
+    const float rowsH = drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - choiceH - 24.0f, true);
+    float y = area.top + std::max(4.0f, std::floor((area.height() - kPanelBarH - kGreetingH - choiceH - rowsH) * 0.5f));
+    y = drawGreeting(x, rx, y);
+    if (ai_) {
+        drawText("Choose who answers", { x, y, rx, y + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Center);
+        const float half = (rx - x - 10.0f) * 0.5f;
+        const auto pick = [&](const char* id, const char* name, ai::Maker maker, float left) {
+            const bool on = aiShown_ == maker;
+            const UiRect r = { left, y + 28.0f, left + half, y + 66.0f };
+            drawButton(id, r, name, on ? withAlpha(COL_PRIMARY_ACCENT, 0.12f) : kClear, on ? withAlpha(COL_PRIMARY_ACCENT, 0.18f) : COL_SEC_BTN_HV, on ? COL_TEXT_ACCENT : COL_TEXT_PRIMARY, 9.0f,
+                       [this, maker]() { showAiMaker(maker); }, ui::FontRole::Body);
+            strokeRoundRect(getWidgetAnimRect(id, r), 9.0f, on ? COL_PRIMARY_ACCENT : COL_BORDER_ALT, 1.0f);
+        };
+        pick("ask_pick_claude", "Claude", ai::Maker::Claude, x);
+        pick("ask_pick_openai", "ChatGPT", ai::Maker::OpenAI, rx - half);
+        drawButton("ask_connect", { x, y + 76.0f, rx, y + 112.0f }, "Connect", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this]() { openAiSettings(); }, ui::FontRole::Body);
+        y += choiceH;
+    }
+    drawStartRows(x, rx, y, area.bottom - 8.0f, false);
+}
+
+// ---- Its menus
+
+void AppUi::openAskMenu(AskMenu menu, const UiRect& at) {
+    askMenu_ = menu;
+    askMenuAt_ = at;
+    askMenuOpen_ = true;
+    askMenuT_ = askMenuVel_ = 0.0f;
+    if (menu == AskMenu::Model && ai_->models().size() < 2 && ai_->listModels() && ai_->way() == ai::Way::Key) aiListSaid_[static_cast<int>(ai_->maker())] = true;
+}
+
+std::string ai::AiChoice::* AppUi::askModelField() const {
+    const bool account = ai_->way() == ai::Way::Account;
+    if (ai_->maker() == ai::Maker::OpenAI) return account ? &ai::AiChoice::planModel : &ai::AiChoice::openAiModel;
+    return account ? &ai::AiChoice::claudeCodeModel : &ai::AiChoice::claudeModel;
+}
+
+std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
+    const ai::Maker maker = ai_->maker();
+    const bool openAi = maker == ai::Maker::OpenAI, account = ai_->way() == ai::Way::Account;
+    std::vector<MenuEntry> items;
+    if (askMenu_ == AskMenu::Maker) {
+        const std::string who = openAi ? (account ? "Using your ChatGPT plan" : "Using OpenAI with your API key") : account ? "Using Claude Code with your own account" : "Using Claude with your API key";
+        items.push_back({ "askm_new", "New chat", false, [this]() {
+            dropTalk(panelKey());
+            focusPanel();
+        }, who });
+        items.push_back({ "askm_change", "Change AI", false, [this, other = openAi ? ai::Maker::Claude : ai::Maker::OpenAI]() {
+            aiShown_ = ai_->maker();
+            showAiMaker(other);   // takes it at once when it is connected
+            if (ai_->maker() != other) openAiSettings();
+        }, who });
+        if (openAi && account) items.push_back({ "askm_usage", "Manage usage", false, [this]() { openPlanUsage(); }, who });
+        items.push_back({ "askm_disconnect", "Disconnect", false, [this]() { openAskMenu(AskMenu::Disconnect, askMenuAt_); }, who });
+        items.push_back({ "askm_settings", "Settings", false, [this]() { openAiSettings(); }, who });
+    } else if (askMenu_ == AskMenu::Disconnect) {
+        const std::string what = !account ? "Remove this key from CppDesk?" : openAi ? "Sign out of ChatGPT?" : "Stop using Claude Code here?";
+        items.push_back({ "askm_cancel", "Cancel", false, []() {}, what });
+        items.push_back({ "askm_yes", !account ? "Remove" : openAi ? "Sign out" : "Disconnect", true, [this, maker, openAi, account]() {
+            if (!account) {
+                aiShown_ = maker;
+                aiKeyNote_.clear();
+                aiTesting_ = aiAccepted_ = aiListSaid_[static_cast<int>(maker)] = false;
+                ai_->removeAccount(maker);
+            } else if (openAi) ai_->signOut();
+            else ai_->claudeCodeOff();
+        }, what });
+    } else if (askMenu_ == AskMenu::Plus) {
+        const AskTalk& t = panelTalk();
+        items.push_back({ "askm_part", "Choose a part of the screen", false, [this]() { startChoosing(); } });
+        items.push_back({ "askm_screen", "The whole screen", false, [this]() { takeAskPicture(AskWhat::Screen, { 0.0f, 0.0f, 1.0f, 1.0f }); } });
+        items.push_back({ "askm_message", "A message from that PC", false, [this]() {
+            panelTalk().messageOpen = true;
+            focusedField_ = FocusedField::AiMessage;
+            askTab_.clear();
+        }, {}, t.messageOpen });
+        items.push_back({ "askm_details", "Its system, memory, disk and uptime", false, [this]() { askDetails(!panelTalk().details); }, {}, t.details });
+    } else {
+        const auto field = askModelField();
+        const std::string chosen = ai_->choice().*field;
+        std::string head = "Model";
+        if (!account) {
+            const ai::AiUsage u = ai_->usage();
+            head = std::to_string(u.questions) + (u.questions == 1 ? " question, " : " questions, ") + std::to_string(u.tokensIn + u.tokensOut) + " tokens since CppDesk was started";
+        }
+        const std::vector<ai::AiModel> models = ai_->models();
+        for (const ai::AiModel& m : models) {
+            items.push_back({ "askm_model_" + m.id, m.name, false, [this, field, id = m.id]() {
+                ai::AiChoice c = ai_->choice();
+                c.*field = id;
+                ai_->choose(c);
+            }, head, chosen.empty() ? &m == &models.front() : m.id == chosen });
+        }
+        if (!chosen.empty() && std::none_of(items.begin(), items.end(), [](const MenuEntry& e) { return e.checked; })) items.push_back({ "askm_model_now", chosen, false, []() {}, head, true });
+    }
+    return items;
+}
+
+// ---- The panel
+
 void AppUi::drawPanel(const UiRect& r) {
     fillRoundRect(r, 0.0f, COL_BG_MAIN);
     fillRoundRect({ r.left, r.top, r.left + 1.0f, r.bottom }, 0.0f, COL_BORDER);
-    const float top = windowButtonsWidth() > 0.0f ? theme::barHeight : 0.0f;   // the strip beside the window's own buttons drags it
+    const float top = panelTop();
     clickRegions_.push_back({ { r.left, top, r.right, r.bottom }, "deskpal_panel", []() {}, false });
+    for (auto& [no, image] : askImages_) image.second = false;
+
+    const bool locked = askLocked() || someoneOnThisDesk(), set = askSet();
+    const bool uses = set && !locked && ai_->ready();   // nobody is named who would not get the next question
+    if (!uses || anyModalActive()) askMenuOpen_ = false;
+    if (uses) {
+        const std::string name = ai_->maker() != ai::Maker::OpenAI ? "Claude" : ai_->way() == ai::Way::Account ? "ChatGPT" : "OpenAI";
+        const UiRect at = { r.left + 14.0f, top + 7.0f, r.left + 34.0f + std::ceil(canvas_->measureTextWidth(name, ui::FontRole::Body)), top + 37.0f };
+        drawButton("ask_menu", at, name, kClear, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 7.0f, [this, at]() { openAskMenu(AskMenu::Maker, at); }, ui::FontRole::Body);
+    }
+    drawButton("ask_close", { r.right - 44.0f, top + 7.0f, r.right - 14.0f, top + 37.0f }, "\xC3\x97", kClear, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 7.0f, [this]() { togglePanel(); });
+
+    const UiRect area = { r.left, top + kPanelBarH, r.right, r.bottom };
+    if (locked || (set && askOver())) {
+        drawText(locked ? "Off while somebody is connected to this PC." : "The session has ended.", { area.left + 24.0f, area.top + 8.0f, area.right - 24.0f, area.top + 48.0f },
+                 ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
+    } else if (!set) {
+        drawAskChoice(area);
+    } else {
+        drawAskPage(area);
+    }
+    for (auto it = askImages_.begin(); it != askImages_.end();) {   // what is not on the page any more
+        if (!it->second.second) releaseImage(it->second.first);
+        it = it->second.second ? std::next(it) : askImages_.erase(it);
+    }
+
+    if (uses && (askMenuOpen_ || askMenuT_ > 0.004f)) {
+        const std::vector<MenuEntry> items = askMenuItems();
+        const bool below = askMenuAt_.bottom + 52.0f + 32.0f * static_cast<float>(items.size()) <= frameHeight_, right = askMenu_ == AskMenu::Model;
+        drawPopoverMenu(items, right ? askMenuAt_.right : askMenuAt_.left, below ? askMenuAt_.bottom + 4.0f : askMenuAt_.top - 4.0f, right, askMenuOpen_, askMenuT_, frameWidth_, frameHeight_, "askm_menu");
+    }
+
+    if (askTab_.empty()) return;
+    const auto at = std::find_if(clickRegions_.begin(), clickRegions_.end(), [this](const ClickRegion& c) { return c.id == askTab_; });
+    if (at != clickRegions_.end()) {
+        strokeRoundRect(at->rect.inflate(2.0f, 2.0f), 9.0f, COL_BORDER_FOCUS, 2.0f);
+    } else {   // it went away with what it did
+        askTab_.clear();
+        if (focusedField_ == FocusedField::None) focusPanel();
+    }
 }
 
 } // namespace cppdesk

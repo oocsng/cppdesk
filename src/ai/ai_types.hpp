@@ -7,6 +7,8 @@
 
 namespace cppdesk::ai {
 
+inline constexpr const char* kDeskpal = "Deskpal";
+
 enum class Maker : uint8_t { OpenAI, Claude };
 enum class Way : uint8_t { Key, Account };
 

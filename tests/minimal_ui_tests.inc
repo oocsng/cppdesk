@@ -204,8 +204,8 @@ void testUiSidebarKeepsTheGuest() {
     b.app->switchTabForTest(ActiveTab::Dashboard);
     b.settle();
     TEST_ASSERT(!b.has("side_files"));
-    b.moveTo(100.0f, 80.0f);
-    for (int i = 0; i < 12; ++i) b.app->onWheel(0.0f, -120.0f, 100.0f, 80.0f);
+    b.moveTo(100.0f, 110.0f);
+    for (int i = 0; i < 12; ++i) b.app->onWheel(0.0f, -120.0f, 100.0f, 110.0f);
     b.settle();
     TEST_ASSERT(b.has("side_files") && b.has("btn_disc_host") && b.has("user_panel"));
 }

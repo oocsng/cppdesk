@@ -244,6 +244,7 @@ bool AppUi::stepAnimations(float dt) {
     if (stepSpring(homeMoreAnimT_, homeMoreAnimVel_, homeMore_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     if (stepSpring(homeMenuAnimT_, homeMenuAnimVel_, homeMenu_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     if (stepSpring(sessMoreAnimT_, sessMoreAnimVel_, sessMore_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
+    if (stepSpring(askMenuT_, askMenuVel_, askMenuOpen_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     if (ownFadeT_ < 1.0f) {
         ownFadeT_ = std::min(1.0f, ownFadeT_ + dt / 0.15f);
         if (ownFadeT_ >= 1.0f) releaseImage(ownPrevImg_);
@@ -533,7 +534,7 @@ void AppUi::drawSparkline(const UiRect& r, const float* values, size_t count, fl
 }
 
 // A closed shape of straight lines between the points, with every corner rounded
-static ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
+ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
     ui::Path p;
     const size_t n = pts.size();
     for (size_t i = 0; i < n; ++i) {
@@ -948,7 +949,7 @@ void AppUi::drawFrame(float frameWidth, float height) {
     const bool guest = someoneOnThisDesk();
     if (guest && !guestSeen_ && identity_.settings().sidebarCollapsed) changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
     guestSeen_ = guest;
-    const bool tight = panelOpen_ && width < theme::sidebarWidth + 460.0f;   // the page needs the room more
+    const bool tight = panelOpen_ && tourStep_ < 0 && width < theme::sidebarWidth + 460.0f;   // the page needs the room more
     const bool folds = activeTab_ != ActiveTab::Settings;   // the pages of Settings are listed in the sidebar
     const bool docked = !inSession && ((tourStep_ >= 0 && !helpPlace_) || !(folds && (identity_.settings().sidebarCollapsed || tight)));   // the tour points at it
     if (!docked && !sideOpen_) {
@@ -1025,6 +1026,7 @@ void AppUi::drawFrame(float frameWidth, float height) {
             else changeSettings([](AppSettings& s) { s.sidebarCollapsed = !s.sidebarCollapsed; });
         });
         if (guest && !sideOpen_ && !docked) drawBadge(r, COL_BG_MAIN);
+        if (!sideOpen_ && !docked) drawDeskpalButton("side_deskpal", { 46.0f, 6.0f, 78.0f, theme::barHeight - 6.0f }, false);
     }
 
     // Floating macOS Side Sheet Drawer
@@ -1316,15 +1318,6 @@ void AppUi::drawIcon(UiIcon icon, float cx, float cy, ui::Color c, float s, bool
                 line({ { 7.6f, -2.2f }, { 3.2f, 2.2f } });
             }
             break;
-        case UiIcon::Ask: {   // a large and a small spark
-            auto spark = [&](float dx, float dy, float r) {
-                const float in = r * 0.3f;
-                body(shape({ { dx, dy - r }, { dx + in, dy - in }, { dx + r, dy }, { dx + in, dy + in }, { dx, dy + r }, { dx - in, dy + in }, { dx - r, dy }, { dx - in, dy - in } }, 0.7f));
-            };
-            spark(-1.4f, 1.2f, 6.2f);
-            spark(5.2f, -5.0f, 2.8f);
-            break;
-        }
         case UiIcon::Chat: {   // round, with its tail at the bottom left
             ui::Path p;
             p.moveTo(x(-6.0f), y(2.1f));
@@ -1551,11 +1544,12 @@ void AppUi::drawSidebar(float height) {
         for (const auto& [id, label, icon, page] : pages) {
             rows.push_back({ id, label, icon, 0, settingsPage_ == page, [this, p = page]() { openSettingsPage(p); } });
         }
-        if (ai_) rows.push_back({ "sett_page_ai", "AI helper", UiIcon::Chat, 0, settingsPage_ == SettingsPage::AiHelper, [this]() { openSettingsPage(SettingsPage::AiHelper); } });
+        if (ai_) rows.push_back({ "sett_page_ai", ai::kDeskpal, UiIcon::Pointer, 0, settingsPage_ == SettingsPage::AiHelper, [this]() { openSettingsPage(SettingsPage::AiHelper); } });
     }
 
     drawUserRow(height);
-    const float listTop = theme::barHeight, listBottom = drawDeskBlock(height - kUserRowH);
+    drawDeskpalButton("side_deskpal", { 10.0f, theme::barHeight + 2.0f, w - 10.0f, theme::barHeight + 36.0f }, true);
+    const float listTop = theme::barHeight + 42.0f, listBottom = drawDeskBlock(height - kUserRowH);
     sideListRect_ = { 0.0f, listTop, w - 1.0f, listBottom };
     canvas_->pushClip(sideListRect_);
     // The two lists trade places: the new one fades in, coming from the side it lives on
@@ -2083,6 +2077,7 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     const float pad = 6.0f, groupH = 27.0f;
     float w = 212.0f;
     for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.label, ui::FontRole::Body)) + 2.0f * pad + 20.0f + (e.checked ? 24.0f : 0.0f)));
+    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.group, ui::FontRole::Small)) + 2.0f * pad + 12.0f));
     const bool sep = items.back().danger;
     float groups = 0.0f;
     for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
@@ -2536,7 +2531,6 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const UiRect chatRect = place(32.0f);
     drawIconButton("sess_chat", chatRect, UiIcon::Chat, unreadChat > 0 ? "Chat (" + std::to_string(unreadChat) + " new)" : "Chat", chatOpen, [this]() { toggleChat(); });
     if (unreadChat > 0) drawBadge(chatRect, COL_BG_MAIN);
-    if (ai_ && ai_->ready()) drawIconButton("sess_ask", place(32.0f), UiIcon::Ask, "Ask AI", askOpen(), [this]() { toggleAsk(); });
 
     const bool muted = network_.isAudioMuted();
     sessAudioBtnRect_ = place(32.0f);
@@ -2555,6 +2549,9 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
             showToast("The remote desk doesn't allow mouse and keyboard control", true);
         }
     });
+
+    const bool words = bar.width() >= 640.0f;
+    drawDeskpalButton("sess_deskpal", place(words ? 45.0f + std::ceil(canvas_->measureTextWidth(ai::kDeskpal, ui::FontRole::Body)) : 32.0f), words);
 
     // A recording or a live microphone always shows, with its own stop
     const bool recording = snapshotSessionBusy_ || sessionRecorder_.isRecording();
@@ -2749,7 +2746,6 @@ void AppUi::buildSessionMenu(const ViewerSessionStats& stats) {
             network_.setDiagnosticsActive(true);
         }
     });
-    if (ai_) item("Tools", "sess_ask_ai", "Ask AI", askOpen(), [this]() { toggleAsk(); });
     item("Tools", "sess_whiteboard_btn", "Whiteboard", whiteboardActive_, [this]() { whiteboardActive_ = !whiteboardActive_; });
     item("Tools", "sess_tunnels_btn", "Port forwarding", showPortForwardModal_, [this]() { showPortForwardModal_ = !showPortForwardModal_; });
     if (stats.hostControlsPc.value_or(true)) {
@@ -4156,7 +4152,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
     const float start = bounds.top + std::min(20.0f, bounds.height() * 0.03f) - settingsScrollOffset_;
     float y = start;
     settingsJumpY_.reset();
-    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide", "AI helper" };
+    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide", ai::kDeskpal };
     drawText(titles[static_cast<size_t>(settingsPage_)], { x, y, rx, y + 38.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     y += 56.0f;
     switch (settingsPage_) {
@@ -4297,13 +4293,6 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
             network_.setDiagnosticsActive(true);
         } },
     };
-    if ((ai_ && ai_->ready() && activeTab_ == ActiveTab::RemoteSession) || drawerTab_ == DrawerTab::AskAi) {
-        drawerTabs.push_back({ DrawerTab::AskAi, 2, "drawer_tab_ask", "Ask AI", [this]() {
-            drawerTab_ = DrawerTab::AskAi;
-            focusedField_ = FocusedField::AiQuestion;
-            askTab_.clear();
-        } });
-    }
     auto pick = [this](const DrawerTabDef& t) {
         return [this, tab = t.tab, act = t.onClick]() {
             if (drawerTab_ == DrawerTab::Diagnostics && tab != DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
@@ -4959,8 +4948,6 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 cy += cardH + 6.0f;
             }
         }
-    } else if (drawerTab_ == DrawerTab::AskAi) {
-        drawAskPage(x, rx, y, r.bottom - 14.0f);
     } else if (drawerTab_ == DrawerTab::Sync) {
         drawSyncDrawer({ x, y, rx, r.bottom - 16.0f });
     } else if (drawerTab_ == DrawerTab::Notes) {
@@ -5423,11 +5410,12 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
 
     const SessionTab* tab = sessionTabs_.activeTab();
     const std::string title = tab ? sessionTabTitle(*tab) : CryptoUtils::formatDeskId(stats.remoteDeskId);
-    const float titleW = std::min(150.0f, std::ceil(canvas_->measureTextWidth(title, ui::FontRole::BodyBold)));
-    const float h = 44.0f, btn = 32.0f, gap = 2.0f;
     const bool controlsPc = stats.hostControlsPc.value_or(true);
+    const float h = 44.0f, gap = 2.0f, buttons = controlsPc ? 9.0f : 8.0f, rest = 75.0f + (buttons - 2.0f) * gap + 16.0f;   // beside the open panel the pill gets narrower: the name, then the buttons
+    const float btn = std::clamp((width - rest) / buttons, 22.0f, 32.0f);
+    const float titleW = std::clamp(std::ceil(canvas_->measureTextWidth(title, ui::FontRole::BodyBold)), 0.0f, std::clamp(width - rest - buttons * btn, 0.0f, 150.0f));
     if (!controlsPc) showAdminMenu_ = false;
-    const float w = 14.0f + 20.0f + 8.0f + titleW + 12.0f + (controlsPc ? 8.0f : 7.0f) * btn + (controlsPc ? 6.0f : 5.0f) * gap + 13.0f + 8.0f;
+    const float w = 14.0f + 20.0f + 8.0f + titleW + 12.0f + buttons * btn + (buttons - 2.0f) * gap + 13.0f + 8.0f;
     islandHalfW_ = w * 0.5f;
     const float top = floatingToolbarY_;
     const UiRect pill = { std::floor((width - w) * 0.5f), top, std::floor((width - w) * 0.5f) + w, top + h };
@@ -5445,6 +5433,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
         return r;
     };
 
+    drawDeskpalButton("sess_deskpal", place(), false);
     const UiRect monBtn = place();
     drawIconButton("island_mon_btn", monBtn, UiIcon::Monitor, stats.activeMonitorIndex == -1 ? "Display: all" : "Display: " + std::to_string(stats.activeMonitorIndex + 1),
                    showDisplayMenu_, [this]() { showDisplayMenu_ = true; });
@@ -7201,12 +7190,12 @@ void AppUi::drawTour(float width, float height) {
         const bool none = lit.width() < 1.0f;
         if (helpPlace_) helpHow_ = (tourSample_ ? "Connect first. " : "") + helpPlace_->how + (none ? " Not available right now." : "");
         const float boxH = 104.0f + canvas_->measureTextBlock(helpPlace_ ? helpHow_ : tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
-        const float gap = 12.0f, edge = 12.0f;
+        const float gap = 12.0f, edge = 12.0f, under = helpPlace_ ? 44.0f : gap;   // room for the pointer and its tag
         float x = (width - kTourBoxW) * 0.5f, y = (height - boxH) * 0.5f;
         if (!none) {
             // Beside a tall thing, under or over a wide one; inside only what fills the window
             const float midX = lit.centerX() - kTourBoxW * 0.5f, midY = lit.centerY() - boxH * 0.5f;
-            const std::array<ui::Point, 4> spots = { { { lit.right + gap, midY }, { lit.left - gap - kTourBoxW, midY }, { midX, lit.bottom + gap }, { midX, lit.top - gap - boxH } } };
+            const std::array<ui::Point, 4> spots = { { { lit.right + gap, midY }, { lit.left - gap - kTourBoxW, midY }, { midX, lit.bottom + under }, { midX, lit.top - gap - boxH } } };
             const std::array<bool, 4> fits = { spots[0].x + kTourBoxW <= width - edge, spots[1].x >= edge, spots[2].y + boxH <= height - edge, spots[3].y >= edge };
             const bool beside = lit.width() < kTourBoxW && lit.height() > 60.0f;
             x = midX;
@@ -7269,6 +7258,13 @@ void AppUi::drawTour(float width, float height) {
     } else {
         dimAround(tourOpening(tourPos_), alpha);
         drawTourBox(tourBox(tourPos_), tourDrawn_, alpha, t, live);
+    }
+    if (const UiRect o = tourOpening(tourPos_); helpPlace_ && o.width() > 1.0f) {
+        const std::string tag = "Choose this";
+        const float tagW = 28.0f + std::ceil(canvas_->measureTextWidth(tag, ui::FontRole::Small));
+        canvas_->pushOpacity(alpha);
+        drawPointerTag(std::min(o.left + std::min(o.width() * 0.5f, 40.0f), width - tagW - 4.0f), std::min(o.bottom - 6.0f, height - 40.0f), tag, 1.0f);
+        canvas_->popOpacity();
     }
 }
 
@@ -8261,7 +8257,7 @@ std::string* AppUi::activeFocusedTextBuffer() {
     if (focusedField_ == FocusedField::OmnibarInput) return &omnibarQuery_;
     if (focusedField_ == FocusedField::HelpSearch) return &helpQuery_;
     if (askTyping()) {   // only while the page is there to see
-        AskTalk& t = askTalk(sessionTabs_.activeTabId());
+        AskTalk& t = panelTalk();
         return focusedField_ == FocusedField::AiQuestion ? &t.question : focusedField_ == FocusedField::AiMessage ? &t.message : &t.drafts[t.noteOf];
     }
     if (focusedField_ == FocusedField::PrivacyKeywords) return &privacyKeywordsEdit_;
@@ -8491,6 +8487,15 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         leavePlace();   // the control a place lights up, clicked without "Done" first
     }
 
+    if (isDown && panelOpen_ && !anyModalActive()) {   // the keys go where the last click went
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
+        if (hit != clickRegions_.rend() && (hit->id == "deskpal_panel" || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_"))) {
+            if (!panelFocus()) focusPanel();
+        } else if (panelField()) {
+            focusedField_ = FocusedField::None;
+        }
+    }
+
     // Release active whiteboard stroke or remote canvas button even if released outside the canvas
     if (!isDown) {
         if (whiteboardStrokeActive_ && btn == MouseButtonId::Left) {
@@ -8674,9 +8679,11 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
 void AppUi::onMouseWheel(int delta) {
     if (askChoosing_) return;
-    if (showHelp_) askWheel(delta);
     if (anyModalActive()) return;
-    if (panelOpen_ && mouseX_ >= contentWidth()) return;
+    if (panelOpen_ && mouseX_ >= contentWidth()) {
+        askWheel(delta);
+        return;
+    }
     // Over the sound button or its open slider: the volume. The cover behind the open slider does not count.
     const auto under = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(),
                                     [this](const ClickRegion& c) { return c.id != "audio_pop_scrim" && c.rect.contains(mouseX_, mouseY_); });
@@ -8727,12 +8734,9 @@ void AppUi::onMouseWheel(int delta) {
                 FileBrowserPaneState& pane = (mouseX_ < filePaneSplitX_) ? localFilePane_ : remoteFilePane_;
                 pane.scrollOffset = std::max(0.0f, pane.scrollOffset + (delta > 0 ? -3.0f : 3.0f));
                 shell_->invalidate();
-            } else if (drawerTab_ == DrawerTab::AskAi) {
-                askWheel(delta);
             }
             return;
         }
-        if (askOpen()) return;   // it has the keyboard, so nothing goes to the other computer
     }
 
     if (sideShown_ >= theme::sidebarWidth - 1.0f && sideMaxScroll_ > 0.5f && sideListRect_.contains(mouseX_, mouseY_)) {
@@ -8845,7 +8849,7 @@ void AppUi::onCharInput(char16_t ch) {
         } else if (focusedField_ == FocusedField::TerminalInput) {
             sendTerminalFromInput();
         } else if (focusedField_ == FocusedField::AiQuestion && !shell_->isKeyDown(VK_SHIFT)) {
-            sendTyped(sessionTabs_.activeTabId());
+            sendTyped(panelKey());
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not send again what came back at once
         } else if (focusedField_ == FocusedField::ScratchpadText || focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote) {
             if (target->size() < maxLen) {
@@ -8912,7 +8916,7 @@ void AppUi::onCharInput(char16_t ch) {
             focusedField_ = (focusedField_ == FocusedField::RunTaskCommand) ? FocusedField::RunTaskWorkingDir : FocusedField::RunTaskCommand;
         } else if (focusedField_ == FocusedField::PrivacyBrand) focusedField_ = FocusedField::PrivacyNotice;
         else if (focusedField_ == FocusedField::PrivacyNotice) focusedField_ = FocusedField::PrivacyBrand;
-        else if (activeTab_ == ActiveTab::Dashboard && !showFileDrawer_ && !deskPopover_ && !anyModalActive())   // never into a box you cannot see
+        else if (activeTab_ == ActiveTab::Dashboard && !showFileDrawer_ && !deskPopover_ && !panelFocus() && !anyModalActive())   // never into a box you cannot see
             focusedField_ = focusedField_ == FocusedField::RemoteId ? FocusedField::RemotePassword : FocusedField::RemoteId;
     } else if (ch == 22) {
         if (focusedField_ == FocusedField::ChatInput) {
@@ -8935,7 +8939,7 @@ void AppUi::onCharInput(char16_t ch) {
                 if (c >= '0' && c <= '9' && target->size() < maxLen) target->push_back(c);
             }
         } else {
-            if (askTyping() || (ai_ && focusedField_ == FocusedField::HelpSearch)) askPaste(*target, clip, maxLen);
+            if (askTyping()) askPaste(*target, clip, maxLen);
             else textinput::appendUtf8Text(*target, clip, maxLen, true);
         }
         bufferModified = true;
@@ -8955,7 +8959,7 @@ void AppUi::onCharInput(char16_t ch) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
     } else if (focusedField_ == FocusedField::HelpSearch && bufferModified) {
-        helpSel_ = !findPlaces(helpQuery_).empty() ? 0 : aiReady() && helpQuery_.find_first_not_of(' ') != std::string::npos ? 1 : -1;   // 1: "Ask AI"
+        helpSel_ = !findPlaces(helpQuery_).empty() ? 0 : helpQuery_.find_first_not_of(' ') != std::string::npos ? 1 : -1;   // 1: "Ask Deskpal"
     } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
         submitTotpCode();
     }
@@ -9024,7 +9028,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
     }
     // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
     if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || ctrlAlt || !controllingRemote())) {
-        if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
+        if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_ && !panelFocus()) {
             float scrollDelta = (vk == VK_NEXT) ? 320.0f : (vk == VK_PRIOR) ? -320.0f : 0.0f;
             if (focusedField_ == FocusedField::None && scrollDelta == 0.0f) {
                 if (vk == VK_DOWN) scrollDelta = 84.0f;
@@ -9038,7 +9042,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
         }
-        if (explorerKey(vk)) return;
+        if (!panelFocus() && explorerKey(vk)) return;
         if (focusedField_ == FocusedField::TerminalInput && (vk == VK_UP || vk == VK_DOWN)) {
             stepTerminalHistory(vk == VK_UP);
             return;
@@ -9058,7 +9062,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
 
-        if (activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !homeGridSelect_ && !homeRows_.empty() &&
+        if (activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !homeGridSelect_ && !homeRows_.empty() && !panelFocus() &&
             (vk == VK_UP || vk == VK_DOWN) &&
             (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword || focusedField_ == FocusedField::None)) {
             const int last = static_cast<int>(homeRows_.size()) - 1;
@@ -9074,7 +9078,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
 
-        if (homeFree()) {
+        if (homeFree() && !panelFocus()) {
             const bool ctrl = shell_->isKeyDown(VK_CONTROL), other = shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU);
             const HomeRow* sel = homeSel_ >= 0 && homeSel_ < static_cast<int>(homeRows_.size()) ? &homeRows_[static_cast<size_t>(homeSel_)] : nullptr;
             if (!ctrl && !other && sel && sel->deskId > 0) {
@@ -9292,17 +9296,6 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
-            if (askOpen()) {   // the innermost first: the notes, the session note, the box
-                AskTalk& t = askTalk(sessionTabs_.activeTabId());
-                const bool inner = t.notes || t.noteOpen, box = askTyping() || !askTab_.empty();
-                if (inner || box) {
-                    t.notes = t.noteOpen = false;
-                    askTab_.clear();
-                    focusedField_ = inner ? FocusedField::AiQuestion : FocusedField::None;
-                    shell_->invalidate();
-                    return;
-                }
-            }
             if (focusedField_ == FocusedField::ChatInput) {
                 focusedField_ = FocusedField::None;
                 shell_->invalidate();
@@ -9347,7 +9340,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 else toggleChat();
                 return;
             }
-            if (askTyping() && vk != VK_RETURN) return;   // a letter typed with Alt must not lock the other computer
+            if (panelFocus() && vk != VK_RETURN) return;   // a letter typed with Alt must not lock the other computer
             if (vk == '0' || vk == 'G' || vk == 'g') {
                 network_.selectRemoteMonitor(-1);
                 showToast("Showing all displays");
@@ -9419,7 +9412,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         network_.sendKeyEvent(vk, scan, isDown, isExtended);
     }
 
-    if (activeTab_ == ActiveTab::Fleet && (!isDown || !anyModalActive())) {
+    if (activeTab_ == ActiveTab::Fleet && (!isDown || (!anyModalActive() && !panelFocus()))) {
         if (fleetTypeAll_) {
             if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) {
                 if (!fleet_.pasteToAll(scan, isExtended)) showToast("Couldn't paste. Another app is using the clipboard. Try again.", true);
@@ -10793,7 +10786,7 @@ void AppUi::onGraphicsLost() {
     appIconBitmap_ = {};
     remoteBitmap_ = {};
     recordingPlayerBitmap_ = {};
-    askImage_ = {};
+    askImages_.clear();
     bitmapW_ = 0;
     bitmapH_ = 0;
     recordingPlayerBitmapW_ = 0;
@@ -11106,7 +11099,10 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = false;
+    askChoosing_ = panelOpen_ = panelWide_ = askMenuOpen_ = false;
+    askMenuT_ = askMenuVel_ = 0.0f;
+    askDownOf_ = 0;
+    askTab_.clear();
     ai_.reset();   // a state shows no AI unless it brings one
 
     auto setDark = [this](bool dark) {
