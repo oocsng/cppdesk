@@ -15,6 +15,8 @@ struct FakeAiService : cppdesk::ai::AiService {
     std::vector<cppdesk::ai::AiModel> list{ { "model-a", "Model A" }, { "model-b", "Model B" } };
     std::vector<cppdesk::ai::AiUpdate> updates;   // what the next takeUpdates() hands out
     cppdesk::ai::AiUsage used;
+    std::optional<cppdesk::ai::AiPlanUsage> plan;
+    int planReads = 0;
 
     std::vector<cppdesk::ai::AiAsk> asked;
     std::vector<std::string> tested;            // the keys given to testKey()
@@ -170,6 +172,8 @@ struct FakeAiService : cppdesk::ai::AiService {
     void stopAll() override { stop(talk); }
     std::vector<cppdesk::ai::AiUpdate> takeUpdates() override { return std::exchange(updates, {}); }
     cppdesk::ai::AiUsage usage() const override { return used; }
+    std::optional<cppdesk::ai::AiPlanUsage> planUsage() const override { return plan; }
+    void readPlanUsage() override { ++planReads; }
     void block(bool b) override {
         isBlocked = b;
         if (b) stopAll();

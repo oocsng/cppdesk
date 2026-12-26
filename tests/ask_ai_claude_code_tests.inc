@@ -1,5 +1,6 @@
 // Ask AI: "Run AI assistant on this PC". No test starts Claude Code: this test program, copied under its name, plays it.
 #include "../src/ai/claude_code.hpp"
+#include "../src/ai/plan_usage.hpp"
 
 #if defined(_WIN32)
 #include <fcntl.h>
@@ -128,6 +129,7 @@ int playClaudeCode(int argc, char** argv) {
     }
     const std::string version = how("version", "2.1.354");
     size_t questions = 0;
+    bool isUsage = false;
     if (how("reads", "") == "nothing") std::this_thread::sleep_for(std::chrono::seconds(60));
     for (std::string line; std::getline(std::cin, line);) {
         codeAppend(dir / "in", line + "\n");
@@ -141,12 +143,17 @@ int playClaudeCode(int argc, char** argv) {
             if (how("reads", "") == "start") std::this_thread::sleep_for(std::chrono::seconds(60));
         } else if (j->at("type").text == "user" && (j->at("shouldQuery").kind != AiJson::Kind::Bool || j->at("shouldQuery").yes)) {
             ++questions;
+            const auto& blocks = j->at("message").at("content").items;
+            if (blocks.size() == 1 && blocks[0].at("text").text == "/usage") isUsage = true;
         }
     }
     if (questions == 0) return 0;
     codeAppend(dir / "asked", "x");
     if (how("before", "") != "") tell(play["before"]);
     tell(how("init", R"({"type":"system","subtype":"init","apiKeySource":"none","tools":[],"mcp_servers":[],"claude_code_version":")" + version + "\"}"));
+    if (how("hang_usage", "") != "" && isUsage) std::this_thread::sleep_for(std::chrono::seconds(60));
+    if (how("cutoff", "") != "") { std::cout << play["cutoff"] << std::flush; return 0; }
+    if (how("hugeline", "") != "") { std::cout << "{\"type\":\"assistant\",\"x\":\"" << std::string(9 * 1024 * 1024, 'a') << "\"}\n" << std::flush; }
     for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60); how("floods", "") != "" && std::chrono::steady_clock::now() < until;) tell(R"({"type":"something","x":")" + std::string(4000, 'x') + "\"}");
     const auto event = [&](const std::string& e) { tell(R"({"type":"stream_event","parent_tool_use_id":null,"event":)" + e + "}"); };
     const auto text = [&](const std::string& t) { event(R"({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":)" + ai::jsonText(t) + "}}"); };
@@ -637,6 +644,356 @@ void testCodeEnds() {
     TEST_ASSERT(!std::filesystem::exists("claude-code"));
 }
 
+const char* const kPlanUsageLine =
+    R"({"type":"assistant","message":{"content":[{"type":"text","text":"SECRET_USAGE_TEXT"}]},"usage_report":{"session":{"cost":99},"rate_limits":{"limits":[{"kind":"session","group":"session","percent":70,"resets_at":"2026-12-26T19:00:00+00:00","scope":null,"severity":"normal","is_active":true},{"kind":"weekly_all","group":"weekly","percent":64,"resets_at":"2026-12-31T04:00:00+00:00","scope":null,"severity":"normal","is_active":false}],"extra_usage":{"enabled":false}}}})";
+
+std::string planUsageLine(const std::string& limitsJson) {
+    return R"({"type":"assistant","usage_report":{"rate_limits":{"limits":)" + limitsJson + "}}}";
+}
+
+void testCodePlanUsageJson() {
+    using ai::detail::readPlanUsage;
+    const auto full = readPlanUsage(kPlanUsageLine);
+    TEST_ASSERT(full.has_value() && full->limits.size() == 2);
+    if (full && full->limits.size() == 2) {
+        TEST_ASSERT(full->limits[0].name == "5 hours" && full->limits[0].percent == 70.0f && full->limits[0].resetsAt == 1798311600);
+        TEST_ASSERT(full->limits[1].name == "Week" && full->limits[1].percent == 64.0f && full->limits[1].resetsAt == 1798689600);
+    }
+    // Timezone offsets, Z, fractional seconds, leap day
+    for (const auto& [iso, expected] : {
+             std::pair{ "2026-12-26T19:00:00Z", int64_t(1798311600) },
+             std::pair{ "2026-12-26T21:30:00+02:30", int64_t(1798311600) },
+             std::pair{ "2026-12-26T14:00:00-05:00", int64_t(1798311600) },
+             std::pair{ "2026-12-26T19:00:00.123456Z", int64_t(1798311600) },
+             std::pair{ "2024-02-29T00:00:00Z", int64_t(1709164800) } }) {
+        const auto got = readPlanUsage(planUsageLine(R"([{"kind":"session","percent":12.5,"resets_at":")" + std::string(iso) + R"("}])"));
+        TEST_ASSERT(got && got->limits.size() == 1 && got->limits[0].percent == 12.5f && got->limits[0].resetsAt == expected);
+    }
+    // Broken dates: row stays, resetsAt is 0
+    for (const char* bad : { "not-a-date", "2026-12-26T19:00:00", "2026-02-29T00:00:00Z", "2026-13-01T00:00:00Z",
+                             "2026-12-26T25:00:00Z", "2026-12-26T19:00:00+24:00", "2026-12-26T19:00:00.Z", "1969-12-31T23:59:59Z", "" }) {
+        const auto got = readPlanUsage(planUsageLine(R"([{"kind":"session","percent":10,"resets_at":")" + std::string(bad) + R"("}])"));
+        TEST_ASSERT(got && got->limits.size() == 1 && got->limits[0].resetsAt == 0);
+    }
+    // Null/missing rate_limits or limits, empty limits, wrong type, broken JSON
+    for (const char* none : {
+             R"({"type":"assistant","usage_report":{"rate_limits":null}})",
+             R"({"type":"assistant","usage_report":{}})",
+             R"({"type":"assistant"})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":null}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[]}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"extra","percent":50}]}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":"70"}]}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":null}]}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session"}]}}})",
+             R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":1e999}]}}})",
+             R"({"type":"result","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":50}]}}})",
+             "not json" }) {
+        TEST_ASSERT(!readPlanUsage(none).has_value());
+    }
+    // Clamping, filtering bad rows, and keeping first of duplicate kind
+    const auto mixed = readPlanUsage(planUsageLine(
+        R"([{"kind":"other","percent":50},{"kind":"session","percent":"bad"},{"kind":"session","percent":-5,"resets_at":null},{"kind":"session","percent":80},{"kind":"weekly_all","percent":1e999},{"kind":"weekly_all","percent":250,"resets_at":"bad"},{"kind":"weekly_all","percent":10}])"));
+    TEST_ASSERT(mixed && mixed->limits.size() == 2);
+    if (mixed && mixed->limits.size() == 2) {
+        TEST_ASSERT(mixed->limits[0].name == "5 hours" && mixed->limits[0].percent == 0.0f && mixed->limits[0].resetsAt == 0);
+        TEST_ASSERT(mixed->limits[1].name == "Week" && mixed->limits[1].percent == 100.0f && mixed->limits[1].resetsAt == 0);
+    }
+}
+
+void testCodePlanUsageStart() {
+    ai::detail::planUsageClockAdvanceForTest = 0;
+    CodeDesk d({ { "assistant", kPlanUsageLine } });
+    TEST_ASSERT(d.turnOn().on && !d.ai->planUsage().has_value());
+
+    // Without readPlanUsage() ever called, a finished answer starts nothing extra and keeps --disable-slash-commands
+    const std::string settings = (d.folder / "settings.json").string(), rules = (d.folder / "rules.txt").string();
+    const std::vector<std::string> questionArgs{ "-p", "--safe-mode", "--setting-sources", "user", "--settings", settings, "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config",
+        "--disable-slash-commands", "--no-session-persistence", "--max-turns", "1", "--permission-mode", "dontAsk", "--no-chrome", "--model", "sonnet", "--effort", "low", "--system-prompt-file", rules,
+        "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages" };
+    TEST_ASSERT(d.ask(aiQuestion("my private question")).fail == AiFail::None);
+    TEST_ASSERT(codeLines(d.file("args")) == questionArgs);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    TEST_ASSERT(d.starts() == 2 && !d.ai->planUsage().has_value());
+
+    // Now readPlanUsage(): exact same args without --disable-slash-commands, fixed "/usage" input, nothing of the person
+    const auto choiceBefore = d.ai->choice();
+    const auto codeBefore = d.ai->claudeCode();
+    const auto usageBefore = d.ai->usage();
+    d.ai->readPlanUsage();
+    TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+    const auto got = d.ai->planUsage();
+    TEST_ASSERT(got && got->limits.size() == 2 && got->limits[0].name == "5 hours" && got->limits[0].percent == 70.0f && got->limits[0].resetsAt == 1798311600);
+    TEST_ASSERT(got && got->limits[1].name == "Week" && got->limits[1].percent == 64.0f && got->limits[1].resetsAt == 1798689600);
+
+    std::vector<std::string> usageArgs = questionArgs;
+    usageArgs.erase(std::find(usageArgs.begin(), usageArgs.end(), "--disable-slash-commands"));
+    TEST_ASSERT(codeLines(d.file("args")) == usageArgs);
+
+    const auto sent = d.sent();
+    TEST_ASSERT(sent.size() == 2 && sent[0].at("request").at("subtype").text == "initialize");
+    TEST_ASSERT(sent[1].at("type").text == "user" && sent[1].at("client_composed").kind == AiJson::Kind::Null);
+    TEST_ASSERT(sent[1].at("message").at("role").text == "user" && sent[1].at("message").at("content").items.size() == 1);
+    TEST_ASSERT(sent[1].at("message").at("content").items[0].at("type").text == "text" && sent[1].at("message").at("content").items[0].at("text").text == "/usage");
+    const std::string allInput = d.file("in") + d.file("args") + d.file("env") + aiFileText(settings) + aiFileText(rules);
+    TEST_ASSERT(allInput.find("my private question") == std::string::npos);
+
+    // Cleaned folders, no network, no side effects on usage/updates/choice/setup/claudeCode, and nothing saved to disk
+    TEST_ASSERT(std::filesystem::is_empty(d.folder / "work") && std::filesystem::is_empty(d.folder / "tmp") && d.net->count("/") == 0);
+    TEST_ASSERT(d.ai->usage().questions == usageBefore.questions && d.ai->takeUpdates().empty() && d.ai->choice() == choiceBefore && d.ai->claudeCode().who == codeBefore.who);
+    for (const auto& e : std::filesystem::recursive_directory_iterator(d.keys.path)) {
+        if (!e.is_regular_file() || e.path() == d.bin / "play" || e.path() == d.program) continue;
+        const std::string content = aiFileText(e.path());
+        TEST_ASSERT(content.find("5 hours") == std::string::npos && content.find("1798311600") == std::string::npos && content.find("SECRET_USAGE_TEXT") == std::string::npos);
+    }
+}
+
+void testCodePlanUsageCases() {
+    ai::detail::planUsageClockAdvanceForTest = 0;
+    const auto runCase = [](const CodePlay& how, bool expectValue) {
+        CodeDesk d;
+        TEST_ASSERT(d.turnOn().on);
+        const size_t before = d.starts();
+        d.play(how);
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.starts() == before + 1; }));
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 5000));
+        if (expectValue) TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
+        else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            TEST_ASSERT(!d.ai->planUsage().has_value());
+        }
+        TEST_ASSERT(d.ai->usage().questions == 0 && d.ai->takeUpdates().empty() && d.ai->claudeCode().fail == AiFail::None);
+        return d.ai->planUsage();
+    };
+    TEST_ASSERT(!runCase({ { "assistant", R"({"type":"assistant","usage_report":{"rate_limits":null}})" } }, false).has_value());
+    TEST_ASSERT(!runCase({ { "assistant", R"({"type":"assistant","usage_report":{}})" } }, false).has_value());
+    TEST_ASSERT(!runCase({ { "assistant", planUsageLine("null") } }, false).has_value());
+    TEST_ASSERT(!runCase({ { "assistant", planUsageLine(R"([{"kind":"unknown","percent":40}])") } }, false).has_value());
+    TEST_ASSERT(!runCase({ { "assistant", planUsageLine(R"([{"kind":"session","percent":"70"}])") } }, false).has_value());
+    TEST_ASSERT(!runCase({ { "assistant", planUsageLine(R"([{"kind":"session","percent":1e999}])") } }, false).has_value());
+
+    const auto clamped = runCase({ { "assistant", planUsageLine(
+        R"([{"kind":"unknown","percent":10},{"kind":"session","percent":-5,"resets_at":"bad"},{"kind":"weekly_all","percent":250,"resets_at":"2026-12-31T04:00:00Z"}])") } }, true);
+    TEST_ASSERT(clamped && clamped->limits.size() == 2 && clamped->limits[0].percent == 0.0f && clamped->limits[0].resetsAt == 0 && clamped->limits[1].percent == 100.0f && clamped->limits[1].resetsAt == 1798689600);
+
+    // Cut-off line, huge line, hanging program, wrong init, other version
+    TEST_ASSERT(!runCase({ { "cutoff", R"({"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":50)" } }, false).has_value());
+    TEST_ASSERT(!runCase({ { "hugeline", "1" }, { "child", "1" } }, false).has_value());
+    ai::detail::claudeCodeStartSecondsForTest = 1;
+    TEST_ASSERT(!runCase({ { "hang_usage", "1" }, { "child", "1" } }, false).has_value());
+    ai::detail::claudeCodeStartSecondsForTest = 60;
+    TEST_ASSERT(!runCase({ { "init", R"({"type":"system","subtype":"init","apiKeySource":"none","tools":["Bash"],"mcp_servers":[],"claude_code_version":"2.1.354"})" }, { "assistant", kPlanUsageLine } }, false).has_value());
+    {
+        CodeDesk d;
+        TEST_ASSERT(d.turnOn().on);
+        const size_t before = d.starts();
+        d.play({ { "version", "2.1.999" }, { "assistant", kPlanUsageLine } });
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.starts() == before + 1; }));
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        TEST_ASSERT(!d.ai->planUsage().has_value() && d.ai->choice().claudeCode == "2.1.354" && d.starts() == before + 1);
+    }
+    // Not active: Claude Code off, OpenAI chosen, admin, blocked -> nothing starts
+    {
+        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        d.ai->readPlanUsage();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        TEST_ASSERT(d.starts() == 0 && !d.ai->planUsage().has_value());
+        TEST_ASSERT(d.turnOn().on);
+        const size_t afterOn = d.starts();
+        d.ai->block(true);
+        d.ai->readPlanUsage();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        TEST_ASSERT(d.starts() == afterOn);
+        d.ai->block(false);
+        d.start(d.ai->choice(), true, CodeDesk::anything, CodeDesk::admin);
+        d.ai->readPlanUsage();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        TEST_ASSERT(d.starts() == afterOn && !d.ai->planUsage().has_value());
+    }
+}
+
+void testCodePlanUsageTiming() {
+    ai::detail::planUsageClockAdvanceForTest = 0;
+    CodeDesk d({ { "assistant", kPlanUsageLine } });
+    TEST_ASSERT(d.turnOn().on);
+    const size_t afterOn = d.starts();
+
+    // Five calls in a row start it once
+    for (int i = 0; i < 5; ++i) d.ai->readPlanUsage();
+    TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    TEST_ASSERT(d.starts() == afterOn + 1);
+
+    // Within 5 min: nothing starts; after 5 min: failed try refreshes cooldown, old numbers stay until 30 min old
+    ai::detail::planUsageClockAdvanceForTest += 250;
+    d.ai->readPlanUsage();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    TEST_ASSERT(d.starts() == afterOn + 1);
+
+    d.play({ { "assistant", R"({"type":"assistant","usage_report":{"rate_limits":null}})" } });
+    ai::detail::planUsageClockAdvanceForTest += 60;   // +310s total
+    d.ai->readPlanUsage();
+    TEST_ASSERT(aiWait([&] { return d.starts() == afterOn + 2; }));
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    TEST_ASSERT(d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f);   // old numbers stay
+
+    // Failed try also starts the 5 minute cooldown
+    ai::detail::planUsageClockAdvanceForTest += 250;
+    d.play({ { "assistant", planUsageLine(R"([{"kind":"session","percent":42}])") } });
+    d.ai->readPlanUsage();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    TEST_ASSERT(d.starts() == afterOn + 2);
+
+    // At 28 min old (1680s): old numbers still there; past 30 min (1850s): gone
+    ai::detail::planUsageClockAdvanceForTest = 1680;
+    TEST_ASSERT(d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f);
+    ai::detail::planUsageClockAdvanceForTest = 1850;
+    TEST_ASSERT(!d.ai->planUsage().has_value());
+
+    // After a finished answer (readPlanUsage was called earlier, >= 5 min since last try): starts once automatically
+    const size_t beforeAsk = d.starts();
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 42.0f; }));
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+    TEST_ASSERT(d.starts() == beforeAsk + 2);   // 1 for ask + 1 for /usage
+
+    // Another answer within 5 min does NOT start /usage again
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    TEST_ASSERT(d.starts() == beforeAsk + 3);
+
+    // Never while a question or check runs
+    ai::detail::planUsageClockAdvanceForTest += 300;
+    d.play({ { "hang", "start" } });
+    TEST_ASSERT(d.ai->checkClaudeCode() && aiWait([&] { return d.running() == 1; }));
+    const size_t duringCheck = d.starts();
+    d.ai->readPlanUsage();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    TEST_ASSERT(d.starts() == duringCheck);
+    d.ai->stopClaudeCodeCheck();
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+
+    d.play({ { "hang", "answer" } });
+    TEST_ASSERT(d.ai->ask(aiQuestion("?")) && aiWait([&] { return d.running() == 1; }));
+    const size_t duringAsk = d.starts();
+    d.ai->readPlanUsage();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    TEST_ASSERT(d.starts() == duringAsk);
+    d.ai->stop(7);
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+    d.ai->takeUpdates();
+
+    // Question during the reading: stops reading at once and does not wait for it
+    d.play({ { "hang_usage", "1" }, { "child", "1" } });
+    d.ai->readPlanUsage();
+    TEST_ASSERT(aiWait([&] { return d.running() == 2 && d.file("in").find("/usage") != std::string::npos; }));
+    std::string text;
+    const auto began = std::chrono::steady_clock::now();
+    const auto u = d.ask(aiQuestion("?"), &text);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - began).count();
+    TEST_ASSERT(u.fail == AiFail::None && text == "The first half, and the second." && elapsed < 10 && aiWait([&] { return d.running() == 0; }, 3000));
+
+    ai::detail::planUsageClockAdvanceForTest = 0;
+}
+
+void testCodePlanUsageForgetting() {
+    ai::detail::planUsageClockAdvanceForTest = 0;
+    // disconnect() clears at once, and disconnect() during reading stops program and discards late answer
+    {
+        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        TEST_ASSERT(d.turnOn().on);
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
+        d.ai->disconnect();
+        TEST_ASSERT(!d.ai->planUsage().has_value());
+
+        TEST_ASSERT(d.turnOn().on);
+        d.play({ { "hang_usage", "1" }, { "child", "1" }, { "assistant", kPlanUsageLine } });
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.running() == 2 && d.file("in").find("/usage") != std::string::npos; }));
+        d.ai->disconnect();
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000) && !d.ai->planUsage().has_value());
+    }
+    // Another AI taking its place (choose() to OpenAI) clears at once
+    {
+        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        TEST_ASSERT(d.turnOn().on);
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
+        ai::AiChoice c = d.ai->choice();
+        c.maker = AiMaker::OpenAI;
+        c.way = AiWay::Key;
+        d.ai->choose(c);
+        TEST_ASSERT(!d.ai->planUsage().has_value());
+    }
+    // Another account (codeWho_ changes) clears at once; mismatched account during /usage is ignored; flag stays for next answer
+    {
+        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        TEST_ASSERT(d.turnOn().on);
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f; }));
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+
+        const std::string other = R"({"email":"other@example.com","subscriptionType":"team"})";
+        d.play({ { "account", other }, { "assistant", planUsageLine(R"([{"kind":"session","percent":99}])") } });
+        ai::detail::planUsageClockAdvanceForTest += 300;
+        const size_t beforeMismatch = d.starts();
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.starts() == beforeMismatch + 1; }));
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        // Mismatched /usage threw away 99%, left codeWho_ and old 70% untouched
+        TEST_ASSERT(d.ai->claudeCode().who.find("me@example.com") != std::string::npos);
+        TEST_ASSERT(d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f);
+
+        // Asking sees other@example.com -> SendAgain updates codeWho_ -> old numbers go at once
+        TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::SendAgain);
+        TEST_ASSERT(d.ai->claudeCode().who.find("other@example.com") != std::string::npos && !d.ai->planUsage().has_value());
+        // Confirmed question finishes -> planUsageWanted_ stayed true -> reads 99% for the new account
+        TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+        TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 99.0f; }));
+    }
+    // Restart with codeWho_ empty: /usage runs without setting codeWho_; SendAgain still fires; same account keeps, different account clears
+    {
+        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        TEST_ASSERT(d.turnOn().on);
+        const auto saved = d.ai->choice();
+        d.start(saved);
+        TEST_ASSERT(d.ai->claudeCode().who.empty());
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f; }));
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+        TEST_ASSERT(d.ai->claudeCode().who.empty());
+        TEST_ASSERT(d.ask(aiQuestion("private")).fail == AiFail::SendAgain && d.file("in").find("private") == std::string::npos);
+        TEST_ASSERT(d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f);
+
+        d.start(saved);
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+        d.play({ { "account", R"({"email":"other@example.com","subscriptionType":"team"})" } });
+        TEST_ASSERT(d.ask(aiQuestion("private")).fail == AiFail::SendAgain && !d.ai->planUsage().has_value());
+    }
+    // Closing CppDesk during reading ends the program and its child
+    {
+        CodeDesk d;
+        TEST_ASSERT(d.turnOn().on);
+        d.play({ { "hang_usage", "1" }, { "child", "1" } });
+        d.ai->readPlanUsage();
+        TEST_ASSERT(aiWait([&] { return d.running() == 2 && d.file("in").find("/usage") != std::string::npos; }));
+        d.ai.reset();
+        TEST_ASSERT(d.running() == 0);
+    }
+    ai::detail::planUsageClockAdvanceForTest = 0;
+}
+
 void testCodeSource() {
 #if defined(CPPDESK_SOURCE_DIR)
     const std::filesystem::path src = std::filesystem::path(CPPDESK_SOURCE_DIR) / "src";
@@ -664,5 +1021,10 @@ void testAskAiClaudeCode() {
     testCodeFaults();
     testCodeAccount();
     testCodeEnds();
+    testCodePlanUsageJson();
+    testCodePlanUsageStart();
+    testCodePlanUsageCases();
+    testCodePlanUsageTiming();
+    testCodePlanUsageForgetting();
     testCodeSource();
 }

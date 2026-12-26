@@ -65,6 +65,7 @@ $CoreSources = @(
     "src/ai/openai_api.cpp",
     "src/ai/openai_plan.cpp",
     "src/ai/picture.cpp",
+    "src/ai/plan_usage.cpp",
     "src/capture/session_rewind_buffer.cpp",
     "src/capture/privacy_cloak_manager.cpp",
     "src/control/scratchpad_manager.cpp",

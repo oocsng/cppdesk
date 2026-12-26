@@ -1,6 +1,7 @@
 #include "claude_code.hpp"
 
 #include "chatgpt_login.hpp"
+#include "plan_usage.hpp"
 
 #if defined(_WIN32)
 #include "../net/socket_compat.hpp"   // before windows.h
@@ -44,6 +45,7 @@ namespace cppdesk::ai::detail {
 #if defined(CPPDESK_TESTS)
 std::atomic<int> claudeCodeSleptForTest{ 0 };
 std::atomic<int> claudeCodeStartSecondsForTest{ 60 };
+std::atomic<int64_t> planUsageClockAdvanceForTest{ 0 };
 #endif
 
 namespace {
@@ -218,10 +220,11 @@ Env envFor(const fs::path& folder) {
     return out;
 }
 
-std::vector<std::string> argsFor(const fs::path& folder, const std::string& model, Effort effort) {
+std::vector<std::string> argsFor(const fs::path& folder, const std::string& model, Effort effort, bool disableSlash = true) {
     std::vector<std::string> out{ "-p", "--safe-mode", "--setting-sources", "user", "--settings", textOf(folder / "settings.json"), "--tools", "", "--disallowedTools", "mcp__*",
-             "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--max-turns", "1", "--permission-mode", "dontAsk", "--no-chrome",
-             "--model", model };
+             "--strict-mcp-config" };
+    if (disableSlash) out.push_back("--disable-slash-commands");
+    out.insert(out.end(), { "--no-session-persistence", "--max-turns", "1", "--permission-mode", "dontAsk", "--no-chrome", "--model", model });
     if (effort != Effort::None) out.insert(out.end(), { "--effort", effortWord(effort) });
     out.insert(out.end(), { "--system-prompt-file", textOf(folder / "rules.txt"), "--input-format", "stream-json", "--output-format", "stream-json",
                             "--verbose", "--include-partial-messages" });
@@ -337,9 +340,9 @@ public:
         });
     }
 
-    void waitForEnd(int ms) {
+    void waitForEnd(int ms, const std::atomic<bool>* stop = nullptr) {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-        while (!ended() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        while (!ended() && !(stop && *stop) && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     void end();
@@ -736,8 +739,21 @@ bool realClaudeCode(const fs::path& program) {
 
 #endif
 
-ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder, const AiAsk& ask, const std::string& model, Effort effort, const ClaudeCodeSeen* seen,
-                            const std::function<void(std::string_view)>& onBody, const std::atomic<bool>& stop) {
+namespace {
+
+struct RunSpec {
+    std::string body;
+    std::string rules;
+    std::string model;
+    Effort effort = Effort::Low;
+    bool disableSlash = true;
+    bool shortTimeout = false;     // true: startSeconds for the whole run
+    bool requireKnownWho = true;   // false: allow seen->who empty (fixed /usage start)
+    const ClaudeCodeSeen* seen = nullptr;
+    std::function<void(const std::string&, const std::optional<Json>&, const std::string&, ClaudeCodeRun&)> onLine;
+};
+
+ClaudeCodeRun runProgram(const ClaudeCodeSetup& setup, const fs::path& folder, const RunSpec& spec, const std::atomic<bool>& stop) {
     ClaudeCodeRun run;
     const auto trouble = [&](std::string say) {
         run.fail = AiFail::Program;
@@ -745,8 +761,7 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
         return run;
     };
     if (setup.asAdmin()) return trouble(kClaudeCodeNotAsAdmin);
-    const std::string body = messagesFor(ask);
-    if (body.size() > kMaxInput) {
+    if (spec.body.size() > kMaxInput) {
         run.fail = AiFail::NotAccepted;
         return run;
     }
@@ -787,7 +802,7 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
     if (stop) return stopped();
     if (!lock) return trouble("Another CppDesk on this PC is asking Claude Code. Try again when it has its answer.");
     const fs::path work = folder / "work", tmp = folder / "tmp";
-    if (!newEmpty(work) || !newEmpty(tmp) || !writeNew(folder / "settings.json", settingsText(folder, effort)) || !writeNew(folder / "rules.txt", rulesText(ask.subject, ask.sumUp)))
+    if (!newEmpty(work) || !newEmpty(tmp) || !writeNew(folder / "settings.json", settingsText(folder, spec.effort)) || !writeNew(folder / "rules.txt", spec.rules))
         return trouble("CppDesk cannot empty the folder for Claude Code on this PC, so it was not started. Try again in a moment.");
     struct Cleaner {   // it goes after the program
         const fs::path &work, &tmp;
@@ -796,7 +811,7 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
 
     const Env env = envFor(folder);
     Program program;
-    if (!program.start(exe, argsFor(folder, model, effort), env, work)) return trouble("Claude Code could not be started. Open it yourself to see if it works.");
+    if (!program.start(exe, argsFor(folder, spec.model, spec.effort, spec.disableSlash), env, work)) return trouble("Claude Code could not be started. Open it yourself to see if it works.");
     program.write("{\"type\":\"control_request\",\"request_id\":\"cppdesk-1\",\"request\":{\"subtype\":\"initialize\"}}\n", false);
 
     int startSeconds = kStartSeconds;
@@ -816,7 +831,8 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
 #if defined(CPPDESK_TESTS)
         now += claudeCodeSleptForTest.exchange(0);
 #endif
-        if (now - last > 30 || now - began > (at == At::Started ? startSeconds : answerSeconds(effort))) {   // the PC slept, or it takes too long
+        const int limit = (at == At::Started || spec.shortTimeout) ? startSeconds : answerSeconds(spec.effort);
+        if (now - last > 30 || now - began > limit) {   // the PC slept, or it takes too long
             if (at == At::Started) return trouble("Claude Code did not answer. Open it yourself to see if it works.");
             run.http.error = NetError::TimedOut;
             return run;
@@ -843,15 +859,15 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
                 run.who = whoOf(says.at("account"), addressesIn(env));
                 source = keySource(says.at("account"));
                 if (run.who.empty()) return trouble(claudeCodeText(AiFail::Program, "authentication_failed"));
-                if (seen && seen->checked != run.version) {
+                if (spec.seen && spec.seen->checked != run.version) {
                     run.otherVersion = true;
                     return trouble("");
                 }
-                if (seen && seen->who != run.who) {
+                if (spec.seen && (spec.requireKnownWho || !spec.seen->who.empty()) && spec.seen->who != run.who) {
                     run.fail = AiFail::SendAgain;
                     return run;
                 }
-                program.write(body, true);   // it says how it started only after it was given something, so each new version is checked with CppDesk's own question
+                program.write(spec.body, true);   // it says how it started only after it was given something, so each new version is checked with CppDesk's own question
                 at = At::Asked;
                 continue;
             }
@@ -866,12 +882,9 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
                     continue;
                 }
             }
-            const Json& limit = json ? json->at("rate_limit_info") : Json{};
-            if (type == "rate_limit_event" && limit.at("status").text == "allowed_warning" && limit.at("overageEnabled").yes) run.credits = true;
-            run.http.status = 200;
-            onBody("data: " + one + "\n\n");
+            spec.onLine(one, json, type, run);
             if (type == "result") {
-                program.waitForEnd(2000);   // it puts its own things in order
+                program.waitForEnd(2000, &stop);   // it puts its own things in order
                 return run;
             }
         }
@@ -881,6 +894,53 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder
     if (at == At::Started) return trouble("Claude Code ended without a word. Open it yourself to see if it works.");
     run.http.error = NetError::TooLarge;   // it ended in the middle
     return run;
+}
+
+} // namespace
+
+ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const fs::path& folder, const AiAsk& ask, const std::string& model, Effort effort, const ClaudeCodeSeen* seen,
+                            const std::function<void(std::string_view)>& onBody, const std::atomic<bool>& stop) {
+    RunSpec spec;
+    spec.body = messagesFor(ask);
+    spec.rules = rulesText(ask.subject, ask.sumUp);
+    spec.model = model;
+    spec.effort = effort;
+    spec.disableSlash = true;
+    spec.seen = seen;
+    spec.onLine = [&](const std::string& one, const std::optional<Json>& json, const std::string& type, ClaudeCodeRun& run) {
+        const Json& limit = json ? json->at("rate_limit_info") : Json{};
+        if (type == "rate_limit_event" && limit.at("status").text == "allowed_warning" && limit.at("overageEnabled").yes) run.credits = true;
+        run.http.status = 200;
+        onBody("data: " + one + "\n\n");
+    };
+    return runProgram(setup, folder, spec, stop);
+}
+
+ClaudeCodePlanUsage runClaudeCodePlanUsage(const ClaudeCodeSetup& setup, const fs::path& folder, const ClaudeCodeSeen& seen, const std::atomic<bool>& stop) {
+    static constexpr const char* kInput = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"/usage\"}]}}\n";
+    std::optional<AiPlanUsage> usage;
+    bool finished = false;
+    RunSpec spec;
+    spec.body = kInput;
+    spec.rules = rulesText(Subject::CppDesk, false);
+    spec.model = claudeCodeModels().front().id;
+    spec.effort = Effort::Low;
+    spec.disableSlash = false;
+    spec.shortTimeout = true;
+    spec.requireKnownWho = false;
+    spec.seen = &seen;
+    spec.onLine = [&](const std::string&, const std::optional<Json>& json, const std::string& type, ClaudeCodeRun&) {
+        if (!json) return;
+        if (type == "assistant" && !usage) usage = readPlanUsage(*json);
+        else if (type == "result") finished = json->at("subtype").text == "success" && !json->at("is_error").yes;
+    };
+    const ClaudeCodeRun run = runProgram(setup, folder, spec, stop);
+    ClaudeCodePlanUsage out;
+    if (!stop && finished && run.fail == AiFail::None && run.http.error == NetError::None && usage && !run.who.empty()) {
+        out.usage = std::move(usage);
+        out.who = run.who;
+    }
+    return out;
 }
 
 } // namespace cppdesk::ai::detail

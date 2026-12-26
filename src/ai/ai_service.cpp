@@ -282,8 +282,17 @@ namespace {
 
 constexpr const char* kLoginName = "chatgpt-login";
 constexpr int64_t kRenewBefore = 120;   // seconds that a login must still be good for
+constexpr int64_t kPlanUsageCooldown = 5 * 60;
+constexpr int64_t kPlanUsageMaxAge = 30 * 60;
 
 int64_t nowSeconds() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+int64_t steadySeconds() {
+    int64_t s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#if defined(CPPDESK_TESTS)
+    s += planUsageClockAdvanceForTest.load();
+#endif
+    return s;
+}
 
 class Service : public AiService {
 public:
@@ -310,7 +319,7 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             quit_ = closing_ = true;
-            for (const auto& s : { running_, question_.stop, ones_[0].test, ones_[1].test, ones_[2].test, ones_[3].test }) if (s) s->now();
+            for (const auto& s : { running_, question_.stop, planStop_, ones_[0].test, ones_[1].test, ones_[2].test, ones_[3].test }) if (s) s->now();
             if (signIn_) signIn_->stop = true;
         }
         store_.cancel();
@@ -336,6 +345,7 @@ public:
         choice_.openAiKey = openAi;
         choice_.claudeKey = claude;
         choice_.chatGpt = chatGpt;
+        if (!usingClaudeCode()) forgetPlanUsage();
     }
 
     bool testKey(Maker maker, Secret key, bool europe) override {
@@ -382,6 +392,7 @@ public:
     }
     void disconnect() override {
         std::lock_guard<std::mutex> lk(mu_);
+        forgetPlanUsage();
         takeAway(std::nullopt);
     }
 
@@ -439,6 +450,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         One& one = at(Maker::Claude, Way::Account);
         if (!codeSetup_.allowed || codeAdmin_ || blocked_ || one.setup.working) return false;
+        stopPlanUsage();
         one.setup.working = true;
         one.setup.fail = AiFail::None;
         one.setup.say.clear();
@@ -493,6 +505,7 @@ public:
             updates_.push_back(std::move(u));
             return true;
         }
+        stopPlanUsage();
         question_ = { ask.talk, maker, way, false, std::make_shared<Stop>() };
         Job job{ Job::Ask, maker };
         job.way = way;
@@ -521,6 +534,17 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return usage_;
     }
+    std::optional<AiPlanUsage> planUsage() const override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!planUsage_ || !planAt_ || !usingClaudeCode()) return std::nullopt;
+        if (steadySeconds() - *planAt_ >= kPlanUsageMaxAge) return std::nullopt;
+        return planUsage_;
+    }
+    void readPlanUsage() override {
+        std::lock_guard<std::mutex> lk(mu_);
+        planUsageWanted_ = true;
+        maybeQueuePlanUsage();
+    }
     void block(bool blocked) override {
         std::lock_guard<std::mutex> lk(mu_);
         blocked_ = blocked;
@@ -546,7 +570,7 @@ private:
         std::atomic<bool> stop{ false };
     };
     struct Job {
-        enum Kind : uint8_t { Load, Remove, List, Ask, Check, Fetch, Keep, Drop } kind;   // the last three: a new login
+        enum Kind : uint8_t { Load, Remove, List, Ask, Check, PlanUsage, Fetch, Keep, Drop } kind;   // the last three: a new login
         Maker maker;
         std::shared_ptr<const Secret> key{};
         bool europe = false, isNew = false;   // isNew: a key to keep when it is accepted
@@ -560,6 +584,7 @@ private:
         std::shared_ptr<const Login> login{};   // Keep, Drop, Remove
         std::string client{};                   // Fetch
         bool forget = false;                    // Drop: the client too
+        uint64_t planGen = 0;                   // PlanUsage: discarded when numbers were forgotten meanwhile
     };
     struct One {   // what is known about one maker, or the ChatGPT account
         std::shared_ptr<const Secret> key;
@@ -589,6 +614,7 @@ private:
     One& at(Maker m, Way w = Way::Key) { return ones_[placeOf(m, w)]; }
     const One& at(Maker m, Way w = Way::Key) const { return ones_[placeOf(m, w)]; }
     bool codeOn() const { return codeSetup_.allowed && !choice_.claudeCode.empty(); }
+    bool usingClaudeCode() const { return choice_.maker == Maker::Claude && chosenWay() == Way::Account; }
     bool canAsk(Maker m, Way w) const { return m == Maker::Claude && w == Way::Account ? codeOn() : at(m, w).key != nullptr; }
     Way chosenWay() const { return (choice_.maker == Maker::OpenAI ? signInAllowed_ : codeOn()) ? choice_.way : Way::Key; }
     static Job ofAccount(Job::Kind kind) {
@@ -674,6 +700,43 @@ private:
         if (choice_.maker == Maker::Claude) choice_.way = Way::Key;
         codeWho_.clear();
         codeCredits_.clear();
+        forgetPlanUsage();
+    }
+    bool hasPendingQuestionOrCheck() const {
+        if (question_.stop || at(Maker::Claude, Way::Account).setup.working) return true;
+        return std::any_of(jobs_.begin(), jobs_.end(), [](const Job& j) { return j.kind == Job::Ask || j.kind == Job::Check; });
+    }
+    void stopPlanUsage() {
+        if (planStop_) {
+            planStop_->now();
+            planStop_ = nullptr;
+        }
+        jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), [](const Job& j) { return j.kind == Job::PlanUsage; }), jobs_.end());
+    }
+    void forgetPlanUsage() {
+        stopPlanUsage();
+        planUsage_.reset();
+        planAt_.reset();
+        planLastTry_.reset();
+        planWho_.clear();
+        ++planGen_;
+    }
+    void setCodeWho(const std::string& who) {
+        const bool changed = (!codeWho_.empty() && codeWho_ != who) || (!planWho_.empty() && planWho_ != who);
+        codeWho_ = who;
+        if (changed) forgetPlanUsage();
+    }
+    void maybeQueuePlanUsage() {
+        if (!usingClaudeCode() || codeAdmin_ || blocked_ || planStop_ || hasPendingQuestionOrCheck()) return;
+        const int64_t now = steadySeconds();
+        if (planLastTry_ && now - *planLastTry_ < kPlanUsageCooldown) return;
+        planLastTry_ = now;
+        planStop_ = std::make_shared<Stop>();
+        Job job{ Job::PlanUsage, Maker::Claude };
+        job.way = Way::Account;
+        job.stop = planStop_;
+        job.planGen = planGen_;
+        push(std::move(job));
     }
     void stopQuestion() {
         question_.stop->now();
@@ -688,6 +751,7 @@ private:
     }
     void stopEverything() {
         if (question_.stop) stopQuestion();
+        stopPlanUsage();
         for (One& one : ones_) if (one.test) one.test->now();
     }
 
@@ -754,6 +818,7 @@ private:
             lk.unlock();
             try {
                 if (job.kind == Job::Check) checkCode(job);
+                else if (job.kind == Job::PlanUsage) fetchPlanUsage(job);
                 else if (job.kind == Job::Ask) answer(job);
                 else if (job.kind == Job::List) listed(job, fetchModels(job, 30));
                 else if (job.kind == Job::Fetch) fetchLogin(job);
@@ -772,6 +837,11 @@ private:
     }
 
     void giveUp(const Job& job) {
+        if (job.kind == Job::PlanUsage) {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (planStop_ == job.stop) planStop_ = nullptr;
+            return;
+        }
         if (job.kind == Job::Check) return checked(job, AiFail::Broken, failText(AiFail::Broken, Maker::Claude));
         if (job.way == Way::Account && job.kind != Job::Ask && job.kind != Job::List) {
             std::lock_guard<std::mutex> lk(mu_);
@@ -888,15 +958,37 @@ private:
             std::lock_guard<std::mutex> lk(mu_);
             if (u.fail == AiFail::None && !job.stop->asked) {
                 choice_.claudeCode = run.version;
-                codeWho_ = run.who;   // Settings shows it now
+                setCodeWho(run.who);   // Settings shows it now
                 choice_.maker = Maker::Claude;
                 choice_.way = Way::Account;
                 takeAway(std::pair(Maker::Claude, Way::Account));
             } else if (at(Maker::Claude, Way::Account).test == job.stop && u.fail == AiFail::Program) {
                 choice_.claudeCode.clear();
+                forgetPlanUsage();
             }
         }
         checked(job, u.fail, u.fail == AiFail::None ? "It works. Claude Code answers your questions now." : u.say);
+    }
+
+    void fetchPlanUsage(const Job& job) {
+        ClaudeCodeSeen seen;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (job.stop->asked || job.planGen != planGen_ || !usingClaudeCode() || codeAdmin_ || blocked_) {
+                if (planStop_ == job.stop) planStop_ = nullptr;
+                return;
+            }
+            seen = { codeWho_, choice_.claudeCode };
+        }
+        ClaudeCodePlanUsage got = runClaudeCodePlanUsage(codeSetup_, folder_ / "claude-code", seen, job.stop->halt);
+        std::lock_guard<std::mutex> lk(mu_);
+        if (planStop_ == job.stop) planStop_ = nullptr;
+        if (job.stop->asked || job.planGen != planGen_ || !usingClaudeCode()) return;
+        if (!got.usage || got.who.empty()) return;
+        if (!codeWho_.empty() && codeWho_ != got.who) return;
+        planUsage_ = std::move(*got.usage);
+        planAt_ = steadySeconds();
+        planWho_ = std::move(got.who);
     }
 
     void answer(Job& job) {
@@ -944,15 +1036,21 @@ private:
             if (u.fail == AiFail::None) u = askCode(job, job.ask, model, effort, false, run, onText);
             else u.moreText.clear();
         }
+        bool readPlan = false;
         {
             std::lock_guard<std::mutex> lk(mu_);
             nowCredits(run);
             if (u.fail == AiFail::SendAgain && !job.stop->asked) {   // stopped: tell() drops the words, so the person did not see it
-                codeWho_ = run.who;
+                setCodeWho(run.who);
                 u.say = sendAgainText(whoWithCredits(run.who));
             }
+            readPlan = u.fail == AiFail::None && !job.stop->asked && planUsageWanted_;
         }
         tell(job, std::move(u));
+        if (readPlan) {
+            std::lock_guard<std::mutex> lk(mu_);
+            maybeQueuePlanUsage();
+        }
     }
 
     struct List {
@@ -1351,6 +1449,12 @@ private:
     One ones_[4];   // the keys, the ChatGPT account, and Claude Code
     std::string codeWho_;       // whose account Claude Code uses, as the person was shown it since CppDesk was started
     std::string codeCredits_;   // the account that goes on for money after its limit
+    bool planUsageWanted_ = false;
+    std::optional<AiPlanUsage> planUsage_;
+    std::optional<int64_t> planAt_, planLastTry_;
+    std::string planWho_;
+    std::shared_ptr<Stop> planStop_;
+    uint64_t planGen_ = 0;
     AiAccount account_;
     std::shared_ptr<const Login> login_;   // in use
     std::shared_ptr<Run> signIn_;          // running; none: also when it was cancelled

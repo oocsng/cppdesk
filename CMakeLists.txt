@@ -29,6 +29,7 @@ set(CORE_SOURCES
     src/ai/openai_api.cpp
     src/ai/openai_plan.cpp
     src/ai/picture.cpp
+    src/ai/plan_usage.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp
@@ -365,6 +366,7 @@ if(CPPDESK_FUZZ)
         src/ai/json_text.cpp
         src/ai/openai_api.cpp
         src/ai/openai_plan.cpp
+        src/ai/plan_usage.cpp
         src/ai/secret_store.cpp
         tests/fuzz_packets.cpp
     )
