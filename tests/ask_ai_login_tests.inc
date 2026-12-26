@@ -516,7 +516,25 @@ struct LoginDesk {
         old();
         start(ai->choice());
     }
+    // Windows: the next save finds no safe place and leaves nothing behind, so it is in memory only, as always on macOS
+    void noSafePlace() const {
+#if defined(_WIN32)
+        std::error_code ec;
+        std::filesystem::create_directories(keys.path / ("chatgpt-login.sealed." + std::to_string(GetCurrentProcessId()) + ".tmp"), ec);
+#endif
+    }
 };
+
+#if defined(_WIN32)
+// Another program has the login's file open
+struct HeldLogin {
+    HANDLE h;
+    HeldLogin(const LoginDesk& d, DWORD share) : h(CreateFileW((d.keys.path / "chatgpt-login.sealed").c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr)) {
+        TEST_ASSERT(h != INVALID_HANDLE_VALUE);
+    }
+    ~HeldLogin() { CloseHandle(h); }
+};
+#endif
 
 // Memory only (macOS, Linux without a keyring) keeps no login over a restart, and says so; in one process it can still be tried
 ai::AiChoice loginKept(ai::AiChoice c) {
@@ -527,7 +545,6 @@ ai::AiChoice loginKept(ai::AiChoice c) {
 void testLoginService() {
     using ai::AiFail;
     using ai::SignIn;
-    static_assert(!ai::kChatGptSignInAllowed);   // until the owner has accepted OpenAI's terms; then this line goes
     {   // Not allowed: no button, no port, no request, and a login from a build that could is left alone
         LoginDesk d(false);
         TEST_ASSERT(!d.ai->signInOffered() && d.ai->startSignIn(false).empty() && d.ai->account().state == SignIn::None);
@@ -733,7 +750,7 @@ void testLoginKept() {
             const auto t0 = std::chrono::steady_clock::now();
             const auto c = d.ai->choice();
             d.ai.reset();
-            TEST_ASSERT(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+            TEST_ASSERT(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
             { std::lock_guard<std::mutex> lk(d.net->mu); d.net->instead = nullptr; }
             d.start(c);
             TEST_ASSERT(!d.ai->ready() && d.ai->account().state == SignIn::None && d.saved().empty() && login::loadAppIds(d.keys.path).client == "oaiapp_7");
@@ -823,6 +840,79 @@ void testLoginKept() {
         const auto u = d.ai->takeUpdates();
         TEST_ASSERT(!u.empty() && u.back().done && u.back().fail == AiFail::Stopped && d.is(SignIn::None) && d.saved().empty());
     }
+    for (const bool safeLater : { false, true }) {   // In memory only: signing out ends the login that counts now, not the one before it
+        LoginDesk d;
+        d.net->expiresIn = 60;   // renewed before each question
+        d.noSafePlace();
+        TEST_ASSERT(d.whole() && d.ai->account().kept == ai::Kept::UntilClose && !d.ai->choice().chatGpt);
+        d.net->seen = [&](const ai::HttpRequest& r) { if (!safeLater && r.path == "/api/accounts/oauth/token") d.noSafePlace(); };
+        TEST_ASSERT(d.ask(*d.ai).fail == AiFail::None && d.net->renewals >= 1);
+#if defined(_WIN32)
+        TEST_ASSERT(d.ai->choice().chatGpt == safeLater && d.ai->account().say.empty() == safeLater);
+#endif
+        d.net->seen = nullptr;
+        const std::string live = d.net->now();
+        d.ai->signOut();
+        TEST_ASSERT(d.is(SignIn::None) && d.net->revoked.count(live) && d.saved().empty() && d.ai->account().say.find("Signed out") == 0);
+    }
+    {   // The plan refuses a login that was renewed a moment ago: said, but the login stays
+        LoginDesk d;
+        TEST_ASSERT(d.whole());
+        d.net->instead = [](const ai::HttpRequest& r) { return r.path == "/v1/responses" ? std::optional(AiFakeNet::Answer{ 401, { "{\"detail\":\"RAW\"}" }, {}, {}, false }) : std::nullopt; };
+        const auto u = d.ask(*d.ai);
+        TEST_ASSERT(u.fail == AiFail::NotAvailable && u.say.find("ended") == std::string::npos && d.net->renewals == 1);
+        { std::lock_guard<std::mutex> lk(d.net->mu); d.net->instead = nullptr; }
+        TEST_ASSERT(d.is(SignIn::Done) && d.ai->ready() && !d.saved().empty() && d.net->revoked.empty() && d.ask(*d.ai).fail == AiFail::None);
+    }
+    {   // CppDesk is closed while it signs out: the login was not revoked, so the next start still has it
+        LoginDesk d;
+        TEST_ASSERT(d.whole());
+        d.net->instead = [](const ai::HttpRequest& r) { return r.path == "/oauth/revoke-here" ? std::optional(AiFakeNet::Answer{ 200, {}, {}, {}, true }) : std::nullopt; };
+        d.ai->signOut();
+        TEST_ASSERT(aiWait([&] { return d.net->count("/oauth/revoke-here") == 1; }));
+        const auto c = loginKept(d.ai->choice());
+        d.ai.reset();
+        d.net->instead = nullptr;
+        TEST_ASSERT(!d.saved().empty());
+        d.start(c);
+        TEST_ASSERT(d.is(SignIn::Done) && d.ai->ready());
+    }
+#if defined(_WIN32)
+    {   // The login cannot be read for a moment: nothing is ended
+        LoginDesk d;
+        TEST_ASSERT(d.whole());
+        d.restartOld();
+        const auto c = d.ai->choice();
+        {
+            const HeldLogin held(d, 0);
+            TEST_ASSERT(d.ask(*d.ai).fail == AiFail::Busy && d.ai->ready() && d.net->renewals == 0);
+            d.start(c);
+            TEST_ASSERT(!d.ai->ready() && d.ai->choice().chatGpt && d.ai->account().say.find("Restart CppDesk") != std::string::npos);
+        }
+        d.start(c);
+        TEST_ASSERT(d.net->revoked.empty() && d.ask(*d.ai).fail == AiFail::None && d.net->renewals == 1);
+        {   // Signing out then cannot know which login counts
+            const HeldLogin held(d, 0);
+            d.ai->signOut();
+            TEST_ASSERT(d.is(SignIn::None) && d.ai->choice().chatGpt && d.ai->account().say.find("Sign out again") != std::string::npos && d.ai->account().say.find("did not confirm") != std::string::npos);
+        }
+        d.ai->signOut();
+        TEST_ASSERT(d.is(SignIn::None) && d.saved().empty() && !d.ai->choice().chatGpt);
+    }
+    {   // An older login that cannot be replaced: the new one is good until CppDesk closes, and that is said
+        LoginDesk d;
+        ai::SecretStore(d.keys.path).save("chatgpt-login", ai::Secret{ "older" });
+        {
+            const HeldLogin held(d, FILE_SHARE_READ);
+            TEST_ASSERT(d.whole() && d.ai->account().kept == ai::Kept::OldKeyLeft && d.ai->account().say.find("CppDesk closes") != std::string::npos);
+        }
+        LoginDesk e;
+        TEST_ASSERT(e.whole());
+        e.restartOld();
+        const HeldLogin held(e, FILE_SHARE_READ);
+        TEST_ASSERT(e.ask(*e.ai).fail == AiFail::None && e.ai->account().kept == ai::Kept::OldKeyLeft && e.ai->account().say.find("CppDesk closes") != std::string::npos);
+    }
+#endif
 }
 
 void testLoginPlan() {

@@ -27,7 +27,8 @@ public:
     explicit SecretStore(std::filesystem::path folder = {});
 
     Kept save(const std::string& name, const Secret& value);
-    std::optional<Secret> load(const std::string& name);   // nothing: not there, damaged, or sealed by another account
+    // Nothing: not there, damaged, or sealed by another account; or, with unknown set, it could not be looked at now
+    std::optional<Secret> load(const std::string& name, bool* unknown = nullptr);
     // True: nothing is left. False: something is, or that is not known; unknown says which.
     bool remove(const std::string& name, bool* unknown = nullptr);
 

@@ -630,7 +630,7 @@ private:
         again();
         request.bearer = job.key.get();
         result = client_->send(request, onBody, job.stop->halt);
-        if (result.status == 401) endLogin(job.key);   // a new one is refused as well
+        if (result.status == 401) job.loginFail = AiFail::NotAvailable;   // not the login's end: only a renewal can tell that
         return result;
     }
 
@@ -775,6 +775,7 @@ private:
         if (r.error != NetError::None) return failOf(r.error);
         return r.status == 429 ? AiFail::TooFast : r.status >= 500 ? AiFail::Busy : AiFail::Broken;
     }
+    static bool endsAtClose(Kept where) { return where == Kept::UntilClose || where == Kept::OldKeyLeft; }
     void endSignIn(const std::string& say) {   // with mu_ held
         signIn_ = nullptr;
         account_ = {};
@@ -864,7 +865,7 @@ private:
         std::lock_guard<std::mutex> lk(mu_);
         account_ = {};
         account_.kept = where;
-        account_.say = where == Kept::UntilClose ? "There is no safe place for the login on this PC, so you are signed out when CppDesk closes." : "Signed in.";
+        account_.say = endsAtClose(where) ? "There is no safe place for the login on this PC, so you are signed out when CppDesk closes." : "Signed in.";
         choice_.chatGpt = where != Kept::UntilClose;
         choice_.maker = Maker::OpenAI;
         choice_.way = Way::Account;
@@ -888,7 +889,8 @@ private:
     }
 
     void loadLogin() {
-        const auto packed = store_.load(kLoginName);
+        bool unknown = false;
+        const auto packed = store_.load(kLoginName, &unknown);
         auto login = packed ? unpackLogin(*packed) : std::nullopt;
         const AppIds ids = loadAppIds(folder_);
         if (login && !ids.user.empty() && ids.user != login->user) login.reset();   // an older one that could not be replaced
@@ -896,7 +898,7 @@ private:
         account_.working = false;
         account_.kept = kSafePlace;
         if (login) use(std::move(*login));
-        else account_.say = "The saved ChatGPT login cannot be read. Sign in again.";
+        else account_.say = unknown ? "The saved ChatGPT login cannot be read now. Restart CppDesk to try again, or sign in again." : "The saved ChatGPT login cannot be read. Sign in again.";
     }
 
     // Leaves job with a login that is good for a while. refused: OpenAI did not take the one that job has.
@@ -919,7 +921,9 @@ private:
 
         const LoginLock lock(folder_, closing_);
         if (!lock) return AiFail::Busy;
-        const auto packed = isSaved ? store_.load(kLoginName) : std::optional<Secret>(packLogin(*have));
+        bool unknown = false;
+        const auto packed = isSaved ? store_.load(kLoginName, &unknown) : std::optional<Secret>(packLogin(*have));
+        if (unknown) return AiFail::Busy;
         auto next = packed ? unpackLogin(*packed) : std::nullopt;
         if (!next || next->client != have->client || next->user != have->user) {   // another CppDesk of this PC signed out, or in as somebody else
             loseLogin(have, !next);
@@ -939,12 +943,12 @@ private:
                 return AiFail::SignInAgain;
             }
             // Before anything else: the old login is worth nothing from now on
-            if (isSaved) isSaved = (where = store_.save(kLoginName, packLogin(*next))) != Kept::UntilClose;
+            isSaved = (where = store_.save(kLoginName, packLogin(*next))) != Kept::UntilClose;   // also in memory: signing out looks there
         }
         std::lock_guard<std::mutex> lk(mu_);
         if (login_ != have) return AiFail::SignInAgain;   // signed out meanwhile; that comes after this and ends the new one
         use(std::move(*next));
-        if (where == Kept::UntilClose && account_.kept != where) account_.say = "The login could not be saved, so you are signed out when CppDesk closes.";
+        if (account_.kept != where) account_.say = endsAtClose(where) ? "The login could not be saved, so you are signed out when CppDesk closes." : "";
         account_.kept = where;
         choice_.chatGpt = isSaved;
         take();
@@ -962,24 +966,15 @@ private:
         account_ = {};
         account_.say = failText(AiFail::SignInAgain, Maker::OpenAI);
     }
-    void endLogin(const std::shared_ptr<const Secret>& key) {
-        std::shared_ptr<const Login> login;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            if (at(Maker::OpenAI, Way::Account).key == key) login = login_;
-        }
-        const LoginLock lock(folder_, closing_);
-        if (!login || !lock) return;
-        revoke(*login);
-        loseLogin(login, true);
-    }
 
     void removeLogin(const Job& job) {
         const LoginLock lock(folder_, closing_);   // without it too: who signs out must not stay signed in
         if (closing_) return;
-        const auto packed = store_.load(kLoginName);
+        bool unknown = false;
+        const auto packed = store_.load(kLoginName, &unknown);
         const auto saved = packed ? unpackLogin(*packed) : std::nullopt;   // another CppDesk may have renewed it
-        const bool ended = saved ? revoke(*saved) : job.login && revoke(*job.login);
+        const bool ended = (saved ? revoke(*saved) : job.login && revoke(*job.login)) && !unknown;
+        if (closing_ && !ended) return;   // the next start still has it, and can sign out
         const bool removed = store_.remove(kLoginName);
         std::lock_guard<std::mutex> lk(mu_);
         choice_.chatGpt = choice_.chatGpt && !removed;

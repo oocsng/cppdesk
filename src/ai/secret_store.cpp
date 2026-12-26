@@ -130,16 +130,22 @@ bool sealToFile(const std::filesystem::path& folder, const std::string& name, co
     return ok;
 }
 
-std::optional<Secret> openFile(const std::filesystem::path& folder, const std::string& name) {
+std::optional<Secret> openFile(const std::filesystem::path& folder, const std::string& name, bool& unknown) {
     HANDLE h = CreateFileW(fileOf(folder, name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
+    if (h == INVALID_HANDLE_VALUE) {
+        unknown = GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND;
+        return std::nullopt;
+    }
     LARGE_INTEGER size{};
     std::vector<char> bytes;
     DWORD got = 0;
     if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart <= kMaxFileBytes) {
         bytes.resize(static_cast<size_t>(size.QuadPart));
-        if (!ReadFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &got, nullptr)) got = 0;
+        if (!ReadFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &got, nullptr)) {
+            unknown = true;
+            got = 0;
+        }
     }
     CloseHandle(h);
     if (got == 0 || got != bytes.size()) return std::nullopt;
@@ -222,10 +228,12 @@ public:
         return std::strcmp(prompt, kNoPrompt) == 0 ? std::strcmp(item, "/") != 0 : ask(prompt);
     }
 
-    std::optional<Secret> load(const std::string& name) {
+    std::optional<Secret> load(const std::string& name, bool& unknown) {
         std::vector<std::string> items;
-        if (!find(name, items) || items.empty()) return std::nullopt;
+        unknown = !find(name, items);
+        if (unknown || items.empty()) return std::nullopt;
         Var reply = call(items.front().c_str(), "org.freedesktop.Secret.Item", "GetSecret", g_variant_new("(o)", session_.c_str()), "((oayays))");
+        unknown = !reply;
         if (!reply) return std::nullopt;
         GVariant *iv = nullptr, *bytes = nullptr;
         g_variant_get(reply.get(), "((&o@ay@ay&s))", nullptr, &iv, &bytes, nullptr);
@@ -465,17 +473,21 @@ Kept SecretStore::save(const std::string& name, const Secret& value) {
     return kept;
 }
 
-std::optional<Secret> SecretStore::load(const std::string& name) {
+std::optional<Secret> SecretStore::load(const std::string& name, bool* unknown) {
+    bool unused = false;
+    [[maybe_unused]] bool& unsure = unknown ? *unknown : unused;
+    unsure = false;
     {   // first: it is newer than a file or an entry that could not be replaced
         std::lock_guard<std::mutex> lk(g_memoryMutex);
         if (const auto it = g_memory.find({ folder_, name }); it != g_memory.end()) return Secret{ it->second.view() };
     }
 #if defined(_WIN32)
-    return openFile(folder_, name);
+    return openFile(folder_, name, unsure);
 #elif defined(__linux__)
     if (system_) {
         Keyring ring(G_CANCELLABLE(cancel_.get()));
-        if (ring.open()) return ring.load(name);
+        if (ring.open()) return ring.load(name, unsure);
+        unsure = true;
     }
     return std::nullopt;
 #else
