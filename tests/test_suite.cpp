@@ -11746,7 +11746,13 @@ struct PrivateBus {
         if (const char* old = std::getenv("DBUS_SESSION_BUS_ADDRESS")) { saved = old; hadSaved = true; }
         if (const char* display = std::getenv("DISPLAY")) savedDisplay = display;
         bus = g_test_dbus_new(G_TEST_DBUS_NONE);
+        // The first one forks a watcher that ends with exit() after us. Our statics must not be taken down there: they would wait
+        // for threads that only we have, and the watcher would stay for ever.
+        static bool starting = false;
+        [[maybe_unused]] static const int once = pthread_atfork(nullptr, nullptr, [] { if (starting) std::atexit([] { _exit(0); }); });
+        starting = true;
         g_test_dbus_up(bus);
+        starting = false;
     }
     ~PrivateBus() {
         g_test_dbus_down(bus);
