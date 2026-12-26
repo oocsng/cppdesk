@@ -1131,6 +1131,23 @@ void testDeskpalQueue() {
     }
 }
 
+// Box 8: next questions (up to 2 buttons under newest answer, click fills box without sending, gone with next question)
+void testDeskpalBoxNextQuestions() {
+    AskBench s(5842);
+    TEST_ASSERT(s.click("sess_deskpal") && s.ask("Why did it stop?"));
+    s.ai->say("The spooler stopped.", true);
+    s.ai->updates.back().next = { "How do I stop it happening again?", "It still does not print", "Third ignored" };
+    std::string ops = s.tick();
+    TEST_ASSERT(s.b.has("ask_next_0") && s.b.has("ask_next_1") && !s.b.has("ask_next_2"));
+    TEST_ASSERT(drawsText(ops, "How do I stop it happening again?") && drawsText(ops, "It still does not print") && !drawsPart(ops, "Third ignored"));
+    // Click fills box, sends nothing
+    TEST_ASSERT(s.click("ask_next_1") && s.ai->asked.size() == 1 && drawsText(s.b.settle(), "It still does not print"));
+    // Gone with the next question
+    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && !s.b.has("ask_next_0") && !s.b.has("ask_next_1"));
+    s.answer("Try restarting.");
+    TEST_ASSERT(!s.b.has("ask_next_0"));
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1151,4 +1168,5 @@ void testDeskpal() {
     testDeskpalLargeView();
     testDeskpalBoxOwnPictures();
     testDeskpalQueue();
+    testDeskpalBoxNextQuestions();
 }

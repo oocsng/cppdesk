@@ -1137,6 +1137,7 @@ private:
         std::deque<AskQueued> queue;                     // up to 5 questions queued while an answer runs
         std::optional<AskQueued> sendNow;                // waiting for the running answer to stop, then goes at once
         bool                 queueFull = false;          // "The queue is full."
+        std::vector<std::string> next;                   // up to 2 suggested next questions under the newest answer
         std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
         std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
         bool                 picViewOpen = false;        // large view of the screen picture is open in the panel

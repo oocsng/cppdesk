@@ -618,6 +618,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
     }
     t.running = true;
     t.stopping = false;
+    t.next.clear();
     t.sentMs = shell_->nowMs();
     t.follow = true;
     shell_->invalidate();
@@ -687,6 +688,12 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     if (!u.done) return;
     t.running = t.stopping = false;
     t.sendFromMs = shell_->nowMs() + 500;
+    t.next.clear();
+    if (u.fail == ai::AiFail::None) {
+        for (const std::string& q : u.next) {
+            if (t.next.size() < 2 && !blank(q)) t.next.push_back(q);
+        }
+    }
     const bool hadSendNow = t.sendNow.has_value();
     if (u.fail == ai::AiFail::None || u.unfinished || (hadSendNow && u.fail == ai::AiFail::Stopped)) {
         last.unfinished = u.fail != ai::AiFail::None;
@@ -1435,6 +1442,24 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             if (a.unfinished && last) button("ask_again", x, y, "Try again", [this, key]() { sendAsk(key, true); });
             y += 34.0f;
             if (last && !blank(answer)) {
+                for (size_t ni = 0; ni < t.next.size() && ni < 2; ++ni) {
+                    const std::string& q = t.next[ni];
+                    const std::string id = "ask_next_" + std::to_string(ni);
+                    const float maxTextW = std::max(40.0f, w - 24.0f);
+                    const bool wraps = canvas_->measureTextWidth(q, ui::FontRole::Small) > maxTextW;
+                    const float bw = wraps ? w : std::min(w, std::ceil(canvas_->measureTextWidth(q, ui::FontRole::Small)) + 24.0f);
+                    const float bh = wraps ? std::ceil(canvas_->measureTextBlock(q, ui::FontRole::Tooltip, maxTextW).y) + 14.0f : 30.0f;
+                    const UiRect nr = { view.left, y, view.left + bw, y + bh };
+                    drawButton(id, nr, "", COL_BG_CARD, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, inView(id, nr, [this, key, q]() {
+                        askTalk(key).question = q;
+                        focusPanel();
+                    }), ui::FontRole::Small);
+                    strokeRoundRect(getWidgetAnimRect(id, nr), 8.0f, COL_BORDER, 1.0f);
+                    drawText(q, { nr.left + 12.0f, nr.top + (wraps ? 6.0f : 0.0f), nr.right - 12.0f, nr.bottom },
+                             wraps ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_PRIMARY, ui::HAlign::Leading,
+                             wraps ? ui::VAlign::Top : ui::VAlign::Center);
+                    y += bh + 6.0f;
+                }
                 const float h = high(kCheckLine, w);
                 words(kCheckLine, { view.left, y, view.right, y + h }, COL_TEXT_MUTED);
                 y += h + 6.0f;
