@@ -38,6 +38,8 @@ Include in your report:
 - **Triage and assessment**: Within 5 business days.
 - **Remediation and disclosure**: We coordinate patches and public advisories within 14 to 30 days depending on severity and coordination requirements.
 
+A weakness that may affect people who signed in with ChatGPT is also reported to OpenAI promptly, as its "Sign in with ChatGPT Terms" ask (section 2.3).
+
 We appreciate responsible disclosure and will credit researchers in release notes with your consent.
 
 ## Verifying Releases
