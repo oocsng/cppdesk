@@ -1247,6 +1247,40 @@ void testDeskpalBoxOneAi() {
     }
 }
 
+// Box 11: Sum up this session in maker menu only when talk has an answer, AiAsk::sumUp, no picture, goes into note editor
+void testDeskpalBoxSumUp() {
+    const QolClipboard clip;
+    AskBench s(5846);
+    TEST_ASSERT(s.click("sess_deskpal"));
+    // No answer yet -> "Sum up this session" is NOT in the maker menu
+    TEST_ASSERT(s.click("ask_menu") && !s.b.has("askm_sum_up"));
+    tourKey(s.b, VK_ESCAPE);
+    s.b.settle();
+
+    // Ask with screen picture and get an answer -> "Sum up this session" IS in the maker menu
+    TEST_ASSERT(s.ask("The printer does not print."));
+    s.answer("Start the Print Spooler service.");
+    TEST_ASSERT(s.click("ask_menu") && s.b.has("askm_sum_up") && drawsText(s.b.settle(), "Sum up this session"));
+    TEST_ASSERT(s.click("askm_sum_up"));
+    TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().sumUp);
+    // No picture goes along in sumUp!
+    for (const auto& turn : s.ai->asked.back().turns) {
+        TEST_ASSERT(!turn.picture.has_value() && turn.own.empty());
+    }
+    // Streams into the existing note editor (Problem, Cause, Suggested), editable and copyable
+    const std::string summary = "Problem\nThe printer did not print.\n\nCause\nThe Print Spooler was stopped.\n\nSuggested\nStart the service.";
+    s.answer(summary);
+    std::string ops = s.b.settle();
+    TEST_ASSERT(s.b.has("field_ask_note") && drawsPart(ops, "Problem") && drawsPart(ops, "Cause") && drawsPart(ops, "Suggested"));
+    s.type(" Done.");
+    if (clip.ready) {
+        TEST_ASSERT(s.click("ask_note_copy"));
+        const std::string copied = ClipboardManager::getClipboardUtf8();
+        TEST_ASSERT(drawsPart(copied, "The Print Spooler was stopped.") && copied.ends_with(" Done."));
+    }
+    TEST_ASSERT(s.click("ask_note_back") && s.b.has("field_ask_question"));
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1270,4 +1304,5 @@ void testDeskpal() {
     testDeskpalBoxNextQuestions();
     testDeskpalBoxModelEffort();
     testDeskpalBoxOneAi();
+    testDeskpalBoxSumUp();
 }

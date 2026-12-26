@@ -271,6 +271,40 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     sendQueuedItem(key, std::move(q));
 }
 
+void AppUi::sumUpAsk(uint32_t key) {
+    AskTalk& t = askTalk(key);
+    shell_->invalidate();
+    if (t.running || t.pendingSend || !aiReady()) return;
+    ai::AiAsk ask;
+    ask.talk = t.number;
+    ask.subject = key == kHelpTalk ? ai::Subject::CppDesk : ai::Subject::OtherComputer;
+    ask.sumUp = true;
+    for (const AskTurn& from : t.turns) {
+        if (from.answer.empty()) continue;
+        ai::AiTurn to;
+        to.question = from.question;
+        to.answer = from.answer;
+        to.untrusted = from.message + (from.message.empty() || from.details.empty() ? "" : "\n\n") + from.details;
+        // No picture goes along in a session summary
+        ask.turns.push_back(std::move(to));
+    }
+    if (ask.turns.empty()) return;
+    ask.turns.emplace_back();   // sumUp ends with an empty-question turn
+    if (!ai_->ask(std::move(ask))) {
+        t.say = "Another question is still being answered. Try again in a moment.";
+        return;
+    }
+    t.running = true;
+    t.stopping = false;
+    t.summingUp = true;
+    t.sentMs = shell_->nowMs();
+    t.noteOf = 0;
+    t.noteOpen = true;
+    t.drafts[0] = (key == kHelpTalk ? "" : askName() + ", ") + fileTimeStamp().substr(0, 10) + "\n\n";
+    focusedField_ = FocusedField::AiNote;
+    askTab_.clear();
+}
+
 void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     AskTalk& t = askTalk(key);
     if (t.running || t.pendingSend || !aiReady() || askLocked()) return;
@@ -682,6 +716,18 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     const auto at = std::find_if(askTalks_.begin(), askTalks_.end(), [&](const auto& k) { return k.second.number == u.talk; });
     if (at == askTalks_.end() || !at->second.running) return;
     AskTalk& t = at->second;
+    if (t.summingUp) {
+        t.drafts[0] += u.moreText;
+        shell_->invalidate();
+        if (!u.done) return;
+        t.running = t.stopping = t.summingUp = false;
+        t.sendFromMs = shell_->nowMs() + 500;
+        if (u.fail != ai::AiFail::None && !u.unfinished) {
+            t.noteOpen = false;
+            if (u.fail != ai::AiFail::Stopped) t.say = u.say;
+        }
+        return;
+    }
     AskTurn& last = t.turns.back();
     last.answer += u.moreText;
     shell_->invalidate();
@@ -1498,11 +1544,14 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (t.noteOpen) {
         const float y = area.top + 4.0f;
         drawText("Session note", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-        drawText("Yours to change. It is kept nowhere: copy it when it is done.", { x, y + 20.0f, rx, y + 38.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+        drawText(t.summingUp && t.running ? "Writing the note\xE2\x80\xA6" : "Yours to change. It is kept nowhere: copy it when it is done.",
+                 { x, y + 20.0f, rx, y + 38.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
         drawAskBox("field_ask_note", FocusedField::AiNote, { x, y + 48.0f, rx, bottom - 66.0f }, t.drafts[t.noteOf], "");
         drawText("Clipboard sync also sends it to the other computer", { x, bottom - 58.0f, rx, bottom - 40.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
-        drawButton("ask_note_back", { x, bottom - 32.0f, x + 70.0f, bottom }, "Back", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-            panelTalk().noteOpen = false;
+        drawButton("ask_note_back", { x, bottom - 32.0f, x + 70.0f, bottom }, "Back", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this, key]() {
+            AskTalk& talk = askTalk(key);
+            if (talk.summingUp && talk.running) stopAsk(key);
+            talk.noteOpen = false;
             focusPanel();
         }, ui::FontRole::Small);
         drawButton("ask_note_copy", { rx - 78.0f, bottom - 32.0f, rx, bottom }, "Copy", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f,

@@ -1135,7 +1135,7 @@ private:
     struct AskTalk {
         uint64_t             number = 0;                 // for the service; never used twice
         std::vector<AskTurn> turns;
-        bool                 running = false, stopping = false;
+        bool                 running = false, stopping = false, summingUp = false;
         bool                 screenOn = true;            // in a session: the other screen goes along by itself until crossed off
         std::string          question, message;          // in the boxes
         AskShot              shot;                       // a chosen part or prepared picture
@@ -1217,6 +1217,7 @@ private:
     bool askLocked() const;                              // somebody is connected to this PC: nothing of the talks is shown
     bool askEnded() const;                               // the session is over
     void sendAsk(uint32_t key, bool again = false);      // again: the last question once more, whatever is in the box
+    void sumUpAsk(uint32_t key);
     void sendQueuedItem(uint32_t key, AskQueued q);
     void enqueueAsk(uint32_t key);
     void sendNowFromQueue(uint32_t key, size_t index);

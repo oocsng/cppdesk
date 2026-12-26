@@ -244,6 +244,11 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
             dropTalk(panelKey());
             focusPanel();
         }, who });
+        const AskTalk& talk = panelTalk();
+        const bool hasAnswer = std::any_of(talk.turns.begin(), talk.turns.end(), [](const AskTurn& a) { return !a.answer.empty(); });
+        if (hasAnswer && !talk.running && !talk.pendingSend) {
+            items.push_back({ "askm_sum_up", "Sum up this session", false, [this]() { sumUpAsk(panelKey()); }, who });
+        }
         items.push_back({ "askm_change", "Change AI", false, [this, other = openAi ? ai::Maker::Claude : ai::Maker::OpenAI]() {
             askBeforeReplaceAi(other, std::nullopt, [this, other]() {
                 aiShown_ = ai_->maker();
