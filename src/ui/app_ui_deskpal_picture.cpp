@@ -117,7 +117,7 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
         const UiRect img = { il, y, il + iw, y + ih };
         t.picViewRect = img;
         if (askLargeImage_.valid()) canvas_->drawImage(askLargeImage_, img, 1.0f);
-        strokeRoundRect(img, 6.0f, COL_BORDER_ALT, 1.0f);
+        strokeRoundRect(img, 0.0f, COL_BORDER_ALT, 1.0f);
         clickRegions_.push_back({ img, "ask_pic_canvas", []() {}, false });
 
         // Draw "Hidden" labels over each hidden box (and live box while dragging)

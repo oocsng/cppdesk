@@ -690,6 +690,13 @@ void testDeskpalLargeView() {
         const auto picRect = s.b.app->regionRect("ask_pic_canvas");
         TEST_ASSERT(picRect.has_value());
         if (!picRect) return;
+        // Box 0(b): large view picture border must be square (r0.00) so image corners never protrude past a round border
+        {
+            const std::string ops = s.b.settle();
+            char want[128];
+            std::snprintf(want, sizeof(want), "strokeRoundRect %.2f %.2f %.2f %.2f r0.00 ", picRect->left, picRect->top, picRect->right, picRect->bottom);
+            TEST_ASSERT(ops.find(want) != std::string::npos);
+        }
 
         // Drag a box over the center quarter (0.25..0.75 on both axes)
         auto dragBox = [&](float u0, float v0, float u1, float v1) {
@@ -779,6 +786,13 @@ void testDeskpalLargeView() {
         const auto picRect = s.b.app->regionRect("ask_pic_canvas");
         TEST_ASSERT(picRect.has_value());
         if (!picRect) return;
+        // Box 0(b): large view picture border must be square (r0.00) so image corners never protrude past a round border
+        {
+            const std::string ops = s.b.settle();
+            char want[128];
+            std::snprintf(want, sizeof(want), "strokeRoundRect %.2f %.2f %.2f %.2f r0.00 ", picRect->left, picRect->top, picRect->right, picRect->bottom);
+            TEST_ASSERT(ops.find(want) != std::string::npos);
+        }
         // Hide the top-left quarter of the chosen part (which is 0.5..0.75, 0.5..0.75 of the whole picture)
         s.b.app->onMouseButton(MouseButtonId::Left, true, picRect->left + 0.05f * picRect->width(), picRect->top + 0.05f * picRect->height());
         s.b.moveTo(picRect->left + 0.45f * picRect->width(), picRect->top + 0.45f * picRect->height());
@@ -813,6 +827,13 @@ void testDeskpalLargeView() {
         const auto picRect = s.b.app->regionRect("ask_pic_canvas");
         TEST_ASSERT(picRect.has_value());
         if (!picRect) return;
+        // Box 0(b): large view picture border must be square (r0.00) so image corners never protrude past a round border
+        {
+            const std::string ops = s.b.settle();
+            char want[128];
+            std::snprintf(want, sizeof(want), "strokeRoundRect %.2f %.2f %.2f %.2f r0.00 ", picRect->left, picRect->top, picRect->right, picRect->bottom);
+            TEST_ASSERT(ops.find(want) != std::string::npos);
+        }
         s.b.app->onMouseButton(MouseButtonId::Left, true, picRect->left + 0.1f * picRect->width(), picRect->top + 0.1f * picRect->height());
         s.b.moveTo(picRect->left + 0.9f * picRect->width(), picRect->top + 0.9f * picRect->height());
         s.b.app->onMouseButton(MouseButtonId::Left, false, picRect->left + 0.9f * picRect->width(), picRect->top + 0.9f * picRect->height());
