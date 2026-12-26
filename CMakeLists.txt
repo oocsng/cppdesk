@@ -26,6 +26,7 @@ set(CORE_SOURCES
     src/ai/json_text.cpp
     src/ai/openai_api.cpp
     src/ai/openai_plan.cpp
+    src/ai/picture.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp
@@ -69,6 +70,7 @@ set(CORE_SOURCES
     src/ui/help_places.cpp
     src/ui/app_ui_ai_settings.cpp
     src/ui/app_ui_ai_account.cpp
+    src/ui/app_ui_ask.cpp
     src/ui/theme.cpp
     src/ui/glide.cpp
 )

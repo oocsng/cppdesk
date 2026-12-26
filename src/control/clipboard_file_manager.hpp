@@ -14,6 +14,7 @@
 #include <memory>
 #include <functional>
 #include <optional>
+#include <set>
 #include <algorithm>
 #include "shell_clipboard.hpp"
 
@@ -83,14 +84,31 @@ private:
     uint32_t                            nextId_ = 1;
 };
 
-// Why copied text was kept back: over MAX_CLIPBOARD_TEXT, or too long for the other desk's version
-enum class TextNotSent : uint8_t { No, TooLong, PeerOutdated };
+// Why something copied was kept back: over MAX_CLIPBOARD_TEXT, too long for the other desk's version, an API key, marked by a
+// password manager, or it was there before the session and may only have been copied again
+enum class TextNotSent : uint8_t { No, TooLong, PeerOutdated, Key, Private, CopiedBefore };
+
+// Which copy lies on the clipboard, to tell the same contents copied again from the old copy still lying there
+struct ClipboardCopy {
+    // Unknown: X11, the owner does not say when it copied, so the same text or files copied again are not noticed.
+    // Maybe: Windows' number has risen, which it also does when the app that copied closes and hands its text over; or another
+    // X11 app owns the clipboard, which may only keep what an app that has quit left behind.
+    // Contents that could not be read at the start, and that a clipboard tool takes over before the next look, count as new.
+    enum class Now : uint8_t { Same, Unknown, Maybe, New };
+    uint64_t owner = 0;    // Windows, X11: the window that offers it, 0 for none
+    uint64_t number = 0;   // Windows, macOS: the clipboard's counter; X11: when the owner copied it, 0 for unknown
+
+    static ClipboardCopy current();
+    Now now() const;
+    bool mayStillBeThere() const;   // for contents that could not be read when this was noted
+};
 
 class ClipboardManager {
 public:
     ClipboardManager();
 
     static std::string getClipboardUtf8();
+    static std::string getClipboardUtf8(bool& unread);   // unread: set to true when there is text that could not be read just now
     static bool setClipboardUtf8(const std::string& utf8Text);
     static bool clearClipboard();
     static bool getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim = 640);
@@ -98,26 +116,69 @@ public:
     // Returns true if user copied new text locally (ignores changes we applied from remote)
     bool pollLocalChange(std::string& outNewText);
 
+    // What is on the clipboard now was copied for something else: the session loops send only what is copied after it
+    void startOfSession();
+    // While one exists, on any thread, the session loops of every engine in this process stop, both ways.
+    // What was copied meanwhile counts as seen.
+    class Pause {
+    public:
+        Pause();
+        ~Pause();
+        Pause(const Pause&) = delete;
+        Pause& operator=(const Pause&) = delete;
+    };
+    static bool syncPaused();
+    // This exact text (lower-case hex of its SHA-256) is never sent by any engine in this process, nor kept in a history
+    void blockText(const std::string& sha256Hex);
+    // Shaped like an API key, or blocked
+    static bool isKey(const std::string& text);
+
+    // How many pauses have ended, so whoever looks at the clipboard knows that it missed one
+    static uint32_t pausesEnded();
+
     // Counts the texts copied here or received, so a session knows that the one it is still sending has been replaced
     uint32_t copies() const { return copies_.load(); }
     // This text is about to be sent by hand: the session loops neither send it again nor go on with an older one
-    void noteSentByHand(std::string text);
+    void noteSentByHand(const std::string& text, bool isPassword);
+    // "Copy" in the history: a new copy, also when the text was there before the session
+    bool copyFromHistory(uint32_t id);
+    // A password manager has marked what is on the clipboard now
+    static bool holdsPassword();
 
     void noteTextNotSent(TextNotSent why) { textNotSent_.store(why); }
     TextNotSent takeTextNotSent() { return textNotSent_.exchange(TextNotSent::No); }   // once per text kept back
 
-    // Apply incoming remote clipboard text and record hash to avoid echo loop
-    void applyRemoteClipboard(const std::string& utf8Text);
+    // Apply incoming remote clipboard text and record hash to avoid echo loop. On Windows, when another program has the
+    // clipboard open, pollLocalChange tries again, unless something else has been copied or has arrived since.
+    void applyRemoteClipboard(const std::string& utf8Text, SessionTarget from = SessionTarget::Auto);
+    void endOfSession(SessionTarget session);   // its text that still waits for the clipboard is dropped
 
     ClipboardHistoryManager& history() { return history_; }
     const ClipboardHistoryManager& history() const { return history_; }
 
 private:
-    bool acceptLocalTextLocked(std::string& text, std::string& outNewText);
+    void noteSeenLocked(bool newSession);
+    // unreadIsThis: this is the text that could not be read at the start
+    bool isOldLocked(const std::string& text, const std::string& hash, bool unreadIsThis);   // sent or received already, or from before the session
+    bool readChangedLocked(std::string& text, std::string& hash, bool& isPassword);   // false when there is nothing new, or to look again
+    bool acceptLocalTextLocked(std::string& text, std::string hash, bool isPassword, std::string& outNewText);
+    void notePlacedLocked(std::string hash);   // this text is on both sides now
+
+    struct NotPlaced {
+        std::string   text;
+        SessionTarget from;
+        uint32_t      number;   // the clipboard's, when it was busy
+    };
 
     std::mutex              mutex_;   // the session loop polls while the reader thread applies the peer's text
     uint32_t                lastSeqNumber_ = 0;
     std::string             lastAppliedHash_;
+    bool                    seen_ = false;         // lastAppliedHash_ is of the text that was there before the session
+    bool                    seenUnread_ = false;   // that text could not be read then: the first one read of the same copy is it
+    bool                    seenSaid_ = false;     // CopiedBefore was noted for it
+    ClipboardCopy           seenCopy_;
+    std::optional<NotPlaced> notPlaced_;   // Windows: the newest text from the other side, while the clipboard is busy
+    uint32_t                pausesSeen_;
     std::atomic<TextNotSent> textNotSent_{TextNotSent::No};
     std::atomic<uint32_t>    copies_{0};
     ClipboardHistoryManager history_;
@@ -250,8 +311,13 @@ public:
     ClipboardFileTransferManager();
     ~ClipboardFileTransferManager();
 
-    // Polling local clipboard for file copy (CF_HDROP)
-    bool pollLocalClipboardFiles(const SendPacketFn& sendPacket, SessionTarget session = SessionTarget::Auto);
+    // Offers the files on the clipboard when they were copied after the start of the session and not offered yet;
+    // byHand: whatever they are, also in a pause. True when they were offered.
+    bool pollLocalClipboardFiles(const SendPacketFn& sendPacket, SessionTarget session = SessionTarget::Auto, bool byHand = false);
+    // As ClipboardManager::startOfSession, for files. A running session's offer stays.
+    void startOfSession() { noteSeen(true); }
+    // Once: files that were there before the session may have been copied again, and were not offered
+    bool takeCopiedBefore() { return copiedBefore_.exchange(false); }
 
     // Remote peer advertised virtual clipboard files (0x37)
     void handleRemoteFileList(uint32_t transferId, const std::vector<VirtualFileEntry>& files, const SendPacketFn& sendPacket,
@@ -293,6 +359,7 @@ public:
     void purgeStaging();
 
 private:
+    void noteSeen(bool newSession);
     void clearOwnOffer();   // withdraws the clipboard files this manager offered, never another manager's
 
     struct OutgoingState {
@@ -358,6 +425,13 @@ private:
     std::wstring             stagingDir_;   // this manager's own folder: engines in one process must not purge each other's
     std::atomic<uint64_t>    offerGeneration_{0};   // the clipboard offer this manager made
     std::atomic<bool>        hasActiveOffer_{false};
+    // The files that were there before the session; not in SharedState, as another session may be sending its own
+    bool                     seen_ = false, seenUnread_ = false;   // as in ClipboardManager
+    size_t                   seenSaid_ = 0;   // how many files the list had that CopiedBefore was noted for
+    std::set<std::wstring>   seenPaths_;
+    ClipboardCopy            seenCopy_;
+    uint32_t                 pausesSeen_;
+    std::atomic<bool>        copiedBefore_{false};
 };
 
 } // namespace cppdesk

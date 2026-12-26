@@ -59,7 +59,10 @@ bool AppUi::aiReady() const { return ai_ && ai_->ready() && !ai_->blocked() && !
 void AppUi::openAiSettings() {
     if (!ai_) return;
     closeHelp();
+    if (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
+    showFileDrawer_ = false;   // it would lie over the page
     switchTab(ActiveTab::Settings);
+    focusedField_ = FocusedField::None;
     openSettingsPage(SettingsPage::AiHelper);
     shell_->invalidate();
 }
@@ -106,8 +109,9 @@ void AppUi::tickAi() {
         holdClipboard(true);
     } else if (!open && aiClipHold_ && shell_->nowMs() - aiClipLookMs_ >= 500) {
         aiClipLookMs_ = shell_->nowMs();
-        const WipedText clip{ ClipboardManager::getClipboardUtf8() };
-        if (!looksLikeApiKey(clip.s) && CryptoUtils::sha256Hex(clip.s) != aiKeyHash_) holdClipboard(false);
+        bool unread = false;
+        const WipedText clip{ ClipboardManager::getClipboardUtf8(unread) };
+        if (!unread && !looksLikeApiKey(clip.s) && CryptoUtils::sha256Hex(clip.s) != aiKeyHash_) holdClipboard(false);
     }
     if (!open || !pickOpen_ || pickId_ != "sett_ai_model") aiListed_ = false;
     else if (!aiListed_ && ai_->models().size() < 2 && ai_->listModels()) {
@@ -120,14 +124,14 @@ void AppUi::tickAi() {
     for (const ai::AiUpdate& u : ai_->takeUpdates()) onAiUpdate(u);
 }
 
-void AppUi::onAiUpdate(const ai::AiUpdate&) {}   // the panel's
-
 void AppUi::holdClipboard(bool hold) {
     if (hold) aiClipHold_.emplace();
     else aiClipHold_.reset();
 }
-// shortcut: only notes it; ClipboardManager::blockText comes from another branch and is called here
-void AppUi::keepOffClipboard(const std::string& text) { aiKeyHash_ = CryptoUtils::sha256Hex(text); }
+void AppUi::keepOffClipboard(const std::string& text) {
+    aiKeyHash_ = CryptoUtils::sha256Hex(text);
+    network_.clipboardManager().blockText(aiKeyHash_);
+}
 
 void AppUi::aiKeyChar(char16_t ch) {
     if (!ai_ || someoneOnThisDesk()) return;
@@ -169,6 +173,7 @@ void AppUi::pasteAiKey() {
     // By its start too: a line break in the middle, or its length, can hide the shape of a key
     if (looksLikeApiKey(clip.s) || key.s.starts_with("sk-")) keepOffClipboard(clip.s);
     if (aiKeyNoteBad_) return;   // the key that is in the box stays
+    network_.clipboardManager().blockText(CryptoUtils::sha256Hex(key.s));   // copied again it may come without the line end
 
     aiKey_ = ai::Secret(key.s);
     ai_->stopTest(aiShown_);   // it is about the one before

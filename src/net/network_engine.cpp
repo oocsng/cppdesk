@@ -1144,8 +1144,26 @@ bool NetworkEngine::cancelFileTransfer(uint32_t transferId, SessionTarget target
     }, target);
 }
 
-bool NetworkEngine::pushLocalClipboardNow(std::string txt) {
+bool NetworkEngine::offerClipboardFilesNow() {
+    if (!clipboardSyncEnabled_.load()) return false;   // requests for the files would be refused
+    if (viewerSock_.load() != ~uintptr_t(0)) {
+        if (!(viewerStats().grantedPermissions & PERM_CLIPBOARD)) return false;
+        return clipFileMgr_.pollLocalClipboardFiles([this](PacketType t, const std::vector<uint8_t>& p) {
+            return sendViewerEncryptedPacket(t, 0, p.data(), p.size());
+        }, SessionTarget::Viewer, true);
+    }
+    if (activeHostClientSock_.load() == ~uintptr_t(0) || !(hostLivePermissions_.load() & PERM_CLIPBOARD)) return false;
+    return clipFileMgr_.pollLocalClipboardFiles([this](PacketType t, const std::vector<uint8_t>& p) {
+        return sendHostEncryptedPacket(t, 0, p.data(), p.size());
+    }, SessionTarget::Host, true);
+}
+
+bool NetworkEngine::pushLocalClipboardNow(std::string txt, std::optional<bool> isPassword) {
     if (txt.empty()) return true;
+    if (ClipboardManager::isKey(txt)) {
+        clipboardManager_.noteTextNotSent(TextNotSent::Key);
+        return false;
+    }
     if (txt.size() > MAX_CLIPBOARD_TEXT) {
         clipboardManager_.noteTextNotSent(TextNotSent::TooLong);
         return false;
@@ -1156,7 +1174,7 @@ bool NetworkEngine::pushLocalClipboardNow(std::string txt) {
     const bool toHost = viewing && peerCanTakeText(txt, hostTakesLongText_);
     const bool toViewer = viewed && peerCanTakeText(txt, viewerTakesLongText_);
     if (toHost || toViewer) {
-        clipboardManager_.noteSentByHand(txt);
+        clipboardManager_.noteSentByHand(txt, isPassword ? *isPassword : ClipboardManager::holdsPassword());
         // All of it here and now: a paste may follow this call, and the text has to arrive first
         ClipboardTextSender out{ std::move(txt), ++clipboardTextId_ };
         while (out.pending()) {
@@ -1169,7 +1187,8 @@ bool NetworkEngine::pushLocalClipboardNow(std::string txt) {
 }
 
 std::optional<std::vector<uint8_t>> NetworkEngine::nextClipboardPacket(ClipboardTextSender& waiting, uint8_t permissions) {
-    if (!clipboardSyncEnabled_.load() || !(permissions & PERM_CLIPBOARD) || waiting.copy != clipboardManager_.copies()) waiting = {};
+    if (!clipboardSyncEnabled_.load() || ClipboardManager::syncPaused() || !(permissions & PERM_CLIPBOARD) ||
+        waiting.copy != clipboardManager_.copies()) waiting = {};
     if (!waiting.pending()) return std::nullopt;
     return waiting.next();
 }

@@ -17,6 +17,7 @@ void AppUi::openHelp() {
     focusedField_ = FocusedField::HelpSearch;
     helpQuery_.clear();
     helpSel_ = -1;
+    dropTalk(kHelpTalk);   // the last one was kept while the panel faded away
     widgetAnims_["help_list"].toggleInitialized = false;   // no slide from the last search
     userMenu_ = false;
     shell_->invalidate();
@@ -24,6 +25,7 @@ void AppUi::openHelp() {
 
 void AppUi::closeHelp() {
     if (!showHelp_) return;
+    stopAsk(kHelpTalk);
     showHelp_ = false;
     if (focusedField_ == FocusedField::HelpSearch) focusedField_ = helpFocus_;
     shell_->invalidate();
@@ -36,17 +38,29 @@ void AppUi::openGuide() {
 
 // Every key press while the panel is open; letters arrive as text
 void AppUi::helpKey(uint16_t vk) {
-    const std::vector<const HelpPlace*> found = findPlaces(helpQuery_);
+    const std::vector<const HelpPlace*> found = helpRows();
     const int guide = static_cast<int>(found.size());   // it comes after the last result
-    if (vk == VK_ESCAPE || vk == VK_F1) {
+    const int ask = ai_ && ai_->ready() ? guide + 1 : guide;   // and then "Ask AI"
+    AskTalk* notes = !askLocked() && askTalks_.count(kHelpTalk) && askTalk(kHelpTalk).notes ? &askTalk(kHelpTalk) : nullptr;
+    if (notes && (vk == VK_ESCAPE || vk == VK_RETURN)) {
+        if (vk == VK_ESCAPE) {
+            notes->notes = false;
+        } else {
+            setAiNoteSeen(ai_->maker(), ai_->way());
+            askFromHelp();
+        }
+    } else if (vk == VK_ESCAPE || vk == VK_F1) {
         closeHelp();
     } else if (vk == VK_DOWN || (vk == VK_TAB && !shell_->isKeyDown(VK_SHIFT))) {
-        helpSel_ = std::min(helpSel_ + 1, guide);
+        helpSel_ = std::min(helpSel_ + 1, ask);
     } else if (vk == VK_UP || vk == VK_TAB) {
         helpSel_ = std::max(helpSel_ - 1, found.empty() ? -1 : 0);
     } else if (vk == VK_RETURN) {
         if (helpSel_ >= 0 && helpSel_ < guide) showPlace(found[static_cast<size_t>(helpSel_)]->id);
         else if (helpSel_ == guide) openGuide();
+        else if (helpSel_ > guide) askFromHelp();
+    } else if (helpAnswerUp() && askScroll(askTalk(kHelpTalk), vk)) {
+        return;
     } else {
         return;
     }
@@ -134,9 +148,12 @@ void AppUi::drawHelp(float width, float height, float progress) {
     const size_t regions = clickRegions_.size();
     clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "help_scrim", [this]() { closeHelp(); }, false });
 
-    const std::vector<const HelpPlace*> found = findPlaces(helpQuery_);
+    const std::vector<const HelpPlace*> found = helpRows();
+    const bool answer = helpAnswerUp();
     const float mw = 600.0f, rowH = 50.0f, head = 116.0f, foot = 60.0f;
-    const float listH = glideTo("help_list", found.empty() ? 44.0f : rowH * static_cast<float>(found.size()));
+    const float rowsH = rowH * static_cast<float>(found.size());
+    const float answerH = answer ? std::min(drawHelpAnswer({ 0.0f, 0.0f, mw - 48.0f, 0.0f }, true), 6.0f * rowH - rowsH) : found.empty() ? 44.0f : 0.0f;
+    const float listH = glideTo("help_list", answerH + rowsH);
     const float top = std::floor((height - head - 6.0f * rowH - foot) * 0.5f);   // the search box stays put while the list grows
     const UiRect card = { (width - mw) * 0.5f, top, (width + mw) * 0.5f, top + head + listH + foot };
     clickRegions_.push_back({ card, "help_absorb", []() {}, false });
@@ -152,13 +169,16 @@ void AppUi::drawHelp(float width, float height, float progress) {
     drawButton("help_close", { mrx - 28.0f, my, mrx, my + 28.0f }, "\xC3\x97", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 14.0f,
                [this]() { closeHelp(); }, ui::FontRole::Heading);
     my += 42.0f;
-    drawTextField("field_help_search", FocusedField::HelpSearch, { mx, my, mrx, my + 38.0f }, helpQuery_, "What are you looking for?", false);
+    drawTextField("field_help_search", FocusedField::HelpSearch, { mx, my, mrx, my + 38.0f }, helpQuery_, answer ? "Ask something else" : "What are you looking for?", false);
     my = card.top + head;
 
     canvas_->pushClip({ card.left, my, card.right, my + listH });
-    if (found.empty()) {
+    if (answer) {
+        drawHelpAnswer({ mx, my, mrx, my + answerH }, false);
+        my += answerH;
+    } else if (found.empty()) {
         const bool typed = helpQuery_.find_first_not_of(' ') != std::string::npos;
-        drawText(typed ? "Nothing found. Try another word or read the guide." : "For example: send a file, password, sound",
+        drawText(typed && aiReady() ? "Nothing found. Try another word, read the guide or ask the AI." : typed ? "Nothing found. Try another word or read the guide." : "For example: send a file, password, sound",
                  { mx, my, mrx, my + 44.0f }, ui::FontRole::Body, typed ? COL_TEXT_SECONDARY : COL_TEXT_MUTED);
     }
     for (size_t i = 0; i < found.size(); ++i) {
@@ -178,7 +198,7 @@ void AppUi::drawHelp(float width, float height, float progress) {
                    on ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY, 7.0f, [this, id = p.id]() { showPlace(id); }, ui::FontRole::Small);
     }
     canvas_->popClip();
-    my += listH;
+    my = card.top + head + listH;
 
     fillRoundRect({ mx, my + 6.0f, mrx, my + 7.0f }, 0.0f, COL_BORDER);
     const std::string guide = "Read the guide";
@@ -186,6 +206,15 @@ void AppUi::drawHelp(float width, float height, float progress) {
     const bool on = helpSel_ == static_cast<int>(found.size());
     drawButton("help_guide", { mx - 12.0f, my + 17.0f, mx - 12.0f + guideW, my + 47.0f }, guide, on ? COL_BG_SELECTED : ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV,
                COL_TEXT_ACCENT, 7.0f, [this]() { openGuide(); }, ui::FontRole::Small);
+    if (ai_ && ai_->ready()) {
+        const bool can = aiReady() && helpQuery_.find_first_not_of(' ') != std::string::npos && !askTalk(kHelpTalk).running && !askTalk(kHelpTalk).notes;
+        const UiRect r = { mrx - 74.0f, my + 17.0f, mrx, my + 47.0f };
+        drawButton("help_ask", r, "Ask AI", COL_SEC_BTN_BG, can ? COL_SEC_BTN_HV : COL_SEC_BTN_BG,
+                   can ? COL_TEXT_PRIMARY : COL_TEXT_MUTED, 7.0f, [this]() { askFromHelp(); }, ui::FontRole::Small);
+        if (helpSel_ > static_cast<int>(found.size())) strokeRoundRect(r.inflate(3.0f, 3.0f), 10.0f, COL_BORDER_FOCUS, 2.0f);
+        const char* const why = someoneOnThisDesk() ? "Off while somebody is connected to this PC." : askTalk(kHelpTalk).keyOut ? "A key was taken out of the text." : askTalk(kHelpTalk).cut ? "The pasted text was too long and was cut." : nullptr;
+        if (why) drawText(why, { mx + guideW, r.top, r.left - 12.0f, r.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Trailing);
+    }
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());

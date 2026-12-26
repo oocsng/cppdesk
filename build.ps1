@@ -62,6 +62,7 @@ $CoreSources = @(
     "src/ai/json_text.cpp",
     "src/ai/openai_api.cpp",
     "src/ai/openai_plan.cpp",
+    "src/ai/picture.cpp",
     "src/capture/session_rewind_buffer.cpp",
     "src/capture/privacy_cloak_manager.cpp",
     "src/control/scratchpad_manager.cpp",
@@ -73,6 +74,7 @@ $CoreSources = @(
     "src/ui/help_places.cpp",
     "src/ui/app_ui_ai_settings.cpp",
     "src/ui/app_ui_ai_account.cpp",
+    "src/ui/app_ui_ask.cpp",
     "src/ui/canvas_d2d.cpp",
     "src/ui/theme.cpp",
     "src/ui/glide.cpp"

@@ -55,6 +55,19 @@ bool macRequestTerminate() {
     return [d applicationShouldTerminate:NSApp] == NSTerminateCancel;
 }
 
+void macCopyConcealed(const char* text) {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:[NSString stringWithUTF8String:text] forType:NSPasteboardTypeString];
+    [pb setString:@"" forType:@"org.nspasteboard.ConcealedType"];
+}
+
+void macCopyFile(const char* path) {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb writeObjects:@[ [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]] ]];
+}
+
 bool macWindowDrewVariedPixels(void* nsWindow) {
     NSWindow* window = (__bridge NSWindow*)nsWindow;
     NSView* view = window.contentView;
