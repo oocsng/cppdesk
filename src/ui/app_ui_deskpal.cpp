@@ -116,15 +116,18 @@ void AppUi::drawDeskpalButton(const std::string& id, const UiRect& r, bool words
     drawButton(id, r, "", kClear, withAlpha(COL_PRIMARY_ACCENT, 0.12f), COL_TEXT_ACCENT, 7.0f, [this]() { togglePanel(); });
     const UiRect at = getWidgetAnimRect(id, r);
     strokeRoundRect(at, 7.0f, COL_PRIMARY_ACCENT, 1.0f);
-    drawIcon(UiIcon::Pointer, words ? at.left + 18.0f : at.centerX(), at.centerY(), COL_TEXT_ACCENT, words ? 0.85f : 0.95f, true);
-    if (words) drawText(ai::kDeskpal, { at.left + 33.0f, at.top, at.right, at.bottom }, ui::FontRole::Body, COL_TEXT_ACCENT);
+    const bool side = id == "side_deskpal";
+    const float s = (words && !side ? 0.85f : 0.95f) * (r.height() > 0.0f ? at.height() / r.height() : 1.0f);
+    const float cx = words ? at.left + (side ? 19.0f : 18.0f) : at.centerX(), cy = at.centerY();
+    auto pt = [&](float px, float py) { return ui::Point{ cx + px * s, cy + py * s }; };
+    canvas_->fillPath(softShape({ pt(-7.3f, -7.3f), pt(7.3f, -1.9f), pt(0.8f, 0.8f), pt(-1.9f, 7.3f) }, 1.2f * s), COL_PRIMARY_ACCENT);
+    if (words) drawText(ai::kDeskpal, { at.left + (side ? 38.0f : 33.0f), at.top, at.right, at.bottom }, side ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_ACCENT);
     else activeTooltips_.push_back({ r, ai::kDeskpal, id });
 }
 
 // The pointer with its name, and the question under it. Returns where it ends.
 float AppUi::drawGreeting(float x, float rx, float y) {
-    const float tagW = 28.0f + std::ceil(canvas_->measureTextWidth(ai::kDeskpal, ui::FontRole::Small));
-    drawPointerTag(std::floor((x + rx - tagW) * 0.5f), y, ai::kDeskpal, 1.0f);
+    drawPointerTag(x, y, ai::kDeskpal, 1.0f);
     std::string name = identity_.displayName(), end = "?", line;
     for (;;) {
         line = name.empty() ? "How can I help you?" : "How can I help, " + name + end;
@@ -133,7 +136,7 @@ float AppUi::drawGreeting(float x, float rx, float y) {
         while (name.ends_with(' ')) name.pop_back();
         end = "\xE2\x80\xA6?";
     }
-    drawText(line, { x - 8.0f, y + 46.0f, rx + 8.0f, y + 82.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY, ui::HAlign::Center);
+    drawText(line, { x, y + 46.0f, rx, y + 82.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY, ui::HAlign::Leading);
     return y + kGreetingH;
 }
 
@@ -178,7 +181,7 @@ void AppUi::drawAskChoice(const UiRect& area) {
     float y = area.top + std::max(4.0f, std::floor((area.height() - kPanelBarH - kGreetingH - choiceH - rowsH) * 0.5f));
     y = drawGreeting(x, rx, y);
     if (ai_) {
-        drawText("Choose who answers", { x, y, rx, y + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Center);
+        drawText("Choose who answers", { x, y, rx, y + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Leading);
         const float half = (rx - x - 10.0f) * 0.5f;
         const auto pick = [&](const char* id, const char* name, ai::Maker maker, float left) {
             const bool on = aiShown_ == maker;

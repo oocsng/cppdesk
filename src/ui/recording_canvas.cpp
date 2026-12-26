@@ -31,6 +31,7 @@ const char* fontName(FontRole f) {
         case FontRole::Mono: return "Mono";
         case FontRole::Tooltip: return "Tooltip";
         case FontRole::Title: return "Title";
+        case FontRole::Chat: return "Chat";
     }
     return "?";
 }
@@ -128,10 +129,11 @@ float RecordingCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
 }
 
 Point RecordingCanvas::measureTextBlock(std::string_view utf8, FontRole font, float maxWidth) {
+    const float lh = font == FontRole::Chat ? 1.45f * 13.5f : 16.0f;
     float w = measureTextWidth(utf8, font);
-    if (maxWidth <= 0.0f || w <= maxWidth) return Point{ w, utf8.empty() ? 0.0f : 16.0f };
+    if (maxWidth <= 0.0f || w <= maxWidth) return Point{ w, utf8.empty() ? 0.0f : lh };
     float lines = std::ceil(w / maxWidth);
-    return Point{ maxWidth, lines * 16.0f };
+    return Point{ maxWidth, lines * lh };
 }
 
 ImageId RecordingCanvas::createImage(int width, int height, bool opaque) {

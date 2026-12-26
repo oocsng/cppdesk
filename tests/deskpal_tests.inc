@@ -474,6 +474,93 @@ void testDeskpalSnapshots() {
     }
 }
 
+// The five visual details: Chat font for talk/box/note, left-aligned greeting, solid Deskpal pointer + session gap, sidebar alignment + gap, folded sidebar spacing
+void testDeskpalLooks() {
+    auto lastLineOf = [](const std::string& ops, const std::string& text) {
+        const size_t at = ops.rfind("|" + text + "\n");
+        if (at == std::string::npos) return std::string();
+        const size_t bol = ops.rfind('\n', at);
+        return ops.substr(bol == std::string::npos ? 0 : bol + 1, at + text.size() + 1 - (bol == std::string::npos ? 0 : bol + 1));
+    };
+
+    // 1. Chat font for question, answer, box/hint, note; Tooltip stays for small lines
+    {
+        UiBench b(5820, "ask_answer");
+        const std::string ops = b.settle();
+        TEST_ASSERT(lastLineOf(ops, "The printer does not print. What does this message mean?").find(" Chat ") != std::string::npos);
+        TEST_ASSERT(lastLineOf(ops, "Reply").find(" Chat ") != std::string::npos);
+        TEST_ASSERT(ops.find(" Chat ") != std::string::npos);
+        const size_t ansAt = ops.find("|The spooler, the Windows service");
+        TEST_ASSERT(ansAt != std::string::npos && ops.substr(ops.rfind('\n', ansAt) + 1, ansAt - ops.rfind('\n', ansAt)).find(" Chat ") != std::string::npos);
+        const size_t withAt = ops.find("|Office's screen\n");
+        TEST_ASSERT(withAt != std::string::npos && ops.substr(ops.rfind('\n', withAt) + 1, withAt - ops.rfind('\n', withAt)).find(" Tooltip ") != std::string::npos);
+        TEST_ASSERT(lastLineOf(ops, "AI answers can be wrong. Check before you act.").find(" Tooltip ") != std::string::npos);
+        TEST_ASSERT(b.click("ask_note_0"));
+        const std::string noteOps = b.settle();
+        const size_t nAt = noteOps.find("|Office, ");
+        TEST_ASSERT(nAt != std::string::npos && noteOps.substr(noteOps.rfind('\n', nAt) + 1, nAt - noteOps.rfind('\n', nAt)).find(" Chat ") != std::string::npos);
+    }
+    {
+        UiBench b(5821, "ask_notes");
+        const std::string ops = b.settle();
+        const size_t nAt = ops.find("|Sent to OpenAI with your key.");
+        TEST_ASSERT(nAt != std::string::npos && ops.substr(ops.rfind('\n', nAt) + 1, nAt - ops.rfind('\n', nAt)).find(" Tooltip ") != std::string::npos);
+    }
+
+    // 2. Greeting and "Choose who answers" are left-aligned at the panel's left text edge (contentWidth + 24)
+    for (const char* state : { "deskpal_home", "deskpal_home_ready" }) {
+        UiBench b(5822, state);
+        const std::string ops = b.settle();
+        const float leftEdge = b.app->contentWidth() + 24.0f;
+        const std::string greet = lastLineOf(ops, "How can I help, Jane?");
+        float gl = 0.0f;
+        TEST_ASSERT(std::sscanf(greet.c_str(), "drawText %f", &gl) == 1 && std::abs(gl - leftEdge) < 0.5f && greet.find(" LC ") != std::string::npos);
+        const std::string tag = lastLineOf(ops, "Deskpal");
+        float tl = 0.0f;   // tag box starts at pointer tip x + 12
+        TEST_ASSERT(std::sscanf(tag.c_str(), "drawText %f", &tl) == 1 && std::abs(tl - (leftEdge + 12.0f)) < 0.5f);
+        if (std::string(state) == "deskpal_home") {
+            const std::string choose = lastLineOf(ops, "Choose who answers");
+            float cl = 0.0f;
+            TEST_ASSERT(std::sscanf(choose.c_str(), "drawText %f", &cl) == 1 && std::abs(cl - leftEdge) < 0.5f && choose.find(" LC ") != std::string::npos);
+        }
+    }
+
+    // 3. Solid Deskpal pointer (filled in accent, not outline with tint) + 8 more pixels (12 total) between Deskpal and Pointer in session bar
+    {
+        UiBench b(5823, "session_view");
+        const std::string ops = b.settle();
+        const auto dp = b.app->regionRect("sess_deskpal"), ptr = b.app->regionRect("sess_input_toggle");
+        TEST_ASSERT(dp && ptr && std::abs((ptr->left - dp->right) - 12.0f) < 0.5f);
+        // No 0.14-alpha tint fillPath inside Deskpal button (solid fill has alpha 1.00)
+        TEST_ASSERT(ops.find("fillPath") != std::string::npos);
+        const size_t dpText = ops.find("|Deskpal\n");
+        TEST_ASSERT(dpText != std::string::npos);
+        const size_t fp = ops.rfind("fillPath", dpText);
+        TEST_ASSERT(fp != std::string::npos && ops.substr(fp, dpText - fp).find(",1.00\n") != std::string::npos);
+    }
+
+    // 4. Sidebar button: word in BodyBold at same x as "All", icon aligned with "All", 8 more pixels before "Desks"
+    {
+        UiBench b(5824, "home_desks");
+        const std::string ops = b.settle();
+        const std::string dp = lastLineOf(ops, "Deskpal"), all = lastLineOf(ops, "All"), desks = lastLineOf(ops, "Desks");
+        float dpl = 0.0f, alll = 0.0f, desksTop = 0.0f;
+        TEST_ASSERT(dp.find(" BodyBold ") != std::string::npos);
+        TEST_ASSERT(std::sscanf(dp.c_str(), "drawText %f", &dpl) == 1 && std::sscanf(all.c_str(), "drawText %f", &alll) == 1 && std::abs(dpl - alll) < 0.5f);
+        const auto btn = b.app->regionRect("side_deskpal");
+        float dummy = 0.0f;
+        TEST_ASSERT(btn && std::sscanf(desks.c_str(), "drawText %f %f", &dummy, &desksTop) == 2 && desksTop - btn->bottom >= 17.5f);
+    }
+
+    // 5. Folded sidebar top-left two icons: same height, 8 pixels between them
+    {
+        UiBench b(5825, "deskpal_hidden_side");
+        b.settle();
+        const auto tog = b.app->regionRect("side_toggle"), dp = b.app->regionRect("side_deskpal");
+        TEST_ASSERT(tog && dp && std::abs(tog->height() - dp->height()) < 0.5f && std::abs((dp->left - tog->right) - 8.0f) < 0.5f);
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -489,4 +576,5 @@ void testDeskpal() {
     testDeskpalDetailsAfterTaskManager();
     testDeskpalTourWithAi();
     testDeskpalSnapshots();
+    testDeskpalLooks();
 }

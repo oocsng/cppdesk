@@ -8119,6 +8119,10 @@ void checkCanvasBackend() {
         const char* sentence = "This sentence is long enough that it must wrap inside a narrow tooltip.";
         const float oneLine = canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y;
         TEST_ASSERT(canvas.measureTextBlock(sentence, ui::FontRole::Tooltip, 120).y > oneLine * 1.5f);
+        const float chatOne = canvas.measureTextBlock("Hi", ui::FontRole::Chat, 120).y;
+        TEST_ASSERT(chatOne > oneLine && std::fabs(chatOne - 1.45f * theme::type::body.size) < 1.5f);
+        TEST_ASSERT(canvas.measureTextBlock(sentence, ui::FontRole::Chat, 120).y > chatOne * 1.5f);
+        TEST_ASSERT(std::fabs(canvas.measureTextWidth("Settings", ui::FontRole::Chat) - w) < 0.5f);
         TEST_ASSERT(canvas.measureTextBlock(sentence, ui::FontRole::Body, 120).y <
                     canvas.measureTextBlock("Hi", ui::FontRole::Body, 120).y * 1.5f);
     }
@@ -8222,6 +8226,8 @@ void testCairoCanvas() {
     checkBuiltInFont(canvas);
     const float twoLines = 2.0f * 1.33f * theme::type::tooltip.size;   // wrapped text has room between its lines
     TEST_ASSERT(std::fabs(canvas.measureTextBlock("nnnn nnnn", ui::FontRole::Tooltip, 40.0f).y - twoLines) < 0.5f);
+    const float twoChat = 2.0f * 1.45f * theme::type::body.size;
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("nnnn nnnn", ui::FontRole::Chat, 40.0f).y - twoChat) < 0.5f);
 }
 #endif
 
@@ -8259,6 +8265,7 @@ void testCgCanvas() {
     ui::CGCanvas canvas;
     checkBuiltInFont(canvas);
     TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y - 1.33f * theme::type::tooltip.size) < 0.5f);
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Chat, 120).y - 1.45f * theme::type::body.size) < 0.5f);
 }
 #endif
 
