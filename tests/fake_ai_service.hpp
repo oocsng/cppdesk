@@ -29,7 +29,9 @@ struct FakeAiService : cppdesk::ai::AiService {
     bool isBlocked = false;
     bool offered = false;                       // "Continue with ChatGPT"
     cppdesk::ai::AiAccount chatGpt;
-    std::vector<std::string> did;               // of the account: "start", "start another", "cancel", "yes", "no", "out"
+    std::vector<std::string> did;               // of the account: "start", "start another", "cancel", "yes", "no", "out"; "check", "off"
+    bool codeOffered = false;                   // "Run AI assistant on this PC"
+    cppdesk::ai::AiClaudeCode code;             // its state, but on follows the choice
 
     // An answer arrives
     void say(std::string text, bool done = false, cppdesk::ai::AiFail fail = cppdesk::ai::AiFail::None, bool unfinished = false) {
@@ -64,7 +66,7 @@ struct FakeAiService : cppdesk::ai::AiService {
     }
 
     bool ready() const override {
-        if (way() == cppdesk::ai::Way::Account) return chatGpt.state == cppdesk::ai::SignIn::Done;
+        if (way() == cppdesk::ai::Way::Account) return chosen.maker == Maker::Claude || chatGpt.state == cppdesk::ai::SignIn::Done;
         return setups[static_cast<int>(chosen.maker)].saved && usable[static_cast<int>(chosen.maker)];
     }
     cppdesk::ai::AiChoice choice() const override { return chosen; }
@@ -108,6 +110,36 @@ struct FakeAiService : cppdesk::ai::AiService {
     }
     cppdesk::ai::AiAccount account() const override { return chatGpt; }
     void signOut() override { did.push_back("out"); chatGpt = {}; }
+    bool claudeCodeOffered() const override { return codeOffered; }
+    bool checkClaudeCode() override {
+        did.push_back("check");
+        if (!codeOffered || isBlocked || code.working) return false;
+        code = {};
+        code.working = true;
+        return true;
+    }
+    void claudeCodeOff() override {
+        did.push_back("off");
+        code = {};
+        chosen.claudeCode.clear();
+        if (chosen.maker == Maker::Claude) chosen.way = cppdesk::ai::Way::Key;
+    }
+    cppdesk::ai::AiClaudeCode claudeCode() const override {
+        cppdesk::ai::AiClaudeCode c = code;
+        c.on = codeOffered && !chosen.claudeCode.empty();
+        return c;
+    }
+    // The check ends
+    void tellCode(cppdesk::ai::AiFail fail = cppdesk::ai::AiFail::None, std::string say = "It works. Claude Code answers your questions now.") {
+        code.working = false;
+        code.fail = fail;
+        code.say = std::move(say);
+        if (fail != cppdesk::ai::AiFail::None) return;
+        code.who = "your Claude plan (pro), me@example.com";
+        chosen.claudeCode = "2.1.354";
+        chosen.maker = Maker::Claude;
+        chosen.way = cppdesk::ai::Way::Account;
+    }
     std::vector<cppdesk::ai::AiModel> models() const override { return list; }
     bool ask(cppdesk::ai::AiAsk a) override {
         if (busy || isBlocked || !ready()) return false;

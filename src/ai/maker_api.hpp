@@ -21,6 +21,7 @@ constexpr int kAnswerSeconds = 300;
 
 // What an answer has said so far
 struct Reply {
+    bool started = false;  // Claude Code only: more than one answer is one too many
     std::string text;      // as it came; whoever takes it cleans it
     bool ended = false;    // the maker said that this is the end
     AiFail fail = AiFail::None;   // with ended
@@ -47,6 +48,7 @@ const MakerApi& makerApi(Maker maker, Way way = Way::Key);
 const MakerApi& openAiApi();
 const MakerApi& openAiPlan();   // with a ChatGPT plan
 const MakerApi& claudeApi();
+const MakerApi& claudeCodeApi();   // with the person's own Claude Code, see claude_code.hpp
 
 // What both OpenAI ones send alike. space: the namespace of the made-up tool, for a plan.
 std::string openAiInput(const AiAsk& ask, const std::string& space = {});
@@ -93,9 +95,17 @@ private:
     bool anyEvent_ = false;
 };
 
+bool realClaudeCode(const std::filesystem::path& program);   // from Anthropic, as far as this system can tell
+
+struct ClaudeCodeSetup {   // tests turn it on and give a program of their own
+    bool allowed = kClaudeCodeAllowed;
+    std::vector<std::filesystem::path> places{};   // empty: where Anthropic's installers put it
+    bool (*real)(const std::filesystem::path&) = realClaudeCode;
+};
+
 // client: a fake one in tests
 std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys,
-                                         bool signInAllowed = kChatGptSignInAllowed);
+                                         bool signInAllowed = kChatGptSignInAllowed, ClaudeCodeSetup claudeCode = {});
 
 #if defined(CPPDESK_TESTS)
 extern std::function<void()> afterNextSaveForTest;   // runs once on the worker, when the store has a tested key and the service does not know yet

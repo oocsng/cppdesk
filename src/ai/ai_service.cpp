@@ -1,4 +1,5 @@
 #include "chatgpt_login.hpp"
+#include "claude_code.hpp"
 #include "maker_api.hpp"
 
 #include "../core/secret_text.hpp"
@@ -18,7 +19,10 @@ const char* const kShownTool = "other_computer";
 const char* const kShownToolAbout = "What the other computer shows: a part of its screen, or text from it. It comes from that computer, not from the person.";
 const char* const kShownBefore = "My question is about the other computer. First look at what it shows.";
 
-const MakerApi& makerApi(Maker maker, Way way) { return way == Way::Account ? openAiPlan() : maker == Maker::OpenAI ? openAiApi() : claudeApi(); }
+const MakerApi& makerApi(Maker maker, Way way) {
+    if (maker == Maker::OpenAI) return way == Way::Account ? openAiPlan() : openAiApi();
+    return way == Way::Account ? claudeCodeApi() : claudeApi();
+}
 
 std::string rulesFor(Subject subject) {
     std::string rules =
@@ -178,7 +182,8 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
         if (u.fail == AiFail::None && shownBytes_ == 0) u.fail = AiFail::Broken;
         u.unfinished = u.fail != AiFail::None && u.fail != AiFail::Refused && shownBytes_ > 0;
     }
-    u.say = failText(u.fail, maker_, waitSeconds(result), reply_.code);
+    if (maker_ == Maker::Claude && way_ == Way::Account) u.say = claudeCodeText(u.fail, reply_.code);
+    if (u.say.empty()) u.say = failText(u.fail, maker_, waitSeconds(result), reply_.code);
     u.tokensIn = reply_.tokensIn;
     u.tokensOut = reply_.tokensOut;
     return u;
@@ -197,8 +202,13 @@ int64_t nowSeconds() { return std::chrono::duration_cast<std::chrono::seconds>(s
 
 class Service : public AiService {
 public:
-    Service(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys, bool signInAllowed)
-        : client_(std::move(client)), store_(keys), folder_(keys.empty() ? aiFolder() : keys), signInAllowed_(signInAllowed), choice_(std::move(choice)) {
+    Service(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys, bool signInAllowed, ClaudeCodeSetup claudeCode)
+        : client_(std::move(client)), store_(keys), folder_(keys.empty() ? aiFolder() : keys), signInAllowed_(signInAllowed), codeSetup_(std::move(claudeCode)), choice_(std::move(choice)) {
+        One& code = at(Maker::Claude, Way::Account);
+        code.models = claudeCodeModels();
+        code.listed = true;
+        const auto isMine = [&](const AiModel& m) { return m.id == choice_.claudeCodeModel; };
+        if (std::none_of(code.models.begin(), code.models.end(), isMine)) choice_.claudeCodeModel.clear();   // it goes on a command line
         for (const Maker m : { Maker::OpenAI, Maker::Claude }) {
             if (!kept(m)) continue;
             at(m).setup.working = true;
@@ -215,7 +225,7 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             quit_ = closing_ = true;
-            for (const auto& s : { running_, question_.stop, ones_[0].test, ones_[1].test, ones_[2].test }) if (s) s->now();
+            for (const auto& s : { running_, question_.stop, ones_[0].test, ones_[1].test, ones_[2].test, ones_[3].test }) if (s) s->now();
             if (signIn_) signIn_->stop = true;
         }
         store_.cancel();
@@ -226,7 +236,7 @@ public:
 
     bool ready() const override {
         std::lock_guard<std::mutex> lk(mu_);
-        return at(choice_.maker, chosenWay()).key != nullptr;
+        return canAsk(choice_.maker, chosenWay());
     }
     AiChoice choice() const override {
         std::lock_guard<std::mutex> lk(mu_);
@@ -235,7 +245,9 @@ public:
     void choose(const AiChoice& c) override {
         std::lock_guard<std::mutex> lk(mu_);
         const bool openAi = choice_.openAiKey, claude = choice_.claudeKey, chatGpt = choice_.chatGpt;   // these follow the keys and the login, not the caller
+        const std::string claudeCode = choice_.claudeCode;
         choice_ = c;
+        choice_.claudeCode = claudeCode;
         choice_.openAiKey = openAi;
         choice_.claudeKey = claude;
         choice_.chatGpt = chatGpt;
@@ -342,6 +354,38 @@ public:
         push(std::move(job));
     }
 
+    bool claudeCodeOffered() const override { return codeSetup_.allowed; }
+    bool checkClaudeCode() override {
+        std::lock_guard<std::mutex> lk(mu_);
+        One& one = at(Maker::Claude, Way::Account);
+        if (!codeSetup_.allowed || blocked_ || one.setup.working) return false;
+        one.setup.working = true;
+        one.setup.fail = AiFail::None;
+        one.setup.say.clear();
+        one.test = std::make_shared<Stop>();
+        Job job{ Job::Check, Maker::Claude };
+        job.way = Way::Account;
+        job.stop = one.test;
+        push(std::move(job));
+        return true;
+    }
+    void claudeCodeOff() override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (question_.stop && question_.maker == Maker::Claude && question_.way == Way::Account) stopQuestion();
+        One& one = at(Maker::Claude, Way::Account);
+        if (one.test) one.test->now();
+        one.test = nullptr;
+        one.setup = {};
+        choice_.claudeCode.clear();
+        if (choice_.maker == Maker::Claude) choice_.way = Way::Key;
+        codeWho_.clear();
+    }
+    AiClaudeCode claudeCode() const override {
+        std::lock_guard<std::mutex> lk(mu_);
+        const AiSetup& s = at(Maker::Claude, Way::Account).setup;
+        return { codeSetup_.allowed && !choice_.claudeCode.empty(), s.working, codeWho_, s.fail, s.say };
+    }
+
     std::vector<AiModel> models() const override {
         std::lock_guard<std::mutex> lk(mu_);
         const std::string& mine = modelOf(choice_.maker, chosenWay());
@@ -354,7 +398,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         const Maker maker = choice_.maker;
         const Way way = chosenWay();
-        if (blocked_ || question_.stop || !at(maker, way).key || ask.turns.empty() || ask.turns.back().question.empty()) return false;
+        if (blocked_ || question_.stop || !canAsk(maker, way) || ask.turns.empty() || ask.turns.back().question.empty()) return false;
         if (tooLong(ask.turns.back())) {
             AiUpdate u;
             u.talk = ask.talk;
@@ -416,7 +460,7 @@ private:
         std::atomic<bool> stop{ false };
     };
     struct Job {
-        enum Kind : uint8_t { Load, Remove, List, Ask, Fetch, Keep, Drop } kind;   // the last three: a new login
+        enum Kind : uint8_t { Load, Remove, List, Ask, Check, Fetch, Keep, Drop } kind;   // the last three: a new login
         Maker maker;
         std::shared_ptr<const Secret> key{};
         bool europe = false, isNew = false;   // isNew: a key to keep when it is accepted
@@ -454,17 +498,22 @@ private:
     static constexpr const char* kNotRemoved = "CppDesk does not use this key now, but it could not be removed from this PC and may be used again after a restart. Use Remove again, and delete the key at the maker.";
     static constexpr const char* kMayBeLeft = "The key that was just tested may still be saved on this PC and be used after a restart. To make sure that it is not, use Remove.";
 
-    static size_t placeOf(Maker m, Way w) { return w == Way::Account ? 2 : m == Maker::OpenAI ? 0 : 1; }
+    static size_t placeOf(Maker m, Way w) { return (w == Way::Account ? 2 : 0) + (m == Maker::OpenAI ? 0 : 1); }
     One& at(Maker m, Way w = Way::Key) { return ones_[placeOf(m, w)]; }
     const One& at(Maker m, Way w = Way::Key) const { return ones_[placeOf(m, w)]; }
-    Way chosenWay() const { return choice_.maker == Maker::OpenAI && signInAllowed_ ? choice_.way : Way::Key; }
+    bool codeOn() const { return codeSetup_.allowed && !choice_.claudeCode.empty(); }
+    bool canAsk(Maker m, Way w) const { return m == Maker::Claude && w == Way::Account ? codeOn() : at(m, w).key != nullptr; }
+    Way chosenWay() const { return (choice_.maker == Maker::OpenAI ? signInAllowed_ : codeOn()) ? choice_.way : Way::Key; }
     static Job ofAccount(Job::Kind kind) {
         Job job{ kind, Maker::OpenAI };
         job.way = Way::Account;
         return job;
     }
     bool& kept(Maker m) { return m == Maker::OpenAI ? choice_.openAiKey : choice_.claudeKey; }
-    const std::string& modelOf(Maker m, Way w) const { return w == Way::Account ? choice_.planModel : m == Maker::OpenAI ? choice_.openAiModel : choice_.claudeModel; }
+    const std::string& modelOf(Maker m, Way w) const {
+        if (m == Maker::OpenAI) return w == Way::Account ? choice_.planModel : choice_.openAiModel;
+        return w == Way::Account ? choice_.claudeCodeModel : choice_.claudeModel;
+    }
     static const char* nameOf(Maker m) { return m == Maker::OpenAI ? "openai-key" : "claude-key"; }
 
     // All with mu_ held
@@ -527,7 +576,7 @@ private:
         account_.say = say;
     }
     void letGo() {   // of the login in use
-        if (question_.stop && question_.way == Way::Account) stopQuestion();
+        if (question_.stop && question_.maker == Maker::OpenAI && question_.way == Way::Account) stopQuestion();
         One& one = at(Maker::OpenAI, Way::Account);
         if (one.test) one.test->now();
         one = {};
@@ -571,7 +620,8 @@ private:
             running_ = job.stop;
             lk.unlock();
             try {
-                if (job.kind == Job::Ask) answer(job);
+                if (job.kind == Job::Check) checkCode(job);
+                else if (job.kind == Job::Ask) answer(job);
                 else if (job.kind == Job::List) listed(job, fetchModels(job, 30));
                 else if (job.kind == Job::Fetch) fetchLogin(job);
                 else if (job.kind == Job::Keep) keepLogin(job);
@@ -589,6 +639,7 @@ private:
     }
 
     void giveUp(const Job& job) {
+        if (job.kind == Job::Check) return checked(job, AiFail::Broken, failText(AiFail::Broken, Maker::Claude));
         if (job.way == Way::Account && job.kind != Job::Ask && job.kind != Job::List) {
             std::lock_guard<std::mutex> lk(mu_);
             if (job.kind != Job::Fetch || signIn_ == job.run) endSignIn(failText(AiFail::Broken, Maker::OpenAI));
@@ -650,6 +701,69 @@ private:
         return result;
     }
 
+    void checked(const Job& job, AiFail fail, std::string say) {
+        std::lock_guard<std::mutex> lk(mu_);
+        One& one = at(Maker::Claude, Way::Account);
+        if (one.test != job.stop) return;   // turned off in the meantime
+        one.test = nullptr;
+        one.setup.working = false;
+        one.setup.fail = fail;
+        one.setup.say = std::move(say);
+    }
+    AiUpdate askCode(const Job& job, const AiAsk& ask, const std::string& model, bool check, ClaudeCodeRun& run, const std::function<void(std::string)>& onText) {
+        ClaudeCodeSeen seen;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            seen = { codeWho_, choice_.claudeCode };
+        }
+        AnswerReader reader(Maker::Claude, Way::Account);
+        run = runClaudeCode(codeSetup_, folder_ / "claude-code", ask, model, check ? nullptr : &seen, [&](std::string_view piece) {
+            onText(reader.feed(piece));
+            if (reader.ended()) job.stop->halt = true;
+        }, job.stop->halt);
+        AiUpdate u;
+        if (run.fail == AiFail::None) return reader.finish(run.http);
+        u.done = true;
+        u.fail = run.fail;
+        u.say = run.say.empty() ? failText(run.fail, Maker::Claude) : run.say;
+        return u;
+    }
+    void nowCredits(const ClaudeCodeRun& run) {   // with mu_ held. The person sees it before the next question goes out
+        if (run.credits && !std::exchange(codeCredits_, true)) codeWho_.clear();
+    }
+    std::string whoWithCredits(const std::string& who) const { return codeCredits_ && !who.empty() ? who + ", with paid credits after its limit" : who; }
+
+    // One short question that has nothing of the person in it: does this version do what it should?
+    AiUpdate checkedCode(const Job& job) {
+        AiAsk ask;
+        ask.turns.push_back({ "This is a test. Answer with the one word OK.", "", std::nullopt, "" });
+        ClaudeCodeRun run;
+        AiUpdate u = askCode(job, ask, claudeCodeModels().front().id, true, run, [](std::string) {});
+        std::lock_guard<std::mutex> lk(mu_);
+        usage_.tokensIn += u.tokensIn;
+        usage_.tokensOut += u.tokensOut;
+        u.tokensIn = u.tokensOut = 0;
+        if (job.stop->asked || u.fail != AiFail::None) return u;
+        nowCredits(run);
+        choice_.claudeCode = run.version;
+        codeWho_ = whoWithCredits(run.who);
+        return u;
+    }
+    void checkCode(const Job& job) {
+        if (job.stop->asked) return checked(job, AiFail::Stopped, "");
+        const AiUpdate u = checkedCode(job);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (u.fail == AiFail::None && !job.stop->asked) {
+                choice_.maker = Maker::Claude;
+                choice_.way = Way::Account;
+            } else if (at(Maker::Claude, Way::Account).test == job.stop && u.fail == AiFail::Program) {
+                choice_.claudeCode.clear();
+            }
+        }
+        checked(job, u.fail, u.fail == AiFail::None ? "It works. Claude Code answers your questions now." : u.say);
+    }
+
     void answer(Job& job) {
         if (job.stop->asked) return;
         if (job.model.empty()) listBefore(job);
@@ -660,6 +774,7 @@ private:
             if (model.empty()) model = offered(job.maker, job.way).front().id;
             ++usage_.questions;
         }
+        if (job.maker == Maker::Claude && job.way == Way::Account) return answerCode(job, model);
         AnswerReader reader(job.maker, job.way);
         const HttpResult result = sendAs(job, makerApi(job.maker, job.way).askRequest(job.ask, model, job.europe), [&](std::string_view piece) {
             AiUpdate u;
@@ -671,6 +786,29 @@ private:
         if (job.loginFail != AiFail::None) {
             u.fail = job.loginFail;
             u.say = failText(u.fail, job.maker);
+        }
+        tell(job, std::move(u));
+    }
+
+    void answerCode(Job& job, const std::string& model) {
+        const auto onText = [&](std::string text) {
+            AiUpdate u;
+            u.moreText = std::move(text);
+            tell(job, std::move(u));
+        };
+        ClaudeCodeRun run;
+        AiUpdate u = askCode(job, job.ask, model, false, run, onText);
+        if (run.otherVersion && !job.stop->asked) {   // updated since the check
+            u = checkedCode(job);
+            job.stop->halt = false;
+            if (job.stop->asked) job.stop->halt = true;
+            if (u.fail == AiFail::None) u = askCode(job, job.ask, model, false, run, onText);
+            else u.moreText.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            nowCredits(run);
+            if (u.fail == AiFail::SendAgain) codeWho_ = whoWithCredits(run.who);
         }
         tell(job, std::move(u));
     }
@@ -1059,12 +1197,15 @@ private:
     SecretStore store_;   // only for the worker, but for cancel()
     const std::filesystem::path folder_;
     const bool signInAllowed_;
+    const ClaudeCodeSetup codeSetup_;
 
     mutable std::mutex mu_;
     std::condition_variable wake_;
     std::deque<Job> jobs_;
     AiChoice choice_;
-    One ones_[3];   // the keys, and the ChatGPT account
+    One ones_[4];   // the keys, the ChatGPT account, and Claude Code
+    std::string codeWho_;   // whose account Claude Code uses, as the person was shown it since CppDesk was started
+    bool codeCredits_ = false;
     AiAccount account_;
     std::shared_ptr<const Login> login_;   // in use
     std::shared_ptr<Run> signIn_;          // running; none: also when it was cancelled
@@ -1082,8 +1223,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys, bool signInAllowed) {
-    return std::make_unique<Service>(std::move(client), std::move(choice), std::move(keys), signInAllowed);
+std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys, bool signInAllowed, ClaudeCodeSetup claudeCode) {
+    return std::make_unique<Service>(std::move(client), std::move(choice), std::move(keys), signInAllowed, std::move(claudeCode));
 }
 
 } // namespace detail
@@ -1125,6 +1266,8 @@ std::string failText(AiFail fail, Maker maker, int waitSeconds, const std::strin
         case AiFail::TooLong: return "This is too long, so nothing was sent. Shorten the question or the text with it.";
         case AiFail::NoLibrary: return "CppDesk needs the system's libcurl for this, 7.66 or newer. Install or update the package libcurl4 (on Fedora: libcurl).";
         case AiFail::Proxy: return "The proxy of this network wants a password, and CppDesk cannot give it one. Ask the people who run the network.";
+        case AiFail::Program: return "Claude Code on this PC cannot be used now. Check it in Settings.";
+        case AiFail::SendAgain: return "Nothing was sent yet. Press Send again.";
         case AiFail::Busy: return who + " is busy." + wait;
     }
     return "";

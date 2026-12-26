@@ -1,4 +1,4 @@
-// Settings > AI helper: "Continue with ChatGPT".
+// Settings > AI helper: "Continue with ChatGPT" and "Run AI assistant on this PC".
 
 #include "app_ui.hpp"
 #include "theme.hpp"
@@ -30,6 +30,22 @@ AppUi::SettingRow AppUi::aiModelRow(std::string ai::AiChoice::* mine) {
     if (std::none_of(values.begin(), values.end(), [](const MenuEntry& e) { return e.checked; }) && !chosen.empty())
         values.push_back({ "sett_ai_model_now", chosen, false, []() {}, {}, true });   // the list was not asked for yet
     return pickRow("Model", "Which one answers.", "sett_ai_model", values);
+}
+
+// Words over as many lines as they need, below the rows of a group
+AppUi::SettingRow AppUi::aiLinesRow(std::vector<std::pair<std::string, ui::Color>> lines, float width) {
+    // Only this font wraps
+    const auto heightOf = [this](const std::string& text, float w) { return std::ceil(canvas_->measureTextBlock(text, ui::FontRole::Tooltip, w).y); };
+    float h = 18.0f;
+    for (const auto& line : lines) h += heightOf(line.first, width - 32.0f) + 6.0f;
+    return { h, [=, this](const UiRect& r) {
+        float top = r.top + 12.0f;
+        for (const auto& [text, color] : lines) {
+            const float lineH = heightOf(text, r.right - r.left);
+            canvas_->drawText(text, { r.left, top, r.right, top + lineH + 4.0f }, ui::FontRole::Tooltip, color, ui::HAlign::Leading, ui::VAlign::Top);
+            top += lineH + 6.0f;
+        }
+    } };
 }
 
 void AppUi::drawChatGptAccount(float x, float rx, float& y) {
@@ -91,24 +107,52 @@ void AppUi::drawChatGptAccount(float x, float rx, float& y) {
         }
     }
 
-    // Only this font wraps
-    const auto heightOf = [this](const std::string& text, float w) { return std::ceil(canvas_->measureTextBlock(text, ui::FontRole::Tooltip, w).y); };
-    float h = 18.0f;
-    for (const auto& line : lines) h += heightOf(line.first, rx - x - 32.0f) + 6.0f;
-    if (!lines.empty()) rows.push_back({ h, [=, this](const UiRect& r) {
-        float top = r.top + 12.0f;
-        for (const auto& [text, color] : lines) {
-            const float lineH = heightOf(text, r.right - r.left);
-            canvas_->drawText(text, { r.left, top, r.right, top + lineH + 4.0f }, ui::FontRole::Tooltip, color, ui::HAlign::Leading, ui::VAlign::Top);
-            top += lineH + 6.0f;
-        }
-    } });
+    if (!lines.empty()) rows.push_back(aiLinesRow(std::move(lines), rx - x));
     drawGroup("Do you have a ChatGPT plan?", rows, x, rx, y);
+}
+
+void AppUi::drawClaudeCode(float x, float rx, float& y) {
+    const ai::AiClaudeCode code = ai_->claudeCode();
+    const bool inUse = code.on && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account;
+    std::vector<MenuEntry> buttons;
+    if (code.working) buttons.push_back({ "sett_code_cancel", "Cancel", false, [this]() { ai_->claudeCodeOff(); } });
+    else buttons.push_back({ "sett_code_check", code.on ? "Check again" : "Check", false, [this]() { ai_->checkClaudeCode(); } });
+    if (code.on && !code.working) buttons.push_back({ "sett_code_off", "Turn off", false, [this]() { ai_->claudeCodeOff(); } });
+    std::vector<SettingRow> rows{ actionRow("Run AI assistant on this PC", "Runs Claude Code on this PC with your own account.", buttons) };
+    std::vector<std::pair<std::string, ui::Color>> lines;
+    if (code.working) lines.push_back({ "One moment...", COL_TEXT_PRIMARY });
+    else if (!code.say.empty()) lines.push_back({ code.say, code.fail != ai::AiFail::None ? COL_DANGER_TEXT : COL_TEXT_PRIMARY });
+    if (code.on) {
+        if (!code.who.empty()) lines.push_back({ "It uses " + code.who + ".", COL_TEXT_PRIMARY });
+        if (!inUse || ai_->setup(aiShown_).saved) {
+            rows.push_back(controlRow("Answer with", 220.0f, [=, this](const UiRect& c) {
+                const auto use = [this](ai::Way way) {
+                    ai::AiChoice next = ai_->choice();
+                    next.maker = way == ai::Way::Account ? ai::Maker::Claude : aiShown_;
+                    next.way = way;
+                    ai_->choose(next);
+                    if (way == ai::Way::Account) showAiMaker(ai::Maker::Claude);
+                };
+                drawSegmented(c, { { "sett_code_use", "Claude Code", false, [use]() { use(ai::Way::Account); } },
+                                   { "sett_code_key", "API key", false, [use]() { use(ai::Way::Key); } } }, inUse ? 0 : 1);
+            }));
+        }
+        if (inUse) rows.push_back(aiModelRow(&ai::AiChoice::claudeCodeModel));
+        lines.push_back({ "Turn off, and CppDesk does not start Claude Code any more. Your sign-in there stays as it is.", COL_TEXT_SECONDARY });
+        lines.push_back({ "To sign out of your account itself, open Claude Code and type /logout. CppDesk never does that.", COL_TEXT_SECONDARY });
+    } else {   // said before the first start: what is started, what is sent, to whom, and who else may see it
+        lines.push_back({ "You need Claude Code from Anthropic on this PC, and to be signed in there. CppDesk does not install it and never sees your sign-in. Check starts it and asks it one short question.", COL_TEXT_SECONDARY });
+        lines.push_back({ "Your questions, and what you add to them, are sent to Anthropic under your own account, and they count against your plan. On a personal plan your Claude setting decides if they may be used for training and kept up to 5 years.", COL_TEXT_SECONDARY });
+        lines.push_back({ "If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.", COL_TEXT_SECONDARY });
+        lines.push_back({ "For other people's screens an API key is the better choice.", COL_TEXT_SECONDARY });
+    }
+    rows.push_back(aiLinesRow(std::move(lines), rx - x));
+    drawGroup("Do you have a Claude plan?", rows, x, rx, y);
 }
 
 // OpenAI's guidelines for apps want this said in a window of its own after the first sign-in, and never again
 bool AppUi::planWindowOpen() const {
-    return aiPageOpen() && !someoneOnThisDesk() && !guiding() && ai_->way() == ai::Way::Account && ai_->account().state == ai::SignIn::Done && !identity_.settings().aiPlanSaid;
+    return aiPageOpen() && !someoneOnThisDesk() && !guiding() && ai_->maker() == ai::Maker::OpenAI && ai_->way() == ai::Way::Account && ai_->account().state == ai::SignIn::Done && !identity_.settings().aiPlanSaid;
 }
 
 void AppUi::closePlanWindow() {

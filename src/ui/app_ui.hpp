@@ -1009,7 +1009,9 @@ private:
     SettingRow aiModelRow(std::string ai::AiChoice::* mine);
     void startChatGpt(bool another);                     // app_ui_ai_account.cpp
     void openPlanUsage();
+    SettingRow aiLinesRow(std::vector<std::pair<std::string, ui::Color>> lines, float width);
     void drawChatGptAccount(float x, float rx, float& y);
+    void drawClaudeCode(float x, float rx, float& y);
     bool planWindowOpen() const;                         // "You're using your ChatGPT plan", once
     void closePlanWindow();
     void drawPlanWindow(float width, float height);

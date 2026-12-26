@@ -12,6 +12,8 @@ enum class Way : uint8_t { Key, Account };
 
 // "Continue with ChatGPT" is off until the owner of CppDesk has accepted OpenAI's "Sign in with ChatGPT Terms"
 inline constexpr bool kChatGptSignInAllowed = false;
+// "Run AI assistant on this PC" is off until the owner of CppDesk has decided what Anthropic's terms mean for it
+inline constexpr bool kClaudeCodeAllowed = false;
 
 struct AiModel {
     std::string id, name;
@@ -26,6 +28,8 @@ struct AiChoice {
     bool openAiKey = false, claudeKey = false;   // a key is kept from an earlier run: only then is it looked for at the start
     bool chatGpt = false;                        // the same for a ChatGPT sign-in
     std::string planModel;                       // as openAiModel, with the ChatGPT account
+    std::string claudeCode;                      // the version of Claude Code that passed the check; empty: not used
+    std::string claudeCodeModel;                 // as openAiModel, with Claude Code
     bool operator==(const AiChoice&) const = default;
 };
 
@@ -42,8 +46,9 @@ struct AiTurn {
 };
 
 // NotAccepted: the maker refuses this request, whatever is in it. TooLong: not sent, the question or its text is over the limit.
+// Program: Claude Code on this PC cannot be used; say has the reason. SendAgain: not sent, the person sees first whose account it uses.
 enum class AiFail : uint8_t { None, KeyWrong, KeyNoRight, NoCredit, SpendLimit, TooFast, PlanLimit, SignInAgain, NotAvailable, ModelGone,
-                              Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy, Proxy, NotAccepted, TooLong };
+                              Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy, Proxy, NotAccepted, TooLong, Program, SendAgain };
 
 enum class Subject : uint8_t { CppDesk, OtherComputer };
 

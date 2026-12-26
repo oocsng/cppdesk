@@ -23,6 +23,7 @@ set(CORE_SOURCES
     src/ai/ai_service.cpp
     src/ai/chatgpt_login.cpp
     src/ai/claude_api.cpp
+    src/ai/claude_code.cpp
     src/ai/json_text.cpp
     src/ai/openai_api.cpp
     src/ai/openai_plan.cpp
@@ -140,6 +141,8 @@ if(WIN32)
         advapi32
         winmm
         winhttp
+        wintrust
+        version
         psapi
         runtimeobject
         ${LIB_ZSTD}
@@ -355,6 +358,7 @@ if(CPPDESK_FUZZ)
         src/ai/ai_service.cpp
         src/ai/chatgpt_login.cpp
         src/ai/claude_api.cpp
+        src/ai/claude_code.cpp
         src/ai/https_client.cpp
         src/ai/json_text.cpp
         src/ai/openai_api.cpp

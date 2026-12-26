@@ -13413,11 +13413,13 @@ void testOsAssignedPorts() {
 #include "ask_ai_net_tests.inc"
 #include "ask_ai_api_tests.inc"
 #include "ask_ai_login_tests.inc"
+#include "ask_ai_claude_code_tests.inc"
 #include "ask_ai_tests.inc"
 #include "update_signature_tests.inc"
 #include "ask_ai_settings_tests.inc"
 #include "ask_ai_account_tests.inc"
 #include "ask_ai_panel_tests.inc"
+#include "ask_ai_claude_code_ui_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14109,6 +14111,7 @@ void testAvatarFallbackAndSplitNames() {
 }
 
 int main(int argc, char** argv) {
+    if (playsClaudeCode()) return playClaudeCode(argc, argv);
     try {
         setOsAssignedPortsForTest(true);   // every listener binds an OS-assigned port; tests dial the port that was bound
 #if defined(__linux__)
@@ -14305,6 +14308,7 @@ int main(int argc, char** argv) {
         testAskAiNet(); std::cout << "Ask AI network tests done\n" << std::flush;
         testAskAiApi(); std::cout << "Ask AI request and answer tests done\n" << std::flush;
         testAskAiLogin(); std::cout << "Ask AI sign-in tests done\n" << std::flush;
+        testAskAiClaudeCode(); std::cout << "Ask AI Claude Code tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
@@ -14320,6 +14324,7 @@ int main(int argc, char** argv) {
         testAskAi(); std::cout << "Ask AI tests done\n" << std::flush;
         testAskAiSettings(); std::cout << "AI helper settings tests done\n" << std::flush;
         testAskAiAccount(); std::cout << "AI helper account tests done\n" << std::flush;
+        testAskAiClaudeCodeUi(); std::cout << "AI helper Claude Code tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

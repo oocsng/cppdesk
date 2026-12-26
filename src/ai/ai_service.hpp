@@ -33,6 +33,15 @@ struct AiAccount {
     std::string say;                // for people, about the last thing done here; empty when there is nothing to say
 };
 
+// How it stands with Claude Code on this PC
+struct AiClaudeCode {
+    bool on = false;                // it passed the check and may be asked
+    bool working = false;           // the check is going on
+    std::string who;                // whose account it uses, as far as it says; empty until it was started
+    AiFail fail = AiFail::None;     // of the last check
+    std::string say;                // for people, about the last thing done here
+};
+
 // Asks the makers. Every call is for the UI thread and returns at once; the work is done on a thread of its own.
 class AiService {
 public:
@@ -42,7 +51,10 @@ public:
     virtual AiChoice choice() const = 0;   // changes by itself after testKey and removeAccount: compare and save it in onTick
     virtual void choose(const AiChoice& c) = 0;   // another maker or model; a running question goes on with the old one
     Maker maker() const { return choice().maker; }
-    Way way() const { return signInOffered() ? choice().way : Way::Key; }   // the one that is used: a plan chosen earlier may not be offered now
+    Way way() const {   // the one that is used: what was chosen earlier may not be offered now
+        const AiChoice c = choice();
+        return (c.maker == Maker::OpenAI ? signInOffered() : claudeCodeOffered() && !c.claudeCode.empty()) ? c.way : Way::Key;
+    }
 
     // Only lists models. A key that is accepted is kept, and its maker chosen; a refused one is forgotten and the key from
     // before stays. False: one is being tested, or blocked.
@@ -64,6 +76,13 @@ public:
     virtual void answerIsThisYou(bool yes) = 0;   // the login is kept and chosen, or ended at OpenAI and forgotten
     virtual AiAccount account() const = 0;
     virtual void signOut() = 0;                   // ended at OpenAI first, then deleted; account() says so when OpenAI did not confirm it
+
+    // "Run AI assistant on this PC": the person's own Claude Code. False: this CppDesk does not offer it, so show nothing of it.
+    virtual bool claudeCodeOffered() const = 0;
+    // Starts it with one short question of CppDesk's own; when that works it is chosen. False: one is going on, or blocked.
+    virtual bool checkClaudeCode() = 0;
+    virtual void claudeCodeOff() = 0;
+    virtual AiClaudeCode claudeCode() const = 0;
 
     virtual std::vector<AiModel> models() const = 0;   // of the chosen maker, the default first; only the default until it was asked
 

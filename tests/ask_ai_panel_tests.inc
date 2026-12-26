@@ -167,6 +167,8 @@ void testAskFirstTime() {
     AskBench s(5703, "session_view", false);
     s.ai->offered = true;
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
+    s.ai->codeOffered = true;
+    s.ai->chosen.claudeCode = "2.1.354";
     TEST_ASSERT(s.click("sess_ask") && s.click("ask_send") && s.ai->asked.empty());   // nothing to ask
     size_t asked = 0;
     for (const auto& w : ways) {

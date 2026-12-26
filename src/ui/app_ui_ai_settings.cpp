@@ -82,7 +82,7 @@ void AppUi::tickAi() {
         if (!visit.paired && (visit.permissions & PERM_INPUT) != 0) aiVisitorHadInput_ = true;
     } else if (aiVisitorHadInput_) {
         aiVisitorHadInput_ = false;
-        if (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved || ai_->account().state == ai::SignIn::Done) aiVisitCard_ = true;
+        if (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved || ai_->account().state == ai::SignIn::Done || ai_->claudeCode().on) aiVisitCard_ = true;
         shell_->invalidate();
     }
 
@@ -205,7 +205,7 @@ void AppUi::showAiMaker(ai::Maker maker) {
     aiShown_ = maker;
     forgetAiKey();
     settingsAsk_.clear();
-    const bool account = maker == ai::Maker::OpenAI && ai_->account().state == ai::SignIn::Done;
+    const bool account = maker == ai::Maker::OpenAI ? ai_->account().state == ai::SignIn::Done : ai_->claudeCode().on;
     if (!account && !ai_->setup(maker).saved) return;   // only looking: the one with a key stays in use
     const ai::AiChoice before = ai_->choice();
     ai::AiChoice c = before;
@@ -237,11 +237,12 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     const std::string maker = claude ? "Claude" : "OpenAI", site = claude ? "Anthropic" : "OpenAI";
     const ai::AiSetup setup = ai_->setup(aiShown_);
     const ai::AiChoice choice = ai_->choice();
-    const bool inUse = setup.saved && choice.maker == aiShown_ && (claude || ai_->way() == ai::Way::Key);
+    const bool inUse = setup.saved && choice.maker == aiShown_ && ai_->way() == ai::Way::Key;
     const bool usable = !inUse || ai_->ready();   // a kept key may be unreadable, or be one that could not be removed
     const bool aboutList = aiListSaid_[static_cast<int>(aiShown_)];
 
     if (ai_->signInOffered()) drawChatGptAccount(x, rx, y);   // whatever maker the keys below are for, so that nothing moves away under a click
+    if (ai_->claudeCodeOffered()) drawClaudeCode(x, rx, y);
     std::vector<SettingRow> rows;
     rows.push_back(controlRow("Maker", 200.0f, [=, this](const UiRect& c) {
         drawSegmented(c, { { "sett_ai_openai", "OpenAI", false, [this]() { showAiMaker(ai::Maker::OpenAI); } },
@@ -329,7 +330,12 @@ void AppUi::drawAiVisitCard(float width, float height) {
     const float t = glideTo("ai_visit_card", on ? 100.0f : 0.0f) * 0.01f;
     if (t < 0.01f) return;
     const bool account = ai_->account().state == ai::SignIn::Done, key = ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved;
-    const std::string text = std::string("Someone controlled this PC. ") + (!account ? "Replace your AI key" : key ? "Replace your AI key and sign out of ChatGPT" : "Sign out of ChatGPT") + " if you do not trust them.";
+    std::string text;
+    for (const char* todo : { key ? "replace your AI key" : "", account ? "sign out of ChatGPT" : "", ai_->claudeCode().on ? "sign out in Claude Code with /logout and sign in again" : "" })
+        if (*todo) text += (text.empty() ? "" : " and ") + std::string(todo);
+    if (text.empty()) text = "replace your AI key";   // it was taken away since
+    text[0] = static_cast<char>(text[0] - 32);
+    text = "Someone controlled this PC. " + text + " if you do not trust them.";
     const float w = 340.0f, textH = std::ceil(canvas_->measureTextBlock(text, ui::FontRole::Tooltip, w - 36.0f).y);
     const float h = textH + 76.0f, bottom = height - 78.0f + (1.0f - t) * 12.0f;   // above the toast
     const UiRect card = { width - w - 22.0f, bottom - h, width - 22.0f, bottom };

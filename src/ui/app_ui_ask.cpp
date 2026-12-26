@@ -80,10 +80,15 @@ template <class F> void eachPlace(const std::string& text, F found) {
 // Every state picture of the page needs an AI that is set up; this one asks nobody
 struct SnapshotAi : ai::AiService {
     bool usable = true, plan = false;
+    bool codeOffered = false, codeOn = false;   // Claude Code
     bool ready() const override { return usable; }
     ai::AiChoice choice() const override {
         ai::AiChoice c;
-        if (plan) c.way = ai::Way::Account;
+        if (plan || codeOn) c.way = ai::Way::Account;
+        if (codeOn) {
+            c.maker = ai::Maker::Claude;
+            c.claudeCode = "2.1.354";
+        }
         return c;
     }
     void choose(const ai::AiChoice&) override {}
@@ -98,7 +103,14 @@ struct SnapshotAi : ai::AiService {
     void answerIsThisYou(bool) override {}
     ai::AiAccount account() const override { return {}; }
     void signOut() override {}
-    std::vector<ai::AiModel> models() const override { return {}; }
+    bool claudeCodeOffered() const override { return codeOffered; }
+    bool checkClaudeCode() override { return false; }
+    void claudeCodeOff() override {}
+    ai::AiClaudeCode claudeCode() const override {
+        if (!codeOn) return {};
+        return { true, false, "your Claude plan (pro), alex@example.com", ai::AiFail::None, "It works. Claude Code answers your questions now." };
+    }
+    std::vector<ai::AiModel> models() const override { return codeOn ? std::vector<ai::AiModel>{ { "sonnet", "Claude Sonnet" } } : std::vector<ai::AiModel>{}; }
     bool ask(ai::AiAsk) override { return false; }
     void stop(uint64_t) override {}
     void stopAll() override {}
@@ -293,7 +305,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     if (u.fail == ai::AiFail::None || (u.fail == ai::AiFail::Stopped && !u.unfinished)) return;
     t.say = u.say;
     if (u.fail == ai::AiFail::Stopped) return;   // it was read up to here
-    t.fix = u.fail == ai::AiFail::SignInAgain ? AskFix::SignIn : u.fail == ai::AiFail::PlanLimit ? AskFix::Usage
+    t.fix = u.fail == ai::AiFail::Program ? AskFix::Settings : u.fail == ai::AiFail::SignInAgain ? AskFix::SignIn : u.fail == ai::AiFail::PlanLimit ? AskFix::Usage
           : u.fail == ai::AiFail::KeyWrong || u.fail == ai::AiFail::KeyNoRight || u.fail == ai::AiFail::ModelGone || u.fail == ai::AiFail::NotAvailable ? AskFix::Settings : AskFix::None;
     t.follow = false;
     t.scroll = 1.0e6f;   // what went wrong stands at the end
@@ -687,9 +699,9 @@ AppUi::MenuEntry AppUi::askFixButton(AskFix fix) {
 
 void AppUi::drawAskWho(const std::string& usageId, const UiRect& r) {
     if (!aiReady()) return;   // nobody gets it
-    const bool openAi = ai_->maker() == ai::Maker::OpenAI, plan = openAi && ai_->way() == ai::Way::Account;
+    const bool openAi = ai_->maker() == ai::Maker::OpenAI, account = ai_->way() == ai::Way::Account, plan = openAi && account;
     const float w = plan ? std::ceil(canvas_->measureTextWidth("Manage usage", ui::FontRole::Small)) + 20.0f : 0.0f;
-    drawText(plan ? "Using your ChatGPT plan" : openAi ? "Using OpenAI with your API key" : "Using Claude with your API key", { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    drawText(plan ? "Using your ChatGPT plan" : openAi ? "Using OpenAI with your API key" : account ? "Using Claude Code with your own account" : "Using Claude with your API key", { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     if (plan) drawButton(usageId, { r.right - w, r.top, r.right, r.bottom }, "Manage usage", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() { openPlanUsage(); }, ui::FontRole::Small);
 }
 
@@ -1071,11 +1083,19 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
 // ---- Pictures of the states
 
 void AppUi::applyAskSnapshot(const std::string& name) {
-    if (!name.starts_with("help_")) applySnapshotState("session_view");   // it takes the last one's AI away
+    const bool settings = name.starts_with("settings_");
+    if (!name.starts_with("help_")) applySnapshotState(settings ? "settings_glide" : "session_view");   // it takes the last one's AI away
     auto service = std::make_unique<SnapshotAi>();
     service->plan = name.find("plan") != std::string::npos || name == "ask_sign_in";
     service->usable = name != "ask_sign_in";
+    service->codeOffered = name.find("claude_code") != std::string::npos;
+    service->codeOn = service->codeOffered && name != "settings_claude_code";
     ai_ = std::move(service);
+    if (settings) {
+        settingsPage_ = SettingsPage::AiHelper;
+        settingsJump_ = "Do you have a Claude plan?";
+        return;
+    }
     const std::string question = "The printer does not print. What does this message mean?";
     const std::string answer = "The spooler, the Windows service that passes documents to the printer, has stopped. That is quite sure: the message names it.\n\n"
                                "Check without changing anything: open Services and look for \"Print Spooler\". It should say Running.\n\n"
@@ -1094,7 +1114,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
     drawerTab_ = DrawerTab::AskAi;
     focusedField_ = FocusedField::AiQuestion;
     AskTalk& t = askTalk(sessionTabs_.activeTabId());
-    if (name == "ask_answer" || name == "ask_plan") {
+    if (name == "ask_answer" || name == "ask_plan" || name == "ask_claude_code") {
         t.turns.emplace_back();
         t.turns.back() = { question, "", "", answer, {}, 912, 340, false, 1 };
         t.turns.back().shot.pic.png = { 0 };   // it goes along again
@@ -1109,6 +1129,9 @@ void AppUi::applyAskSnapshot(const std::string& name) {
         snapshotPerFrame_ = [](AppUi& a) {
             if (AskTalk* s = a.sessionTalk(); s && s->shot.no == 0 && a.frameBufferW_ > 0) a.takeAskPicture(AskWhat::Part, { 0.3f, 0.3f, 0.7f, 0.6f });
         };
+    } else if (name == "ask_claude_code_again") {
+        t.question = question;
+        t.say = "Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. Press Send again if that is right.";
     } else if (name == "ask_notes") {
         t.question = question;
         t.notes = true;
