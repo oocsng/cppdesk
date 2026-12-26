@@ -1541,6 +1541,133 @@ void testDeskpalAsyncNoWait() {
     }
 }
 
+// Box 0(a): a send's packing must still finish that send even if a part/picture is taken right after Send,
+// or if another talk (home vs session) starts packing while the first send is still packing.
+void testDeskpalSendPackingNeverLost() {
+    // Case 1: choosing a part right after Send must not abandon the running send
+    {
+        UiSession s(5852);
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(640, 360, 80, 110, 140), 640, 360);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+
+        std::atomic<int> calls{ 0 };
+        std::atomic<bool> sendStarted{ false };
+        std::promise<void> gate;
+        std::shared_future<void> sf = gate.get_future().share();
+        s.b.app->setAskMakingHookForTest([&]() {
+            if (calls.fetch_add(1) == 0) {
+                sendStarted.store(true);
+                sf.wait_for(std::chrono::seconds(5));
+            }
+        });
+
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("First question");
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.settle();
+        TEST_ASSERT(fixHWait([&] { return sendStarted.load(); }, 2000));
+
+        // Choose a part while the send is still packing
+        TEST_ASSERT(addToAsk(s.b, "part"));
+        s.b.moveTo(150.0f, 220.0f);
+        s.b.app->onMouseButton(MouseButtonId::Left, true, 150.0f, 220.0f);
+        s.b.moveTo(350.0f, 360.0f);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, 350.0f, 360.0f);
+        s.b.settle();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return calls.load() >= 2; }, 2000));
+
+        gate.set_value();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return ai->asked.size() == 1; }, 3000));
+        TEST_ASSERT(ai->asked.size() == 1 && ai->asked[0].turns.back().question == "First question");
+        s.b.app->setAskMakingHookForTest({});
+    }
+
+    // Case 2: home talk packing (shrinking own pictures) while a session talk sends (and finishes first)
+    {
+        UiSession s(5853);
+        FakeAiService* ai = giveAi(s.b);
+        ai->codeOffered = true;
+        ai->chosen.maker = ai::Maker::Claude;
+        ai->chosen.way = ai::Way::Account;
+        ai->chosen.claudeCode = "2.1.354";
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(640, 360, 70, 90, 120), 640, 360);
+        s.b.app->onFrameReady();
+        s.b.settle();
+
+        // Write two large noisy PNGs so home send exceeds Claude Code's 7 MB limit and runs finishOrShrink off-thread
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "cppdesk_box0a_5853";
+        std::filesystem::create_directories(dir);
+        std::vector<std::string> files;
+        for (int k = 0; k < 2; ++k) {
+            std::vector<uint8_t> noisy(1568u * 1200u * 4u);
+            std::mt19937 rng(100u + static_cast<uint32_t>(k));
+            for (uint8_t& v : noisy) v = static_cast<uint8_t>(rng());
+            const ai::AiPicture p = ai::makePicture(noisy.data(), 1568, 1200, { 0.0f, 0.0f, 1.0f, 1.0f }, 1568);
+            const std::filesystem::path fp = dir / ("big_" + std::to_string(k) + ".png");
+            std::ofstream out(fp, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(p.png.data()), static_cast<std::streamsize>(p.png.size()));
+            files.push_back(fp.string());
+        }
+
+        // Switch to Home, open Deskpal, drop both large pictures and send
+        s.b.app->switchTabForTest(ActiveTab::Dashboard);
+        s.b.settle();
+        TEST_ASSERT(s.b.click("side_deskpal"));
+        s.b.settle();
+        s.b.app->onFilesDropped(files, 1100.0f, 400.0f);
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askOwnReadingForTest(); }, 5000));
+        s.b.settle();
+
+        std::atomic<int> calls{ 0 };
+        std::atomic<bool> homeStarted{ false };
+        std::promise<void> gate;
+        std::shared_future<void> sf = gate.get_future().share();
+        s.b.app->setAskMakingHookForTest([&]() {
+            if (calls.fetch_add(1) == 0) {
+                homeStarted.store(true);
+                sf.wait_for(std::chrono::seconds(5));
+            }
+        });
+
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("Home question");
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.settle();
+        TEST_ASSERT(fixHWait([&] { return homeStarted.load(); }, 2000));
+
+        // Switch to RemoteSession and send a session question while Home is still packing
+        s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+        s.b.settle();
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("Session question");
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.settle();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return ai->asked.size() == 1; }, 3000));
+        TEST_ASSERT(ai->asked[0].turns.back().question == "Session question");
+        ai->say("Session answer", true);
+        s.b.app->onTick();
+
+        // Release Home packing: Home's send must still complete and not hang
+        gate.set_value();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return ai->asked.size() == 2; }, 5000));
+        TEST_ASSERT(ai->asked.size() == 2 && ai->asked[1].turns.back().question == "Home question");
+
+        s.b.app->setAskMakingHookForTest({});
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1568,4 +1695,5 @@ void testDeskpal() {
     testDeskpalBoxDeferredWidth();
     testDeskpalBoxSnapshotsAndFits();
     testDeskpalAsyncNoWait();
+    testDeskpalSendPackingNeverLost();
 }

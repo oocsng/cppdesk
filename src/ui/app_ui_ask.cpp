@@ -228,7 +228,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     if (a || b) t.keyOut = true;
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
     if (again ? t.turns.empty() || !t.turns.back().unfinished
-              : blank(t.question) || (t.details && t.detailsText.empty()) || ownReading || (askMakingTalk_ == t.number && !askMakingForSend_)) return;   // what is still to come would be missing
+              : blank(t.question) || (t.details && t.detailsText.empty()) || ownReading || askMakingFor(t.number, false)) return;   // what is still to come would be missing
     if (!askNotes(key, t).empty()) {
         t.notes = true;
         t.again = again;
@@ -325,9 +325,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         for (const AskOwnPic& o : p.own) ownPics.push_back(o.pic);
         t.pendingSend = std::move(p);
         t.sentMs = shell_->nowMs();
-        askMakingTalk_ = t.number;
-        askMakingForSend_ = true;
-        startAskMaking(std::async(std::launch::async, [shot = std::move(readyShot), ownPics = std::move(ownPics), maxBytes, hook = askMakingHookForTest_]() mutable {
+        startAskMaking(t.number, true, std::async(std::launch::async, [shot = std::move(readyShot), ownPics = std::move(ownPics), maxBytes, hook = askMakingHookForTest_]() mutable {
             if (hook) hook();
             std::optional<ai::AiPicture> screen;
             if (!shot.pic.png.empty()) screen = shot.pic;
@@ -335,10 +333,6 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
             if (screen) shot.pic = std::move(*screen);
             return AskPrepared{ std::move(shot), std::move(ownPics) };
         }));
-        if (snapshotFrozen_) {
-            askMaking_.wait();
-            askPictureMade();
-        }
     };
 
     if (key == kHelpTalk || !q.screenOn) {
@@ -375,9 +369,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     for (const AskOwnPic& o : p.own) ownPics.push_back(o.pic);
     t.pendingSend = std::move(p);
     t.sentMs = shell_->nowMs();
-    askMakingTalk_ = t.number;
-    askMakingForSend_ = true;
-    startAskMaking(std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), ownPics = std::move(ownPics), maxBytes, hook = askMakingHookForTest_]() mutable {
+    startAskMaking(t.number, true, std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), ownPics = std::move(ownPics), maxBytes, hook = askMakingHookForTest_]() mutable {
         if (hook) hook();
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
@@ -396,10 +388,6 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         }
         return AskPrepared{ std::move(shot), std::move(ownPics) };
     }));
-    if (snapshotFrozen_) {
-        askMaking_.wait();
-        askPictureMade();
-    }
 }
 
 void AppUi::enqueueAsk(uint32_t key) {
@@ -441,7 +429,7 @@ void AppUi::sendNowFromQueue(uint32_t key, size_t index) {
     if (t.pendingSend) {
         AskPending old = std::move(*t.pendingSend);
         t.pendingSend.reset();
-        if (askMakingTalk_ == t.number && askMakingForSend_) askMakingTalk_ = 0;
+        cancelAskMaking(t.number, true);
         if (!old.again && !blank(old.question)) {
             AskTurn ut;
             ut.question = std::move(old.question);
@@ -486,7 +474,7 @@ void AppUi::sendNowFromBox(uint32_t key) {
     if (t.pendingSend) {
         AskPending old = std::move(*t.pendingSend);
         t.pendingSend.reset();
-        if (askMakingTalk_ == t.number && askMakingForSend_) askMakingTalk_ = 0;
+        cancelAskMaking(t.number, true);
         if (!old.again && !blank(old.question)) {
             AskTurn ut;
             ut.question = std::move(old.question);
@@ -545,7 +533,7 @@ void AppUi::drainQueueToBox(AskTalk& t) {
     if (t.pendingSend && !t.pendingSend->again) {
         add(t.pendingSend->question);
         t.pendingSend.reset();
-        if (askMakingTalk_ == t.number && askMakingForSend_) askMakingTalk_ = 0;
+        cancelAskMaking(t.number, true);
     }
     if (t.sendNow) {
         add(t.sendNow->question);
@@ -678,7 +666,7 @@ void AppUi::stopAsk(uint32_t key) {
     if (at == askTalks_.end()) return;
     if (at->second.pendingSend) {
         cancelPendingSend(at->second);
-        if (askMakingTalk_ == at->second.number && askMakingForSend_) askMakingTalk_ = 0;
+        cancelAskMaking(at->second.number, true);
         shell_->invalidate();
         return;
     }
@@ -761,9 +749,6 @@ void AppUi::askTick() {
     const bool ended = askEnded();
     if (askChoosing_ && (activeTab_ != ActiveTab::RemoteSession || !sessionTabs_.activeTab() || anyModalActive() || ended || askLocked())) endChoosing();
     askPictureMade();
-    askMakingOld_.erase(std::remove_if(askMakingOld_.begin(), askMakingOld_.end(), [](std::future<AskPrepared>& f) {
-        return !f.valid() || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-    }), askMakingOld_.end());
     askOwnPictureRead();
     const uint32_t active = sessionTabs_.activeTabId();
     std::vector<uint32_t> gone;
@@ -937,9 +922,28 @@ std::vector<uint8_t> AppUi::askSample(const UiRect& part) const {
     return out;
 }
 
-void AppUi::startAskMaking(std::future<AskPrepared> next) {
-    if (askMaking_.valid()) askMakingOld_.push_back(std::move(askMaking_));
-    askMaking_ = std::move(next);
+bool AppUi::askMakingFor(uint64_t talk, bool forSend) const {
+    return std::any_of(askMakingJobs_.begin(), askMakingJobs_.end(), [&](const AskMakingJob& j) {
+        return !j.cancelled && j.talk == talk && j.forSend == forSend && j.done.valid();
+    });
+}
+
+void AppUi::cancelAskMaking(uint64_t talk, bool forSend) {
+    for (AskMakingJob& j : askMakingJobs_) {
+        if (j.talk == talk && j.forSend == forSend) j.cancelled = true;
+    }
+}
+
+void AppUi::startAskMaking(uint64_t talk, bool forSend, std::future<AskPrepared> next) {
+    // Only supersede another job of the same kind (and for sends, only of the same talk) so a pending send is never abandoned.
+    for (AskMakingJob& j : askMakingJobs_) {
+        if (!j.cancelled && j.forSend == forSend && (!forSend || j.talk == talk)) j.cancelled = true;
+    }
+    askMakingJobs_.push_back({ talk, forSend, false, std::move(next) });
+    if (snapshotFrozen_) {
+        askMakingJobs_.back().done.wait();
+        askPictureMade();
+    }
 }
 
 void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
@@ -960,9 +964,7 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
     shot.sample = askSample(part);
     shot.no = ++askShots_;
     ++askPacks_;
-    askMakingTalk_ = t->number;
-    askMakingForSend_ = false;
-    startAskMaking(std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), hook = askMakingHookForTest_]() mutable {
+    startAskMaking(t->number, false, std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), hook = askMakingHookForTest_]() mutable {
         if (hook) hook();
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
@@ -978,47 +980,53 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
         shot.sourceH = h;
         return AskPrepared{ std::move(shot), {} };
     }));
-    if (snapshotFrozen_) {
-        askMaking_.wait();
-        askPictureMade();
-    }
     shell_->invalidate();
 }
 
 void AppUi::askPictureMade() {
-    if (!askMaking_.valid() || askMaking_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    AskPrepared prepared = askMaking_.get();
-    AskShot& shot = prepared.shot;
-    const uint64_t number = std::exchange(askMakingTalk_, 0);
-    const bool forSend = std::exchange(askMakingForSend_, false);
-    const auto at = std::find_if(askTalks_.begin(), askTalks_.end(), [&](const auto& k) { return k.second.number == number; });
-    if (at == askTalks_.end()) return;
-    shell_->invalidate();
-    if (forSend) {
-        AskTalk& t = at->second;
-        if (!t.pendingSend) return;
-        if ((at->first != kHelpTalk && at->first != sessionTabs_.activeTabId()) || askLocked()) {
-            cancelPendingSend(t);
-            return;
+    std::vector<AskMakingJob> ready;
+    for (auto it = askMakingJobs_.begin(); it != askMakingJobs_.end();) {
+        if (!it->done.valid() || it->done.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            ready.push_back(std::move(*it));
+            it = askMakingJobs_.erase(it);
+        } else {
+            ++it;
         }
-        AskPending p = std::move(*t.pendingSend);
-        t.pendingSend.reset();
-        if (prepared.ownPics.size() == p.own.size()) {
-            for (size_t i = 0; i < p.own.size(); ++i) p.own[i].pic = std::move(prepared.ownPics[i]);
+    }
+    for (AskMakingJob& job : ready) {
+        if (!job.done.valid()) continue;
+        AskPrepared prepared = job.done.get();
+        if (job.cancelled) continue;
+        AskShot& shot = prepared.shot;
+        const auto at = std::find_if(askTalks_.begin(), askTalks_.end(), [&](const auto& k) { return k.second.number == job.talk; });
+        if (at == askTalks_.end()) continue;
+        shell_->invalidate();
+        if (job.forSend) {
+            AskTalk& t = at->second;
+            if (!t.pendingSend) continue;
+            if ((at->first != kHelpTalk && at->first != sessionTabs_.activeTabId()) || askLocked()) {
+                cancelPendingSend(t);
+                continue;
+            }
+            AskPending p = std::move(*t.pendingSend);
+            t.pendingSend.reset();
+            if (prepared.ownPics.size() == p.own.size()) {
+                for (size_t i = 0; i < p.own.size(); ++i) p.own[i].pic = std::move(prepared.ownPics[i]);
+            }
+            if (shot.pic.png.empty() || shot.black) shot = {};
+            else if (shot.what == AskWhat::Screen && shot.hidden.empty()) t.lastShot = shot;
+            finishSendAsk(at->first, std::move(p), std::move(shot));
+            continue;
         }
-        if (shot.pic.png.empty() || shot.black) shot = {};
-        else if (shot.what == AskWhat::Screen && shot.hidden.empty()) t.lastShot = shot;
-        finishSendAsk(at->first, std::move(p), std::move(shot));
-        return;
+        at->second.shot = {};
+        if (at->first != sessionTabs_.activeTabId()) continue;   // left in the meantime, as with an answer
+        if (shot.pic.png.empty()) {
+            showToast("Couldn't take a picture of the screen", true);
+            continue;
+        }
+        at->second.shot = std::move(shot);
+        askLookMs_ = shell_->nowMs();
     }
-    at->second.shot = {};
-    if (at->first != sessionTabs_.activeTabId()) return;   // left in the meantime, as with an answer
-    if (shot.pic.png.empty()) {
-        showToast("Couldn't take a picture of the screen", true);
-        return;
-    }
-    at->second.shot = std::move(shot);
-    askLookMs_ = shell_->nowMs();
 }
 
 // No picture at all, also not the one of an earlier question
@@ -1029,7 +1037,7 @@ void AppUi::askTextOnly() {
     t->picViewOpen = false;
     t->picNewConfirm = false;
     t->picDrag = false;
-    if (askMakingTalk_ == t->number && !askMakingForSend_) askMakingTalk_ = 0;
+    cancelAskMaking(t->number, false);
     t->shot = {};
     t->lastShot = {};
     for (AskTurn& a : t->turns) a.shot.pic = {};
@@ -1552,13 +1560,14 @@ void AppUi::drawAskPage(const UiRect& area) {
         return;
     }
 
-    const bool making = askMakingTalk_ == t.number, waiting = t.details && t.detailsText.empty();
+    const bool makingPart = askMakingFor(t.number, false), makingSend = askMakingFor(t.number, true), making = makingPart || makingSend;
+    const bool waiting = t.details && t.detailsText.empty();
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
     const bool busy = t.running || t.pendingSend.has_value();
     const bool showStop = busy && blank(t.question);
-    const bool canSend = !t.notes && aiReady() && !blank(t.question) && !ownReading && !waiting && (busy || !(making && !askMakingForSend_));
+    const bool canSend = !t.notes && aiReady() && !blank(t.question) && !ownReading && !waiting && (busy || !makingPart);
     const bool open = !t.notes;   // composing the next (or queued) question stays open while an answer runs
-    const bool hasScreenChip = key != kHelpTalk && (t.screenOn || (making && !askMakingForSend_));
+    const bool hasScreenChip = key != kHelpTalk && (t.screenOn || makingPart);
 
     std::vector<std::pair<std::string, ui::Color>> hints;
     if (t.keyOut) hints.push_back({ "A key was taken out of the text.", COL_TEXT_PRIMARY });

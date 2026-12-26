@@ -243,8 +243,12 @@ public:
     float askViewForTest() { return panelTalk().viewH; }
     float askScrollForTest() { return panelTalk().scroll; }
     bool askImageForTest() const { return !askImages_.empty(); }
-    bool askMakingForTest() const { return askMaking_.valid(); }
-    size_t askMakingOldCountForTest() const { return askMakingOld_.size(); }
+    bool askMakingForTest() const {
+        return std::any_of(askMakingJobs_.begin(), askMakingJobs_.end(), [](const AskMakingJob& j) { return !j.cancelled && j.done.valid(); });
+    }
+    size_t askMakingOldCountForTest() const {
+        return static_cast<size_t>(std::count_if(askMakingJobs_.begin(), askMakingJobs_.end(), [](const AskMakingJob& j) { return j.cancelled && j.done.valid(); }));
+    }
     void setAskMakingHookForTest(std::function<void()> fn) { askMakingHookForTest_ = std::move(fn); }
     bool askOwnReadingForTest() const { return !askOwnReading_.empty(); }
     uint32_t askPacksForTest() const { return askPacks_; }
@@ -1185,11 +1189,14 @@ private:
         AskShot shot;
         std::vector<ai::AiPicture> ownPics;              // shrunk own pictures, when fitPictures ran
     };
-    std::future<AskPrepared> askMaking_;                 // the picture being cut, packed, or shrunk
-    std::vector<std::future<AskPrepared>> askMakingOld_; // superseded ones, kept until done so nothing waits on the UI thread
+    struct AskMakingJob {
+        uint64_t talk = 0;                               // the number of the talk it is for
+        bool     forSend = false;                        // true: send pendingSend when done
+        bool     cancelled = false;                      // superseded or stopped; kept until ready so nothing waits on the UI thread
+        std::future<AskPrepared> done;
+    };
+    std::vector<AskMakingJob> askMakingJobs_;            // pictures being cut, packed, or shrunk
     std::function<void()>   askMakingHookForTest_;
-    uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
-    bool                    askMakingForSend_ = false;   // true: send pendingSend when askMaking_ finishes
     std::vector<AskOwnRead> askOwnReading_;              // own pictures being read off the UI thread
     std::map<uint32_t, std::pair<ui::ImageId, bool>> askImages_;   // the small pictures, by the number of their shot; bool: drawn in this frame
     ui::ImageId             askLargeImage_{};
@@ -1243,7 +1250,9 @@ private:
     bool askKey(uint16_t vk);
     void askWheel(int delta);
     void takeAskPicture(AskWhat what, const UiRect& part);
-    void startAskMaking(std::future<AskPrepared> next);
+    bool askMakingFor(uint64_t talk, bool forSend) const;
+    void cancelAskMaking(uint64_t talk, bool forSend);
+    void startAskMaking(uint64_t talk, bool forSend, std::future<AskPrepared> next);
     void openAskPicture();
     void rebuildAskShot(AskTalk& t);
     void refreshAskPicture(AskTalk& t);

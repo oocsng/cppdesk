@@ -11046,8 +11046,8 @@ AppUi::~AppUi() {
         notificationMgr_->shutdown();
     }
     fleet_.closeAll();
-    if (askMaking_.valid()) askMaking_.wait();
-    for (auto& f : askMakingOld_) if (f.valid()) f.wait();
+    for (auto& j : askMakingJobs_) if (j.done.valid()) j.done.wait();
+    askMakingJobs_.clear();
     for (auto& r : askOwnReading_) if (r.done.valid()) r.done.wait();
     askOwnReading_.clear();
 }
