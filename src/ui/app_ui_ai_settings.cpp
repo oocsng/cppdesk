@@ -85,6 +85,9 @@ void AppUi::tickAi() {
 
     // Nobody looks at a page in the tray, and a visitor cannot use it: both count as leaving it
     const bool open = aiPageOpen() && !someone && shell_->windowPresence() == ui::WindowPresence::Shown;
+    const bool working = ai_->setup(aiShown_).working;
+    // How it ended matters more than what was said meanwhile; a list of models has its own place
+    if ((aiWorking_ || aiTesting_) && !working && !aiListSaid_[static_cast<int>(aiShown_)]) aiKeyNote_.clear();
     if (!open) {
         forgetAiKey();
         if (focusedField_ == FocusedField::AiKey) focusedField_ = FocusedField::None;
@@ -92,9 +95,9 @@ void AppUi::tickAi() {
         const ai::AiSetup setup = ai_->setup(aiShown_);
         aiTesting_ = setup.working;
         aiAccepted_ = !setup.working && setup.saved && setup.fail == ai::AiFail::None;
-        if (!aiTesting_) aiKeyNote_.clear();   // how it ended matters more than what was said meanwhile
         if (aiAccepted_) aiKey_.wipe();
     }
+    aiWorking_ = working;
     // Also after a test that ended while the page was left
     if (aiKey_.empty() && ai_->setup(ai::Maker::OpenAI).saved) aiEurope_ = ai_->choice().europe;
     if (open && !aiPageWasOpen_ && focusedField_ == FocusedField::None && !ai_->setup(aiShown_).saved) focusedField_ = FocusedField::AiKey;
@@ -142,7 +145,7 @@ void AppUi::aiKeyChar(char16_t ch) {
 void AppUi::forgetAiKey() {
     aiKey_.wipe();
     aiKeyNote_.clear();
-    aiTesting_ = aiAccepted_ = false;
+    aiTesting_ = aiWorking_ = aiAccepted_ = false;
     if (ai_->setup(ai::Maker::OpenAI).saved) aiEurope_ = ai_->choice().europe;
 }
 
@@ -166,7 +169,7 @@ void AppUi::pasteAiKey() {
 
     aiKey_ = ai::Secret(key.s);
     ai_->stopTest(aiShown_);   // it is about the one before
-    aiTesting_ = false;
+    aiTesting_ = aiWorking_ = false;
     if (!takeOffClipboard(clip.s)) {
         aiKeyNote_ = "The key may still be on the clipboard. Copy something else now.";
         aiKeyNoteBad_ = true;

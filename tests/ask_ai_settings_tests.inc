@@ -251,6 +251,45 @@ void testAiResultShown() {
             TEST_ASSERT(drawsText(ops, t.ai->setups[0].say) && !drawsText(ops, note));
         }
     }
+
+    // Also after leaving the page during the test, and for a removal
+    const char* const typed = "Copy your key and paste it here. It can't be typed.";
+    auto& setup = t.ai->setups[0];
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(t.b.click("sett_ai_test") && t.b.click("sett_page_glide"));
+    t.tick();
+    t.b.click("sett_page_ai");
+    t.tick();
+    for (const bool removal : { false, true }) {
+        if (removal) {
+            setup.working = true;
+            t.tick();
+        }
+        t.b.click("field_ai_key");
+        t.b.app->onText("x");
+        TEST_ASSERT(drawsText(t.tick(), typed));
+        if (!removal) t.ai->tellTest(Maker::OpenAI, AiFail::KeyWrong);
+        setup.working = false;
+        if (removal) setup.say = "Key removed from this PC.";
+        const std::string ops = t.tick();
+        TEST_ASSERT(drawsText(ops, setup.say) && !drawsText(ops, typed));
+    }
+
+    // Another good paste ends the test itself: what is said about that paste stays, also when a list of models comes
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(t.b.click("sett_ai_test"));
+    t.tick();
+    t.paste(kOpenAiKey + "Second");
+    TEST_ASSERT(t.tick().find("Win+V") != std::string::npos);
+    setup.saved = true;
+    t.ai->list.resize(1);
+    t.tick();
+    TEST_ASSERT(t.b.click("sett_ai_model"));
+    t.tick();
+    setup.working = true;
+    t.tick();
+    setup.working = false;
+    TEST_ASSERT(t.tick().find("Win+V") != std::string::npos);
 }
 
 // A key that the person took out of the box while it was tested is not kept, however late the maker says yes

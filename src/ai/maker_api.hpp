@@ -6,6 +6,7 @@
 #include "https_client.hpp"
 #include "json_text.hpp"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -87,5 +88,9 @@ private:
 
 // client: a fake one in tests
 std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys);
+
+#if defined(CPPDESK_TESTS)
+extern std::function<void()> afterNextSaveForTest;   // runs once on the worker, when the store has a tested key and the service does not know yet
+#endif
 
 } // namespace cppdesk::ai::detail

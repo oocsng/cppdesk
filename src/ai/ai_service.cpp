@@ -183,6 +183,10 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
     return u;
 }
 
+#if defined(CPPDESK_TESTS)
+std::function<void()> afterNextSaveForTest;
+#endif
+
 namespace {
 
 class Service : public AiService {
@@ -365,6 +369,7 @@ private:
     static constexpr Kept kSafePlace = Kept::Sealed;
 #endif
     static constexpr const char* kNotRemoved = "CppDesk does not use this key now, but it could not be removed from this PC and may be used again after a restart. Use Remove again, and delete the key at the maker.";
+    static constexpr const char* kMayBeLeft = "The key that was just tested may still be saved on this PC and be used after a restart. To make sure that it is not, use Remove.";
 
     One& at(Maker m) { return ones_[m == Maker::OpenAI ? 0 : 1]; }
     const One& at(Maker m) const { return ones_[m == Maker::OpenAI ? 0 : 1]; }
@@ -525,25 +530,32 @@ private:
         bool accepted = fail == AiFail::None || fail == AiFail::KeyNoRight;
         bool keep = job.isNew && accepted && !job.stop->asked;
         Kept where = keep ? store_.save(nameOf(job.maker), *job.key) : Kept::Sealed;   // may wait for the keyring's password
+#if defined(CPPDESK_TESTS)
+        if (auto then = keep ? std::exchange(afterNextSaveForTest, nullptr) : nullptr) then();
+#endif
 
         std::unique_lock<std::mutex> lk(mu_);
+#if defined(__linux__)
+        if (keep && where == Kept::UntilClose && kept(job.maker)) where = Kept::OldKeyLeft;   // a keyring that cannot be reached now had one
+#endif
+        const char* left = nullptr;
         if (keep && job.stop->asked) {   // stopped while it was being saved
-            putBack(job.maker, lk);
+            left = putBack(job.maker, where, lk);
             got = { AiFail::Stopped };
             fail = got.fail;
             accepted = keep = false;
         }
-#if defined(__linux__)
-        if (keep && where == Kept::UntilClose && kept(job.maker)) where = Kept::OldKeyLeft;   // a keyring that cannot be reached now had one
-#endif
         One& one = at(job.maker);
-        if (one.test != job.stop) return;   // removed in the meantime; the removal comes after this
+        if (one.test != job.stop) {   // stopped, or removed in the meantime; the removal comes after this
+            if (left && !one.test) one.setup.say = left;
+            return;
+        }
         one.test = nullptr;
         one.setup.working = false;
         if (!got.models.empty()) one.models = std::move(got.models);
         if (accepted) one.listed = true;
         one.setup.fail = keep ? AiFail::None : fail;
-        one.setup.say = failText(fail, job.maker, got.wait, got.code);
+        one.setup.say = left ? left : failText(fail, job.maker, got.wait, got.code);
         if (!keep) return;
         one.key = job.key;
         one.setup.saved = true;
@@ -558,20 +570,30 @@ private:
         if (job.maker == Maker::OpenAI) choice_.europe = job.europe;
     }
 
-    // The saved key was replaced by one that is not to be kept: the one in use takes its place again, or none
-    void putBack(Maker maker, std::unique_lock<std::mutex>& lk) {
+    // The store was given a key that is not to be kept, and said "saved": the one in use takes its place again, or none.
+    // Gives back what to say when that key may still be there.
+    // shortcut: once CppDesk closes, the keyring is not asked any more and the key can stay in it; to end that, closing would have to wait
+    const char* putBack(Maker maker, Kept saved, std::unique_lock<std::mutex>& lk) {
         const std::shared_ptr<const Secret> before = at(maker).key;
+        const bool older = !before && saved == Kept::OldKeyLeft && kept(maker);   // one that was never read, and not replaced
         lk.unlock();
-        const Kept where = before ? store_.save(nameOf(maker), *before) : kSafePlace;
-        const bool left = !before && !store_.remove(nameOf(maker));
+        Kept where = kSafePlace;
+        bool left = false;
+        if (before) where = store_.save(nameOf(maker), *before);
+        else if (older || saved == Kept::UntilClose) store_.forget(nameOf(maker));
+        else left = !store_.remove(nameOf(maker));
         lk.lock();
         One& one = at(maker);
-        if (one.key != before || one.removing) return;   // the removal comes after this
+        if (one.key != before || one.removing) return nullptr;   // the removal comes after this
+        if (older) return kMayBeLeft;
+#if defined(__linux__)
+        if (where == Kept::UntilClose && (saved != Kept::UntilClose || kept(maker))) where = Kept::OldKeyLeft;   // as in listed()
+#endif
         kept(maker) = before ? where != Kept::UntilClose : left;
         one.setup.saved = before || left;
         one.setup.kept = where;
         if (!before) one.setup.keyEnd.clear();
-        if (left && !one.test) one.setup.say = kNotRemoved;
+        return left ? kNotRemoved : where == Kept::OldKeyLeft ? kMayBeLeft : nullptr;
     }
 
     void load(Maker maker) {

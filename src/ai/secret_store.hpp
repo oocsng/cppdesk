@@ -28,6 +28,8 @@ public:
     // True: nothing is left. False: something is, or that is not known; unknown says which.
     bool remove(const std::string& name, bool* unknown = nullptr);
 
+    void forget(const std::string& name);   // only what is kept until CppDesk closes
+
     // From any thread, for good: a call that waits for the keyring or for its password ends at once, later ones fail
     void cancel();
 
