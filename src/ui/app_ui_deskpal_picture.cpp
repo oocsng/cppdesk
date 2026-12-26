@@ -49,6 +49,8 @@ void AppUi::refreshAskPicture(AskTalk& t) {
         t.shot.part = { 0.0f, 0.0f, 1.0f, 1.0f };
     }
     t.shot.hidden.clear();
+    t.shot.mark.reset();
+    t.picUndoMark.clear();
     t.picNewConfirm = false;
     t.shot.sourceBgra = px;
     t.shot.sourceW = w;
@@ -61,9 +63,10 @@ void AppUi::openAskPicture() {
     AskTalk* t = sessionTalk();
     if (!t) return;
     t->picHideMode = true;
+    t->picMarkMode = false;
     t->picNewConfirm = false;
     t->picDrag = false;
-    if ((!t->shot.hidden.empty() || t->shot.what == AskWhat::Part) && !t->shot.sourceBgra.empty()) {
+    if ((!t->shot.hidden.empty() || t->shot.mark.has_value() || t->shot.what == AskWhat::Part) && !t->shot.sourceBgra.empty()) {
         if (t->shot.large.empty()) rebuildAskShot(*t);
         t->picViewOpen = true;
         shell_->invalidate();
@@ -86,15 +89,27 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
 
     // Measure bottom controls so the picture gets all remaining height without overlapping
     const float btnH = 30.0f, gap = 8.0f;
+    const bool hasUndo = !t.shot.hidden.empty() || t.shot.mark.has_value();
+    const float markInputH = !t.picNewConfirm && t.shot.mark.has_value() ? 42.0f : 0.0f;
     float ctrlH = btnH + 8.0f;
     if (t.picNewConfirm) {
         const float msgH = std::ceil(canvas_->measureTextBlock("This shows the hidden parts again.", ui::FontRole::Tooltip, w).y);
         ctrlH = msgH + 10.0f + btnH + 8.0f;
     } else {
         auto bw = [&](const char* s) { return std::ceil(canvas_->measureTextWidth(s, ui::FontRole::Small)) + 20.0f; };
-        float rowW = bw("Hide a part") + gap + bw("New picture") + gap + bw("Done");
-        if (!t.shot.hidden.empty()) rowW += bw("Undo") + gap;
-        if (rowW > w) ctrlH = btnH * 2.0f + 6.0f + 8.0f;
+        float bx = 0.0f;
+        int rows = 1;
+        auto addRowW = [&](const char* s) {
+            const float cw = bw(s);
+            if (bx > 0.0f && bx + cw > w) { bx = 0.0f; ++rows; }
+            bx += cw + gap;
+        };
+        addRowW("Hide a part");
+        addRowW("Mark a spot");
+        if (hasUndo) addRowW("Undo");
+        addRowW("New picture");
+        addRowW("Done");
+        ctrlH = markInputH + static_cast<float>(rows) * btnH + static_cast<float>(rows - 1) * 6.0f + 8.0f;
     }
 
     const float imgAvailH = std::max(60.0f, area.bottom - y - ctrlH - 8.0f);
@@ -117,31 +132,64 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
         const UiRect img = { il, y, il + iw, y + ih };
         t.picViewRect = img;
         if (askLargeImage_.valid()) canvas_->drawImage(askLargeImage_, img, 1.0f);
-        strokeRoundRect(img, 0.0f, COL_BORDER_ALT, 1.0f);
         clickRegions_.push_back({ img, "ask_pic_canvas", []() {}, false });
 
-        // Draw "Hidden" labels over each hidden box (and live box while dragging)
         const UiRect& p = t.shot.part;
         const float pw = std::max(1.0e-6f, p.width()), ph = std::max(1.0e-6f, p.height());
-        auto drawHiddenBox = [&](const UiRect& wholeBox) {
+        auto toImgRect = [&](const UiRect& wholeBox) {
             const float u0 = std::clamp((std::min(wholeBox.left, wholeBox.right) - p.left) / pw, 0.0f, 1.0f);
             const float v0 = std::clamp((std::min(wholeBox.top, wholeBox.bottom) - p.top) / ph, 0.0f, 1.0f);
             const float u1 = std::clamp((std::max(wholeBox.left, wholeBox.right) - p.left) / pw, 0.0f, 1.0f);
             const float v1 = std::clamp((std::max(wholeBox.top, wholeBox.bottom) - p.top) / ph, 0.0f, 1.0f);
-            const UiRect r = { img.left + u0 * img.width(), img.top + v0 * img.height(),
-                               img.left + u1 * img.width(), img.top + v1 * img.height() };
+            return UiRect{ img.left + u0 * img.width(), img.top + v0 * img.height(),
+                           img.left + u1 * img.width(), img.top + v1 * img.height() };
+        };
+        auto drawMarkBox = [&](const UiRect& wholeBox, const std::string& note) {
+            const UiRect r = toImgRect(wholeBox);
+            if (r.width() < 2.0f || r.height() < 2.0f) return;
+            strokeRoundRect(r.inflate(1.0f, 1.0f), 5.0f, withAlpha(COL_TEXT_ON_ACCENT, 0.85f), 2.0f);
+            strokeRoundRect(r, 4.0f, COL_PRIMARY_ACCENT, 2.0f);
+            if (!note.empty()) {
+                const std::string pillText = shorten(note, 48);
+                const float pillW = std::min(img.width() - 8.0f, std::ceil(canvas_->measureTextWidth(pillText, ui::FontRole::Small)) + 16.0f);
+                const float pillH = 22.0f;
+                const float pl = (r.right + 6.0f + pillW <= img.right - 4.0f) ? r.right + 6.0f
+                               : std::clamp(r.left, img.left + 4.0f, std::max(img.left + 4.0f, img.right - pillW - 4.0f));
+                const float pt = (r.right + 6.0f + pillW <= img.right - 4.0f) ? std::clamp(r.top, img.top + 4.0f, std::max(img.top + 4.0f, img.bottom - pillH - 4.0f))
+                               : (r.bottom + 4.0f + pillH <= img.bottom - 4.0f ? r.bottom + 4.0f : std::max(img.top + 4.0f, r.top - pillH - 4.0f));
+                const UiRect pill{ pl, pt, pl + pillW, pt + pillH };
+                fillRoundRect(pill, 6.0f, COL_PRIMARY_ACCENT);
+                canvas_->pushClip(pill);
+                drawText(pillText, { pill.left + 6.0f, pill.top, pill.right - 6.0f, pill.bottom }, ui::FontRole::Small, COL_TEXT_ON_ACCENT, ui::HAlign::Center, ui::VAlign::Center);
+                canvas_->popClip();
+            }
+        };
+        auto drawHiddenBox = [&](const UiRect& wholeBox) {
+            const UiRect r = toImgRect(wholeBox);
             if (r.width() < 2.0f || r.height() < 2.0f) return;
             fillRoundRect(r, 2.0f, kHiddenFill);
             canvas_->pushClip(r);
             drawText("Hidden", r, ui::FontRole::Small, kHiddenInk, ui::HAlign::Center, ui::VAlign::Center);
             canvas_->popClip();
         };
+
+        canvas_->pushClip(img);
+        // Marked spot drawn BEFORE hidden boxes so a hidden box always wins where both lie
+        if (t.picDrag && t.picMarkMode) {
+            const float u0 = std::min(t.picDragFrom.x, t.picDragTo.x), u1 = std::max(t.picDragFrom.x, t.picDragTo.x);
+            const float v0 = std::min(t.picDragFrom.y, t.picDragTo.y), v1 = std::max(t.picDragFrom.y, t.picDragTo.y);
+            drawMarkBox({ p.left + u0 * pw, p.top + v0 * ph, p.left + u1 * pw, p.top + v1 * ph }, "");
+        } else if (t.shot.mark) {
+            drawMarkBox(t.shot.mark->box, t.shot.mark->note);
+        }
         for (const UiRect& box : t.shot.hidden) drawHiddenBox(box);
-        if (t.picDrag) {
+        if (t.picDrag && t.picHideMode) {
             const float u0 = std::min(t.picDragFrom.x, t.picDragTo.x), u1 = std::max(t.picDragFrom.x, t.picDragTo.x);
             const float v0 = std::min(t.picDragFrom.y, t.picDragTo.y), v1 = std::max(t.picDragFrom.y, t.picDragTo.y);
             drawHiddenBox({ p.left + u0 * pw, p.top + v0 * ph, p.left + u1 * pw, p.top + v1 * ph });
         }
+        canvas_->popClip();
+        strokeRoundRect(img, 0.0f, COL_BORDER_ALT, 1.0f);
         y = img.bottom + 10.0f;
     }
 
@@ -163,6 +211,11 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
         return;
     }
 
+    if (t.shot.mark) {
+        drawAskBox("field_ask_mark", FocusedField::AiMark, { x, y, rx, y + 36.0f }, t.shot.mark->note, "What about this spot?");
+        y += 42.0f;
+    }
+
     float bx = x, by = y;
     auto placeBtn = [&](const std::string& id, const char* label, bool accent, std::function<void()> act) {
         const float bw = std::ceil(canvas_->measureTextWidth(label, ui::FontRole::Small)) + 20.0f;
@@ -178,13 +231,35 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
         bx += bw + gap;
     };
     placeBtn("ask_pic_hide", "Hide a part", t.picHideMode, [this]() {
-        if (AskTalk* talk = sessionTalk()) talk->picHideMode = true;
+        if (AskTalk* talk = sessionTalk()) {
+            talk->picHideMode = true;
+            talk->picMarkMode = false;
+        }
     });
-    if (!t.shot.hidden.empty()) {
+    placeBtn("ask_pic_mark", "Mark a spot", t.picMarkMode, [this]() {
+        if (AskTalk* talk = sessionTalk()) {
+            talk->picHideMode = false;
+            talk->picMarkMode = true;
+        }
+    });
+    if (hasUndo) {
         placeBtn("ask_pic_undo", "Undo", false, [this]() {
-            if (AskTalk* talk = sessionTalk(); talk && !talk->shot.hidden.empty()) {
-                talk->shot.hidden.pop_back();
-                rebuildAskShot(*talk);
+            if (AskTalk* talk = sessionTalk()) {
+                bool undoMark = false;
+                if (!talk->picUndoMark.empty()) {
+                    undoMark = talk->picUndoMark.back();
+                    talk->picUndoMark.pop_back();
+                } else {
+                    undoMark = talk->shot.mark.has_value();
+                }
+                if (undoMark && talk->shot.mark) {
+                    talk->shot.mark.reset();
+                    if (focusedField_ == FocusedField::AiMark) focusedField_ = FocusedField::AiQuestion;
+                } else if (!talk->shot.hidden.empty()) {
+                    talk->shot.hidden.pop_back();
+                    rebuildAskShot(*talk);
+                }
+                shell_->invalidate();
             }
         });
     }
@@ -221,7 +296,7 @@ bool AppUi::askPictureMouse(MouseButtonId btn, bool down, float x, float y) {
                           std::clamp((py - img.top) / std::max(1.0f, img.height()), 0.0f, 1.0f) };
     };
     if (down) {
-        if (!t->picHideMode || !img.contains(x, y) || img.width() <= 1.0f || img.height() <= 1.0f) return false;
+        if ((!t->picHideMode && !t->picMarkMode) || !img.contains(x, y) || img.width() <= 1.0f || img.height() <= 1.0f) return false;
         mouseLeftDown_ = true;
         t->picDrag = true;
         t->picDragFrom = t->picDragTo = norm(x, y);
@@ -239,10 +314,20 @@ bool AppUi::askPictureMouse(MouseButtonId btn, bool down, float x, float y) {
     if ((u1 - u0) * img.width() >= 6.0f && (v1 - v0) * img.height() >= 6.0f) {
         // Store in 0..1 of the WHOLE source picture, never of a cut part
         const UiRect& p = t->shot.part;
-        t->shot.hidden.push_back({ p.left + u0 * p.width(), p.top + v0 * p.height(),
-                                   p.left + u1 * p.width(), p.top + v1 * p.height() });
-        t->picNewConfirm = false;
-        rebuildAskShot(*t);
+        const UiRect wholeBox = { p.left + u0 * p.width(), p.top + v0 * p.height(),
+                                  p.left + u1 * p.width(), p.top + v1 * p.height() };
+        if (t->picMarkMode) {
+            t->shot.mark = AskMark{ wholeBox, "" };
+            t->picUndoMark.erase(std::remove(t->picUndoMark.begin(), t->picUndoMark.end(), true), t->picUndoMark.end());
+            t->picUndoMark.push_back(true);
+            focusedField_ = FocusedField::AiMark;
+            askTab_.clear();
+        } else {
+            t->shot.hidden.push_back(wholeBox);
+            t->picUndoMark.push_back(false);
+            t->picNewConfirm = false;
+            rebuildAskShot(*t);
+        }
     }
     shell_->invalidate();
     return true;

@@ -8278,6 +8278,7 @@ std::string* AppUi::activeFocusedTextBuffer() {
     if (focusedField_ == FocusedField::HelpSearch) return &helpQuery_;
     if (askTyping()) {   // only while the page is there to see
         AskTalk& t = panelTalk();
+        if (focusedField_ == FocusedField::AiMark) return t.shot.mark ? &t.shot.mark->note : nullptr;
         return focusedField_ == FocusedField::AiQuestion ? &t.question : focusedField_ == FocusedField::AiMessage ? &t.message : &t.drafts[t.noteOf];
     }
     if (focusedField_ == FocusedField::PrivacyKeywords) return &privacyKeywordsEdit_;
@@ -8815,6 +8816,8 @@ void AppUi::onCharInput(char16_t ch) {
         maxLen = 16384;
     } else if (focusedField_ == FocusedField::AiQuestion) {
         maxLen = 4000;
+    } else if (focusedField_ == FocusedField::AiMark) {
+        maxLen = 200;
     } else if (focusedField_ == FocusedField::HelpSearch) {
         maxLen = 500;
     } else if (focusedField_ == FocusedField::ChatInput || focusedField_ == FocusedField::TerminalInput || focusedField_ == FocusedField::EditNotes) {
@@ -8872,6 +8875,10 @@ void AppUi::onCharInput(char16_t ch) {
             sendChatFromInput();
         } else if (focusedField_ == FocusedField::TerminalInput) {
             sendTerminalFromInput();
+        } else if (focusedField_ == FocusedField::AiMark) {
+            focusedField_ = FocusedField::None;
+            askTab_ = "ask_pic_done";
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;
         } else if (focusedField_ == FocusedField::AiQuestion && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
             sendNowFromBox(panelKey());
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;

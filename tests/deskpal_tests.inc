@@ -2034,6 +2034,93 @@ void testDeskpalPointOverlay() {
     }
 }
 
+// Box 3: Mark a spot in the large view
+void testDeskpalMarkSpot() {
+    auto decodeBgra = [](const std::vector<uint8_t>& png, int& w, int& h) {
+        std::string why;
+        std::vector<uint8_t> px;
+        const ai::AiPicture pic = ai::readPicture(png, 4096, why, &px);
+        w = pic.w;
+        h = pic.h;
+        return px;
+    };
+
+    AskBench s(5857);
+    s.b.net->injectViewerFrameForTest(flat(800, 600, 180, 100, 40), 800, 600);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_open_picture"));
+    TEST_ASSERT(s.b.has("ask_pic_hide") && s.b.has("ask_pic_mark") && s.b.has("ask_pic_done") && !s.b.has("ask_pic_undo"));
+
+    const auto picRect = s.b.app->regionRect("ask_pic_canvas");
+    TEST_ASSERT(picRect.has_value());
+    if (!picRect) return;
+    auto dragBox = [&](float u0, float v0, float u1, float v1) {
+        const float x0 = picRect->left + u0 * picRect->width(), y0 = picRect->top + v0 * picRect->height();
+        const float x1 = picRect->left + u1 * picRect->width(), y1 = picRect->top + v1 * picRect->height();
+        s.b.app->onMouseButton(MouseButtonId::Left, true, x0, y0);
+        s.b.moveTo(x1, y1);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, x1, y1);
+        return s.b.settle();
+    };
+
+    // Switch to Mark a spot, drag a box, type >200 chars -> capped at 200; Undo removes it
+    TEST_ASSERT(s.click("ask_pic_mark"));
+    dragBox(0.10f, 0.10f, 0.40f, 0.40f);
+    TEST_ASSERT(s.b.has("ask_pic_undo") && s.b.has("field_ask_mark"));
+    s.b.app->onText(std::string(240, 'm'));
+    s.b.settle();
+    TEST_ASSERT(s.click("ask_pic_undo"));
+    TEST_ASSERT(!s.b.has("ask_pic_undo") && !s.b.has("field_ask_mark"));
+
+    // Drag first mark, then drag second mark: at most one (second replaces first), type note with API key
+    dragBox(0.10f, 0.10f, 0.30f, 0.30f);
+    dragBox(0.50f, 0.50f, 0.75f, 0.75f);
+    TEST_ASSERT(s.b.has("field_ask_mark"));
+    s.b.app->onText("What is sk-ant-api03-TEST_abcdef-012345WXYZ here?");
+    std::string ops = s.b.settle();
+    TEST_ASSERT(drawsText(ops, "What is sk-ant-api03-TEST_abcdef-012345WXYZ here?"));
+
+    // Overlap with a hidden box: hidden box wins where both lie (drawn after mark, and pixels painted hidden in PNG)
+    TEST_ASSERT(s.click("ask_pic_hide"));
+    ops = dragBox(0.60f, 0.60f, 0.90f, 0.90f);
+    TEST_ASSERT(drawsText(ops, "Hidden"));
+    TEST_ASSERT(s.click("ask_pic_done"));
+
+    // Send Q1: marked spot goes in sent picture pixels with key stripped; hidden box pixels are painted warm grey
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.b.app->onText("Check this");
+    TEST_ASSERT(s.click("ask_send"));
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 1; }, 3000));
+    const auto& turn1 = s.ai->asked[0].turns.back();
+    TEST_ASSERT(turn1.picture.has_value() && turn1.mark.has_value());
+    if (turn1.mark) {
+        TEST_ASSERT(std::abs(turn1.mark->x - 400) <= 2 && std::abs(turn1.mark->y - 300) <= 2);
+        TEST_ASSERT(std::abs(turn1.mark->w - 200) <= 3 && std::abs(turn1.mark->h - 150) <= 3);
+        TEST_ASSERT(turn1.mark->label.find("sk-ant-") == std::string::npos && turn1.mark->label.find("[key removed]") != std::string::npos);
+        TEST_ASSERT(turn1.mark->label.size() <= 200);
+    }
+    if (turn1.picture) {
+        int pw = 0, ph = 0;
+        const auto px = decodeBgra(turn1.picture->png, pw, ph);
+        TEST_ASSERT(pw == 800 && ph == 600);
+        // Inside overlap (0.70, 0.70 -> 560, 420): hidden box wins -> kHiddenBgr!
+        const size_t idx = (static_cast<size_t>(420) * 800 + 560) * 4;
+        TEST_ASSERT(px[idx] == ai::kHiddenBgr[0] && px[idx + 1] == ai::kHiddenBgr[1] && px[idx + 2] == ai::kHiddenBgr[2]);
+    }
+    s.ai->say("Answered.", true);
+    s.b.app->onTick();
+    s.b.shell.clock += 600;
+
+    // Send Q2: mark was for the next question ONLY (must NOT go again, while hidden box stays frozen)
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.b.app->onText("Follow up");
+    TEST_ASSERT(s.click("ask_send"));
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 2; }, 3000));
+    TEST_ASSERT(!s.ai->asked[1].turns.back().mark.has_value());
+    for (const auto& t : s.ai->asked[1].turns) TEST_ASSERT(!t.mark.has_value());
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2063,4 +2150,5 @@ void testDeskpal() {
     testDeskpalAsyncNoWait();
     testDeskpalSendPackingNeverLost();
     testDeskpalPointOverlay();
+    testDeskpalMarkSpot();
 }

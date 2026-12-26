@@ -5,6 +5,7 @@
 #include "text_input.hpp"
 #include "theme.hpp"
 #include "vk_codes.hpp"
+#include "../ai/json_text.hpp"
 #include "../ai/picture.hpp"
 #include "../core/profile.hpp"
 #include "../core/secret_text.hpp"
@@ -252,10 +253,13 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     q.details = t.details;
     if (t.details) q.detailsText = t.detailsText;
     q.screenOn = key != kHelpTalk && t.screenOn;
-    if (t.shot.what == AskWhat::Part && t.shot.hidden.empty() && !t.shot.pic.png.empty()) q.shot = std::exchange(t.shot, {});
+    q.mark = std::exchange(t.shot.mark, std::nullopt);
+    t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
+    const bool c = q.mark && takeKeysOut(q.mark->note);
+    if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
     t.details = t.messageOpen = false;   // they are in the talk now
-    t.keyOut = a || b;
+    t.keyOut = a || b || c;
     t.cut = t.noDetails = false;
     sendQueuedItem(key, std::move(q));
 }
@@ -309,6 +313,8 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     if (q.details) p.details = std::move(q.detailsText);
     p.keyOut = t.keyOut;
     p.mouseNorm = t.lastMouseNorm;
+    p.mark = std::move(q.mark);
+    if (p.mark && takeKeysOut(p.mark->note)) t.keyOut = p.keyOut = true;
     p.own = std::move(q.own);
 
     const size_t maxBytes = ai::maxPictureBytes(ai_->maker(), ai_->way());
@@ -347,7 +353,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         finishOrShrink(t.shot.forTurn());
         return;
     }
-    if (q.shot.what == AskWhat::Part && !q.shot.pic.png.empty()) {
+    if (!q.shot.pic.png.empty()) {
         if (q.shot.black) q.shot = {};
         else {
             p.frameBgra = q.shot.sourceBgra;
@@ -421,7 +427,9 @@ void AppUi::enqueueAsk(uint32_t key) {
     q.details = std::exchange(t.details, false);
     q.detailsText = std::exchange(t.detailsText, {});
     q.screenOn = key != kHelpTalk && t.screenOn;
-    if (t.shot.what == AskWhat::Part && t.shot.hidden.empty() && !t.shot.pic.png.empty()) q.shot = std::exchange(t.shot, {});
+    q.mark = std::exchange(t.shot.mark, std::nullopt);
+    t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
+    if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
     t.queue.push_back(std::move(q));
 }
@@ -477,7 +485,9 @@ void AppUi::sendNowFromBox(uint32_t key) {
     q.details = std::exchange(t.details, false);
     q.detailsText = std::exchange(t.detailsText, {});
     q.screenOn = key != kHelpTalk && t.screenOn;
-    if (t.shot.what == AskWhat::Part && t.shot.hidden.empty() && !t.shot.pic.png.empty()) q.shot = std::exchange(t.shot, {});
+    q.mark = std::exchange(t.shot.mark, std::nullopt);
+    t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
+    if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
     t.queueFull = false;
     t.ownSay.clear();
@@ -595,8 +605,36 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
                 turn.mouse = { mx, my };
             }
         }
+        if (!turn.shot.pic.png.empty() && p.mark) {
+            const UiRect m = { std::min(p.mark->box.left, p.mark->box.right), std::min(p.mark->box.top, p.mark->box.bottom),
+                               std::max(p.mark->box.left, p.mark->box.right), std::max(p.mark->box.top, p.mark->box.bottom) };
+            // A hidden box wins where both lie: omit mark if wholly covered by a hidden box
+            const bool whollyHidden = std::any_of(turn.shot.hidden.begin(), turn.shot.hidden.end(), [&](const UiRect& hb) {
+                const float hl = std::min(hb.left, hb.right), hr = std::max(hb.left, hb.right);
+                const float ht = std::min(hb.top, hb.bottom), hbot = std::max(hb.top, hb.bottom);
+                return hl <= m.left && hr >= m.right && ht <= m.top && hbot >= m.bottom;
+            });
+            if (!whollyHidden) {
+                const float pw = std::max(1.0e-6f, turn.shot.part.right - turn.shot.part.left);
+                const float ph = std::max(1.0e-6f, turn.shot.part.bottom - turn.shot.part.top);
+                const float u0 = std::clamp((m.left - turn.shot.part.left) / pw, 0.0f, 1.0f);
+                const float v0 = std::clamp((m.top - turn.shot.part.top) / ph, 0.0f, 1.0f);
+                const float u1 = std::clamp((m.right - turn.shot.part.left) / pw, 0.0f, 1.0f);
+                const float v1 = std::clamp((m.bottom - turn.shot.part.top) / ph, 0.0f, 1.0f);
+                if (u1 > u0 && v1 > v0 && turn.shot.pic.w > 0 && turn.shot.pic.h > 0) {
+                    const int x0 = std::clamp(static_cast<int>(std::floor(u0 * static_cast<float>(turn.shot.pic.w))), 0, turn.shot.pic.w - 1);
+                    const int y0 = std::clamp(static_cast<int>(std::floor(v0 * static_cast<float>(turn.shot.pic.h))), 0, turn.shot.pic.h - 1);
+                    const int x1 = std::clamp(static_cast<int>(std::ceil(u1 * static_cast<float>(turn.shot.pic.w))), x0 + 1, turn.shot.pic.w);
+                    const int y1 = std::clamp(static_cast<int>(std::ceil(v1 * static_cast<float>(turn.shot.pic.h))), y0 + 1, turn.shot.pic.h);
+                    std::string note = p.mark->note;
+                    takeKeysOut(note);
+                    turn.mark = ai::AiPoint{ x0, y0, x1 - x0, y1 - y0, ai::cleanText(note, 200) };
+                }
+            }
+        }
     }
     turn.no = ++t.asked;
+    for (AskTurn& old : t.turns) old.mark.reset();   // a marked spot goes with the next question only
     if (!turn.shot.pic.png.empty()) for (AskTurn& old : t.turns) old.shot.pic = {};   // only the newest picture goes again; the small one stays to be seen
     if (!turn.own.empty()) for (AskTurn& old : t.turns) for (AskOwnPic& o : old.own) o.pic = {};   // only the newest own pictures go again
     t.turns.push_back(std::move(turn));
@@ -615,6 +653,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         if (!from.shot.pic.png.empty()) {
             to.picture = from.shot.pic;
             to.mouse = from.mouse;
+            if (&from == &t.turns.back()) to.mark = from.mark;
         } else if (from.picW > 0) {
             to.question += "\n[earlier picture]";
         }
@@ -894,7 +933,8 @@ bool AppUi::askKey(uint16_t vk) {
     for (const ClickRegion& c : clickRegions_) if (askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || c.id.starts_with("queue_")) stops.push_back(&c);
     if (stops.empty()) return true;
     const std::string here = !askTab_.empty() ? askTab_ : focusedField_ == FocusedField::AiQuestion ? "field_ask_question"
-                           : focusedField_ == FocusedField::AiMessage ? "field_ask_message" : focusedField_ == FocusedField::AiNote ? "field_ask_note" : "";
+                           : focusedField_ == FocusedField::AiMessage ? "field_ask_message" : focusedField_ == FocusedField::AiNote ? "field_ask_note"
+                           : focusedField_ == FocusedField::AiMark ? "field_ask_mark" : "";
     const auto at = std::find_if(stops.begin(), stops.end(), [&](const ClickRegion* c) { return c->id == here; });
     const size_t n = stops.size(), i = static_cast<size_t>(at - stops.begin());
     const bool back = vk == VK_UP || (vk == VK_TAB && shell_->isKeyDown(VK_SHIFT));
@@ -1567,6 +1607,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float x = area.left + 24.0f, rx = area.right - 24.0f, bottom = area.bottom - 14.0f;
     if (panelField()) {   // the box of this talk, not one that only another has
         if (t.noteOpen) focusedField_ = FocusedField::AiNote;
+        else if (focusedField_ == FocusedField::AiMark && (!t.picViewOpen || !t.shot.mark)) focusedField_ = FocusedField::AiQuestion;
         else if (focusedField_ == FocusedField::AiNote || (focusedField_ == FocusedField::AiMessage && !t.messageOpen)) focusedField_ = FocusedField::AiQuestion;
     }
 

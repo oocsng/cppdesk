@@ -73,6 +73,7 @@ struct AiTurn {
     std::string answer;
     std::vector<AiPicture> own{};                        // pictures of the person, at most kMaxOwnPictures
     std::optional<std::pair<int, int>> mouse{};          // in pixels of picture: where the person's mouse was last
+    std::optional<AiPoint> mark{};                       // in pixels of picture: a spot the person marked, with their words
 };
 
 // NotAccepted: the maker refuses this request, whatever is in it. TooLong: not sent, the question or its text is over the limit.

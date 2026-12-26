@@ -212,6 +212,18 @@ std::vector<SentTurn> sentTurns(const AiAsk& ask) {
                          std::to_string(w) + " x " + std::to_string(h) + "). 'This' or 'here' may mean that place.\n\n";
             }
         }
+        if (t.picture && turn.mark) {
+            const AiPoint& m = *turn.mark;
+            const auto [w, h] = std::pair(t.picture->w, t.picture->h);
+            if (m.w > 0 && m.h > 0 && m.x >= 0 && m.y >= 0 && m.x + m.w <= w && m.y + m.h <= h) {
+                const std::string note = cleanText(withoutKeys(cleanText(m.label, std::string::npos)), 200);
+                front += "The person marked a spot at " + std::to_string(m.x) + ", " + std::to_string(m.y) + ", size " +
+                         std::to_string(m.w) + " x " + std::to_string(m.h) + " (pixels from the left and top of this picture, which is " +
+                         std::to_string(w) + " x " + std::to_string(h) + ")";
+                if (!note.empty()) front += " with the note: " + jsonText(note);
+                front += ".\n\n";
+            }
+        }
         if (!front.empty()) t.question = front + "The question: " + t.question;
         const size_t bytes = t.question.size() + t.shown.size() + t.answer.size();
         if (!last && bytes > room) break;

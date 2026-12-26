@@ -105,7 +105,8 @@ enum class FocusedField : uint8_t {
     AiKey              = 36,   // has no text buffer: see aiKeyChar
     AiQuestion         = 37,
     AiMessage          = 38,
-    AiNote             = 39
+    AiNote             = 39,
+    AiMark             = 40
 };
 
 enum class DrawerTab : uint8_t {
@@ -1094,6 +1095,10 @@ private:
     // Asking (app_ui_ask.cpp): a talk for each session tab, and one for Help. A talk is only ever found by its tab, so an
     // answer cannot show up in another session.
     enum class AskWhat : uint8_t { Part, Screen, Text };
+    struct AskMark {
+        UiRect               box{};                      // 0..1 of the WHOLE source picture
+        std::string          note;                       // up to 200 bytes
+    };
     struct AskShot {                                     // a picture that goes, or went, with a question
         AskWhat              what = AskWhat::Text;       // Text: there is none
         UiRect               part{};                     // of the whole picture, 0..1
@@ -1104,6 +1109,7 @@ private:
         uint32_t             no = 0;
         bool                 black = false, changed = false;
         std::vector<UiRect>  hidden;                     // 0..1 of the WHOLE source picture, painted over in makePicture
+        std::optional<AskMark> mark;                     // at most one marked spot; goes with the next question only
         std::vector<uint8_t> sourceBgra;                 // frozen whole frame while hiding or viewing large
         int                  sourceW = 0, sourceH = 0;
         std::vector<uint8_t> large;                      // BGRA for the large view
@@ -1145,12 +1151,14 @@ private:
         bool        unfinished = false;
         uint32_t    no = 0;                              // in its talk, from 1
         std::optional<AskPoint> point;                   // one place named by the AI, on this side only
+        std::optional<ai::AiPoint> mark;                 // in pixels of shot.pic; next question only
     };
     struct AskPending {                                  // a question waiting for its screen picture to be packed
         std::string question, message, details;
         bool        again = false;
         bool        keyOut = false;
         std::optional<ui::Point> mouseNorm;
+        std::optional<AskMark> mark;
         std::vector<AskOwnPic> own;
         std::vector<uint8_t> frameBgra;                  // whole remote frame at send time, for point change check
         int         frameW = 0, frameH = 0;
@@ -1159,6 +1167,7 @@ private:
         std::string question, message, detailsText;
         bool        messageOpen = false, details = false, screenOn = false;
         AskShot     shot;                                // chosen part if any; whole screen is taken when it goes
+        std::optional<AskMark> mark;
         std::vector<AskOwnPic> own;
     };
     enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
@@ -1180,6 +1189,8 @@ private:
         std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
         bool                 picViewOpen = false;        // large view of the screen picture is open in the panel
         bool                 picHideMode = true;
+        bool                 picMarkMode = false;
+        std::vector<bool>    picUndoMark;                // true = Mark, false = Hide, in undo order
         bool                 picNewConfirm = false;      // asking before taking a new picture when something is hidden
         bool                 picDrag = false;
         UiRect               picViewRect{};

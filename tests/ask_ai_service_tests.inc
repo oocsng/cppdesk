@@ -620,6 +620,21 @@ void testDeskpalPointing() {
         const auto [t6, l6, u6] = readPoint(m, { "Answer.\n[point] 10 20 30 40 " + kAiKey + "\n" }, 1000, 800, aiEnd(m));
         TEST_ASSERT(t6 == "Answer." && !u6.point);
     }
+
+    // 5. Box 3: Mark a spot goes as CppDesk's line beside the picture, keys stripped, capped at 200 bytes
+    for (const AiMaker m : { AiMaker::OpenAI, AiMaker::Claude }) {
+        ai::AiAsk a = aiQuestion("What does this mean?", ai::Subject::OtherComputer);
+        a.turns[0].picture = ai::AiPicture{ { 'p', 'n', 'g' }, 800, 600 };
+        a.turns[0].mark = AiPoint{ 50, 60, 200, 100, "Error with " + kAiKey + " here" };
+        const std::string b = makerApi(m).askRequest(a, "m", false, Effort::Low).body;
+        const auto j = ai::readJson(b);
+        TEST_ASSERT(j.has_value());
+        const AiJson& msg = ownMessage(*j, m);
+        const std::string& q = msg.items.empty() ? msg.text : msg.items.back().at("text").text;
+        TEST_ASSERT(q.find("50, 60") != std::string::npos && q.find("200 x 100") != std::string::npos);
+        TEST_ASSERT(q.find("[key removed]") != std::string::npos && q.find(kAiKey) == std::string::npos);
+        TEST_ASSERT(b.find(kAiKey) == std::string::npos);
+    }
 }
 
 } // namespace

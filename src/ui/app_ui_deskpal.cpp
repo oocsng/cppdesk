@@ -113,7 +113,7 @@ float AppUi::panelTop() const { return windowButtonsWidth() > 0.0f ? theme::barH
 // ---- Its keyboard
 
 bool AppUi::panelField() const {
-    return focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote;
+    return focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote || focusedField_ == FocusedField::AiMark;
 }
 
 bool AppUi::panelFocus() const { return panelOpen_ && !askChoosing_ && (panelField() || !askTab_.empty()); }
