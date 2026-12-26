@@ -42,6 +42,11 @@ void testCodeCheckAndOff() {
     t.tick();
     t.ai->tellCode();
     ops = t.tick();
+    TEST_ASSERT(ops.find("set up another address or rules in Claude Code") != std::string::npos);   // also while it is on
+    TEST_ASSERT(b.click("sett_code_check"));
+    t.tick();
+    TEST_ASSERT(b.click("sett_code_cancel") && t.ai->did.back() == "stop check");
+    ops = t.tick();
     TEST_ASSERT(drawsText(ops, "It uses your Claude plan (pro), me@example.com.") && drawsText(ops, kCodeSignOut) && b.app->aiReady() && !b.has("sett_ai_usage"));
     TEST_ASSERT(b.id.settings().ai.claudeCode == "2.1.354" && b.id.settings().ai.way == Way::Account && configText(b.id).find("me@example.com") == std::string::npos);
     TEST_ASSERT(b.click("sett_ai_model"));
@@ -94,6 +99,22 @@ void testCodeVisit() {
     TEST_ASSERT(drawsText(t.tick(), "Someone controlled this PC. Sign out in Claude Code with /logout and sign in again if you do not trust them."));
     t.ai->setups[0].saved = true;
     TEST_ASSERT(drawsText(t.tick(), "Someone controlled this PC. Replace your AI key and sign out in Claude Code with /logout and sign in again if you do not trust them."));
+    // Files are enough to take the sign-in of Claude Code along, but not a key
+    const std::string files = "Someone could open files on this PC. Sign out in Claude Code with /logout and sign in again if you do not trust them.";
+    const auto visit = [](CodeBench& c, uint8_t permissions) {
+        c.b.app->showGuestForTest("Someone", permissions);
+        c.tick();
+        c.b.app->showGuestForTest("");
+        return c.tick();
+    };
+    CodeBench f(5646);
+    f.ai->setups[0].saved = true;
+    TEST_ASSERT(!drawsPart(visit(f, PERM_FILE_TRANSFER), "Someone could open"));
+    f.ai->tellCode();
+    TEST_ASSERT(!drawsPart(visit(f, PERM_CLIPBOARD), "Someone could open"));
+    TEST_ASSERT(drawsText(visit(f, PERM_FILE_TRANSFER), files));
+    TEST_ASSERT(drawsPart(visit(f, PERM_ALL), "Someone controlled this PC. Replace your AI key and sign out"));
+    TEST_ASSERT(drawsPart(visit(f, PERM_FILE_TRANSFER), "Someone controlled this PC. Replace your AI key and sign out"));   // the graver one stays
 }
 
 void testCodeAsks() {

@@ -96,11 +96,13 @@ private:
 };
 
 bool realClaudeCode(const std::filesystem::path& program);   // from Anthropic, as far as this system can tell
+bool runsAsAdmin();   // CppDesk itself: on Windows as administrator, else as root
 
 struct ClaudeCodeSetup {   // tests turn it on and give a program of their own
     bool allowed = kClaudeCodeAllowed;
     std::vector<std::filesystem::path> places{};   // empty: where Anthropic's installers put it
     bool (*real)(const std::filesystem::path&) = realClaudeCode;
+    bool (*asAdmin)() = runsAsAdmin;
 };
 
 // client: a fake one in tests

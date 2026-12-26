@@ -358,7 +358,7 @@ public:
     bool checkClaudeCode() override {
         std::lock_guard<std::mutex> lk(mu_);
         One& one = at(Maker::Claude, Way::Account);
-        if (!codeSetup_.allowed || blocked_ || one.setup.working) return false;
+        if (!codeSetup_.allowed || codeAdmin_ || blocked_ || one.setup.working) return false;
         one.setup.working = true;
         one.setup.fail = AiFail::None;
         one.setup.say.clear();
@@ -368,6 +368,14 @@ public:
         job.stop = one.test;
         push(std::move(job));
         return true;
+    }
+    void stopClaudeCodeCheck() override {
+        std::lock_guard<std::mutex> lk(mu_);
+        One& one = at(Maker::Claude, Way::Account);
+        if (!one.test) return;
+        one.test->now();
+        one.test = nullptr;
+        one.setup = {};
     }
     void claudeCodeOff() override {
         std::lock_guard<std::mutex> lk(mu_);
@@ -379,11 +387,12 @@ public:
         choice_.claudeCode.clear();
         if (choice_.maker == Maker::Claude) choice_.way = Way::Key;
         codeWho_.clear();
+        codeCredits_.clear();
     }
     AiClaudeCode claudeCode() const override {
         std::lock_guard<std::mutex> lk(mu_);
         const AiSetup& s = at(Maker::Claude, Way::Account).setup;
-        return { codeSetup_.allowed && !choice_.claudeCode.empty(), s.working, codeWho_, s.fail, s.say };
+        return { codeOn(), s.working, whoWithCredits(codeWho_), codeAdmin_ ? AiFail::Program : s.fail, codeAdmin_ ? kClaudeCodeNotAsAdmin : s.say };
     }
 
     std::vector<AiModel> models() const override {
@@ -729,32 +738,32 @@ private:
         return u;
     }
     void nowCredits(const ClaudeCodeRun& run) {   // with mu_ held. The person sees it before the next question goes out
-        if (run.credits && !std::exchange(codeCredits_, true)) codeWho_.clear();
+        if (run.credits && std::exchange(codeCredits_, run.who) != run.who) codeWho_.clear();
     }
-    std::string whoWithCredits(const std::string& who) const { return codeCredits_ && !who.empty() ? who + ", with paid credits after its limit" : who; }
+    std::string whoWithCredits(const std::string& who) const { return !who.empty() && who == codeCredits_ ? who + ", with paid credits after its limit" : who; }
 
-    // One short question that has nothing of the person in it: does this version do what it should?
-    AiUpdate checkedCode(const Job& job) {
+    // One short question that has nothing of the person in it: does this version do what it should? Whose account it uses is in run;
+    // only a caller that shows it to the person may keep it in codeWho_.
+    AiUpdate checkedCode(const Job& job, ClaudeCodeRun& run) {
         AiAsk ask;
         ask.turns.push_back({ "This is a test. Answer with the one word OK.", "", std::nullopt, "" });
-        ClaudeCodeRun run;
         AiUpdate u = askCode(job, ask, claudeCodeModels().front().id, true, run, [](std::string) {});
         std::lock_guard<std::mutex> lk(mu_);
         usage_.tokensIn += u.tokensIn;
         usage_.tokensOut += u.tokensOut;
         u.tokensIn = u.tokensOut = 0;
-        if (job.stop->asked || u.fail != AiFail::None) return u;
-        nowCredits(run);
-        choice_.claudeCode = run.version;
-        codeWho_ = whoWithCredits(run.who);
+        if (!job.stop->asked && u.fail == AiFail::None) nowCredits(run);
         return u;
     }
     void checkCode(const Job& job) {
         if (job.stop->asked) return checked(job, AiFail::Stopped, "");
-        const AiUpdate u = checkedCode(job);
+        ClaudeCodeRun run;
+        const AiUpdate u = checkedCode(job, run);
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (u.fail == AiFail::None && !job.stop->asked) {
+                choice_.claudeCode = run.version;
+                codeWho_ = run.who;   // Settings shows it now
                 choice_.maker = Maker::Claude;
                 choice_.way = Way::Account;
             } else if (at(Maker::Claude, Way::Account).test == job.stop && u.fail == AiFail::Program) {
@@ -799,16 +808,22 @@ private:
         ClaudeCodeRun run;
         AiUpdate u = askCode(job, job.ask, model, false, run, onText);
         if (run.otherVersion && !job.stop->asked) {   // updated since the check
-            u = checkedCode(job);
-            job.stop->halt = false;
-            if (job.stop->asked) job.stop->halt = true;
+            u = checkedCode(job, run);
+            {
+                std::lock_guard<std::mutex> lk(mu_);   // whoever stops it holds this too
+                if (u.fail == AiFail::None && !job.stop->asked) choice_.claudeCode = run.version;
+                job.stop->halt = job.stop->asked.load();
+            }
             if (u.fail == AiFail::None) u = askCode(job, job.ask, model, false, run, onText);
             else u.moreText.clear();
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
             nowCredits(run);
-            if (u.fail == AiFail::SendAgain) codeWho_ = whoWithCredits(run.who);
+            if (u.fail == AiFail::SendAgain) {
+                codeWho_ = run.who;
+                u.say = "Nothing was sent yet. Claude Code uses " + whoWithCredits(run.who) + ". Another address or rules set in Claude Code hold here too, so others may see your questions. Press Send again if that is right.";
+            }
         }
         tell(job, std::move(u));
     }
@@ -1198,14 +1213,15 @@ private:
     const std::filesystem::path folder_;
     const bool signInAllowed_;
     const ClaudeCodeSetup codeSetup_;
+    const bool codeAdmin_ = codeSetup_.allowed && codeSetup_.asAdmin();
 
     mutable std::mutex mu_;
     std::condition_variable wake_;
     std::deque<Job> jobs_;
     AiChoice choice_;
     One ones_[4];   // the keys, the ChatGPT account, and Claude Code
-    std::string codeWho_;   // whose account Claude Code uses, as the person was shown it since CppDesk was started
-    bool codeCredits_ = false;
+    std::string codeWho_;       // whose account Claude Code uses, as the person was shown it since CppDesk was started
+    std::string codeCredits_;   // the account that goes on for money after its limit
     AiAccount account_;
     std::shared_ptr<const Login> login_;   // in use
     std::shared_ptr<Run> signIn_;          // running; none: also when it was cancelled

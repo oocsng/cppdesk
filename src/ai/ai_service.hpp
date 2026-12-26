@@ -81,6 +81,7 @@ public:
     virtual bool claudeCodeOffered() const = 0;
     // Starts it with one short question of CppDesk's own; when that works it is chosen. False: one is going on, or blocked.
     virtual bool checkClaudeCode() = 0;
+    virtual void stopClaudeCodeCheck() = 0;   // what was on before it stays on
     virtual void claudeCodeOff() = 0;
     virtual AiClaudeCode claudeCode() const = 0;
 

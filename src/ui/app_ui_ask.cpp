@@ -105,6 +105,7 @@ struct SnapshotAi : ai::AiService {
     void signOut() override {}
     bool claudeCodeOffered() const override { return codeOffered; }
     bool checkClaudeCode() override { return false; }
+    void stopClaudeCodeCheck() override {}
     void claudeCodeOff() override {}
     ai::AiClaudeCode claudeCode() const override {
         if (!codeOn) return {};

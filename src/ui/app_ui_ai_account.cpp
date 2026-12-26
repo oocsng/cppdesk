@@ -115,13 +115,14 @@ void AppUi::drawClaudeCode(float x, float rx, float& y) {
     const ai::AiClaudeCode code = ai_->claudeCode();
     const bool inUse = code.on && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account;
     std::vector<MenuEntry> buttons;
-    if (code.working) buttons.push_back({ "sett_code_cancel", "Cancel", false, [this]() { ai_->claudeCodeOff(); } });
+    if (code.working) buttons.push_back({ "sett_code_cancel", "Cancel", false, [this]() { ai_->stopClaudeCodeCheck(); } });
     else buttons.push_back({ "sett_code_check", code.on ? "Check again" : "Check", false, [this]() { ai_->checkClaudeCode(); } });
     if (code.on && !code.working) buttons.push_back({ "sett_code_off", "Turn off", false, [this]() { ai_->claudeCodeOff(); } });
     std::vector<SettingRow> rows{ actionRow("Run AI assistant on this PC", "Runs Claude Code on this PC with your own account.", buttons) };
     std::vector<std::pair<std::string, ui::Color>> lines;
     if (code.working) lines.push_back({ "One moment...", COL_TEXT_PRIMARY });
     else if (!code.say.empty()) lines.push_back({ code.say, code.fail != ai::AiFail::None ? COL_DANGER_TEXT : COL_TEXT_PRIMARY });
+    const std::pair<std::string, ui::Color> others{ "If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.", COL_TEXT_SECONDARY };
     if (code.on) {
         if (!code.who.empty()) lines.push_back({ "It uses " + code.who + ".", COL_TEXT_PRIMARY });
         if (!inUse || ai_->setup(aiShown_).saved) {
@@ -138,12 +139,13 @@ void AppUi::drawClaudeCode(float x, float rx, float& y) {
             }));
         }
         if (inUse) rows.push_back(aiModelRow(&ai::AiChoice::claudeCodeModel));
+        lines.push_back(others);
         lines.push_back({ "Turn off, and CppDesk does not start Claude Code any more. Your sign-in there stays as it is.", COL_TEXT_SECONDARY });
         lines.push_back({ "To sign out of your account itself, open Claude Code and type /logout. CppDesk never does that.", COL_TEXT_SECONDARY });
     } else {   // said before the first start: what is started, what is sent, to whom, and who else may see it
         lines.push_back({ "You need Claude Code from Anthropic on this PC, and to be signed in there. CppDesk does not install it and never sees your sign-in. Check starts it and asks it one short question.", COL_TEXT_SECONDARY });
         lines.push_back({ "Your questions, and what you add to them, are sent to Anthropic under your own account, and they count against your plan. On a personal plan your Claude setting decides if they may be used for training and kept up to 5 years.", COL_TEXT_SECONDARY });
-        lines.push_back({ "If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.", COL_TEXT_SECONDARY });
+        lines.push_back(others);
         lines.push_back({ "For other people's screens an API key is the better choice.", COL_TEXT_SECONDARY });
     }
     rows.push_back(aiLinesRow(std::move(lines), rx - x));

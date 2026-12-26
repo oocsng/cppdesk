@@ -100,7 +100,7 @@ int playClaudeCode(int argc, char** argv) {
     std::ofstream(dir / "there", std::ios::binary) << there;
     std::ofstream(dir / "in", std::ios::binary | std::ios::trunc);
     const auto tell = [](const std::string& line) { std::cout << line << "\n" << std::flush; };
-    if (how("child", "") == "1") {
+    if (how("child", "") != "") {
         const std::string me = codeOwnPath().string();
 #if defined(_WIN32)
         std::string line = "\"" + me + "\" --child";
@@ -115,19 +115,27 @@ int playClaudeCode(int argc, char** argv) {
         std::string child = "--child", name = me;
         char* const list[] = { name.data(), child.data(), nullptr };
         pid_t pid = 0;
-        posix_spawn(&pid, me.c_str(), nullptr, nullptr, list, environ);
+        posix_spawnattr_t attr;
+        posix_spawnattr_init(&attr);
+#if defined(POSIX_SPAWN_SETSID)
+        if (play["child"] == "away") posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);   // it leaves the group, and keeps the input open
+#endif
+        posix_spawn(&pid, me.c_str(), nullptr, &attr, list, environ);
 #endif
     }
     const std::string version = how("version", "2.1.354");
     size_t questions = 0;
+    if (how("reads", "") == "nothing") std::this_thread::sleep_for(std::chrono::seconds(60));
     for (std::string line; std::getline(std::cin, line);) {
         codeAppend(dir / "in", line + "\n");
         const auto j = ai::readJson(line);
         if (!j) return 3;
         if (j->at("type").text == "control_request") {
             if (how("hang", "") == "start") std::this_thread::sleep_for(std::chrono::seconds(60));
-            tell(R"({"type":"control_response","response":{"subtype":"success","request_id":)" + ai::jsonText(j->at("request_id").text) +
+            if (how("refuses", "") != "") tell(play["refuses"]);
+            else tell(R"({"type":"control_response","response":{"subtype":"success","request_id":)" + ai::jsonText(j->at("request_id").text) +
                  R"(,"response":{"commands":[],"models":[],"account":)" + how("account", kCodeAccount) + R"(,"claude_code_version":")" + version + "\"}}}");
+            if (how("reads", "") == "start") std::this_thread::sleep_for(std::chrono::seconds(60));
         } else if (j->at("type").text == "user" && (j->at("shouldQuery").kind != AiJson::Kind::Bool || j->at("shouldQuery").yes)) {
             ++questions;
         }
@@ -136,6 +144,7 @@ int playClaudeCode(int argc, char** argv) {
     codeAppend(dir / "asked", "x");
     if (how("before", "") != "") tell(play["before"]);
     tell(how("init", R"({"type":"system","subtype":"init","apiKeySource":"none","tools":[],"mcp_servers":[],"claude_code_version":")" + version + "\"}"));
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60); how("floods", "") != "" && std::chrono::steady_clock::now() < until;) tell(R"({"type":"something","x":")" + std::string(4000, 'x') + "\"}");
     const auto event = [&](const std::string& e) { tell(R"({"type":"stream_event","parent_tool_use_id":null,"event":)" + e + "}"); };
     const auto text = [&](const std::string& t) { event(R"({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":)" + ai::jsonText(t) + "}}"); };
     if (how("limit", "") != "") tell(play["limit"]);
@@ -184,9 +193,11 @@ struct CodeDesk {
     }
     static bool anything(const std::filesystem::path&) { return true; }
     static bool nothing(const std::filesystem::path&) { return false; }
-    void start(const ai::AiChoice& c, bool allowed = true, bool (*real)(const std::filesystem::path&) = anything) {
+    static bool person() { return false; }
+    static bool admin() { return true; }
+    void start(const ai::AiChoice& c, bool allowed = true, bool (*real)(const std::filesystem::path&) = anything, bool (*asAdmin)() = person) {
         ai.reset();
-        ai = ai::detail::makeAiService(std::make_unique<LoginNet>(net), c, keys.path, false, { allowed, { bin / "not here" / "claude", program }, real });
+        ai = ai::detail::makeAiService(std::make_unique<LoginNet>(net), c, keys.path, false, { allowed, { bin / "not here" / "claude", program }, real, asAdmin });
     }
     std::string file(const char* name) const { return aiFileText(bin / name); }
     int running() const {
@@ -296,7 +307,7 @@ void testCodeStart() {
     // The check holds nothing of the person, and the rules are CppDesk's own
     const auto sent = d.sent();
     TEST_ASSERT(sent.size() == 2 && sent[0].at("request").at("subtype").text == "initialize" && sent[1].at("message").at("content").items.size() == 1);
-    TEST_ASSERT(aiFileText(rules).starts_with("You are the help inside CppDesk"));
+    TEST_ASSERT(aiFileText(rules).starts_with("You are the help inside CppDesk") && aiFileText(rules).find("begins with {\"earlier\": or {\"now\":") != std::string::npos && aiFileText(rules).find("message before") == std::string::npos);
     TEST_ASSERT(d.ai->ready() && d.ai->maker() == AiMaker::Claude && d.ai->way() == AiWay::Account && d.ai->choice().claudeCode == "2.1.354");
     TEST_ASSERT(d.net->count("/") == 0);   // CppDesk itself sent nothing
 }
@@ -398,7 +409,35 @@ void testCodeWrongStart() {
     TEST_ASSERT(d.turnOn().fail == AiFail::Program && d.starts() == 0 && d.ai->claudeCode().say.find("Anthropic") != std::string::npos);
     std::filesystem::remove(d.program);
     d.start({});
-    TEST_ASSERT(d.turnOn().fail == AiFail::Program && d.ai->claudeCode().say.find("not found") != std::string::npos && d.starts() == 0);
+    TEST_ASSERT(d.turnOn().fail == AiFail::Program && d.ai->claudeCode().say.find("not found in its usual places") != std::string::npos && d.starts() == 0);
+    // It answers, and does not let CppDesk in: that is not the same as too old
+    CodeDesk no({ { "refuses", R"({"type":"control_response","response":{"subtype":"error","request_id":"cppdesk-1","error":"RAW"}})" } });
+    const AiClaudeCode code = no.turnOn();
+    TEST_ASSERT(!code.on && code.fail == AiFail::Program && code.say.find("too old") == std::string::npos && code.say.find("refused") != std::string::npos && code.say.find("RAW") == std::string::npos && no.questions() == 0);
+}
+
+void testCodeAsAdmin() {   // what it starts would have CppDesk's rights
+    CodeDesk d;
+    TEST_ASSERT(d.turnOn().on);
+    const size_t starts = d.starts();
+    d.start(d.ai->choice(), true, CodeDesk::anything, CodeDesk::admin);
+    TEST_ASSERT(d.ai->claudeCode().on && d.ai->claudeCode().fail == AiFail::Program && d.ai->claudeCode().say.find("administrator") != std::string::npos && !d.ai->checkClaudeCode());   // said before anything is tried
+    const auto u = d.ask(aiQuestion("?"));
+    TEST_ASSERT(u.fail == AiFail::Program && u.say.find("administrator") != std::string::npos && d.starts() == starts && d.ai->claudeCode().on);
+    d.start({}, false, CodeDesk::anything, CodeDesk::admin);
+    TEST_ASSERT(d.ai->claudeCode().say.empty());
+}
+
+void testCodeAddress() {   // whoever has the address reads the questions
+    for (const char* name : { "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_AWS_BASE_URL" }) {
+        for (const auto& [url, shown] : { std::pair{ "https://user:SECRET@gate.example.com:8443/v1?key=SECRET", "gate.example.com:8443" }, std::pair{ "https://user:SEC/RET@gate.example.com", "cannot read" } }) {
+            codeSetEnv(name, url);
+            CodeDesk d;
+            const std::string who = d.turnOn().who;
+            codeSetEnv(name, nullptr);
+            TEST_ASSERT(who.find(shown) != std::string::npos && who.find("SEC") == std::string::npos && who.find("user") == std::string::npos);
+        }
+    }
 }
 
 void testCodeFaults() {
@@ -414,6 +453,7 @@ void testCodeFaults() {
     TEST_ASSERT(fail({ { "done", R"({"type":"result","subtype":"success","is_error":true,"result":"RAW"})" } }) == AiFail::Broken);
     TEST_ASSERT(fail({ { "done", R"({"type":"result","subtype":"error_max_turns","is_error":true})" } }) == AiFail::Broken);
     TEST_ASSERT(fail({ { "done", R"({"type":"result","subtype":"error_during_execution","is_error":false})" } }) == AiFail::Broken);
+    TEST_ASSERT(fail({ { "before", R"({"type":"auth_status","isAuthenticating":false})" } }) == AiFail::None);   // it may say this first
     TEST_ASSERT(fail({ { "done", "" } }) == AiFail::Broken);   // it ended without a word
     TEST_ASSERT(fail({ { "again", "1" } }) == AiFail::Broken);   // a second answer
     TEST_ASSERT(fail({ { "stop_reason", "refusal" } }) == AiFail::Refused && fail({ { "stop_reason", "max_tokens" } }) == AiFail::CutOff);
@@ -446,6 +486,29 @@ void testCodeAccount() {
         TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find(word) != std::string::npos && d.questions() == before && d.file("in").find("private") == std::string::npos);
         TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None && d.questions() == before + 1);
     }
+    // Updated and signed in with another account in one step, or updated while CppDesk was closed: the check itself shows nobody anything
+    const std::string other = R"({"email":"work@example.com","subscriptionType":"team"})";
+    d.play({ { "version", "2.1.355" }, { "account", other } });
+    u = d.ask(aiQuestion("private"));
+    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && u.say.find("address") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.355");
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    d.start(d.ai->choice());
+    d.play({ { "version", "2.1.356" }, { "account", other } });
+    u = d.ask(aiQuestion("private"));
+    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.356");
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    // Credits that the check of an update hears of are shown too, and belong to that account only
+    d.play({ { "version", "2.1.357" }, { "account", other }, { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } });
+    u = d.ask(aiQuestion("private"));
+    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("paid credits") != std::string::npos && d.file("in").find("private") == std::string::npos);
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None && d.ai->claudeCode().who.find("paid credits") != std::string::npos);
+    d.play({ { "version", "2.1.357" } });
+    u = d.ask(aiQuestion("?"));
+    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("paid credits") == std::string::npos && d.ai->claudeCode().who.find("me@example.com") != std::string::npos && d.ai->claudeCode().who.find("paid credits") == std::string::npos);
+    d.play({ { "version", "2.1.357" }, { "account", other } });
+    d.ai->claudeCodeOff();
+    TEST_ASSERT(d.turnOn().who.find("paid credits") == std::string::npos);
+
     // An update is checked first, with a question that is not the person's
     d.play({ { "version", "2.1.360" } });
     TEST_ASSERT(d.turnOn().on && d.ai->choice().claudeCode == "2.1.360");
@@ -497,6 +560,60 @@ void testCodeEnds() {
         d.ai->claudeCodeOff();
         TEST_ASSERT(!d.ai->claudeCode().working && aiWait([&] { return d.running() == 0; }, 3000) && !d.ai->ready());
     }
+    {   // Cancel ends the check, and what was on stays on
+        CodeDesk d;
+        d.play({ { "hang", "start" } });
+        TEST_ASSERT(d.ai->checkClaudeCode() && aiWait([&] { return d.running() == 1; }));
+        d.ai->stopClaudeCodeCheck();
+        TEST_ASSERT(!d.ai->claudeCode().working && !d.ai->claudeCode().on && aiWait([&] { return d.running() == 0; }, 3000) && !d.ai->ready());
+        d.play({});
+        TEST_ASSERT(d.turnOn().on);
+        d.play({ { "hang", "start" } });
+        TEST_ASSERT(d.ai->checkClaudeCode() && aiWait([&] { return d.running() == 1; }));
+        d.ai->stopClaudeCodeCheck();
+        const AiClaudeCode code = d.ai->claudeCode();
+        TEST_ASSERT(!code.working && code.on && !code.who.empty() && code.fail == AiFail::None && d.ai->way() == AiWay::Account && aiWait([&] { return d.running() == 0; }, 3000));
+        d.play({});
+        TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    }
+    ai::AiAsk big = aiQuestion("?", ai::Subject::OtherComputer);
+    big.turns.back().picture = ai::AiPicture{ std::vector<uint8_t>(2000000, 1), 4, 4 };   // more than a pipe holds
+    {
+        CodeDesk d;
+        TEST_ASSERT(d.turnOn().on);
+        d.play({ { "reads", "start" }, { "child", "1" } });   // it stops reading in the middle
+        TEST_ASSERT(d.ai->ask(big) && aiWait([&] { return d.running() == 2; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        d.ai->stop(7);
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+        d.ai->takeUpdates();
+        d.play({ { "floods", "1" }, { "child", "1" } });
+        const auto u = d.ask(aiQuestion("?"));
+        TEST_ASSERT(u.fail != AiFail::None && !u.say.empty() && aiWait([&] { return d.running() == 0; }, 3000));
+        ai::detail::claudeCodeStartSecondsForTest = 1;
+        for (const CodePlay& silent : { CodePlay{ { "reads", "nothing" }, { "child", "1" } }, CodePlay{ { "hang", "start" } } }) {   // no word from it
+            d.play(silent);
+            const auto s = d.ask(aiQuestion("?"));
+            TEST_ASSERT(s.fail == AiFail::Program && s.say.find("did not answer") != std::string::npos && aiWait([&] { return d.running() == 0; }, 3000));
+        }
+        ai::detail::claudeCodeStartSecondsForTest = 60;
+    }
+#if defined(__linux__)
+    {   // What left its group cannot be ended, but nothing waits for it
+        CodeDesk d;
+        TEST_ASSERT(d.turnOn().on);
+        d.play({ { "reads", "start" }, { "child", "away" } });
+        TEST_ASSERT(d.ai->ask(big) && aiWait([&] { return d.running() == 2; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        d.ai->stop(7);
+        d.ai->takeUpdates();
+        d.play({});
+        bool answered = false;
+        TEST_ASSERT(d.ai->ask(aiQuestion("?")) && aiWait([&] { for (auto& n : d.ai->takeUpdates()) answered |= n.done && n.fail == AiFail::None; return answered; }, 5000));
+        TEST_ASSERT(d.running() == 1);
+        for (const std::string& pid : codeLines(d.file("pids"))) if (codeRuns(std::stol(pid))) kill(static_cast<pid_t>(std::stol(pid)), SIGKILL);
+    }
+#endif
     TEST_ASSERT(!std::filesystem::exists("claude-code"));
 }
 
@@ -508,6 +625,8 @@ void testCodeSource() {
         const std::string text = aiFileText(e.path());
         for (const char* never : { "Sign in with Claude", "Continue with Claude", "credentials.json", ".claude/", ".claude\\", "\".claude\"", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" }) TEST_ASSERT(text.find(never) == std::string::npos);
     }
+#else
+    std::cout << "[SKIPPED] testCodeSource: this build does not know where the source is" << std::endl;
 #endif
 }
 
@@ -520,6 +639,8 @@ void testAskAiClaudeCode() {
     testCodeWorkFolder();
     testCodeQuestion();
     testCodeWrongStart();
+    testCodeAsAdmin();
+    testCodeAddress();
     testCodeFaults();
     testCodeAccount();
     testCodeEnds();
