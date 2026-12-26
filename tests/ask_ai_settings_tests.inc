@@ -573,14 +573,15 @@ void testAiKeyKeptNotUsable() {
     TEST_ASSERT(t.b.click("sett_ai_claude") && t.ai->chosen.maker == Maker::OpenAI);
 }
 
+struct Redirect {
+    std::streambuf *out, *err, *clog;
+    explicit Redirect(std::streambuf* to) : out(std::cout.rdbuf(to)), err(std::cerr.rdbuf(to)), clog(std::clog.rdbuf(to)) {}
+    ~Redirect() { std::cout.rdbuf(out); std::cerr.rdbuf(err); std::clog.rdbuf(clog); }
+};
+
 // The whole way of a key, and every place it could turn up in
 void testAiKeyNowhere() {
     std::ostringstream log;
-    struct Redirect {
-        std::streambuf *out, *err, *clog;
-        explicit Redirect(std::streambuf* to) : out(std::cout.rdbuf(to)), err(std::cerr.rdbuf(to)), clog(std::clog.rdbuf(to)) {}
-        ~Redirect() { std::cout.rdbuf(out); std::cerr.rdbuf(err); std::clog.rdbuf(clog); }
-    };
     std::string drawn, files;
     bool gotKey = false;
     {
@@ -612,6 +613,99 @@ void testAiKeyNowhere() {
     TEST_ASSERT(gotKey && drawn.find("Key ending in 6789") != std::string::npos && files.find("ai_openai_model") != std::string::npos);
     for (const std::string* place : { &drawn, &files }) TEST_ASSERT(place->find("TEST") == std::string::npos && place->find("sk-proj-") == std::string::npos);
     TEST_ASSERT(log.str().find("TESTabcdef") == std::string::npos && log.str().find("TEST_abcdef") == std::string::npos && log.str().find("sk-") == std::string::npos);
+}
+
+// The same with the real service and HTTPS client, and a maker that says the key back in its answers and errors
+void testAiKeyNowhereReal() {
+    const auto holdsPart = [](const std::string& bytes, const std::string& key) {   // 12 characters of it are enough
+        for (size_t at = key.find("TEST"); at + 12 <= key.size(); ++at) if (aiHoldsKey(bytes, key.substr(at, 12))) return true;
+        return false;
+    };
+    TEST_ASSERT(holdsPart("..." + kOpenAiKey.substr(kOpenAiKey.size() - 12), kOpenAiKey) && !holdsPart("sk-proj-", kOpenAiKey));
+    for (const Maker maker : { Maker::OpenAI, Maker::Claude }) {
+        const bool claude = maker == Maker::Claude;
+        const std::string key = claude ? kClaudeKey : kOpenAiKey;
+        std::atomic<bool> refuse{ false };
+        AiServer* at = nullptr;
+        AiServer server([&](socket_t s) {
+            const auto whole = [&](const std::string& status, const std::string& body) {
+                aiSay(s, "HTTP/1.1 " + status + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+            };
+            if (refuse) whole("401 Unauthorized\r\nX-Key: " + key, "{\"error\":{\"type\":\"" + key + "\",\"code\":\"" + key + "\",\"message\":\"Wrong key: " + key + "\"}}");
+            else if (at->seen().back().starts_with("GET")) whole("200 OK", "{\"data\":[]}");
+            else aiSay(s, kAiStream + aiChunk(aiPiece(maker, "It is " + key + " or " + key.substr(0, 20))) + aiChunk(aiPiece(maker, key.substr(20) + " there")) + aiChunk(aiEnd(maker)) + "0\r\n\r\n");
+        });
+        at = &server;
+        cppdesk::ai::setTestServer(server.at.port);
+        AiFolder keys;
+        std::ostringstream log;
+        std::string found;   // drawn, the settings, the answers and what is said about them
+        bool worked = false, sealed = false;
+        {
+            const Redirect redirect(log.rdbuf());
+            const PrivateClipboard clipboard;
+            UiBench b(5629, "dashboard_light");
+            auto own = cppdesk::ai::systemAiService({}, keys.path);
+            cppdesk::ai::AiService* const ai = own.get();
+            b.app->setAiService(std::move(own));
+            const auto look = [&] {
+                b.shell.clock += 1000;
+                b.app->onTick();
+                found += b.settle() + configText(b.id) + ai->setup(maker).say;
+            };
+            const auto test = [&] {
+                if (!ClipboardManager::setClipboardUtf8(key)) return false;
+                b.click("field_ai_key");
+                b.app->onText("\x16");
+                look();
+                const bool done = b.click("sett_ai_test") && aiWait([&] { return !ai->setup(maker).working; });
+                look();
+                return done;
+            };
+            const auto ask = [&](AiFail want) {
+                cppdesk::ai::AiAsk a = aiQuestion("What is this?", cppdesk::ai::Subject::OtherComputer);
+                a.turns.back().picture = cppdesk::ai::AiPicture{ { 'p', 'n', 'g' }, 1, 1 };
+                bool done = false;
+                if (!ai->ask(std::move(a))) return false;
+                return aiWait([&] {
+                    for (const auto& u : ai->takeUpdates()) {
+                        found += u.moreText + u.say;
+                        done = u.done && u.fail == want;
+                    }
+                    return done;
+                });
+            };
+            b.app->openAiSettings();
+            look();
+            if (claude) b.click("sett_ai_claude");
+            look();
+            worked = test() && ai->setup(maker).saved && ask(AiFail::None);
+            refuse = true;
+            worked = worked && ask(AiFail::KeyWrong) && test() && ai->setup(maker).fail == AiFail::KeyWrong && ai->setup(maker).saved;
+            b.id.resetSettingsToDefault();
+            look();
+            for (const auto& f : keys.files()) {
+                sealed = true;
+                found += aiFileText(f);
+            }
+            ai->removeAccount(maker);
+            worked = worked && aiWait([&] { return !ai->setup(maker).working; }) && !ai->setup(maker).saved;
+            look();
+        }
+        cppdesk::ai::setTestServer(0);
+        TEST_ASSERT(worked && server.seen().size() == 4 && found.find("[key removed]") != std::string::npos);
+#if defined(_WIN32)
+        TEST_ASSERT(sealed);
+#else
+        TEST_ASSERT(!sealed);   // without a keyring it is only in memory
+#endif
+        TEST_ASSERT(!holdsPart(found, key) && !holdsPart(log.str(), key));
+        for (const std::string& r : server.seen()) {   // in its header, once, and nowhere else
+            const std::string bearer = "Bearer " + key;
+            const size_t is = r.find(bearer);
+            TEST_ASSERT(is != std::string::npos && !holdsPart(r.substr(0, is) + r.substr(is + bearer.size()), key));
+        }
+    }
 }
 
 #if defined(_WIN32)
@@ -909,6 +1003,7 @@ void testAskAiSettings() {
     testAiServiceBusy();
     testAiKeyKeptNotUsable();
     testAiKeyNowhere();
+    testAiKeyNowhereReal();
 #if defined(_WIN32)
     testAiClipboardBusy();
 #endif
