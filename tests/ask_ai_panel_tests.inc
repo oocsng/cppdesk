@@ -187,7 +187,7 @@ void testAskFirstTime() {
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
     s.ai->codeOffered = true;
     s.ai->chosen.claudeCode = "2.1.354";
-    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_send") && s.ai->asked.empty());   // nothing to ask
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_drop_picture") && s.click("ask_send") && s.ai->asked.empty());   // nothing to ask
     size_t asked = 0;
     for (const auto& w : ways) {
         s.ai->chosen.maker = w.maker;
@@ -237,16 +237,17 @@ struct SeeCanvas : ui::RecordingCanvas {
 
 void testAskPictureInPanel() {
     AskBench s(5704);
-    TEST_ASSERT(s.click("sess_deskpal") && !s.b.has("ask_drop_picture") && s.click("ask_plus") && s.b.has("askm_part") && s.b.click("askm_screen"));
-    SeeCanvas see;
-    s.b.app->render(see, s.b.w, s.b.h, 0.016);
-    const std::vector<uint8_t> shown = see.px;
+    TEST_ASSERT(s.click("sess_deskpal") && s.b.has("ask_drop_picture"));
     std::string ops = s.b.settle();
     TEST_ASSERT(drawsText(ops, "Office's screen") && picked(s.b) && s.ai->asked.empty());
     TEST_ASSERT(s.ask("What is this?"));
     const cppdesk::ai::AiAsk sent = s.ai->asked.back();
     TEST_ASSERT(sent.subject == cppdesk::ai::Subject::OtherComputer && sent.appFacts.empty() && sent.turns.size() == 1);
     TEST_ASSERT(sent.turns[0].question == "What is this?" && sent.turns[0].untrusted.empty() && sent.turns[0].picture && sent.turns[0].picture->w == 1920);
+    s.b.app->onGraphicsLost();
+    SeeCanvas see;
+    s.b.app->render(see, s.b.w, s.b.h, 0.016);
+    const std::vector<uint8_t> shown = see.px;
 #if defined(_WIN32)
     int w = 0, h = 0;
     const std::vector<uint8_t> went = readPng(sent.turns[0].picture->png, w, h);   // what was seen is what goes, only smaller
@@ -256,30 +257,25 @@ void testAskPictureInPanel() {
 #endif
     TEST_ASSERT(!s.b.has("ask_drop_picture") && drawsText(s.b.settle(), "Office's screen"));   // it went with that question, which shows it
     s.answer("A blue screen.");
-    TEST_ASSERT(drawsPart(s.b.settle(), "The last picture goes along again."));
+    TEST_ASSERT(!drawsPart(s.b.settle(), "The last picture goes along again."));
 
-    // Taken again after the screen changed, and its cross leaves it out
+    // Its cross leaves it out, and "+" adds it again; a second picture does not send the first again
+    TEST_ASSERT(s.click("ask_drop_picture") && !s.b.has("ask_drop_picture"));
     TEST_ASSERT(addToAsk(s.b, "screen") && picked(s.b));
     std::vector<uint8_t> other(1920u * 1080u * 4u, 200);
     s.b.net->injectViewerFrameForTest(other, 1920, 1080);
     s.b.app->onFrameReady();
     s.b.settle();
-    s.b.shell.clock += 1500;
-    ops = s.tick();
-    TEST_ASSERT(drawsPart(ops, "The screen has changed since."));
-    TEST_ASSERT(s.click("ask_new_picture"));
-    s.b.shell.clock += 1500;
-    TEST_ASSERT(!drawsPart(s.tick(), "The screen has changed since."));
-    TEST_ASSERT(s.click("ask_drop_picture") && !s.b.has("ask_drop_picture"));
-
-    // A second picture: the first one is not sent again
-    s.b.net->injectViewerFrameForTest(std::vector<uint8_t>(1920u * 1080u * 4u, 0), 1920, 1080);
-    s.b.app->onFrameReady();
-    s.b.settle();
-    TEST_ASSERT(addToAsk(s.b, "screen") && drawsPart(s.b.settle(), "This picture is black."));
     TEST_ASSERT(s.ask("And now?"));
     const auto& turns = s.ai->asked.back().turns;
     TEST_ASSERT(turns.size() == 2 && !turns[0].picture && turns[0].question == "What is this?\n[earlier picture]" && turns[0].answer == "A blue screen." && turns[1].picture);
+    s.answer("White.");
+
+    // A black screen goes without a picture
+    s.b.net->injectViewerFrameForTest(std::vector<uint8_t>(1920u * 1080u * 4u, 0), 1920, 1080);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.ask("Black?") && !s.ai->asked.back().turns.back().picture.has_value());
 }
 
 void testAskTalk() {
@@ -344,7 +340,7 @@ void testAskTalk() {
         TEST_ASSERT(s.ask("Q" + std::to_string(i)));
         s.answer("A" + std::to_string(i));
     }
-    TEST_ASSERT(s.ai->asked.back().turns.size() == 10 && s.ai->asked.back().turns.back().question == "Q11" && s.ai->asked.back().turns.front().question == "Q2");
+    TEST_ASSERT(s.ai->asked.back().turns.size() == 10 && s.ai->asked.back().turns.back().question == "Q11" && s.ai->asked.back().turns.front().question.starts_with("Q2"));
 
     // Settings is beside the panel, and no box out of sight has the keyboard
     TEST_ASSERT(s.click("field_ask_question") && s.ask("Key?"));
@@ -594,12 +590,12 @@ void testAskKeepsWhatWasWritten() {
     s.b.shell.held.clear();
     s.b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
 
-    // The cross drops the earlier picture, and the page says so
+    // The cross drops the screen picture for this talk
     TEST_ASSERT(addToAsk(s.b, "screen") && s.click("ask_send"));
     s.answer("Yes.");
-    TEST_ASSERT(drawsText(s.b.settle(), "The last picture goes along again.") && s.click("ask_drop_picture"));
+    TEST_ASSERT(!drawsText(s.b.settle(), "The last picture goes along again.") && s.click("ask_drop_picture"));
     ops = s.b.settle();
-    TEST_ASSERT(drawsText(ops, "No picture goes along.") && !drawsText(ops, "The last picture goes along again."));
+    TEST_ASSERT(!s.b.has("ask_drop_picture") && !drawsText(ops, "The last picture goes along again."));
     TEST_ASSERT(s.ask("Without?") && std::none_of(s.ai->asked.back().turns.begin(), s.ai->asked.back().turns.end(), [](const auto& t) { return t.picture.has_value(); }));
     s.answer("Fine.");
 
@@ -866,7 +862,7 @@ void testAskNothingReachesThem() {
     s.b.app->onTick();
     s.b.settle();
 
-    // Esc ends it, with and without a box begun; the panel is back and has no picture
+    // Esc ends it, with and without a box begun; the panel is back and has no new chosen part
     for (bool begun : { false, true }) {
         TEST_ASSERT(addToAsk(s.b, "part"));
         if (begun) {
@@ -875,18 +871,28 @@ void testAskNothingReachesThem() {
         }
         tourKey(s.b, VK_ESCAPE);
         if (begun) s.b.app->onMouseButton(MouseButtonId::Left, false, 500.0f, 400.0f);
-        s.b.settle();
-        TEST_ASSERT(s.b.has("field_ask_question") && !picked(s.b));
+        const std::string afterEsc = s.b.settle();
+        TEST_ASSERT(s.b.has("field_ask_question") && afterEsc.find("Part of ") == afterEsc.rfind("Part of "));
     }
     TEST_ASSERT(inputAt(s.host, 300) == 0);
 
-    // A visitor connects while a picture is being made: it is there when they have left, and not before
-    TEST_ASSERT(addToAsk(s.b, "screen") && s.b.app->askMakingForTest());
+    // A visitor connects while a picture is being made on Send: nothing goes, nothing is shown, and the words come back after they leave
+    s.b.net->injectViewerFrameForTest(flat(3840, 2160, 80, 120, 160), 3840, 2160);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    s.b.shell.clock += 1000;
+    TEST_ASSERT(s.b.click("field_ask_question"));
+    s.b.app->onText("Private while making");
+    s.b.settle();
+    const size_t askedBeforeGuest = ai->asked.size();
+    TEST_ASSERT(s.b.click("ask_send") && s.b.app->askMakingForTest());
     s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD);
     TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askMakingForTest(); }, 3000));
-    TEST_ASSERT(drawsText(s.b.settle(), kAskGuest) && !picked(s.b) && !s.b.app->askImageForTest());
+    TEST_ASSERT(ai->asked.size() == askedBeforeGuest && drawsText(s.b.settle(), kAskGuest) && !picked(s.b) && !s.b.app->askImageForTest());
     s.b.app->showGuestForTest("");
-    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return picked(s.b); }, 3000) && s.b.app->askImageForTest() && s.b.click("ask_drop_picture"));
+    s.b.app->onTick();
+    TEST_ASSERT(drawsText(s.b.settle(), "Private while making") && s.b.click("field_ask_question"));
+    s.b.app->onText("\x01\b");
     s.b.settle();
 
     // The link drops and comes back: the talk is still there. The session ends: it is gone.
@@ -920,7 +926,12 @@ void testAskNothingReachesThem() {
     TEST_ASSERT(f.b.app->panelOpen() && !drawsPart(f.tick(), "lost?") && f.b.has("field_ask_question"));
 
     // The picture that was not sent goes with the session, also when the panel is closed
-    TEST_ASSERT(addToAsk(f.b, "screen") && f.b.app->askImageForTest() && f.click("sess_deskpal") && f.b.app->askImageForTest());
+    TEST_ASSERT(addToAsk(f.b, "part"));
+    f.b.app->onMouseButton(MouseButtonId::Left, true, 300.0f, 200.0f);
+    f.b.moveTo(500.0f, 350.0f);
+    f.b.app->onMouseButton(MouseButtonId::Left, false, 500.0f, 350.0f);
+    f.b.settle();
+    TEST_ASSERT(f.b.app->askImageForTest() && f.click("sess_deskpal") && f.b.app->askImageForTest());
     f.b.app->showViewerStateForTest(ViewerConnectionState::Error);
     f.tick();
     TEST_ASSERT(!f.b.app->askImageForTest());
@@ -978,18 +989,19 @@ void testAskTwoSessions() {
     b.app->onTick();
     TEST_ASSERT(drawsPart(b.settle(), "Answer of B"));
 
-    // Left while its picture is being made: that picture is for nobody
+    // Left while its picture is being made on Send: it does not go into another talk
     b.net->injectViewerFrameForTest(flat(3840, 2160, 90, 60, 30), 3840, 2160);
     b.app->onFrameReady();
     b.settle();
-    TEST_ASSERT(addToAsk(b, "screen") && !picked(b));
+    const size_t askedBeforeSwitch = ai->asked.size();
+    TEST_ASSERT(ask("Picture for B") && b.app->askMakingForTest());
 
-    // Back again: its own question, nothing of the other
+    // Back again: its own question, nothing of the other, and B's picture did not send into A
     TEST_ASSERT(click("tab_chip_1") && serve(la, ha, first));
     if (!b.has("field_ask_question")) click("sess_deskpal");
     ops = b.settle();
     TEST_ASSERT(drawsPart(ops, "Question of A") && !drawsPart(ops, "of B"));
-    TEST_ASSERT(fixHWait([&] { b.app->onTick(); return !b.app->askMakingForTest(); }, 3000) && !picked(b));
+    TEST_ASSERT(fixHWait([&] { b.app->onTick(); return !b.app->askMakingForTest(); }, 3000) && ai->asked.size() == askedBeforeSwitch);
 
     // Closed while it waits
     TEST_ASSERT(ask("Second of A") && ai->busy);
@@ -1001,7 +1013,7 @@ void testAskTwoSessions() {
     TEST_ASSERT(serve(lb, hb, second) && !ai->busy && ai->stopped.back() == closed);
     if (!b.has("field_ask_question")) click("sess_deskpal");
     ops = b.settle();
-    TEST_ASSERT(drawsPart(ops, "Answer of B") && !drawsPart(ops, "of A") && !b.has("ask_drop_picture"));
+    TEST_ASSERT(drawsPart(ops, "Answer of B") && !drawsPart(ops, "of A"));
 
     // Started again by the user: another PC may answer there, so the talk does not go along
     b.app->connectTo("127.0.0.1:" + std::to_string(lb.port));   // while it is connected this only goes back to it
@@ -1209,7 +1221,7 @@ void testAskSignInAgain() {
         if (picture) {
             TEST_ASSERT(addToAsk(s.b, "screen"));
         } else {
-            TEST_ASSERT(addToAsk(s.b, "message"));
+            TEST_ASSERT(s.click("ask_drop_picture") && addToAsk(s.b, "message"));
             s.type("Error 42");
         }
         TEST_ASSERT(s.ask("What is this?"));

@@ -243,6 +243,7 @@ public:
     float askScrollForTest() { return panelTalk().scroll; }
     bool askImageForTest() const { return !askImages_.empty(); }
     bool askMakingForTest() const { return askMaking_.valid(); }
+    uint32_t askPacksForTest() const { return askPacks_; }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
 
     // Tray and notifications.
@@ -1076,16 +1077,27 @@ private:
         std::string question, message, details, answer;
         AskShot     shot;                                // the picture itself only of the newest one
         int         picW = 0, picH = 0;
+        std::optional<std::pair<int, int>> mouse;        // in pixels of shot.pic
         bool        unfinished = false;
         uint32_t    no = 0;                              // in its talk, from 1
+    };
+    struct AskPending {                                  // a question waiting for its screen picture to be packed
+        std::string question, message, details;
+        bool        again = false;
+        bool        keyOut = false;
+        std::optional<ui::Point> mouseNorm;
     };
     enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
     struct AskTalk {
         uint64_t             number = 0;                 // for the service; never used twice
         std::vector<AskTurn> turns;
         bool                 running = false, stopping = false;
+        bool                 screenOn = true;            // in a session: the other screen goes along by itself until crossed off
         std::string          question, message;          // in the boxes
-        AskShot              shot;
+        AskShot              shot;                       // a chosen part or prepared picture
+        AskShot              lastShot;                   // the last packed whole screen, reused while unchanged
+        std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
+        std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
         bool                 messageOpen = false;        // its box is there
         bool                 details = false;
         std::string          detailsText;
@@ -1107,8 +1119,10 @@ private:
     std::map<uint32_t, AskTalk> askTalks_;               // by session tab
     uint64_t                askNumbers_ = 0;
     uint32_t                askShots_ = 0;
+    uint32_t                askPacks_ = 0;
     std::future<AskShot>    askMaking_;                  // the picture being cut and packed
     uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
+    bool                    askMakingForSend_ = false;   // true: send pendingSend when askMaking_ finishes
     std::map<uint32_t, std::pair<ui::ImageId, bool>> askImages_;   // the small pictures, by the number of their shot; bool: drawn in this frame
     enum class AskMenu : uint8_t { Maker, Disconnect, Plus, Model };
     AskMenu                 askMenu_ = AskMenu::Maker;
@@ -1138,6 +1152,9 @@ private:
     bool askLocked() const;                              // somebody is connected to this PC: nothing of the talks is shown
     bool askEnded() const;                               // the session is over
     void sendAsk(uint32_t key, bool again = false);      // again: the last question once more, whatever is in the box
+    void finishSendAsk(uint32_t key, AskPending p, AskShot shot);
+    void cancelPendingSend(AskTalk& t);
+    bool askHasFrame() const;
     void sendTyped(uint32_t key);                        // Send, or Enter in the box
     void stopAsk(uint32_t key);
     void dropTalk(uint32_t key);
@@ -1155,7 +1172,7 @@ private:
     void endChoosing();
     bool askMouse(MouseButtonId btn, bool down, float x, float y);   // true: taken
     void askMove(float x, float y);
-    std::vector<std::string> askNotes(const AskTalk& t) const;       // what was not said yet
+    std::vector<std::string> askNotes(uint32_t key, const AskTalk& t) const;   // what was not said yet
     void drawAskPage(const UiRect& area);
     const ui::ImageId* askSmall(const AskShot& s);
     std::string askShotName(const AskShot& s) const;

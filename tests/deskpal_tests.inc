@@ -150,7 +150,7 @@ void testDeskpalTalks() {
     TEST_ASSERT(s.click("sess_deskpal") && s.b.has("ask_plus") && s.click("ask_row_0"));
     TEST_ASSERT(drawsText(s.b.settle(), "Explain what I see") && s.ai->asked.empty() && s.click("ask_send") && s.ai->asked.size() == 1);
     TEST_ASSERT(s.ai->asked[0].subject == cppdesk::ai::Subject::OtherComputer && s.ai->asked[0].appFacts.empty());
-    TEST_ASSERT(drawsText(s.b.settle(), "Answering"));
+    TEST_ASSERT(drawsText(s.b.settle(), "Looking at Office"));
     s.answer("A desktop.");
     s.type("Half a thought");
     s.b.app->switchTabForTest(ActiveTab::Dashboard);
@@ -561,6 +561,89 @@ void testDeskpalLooks() {
     }
 }
 
+// Box 1: the other screen goes along by itself, with mouse position, unchanged reuse, black/missing skipped, notes first, Stop while making
+void testDeskpalAutoScreen() {
+    // 1. Notes first: screen is on in a session, shown as "Office's screen" with cross; nothing packed or sent before OK
+    {
+        AskBench s(5826, "session_view", false);
+        TEST_ASSERT(s.click("sess_deskpal"));
+        std::string ops = s.b.settle();
+        TEST_ASSERT(s.b.has("ask_drop_picture") && drawsText(ops, "Office's screen") && s.b.app->askPacksForTest() == 0);
+        // Move mouse over the middle of the remote picture (contentWidth=896, stage top=44..800, 1920x1080 aspect fit inside 896x756 -> 896x504 centered at y=44+126=170..674)
+        s.b.moveTo(448.0f, 422.0f);
+        TEST_ASSERT(!s.ask("What is here?") && s.ai->asked.empty() && s.b.app->askPacksForTest() == 0);
+        ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, kAskPictureNote) && s.b.has("ask_ok"));
+        TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == 1 && s.b.app->askPacksForTest() == 1);
+        const auto& t0 = s.ai->asked[0].turns[0];
+        TEST_ASSERT(t0.picture && t0.picture->w == 1920 && t0.picture->h == 1080);
+        TEST_ASSERT(t0.mouse && std::abs(t0.mouse->first - 960) <= 4 && std::abs(t0.mouse->second - 540) <= 4);
+        ops = s.answer("A screen.");
+        TEST_ASSERT(!drawsPart(ops, "The last picture goes along again."));
+
+        // 2. Unchanged screen: reused without packing anew
+        TEST_ASSERT(s.ask("Still the same?") && s.b.app->askPacksForTest() == 1);
+        TEST_ASSERT(s.ai->asked.back().turns.back().picture && s.ai->asked.back().turns.back().picture->w == 1920);
+        s.answer("Yes.");
+
+        // 3. Changed screen: packed anew
+        s.b.net->injectViewerFrameForTest(flat(1920, 1080, 180, 140, 100), 1920, 1080);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.ask("And now?") && s.b.app->askPacksForTest() == 2);
+        s.answer("Changed.");
+
+        // 4. Cross turns it off for this talk until "+" -> "Office's screen" adds it again
+        TEST_ASSERT(s.click("ask_drop_picture") && !s.b.has("ask_drop_picture"));
+        TEST_ASSERT(s.ask("No picture please") && !s.ai->asked.back().turns.back().picture.has_value());
+        TEST_ASSERT(!s.ai->asked.back().turns.back().mouse.has_value());
+        ops = s.answer("Okay.");
+        TEST_ASSERT(s.click("ask_plus"));
+        TEST_ASSERT(drawsText(s.b.settle(), "Office's screen") && s.click("askm_screen") && s.b.has("ask_drop_picture"));
+        TEST_ASSERT(s.ask("Back again?") && s.ai->asked.back().turns.back().picture.has_value());
+        s.answer("Yes.");
+    }
+
+    // 5. No picture yet or black picture: goes without it and bubble does not claim one
+    for (const bool black : { false, true }) {
+        AskBench s(5827, black ? "session_view" : "session_waiting");
+        s.b.app->showViewerStateForTest(ViewerConnectionState::Connected);
+        if (black) {
+            s.b.net->injectViewerFrameForTest(flat(1920, 1080, 0, 0, 0), 1920, 1080);
+            s.b.app->onFrameReady();
+        }
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Anything?"));
+        TEST_ASSERT(!s.ai->asked.back().turns.back().picture.has_value());
+        s.answer("Nothing.");
+        TEST_ASSERT(s.click("ask_drop_picture"));   // remove box chip so only the bubble would draw "Office's screen"
+        TEST_ASSERT(!drawsText(s.b.settle(), "Office's screen"));
+    }
+
+    // 6. Stop while the picture is being made (async): nothing sent, words come back into the box
+    {
+        UiSession s(5828);
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(3840, 2160, 80, 110, 140), 3840, 2160);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.app->onText("Wait a moment");
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.settle();
+        TEST_ASSERT(ai->asked.empty() && s.b.app->askMakingForTest() && s.b.has("ask_stop"));
+        TEST_ASSERT(s.b.click("ask_stop"));
+        s.b.settle();
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askMakingForTest(); }, 3000));
+        TEST_ASSERT(ai->asked.empty() && drawsText(s.b.settle(), "Wait a moment"));
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -577,4 +660,5 @@ void testDeskpal() {
     testDeskpalTourWithAi();
     testDeskpalSnapshots();
     testDeskpalLooks();
+    testDeskpalAutoScreen();
 }

@@ -8394,6 +8394,7 @@ void AppUi::onMouseMove(float x, float y) {
         !network_.pendingIncomingRequest().active) {
         float nx = 0.0f, ny = 0.0f;
         if (mapCanvasPointToNormalized(x, y, nx, ny)) {
+            if (AskTalk* t = sessionTalk()) t->lastMouseNorm = ui::Point{ nx, ny };
             if (whiteboardActive_) {
                 if (mouseLeftDown_) {
                     network_.whiteboardManager().addStrokePoint(nx, ny);
@@ -8654,6 +8655,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     if (activeTab_ == ActiveTab::RemoteSession && !network_.pendingIncomingRequest().active) {
         float nx = 0.0f, ny = 0.0f;
         if (mapCanvasPointToNormalized(x, y, nx, ny)) {
+            if (AskTalk* t = sessionTalk()) t->lastMouseNorm = ui::Point{ nx, ny };
             if (focusedField_ != FocusedField::ChatInput || !insideDrawer) {
                 focusedField_ = FocusedField::RemoteCanvas;
             }
