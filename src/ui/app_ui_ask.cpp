@@ -65,18 +65,6 @@ std::string detailsOf(const SystemDiagnosticsPayload& d) {
 
 constexpr float kAskToEnd = 1.0e6f;   // scroll: as far as it goes
 
-bool sameNormRect(const UiRect& a, const UiRect& b) {
-    return std::abs(a.left - b.left) < 1.0e-4f && std::abs(a.top - b.top) < 1.0e-4f &&
-           std::abs(a.right - b.right) < 1.0e-4f && std::abs(a.bottom - b.bottom) < 1.0e-4f;
-}
-
-bool sameSample(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-    if (a.empty() || a.size() != b.size()) return false;
-    size_t other = 0;
-    for (size_t i = 0; i < a.size(); ++i) other += std::abs(int(a[i]) - int(b[i])) > 24;
-    return other * 20 <= a.size();   // a clock or a cursor does not count
-}
-
 // Calls found(start, end, place) for every "[id]" that is exactly the id of a place
 template <class F> void eachPlace(const std::string& text, F found) {
     for (size_t at = text.find('['); at != std::string::npos; at = text.find('[', at + 1)) {
@@ -344,7 +332,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
             if (!shot.pic.png.empty()) screen = shot.pic;
             ai::fitPictures(screen, ownPics, maxBytes);
             if (screen) shot.pic = std::move(*screen);
-            return AskPrepared{ std::move(shot), std::move(ownPics), false };
+            return AskPrepared{ std::move(shot), std::move(ownPics) };
         });
         if (snapshotFrozen_) {
             askMaking_.wait();
@@ -372,12 +360,6 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         finishOrShrink({});
         return;
     }
-    const std::vector<uint8_t> nowSample = askSample(whole);
-    if (!t.lastShot.pic.png.empty() && t.lastShot.what == AskWhat::Screen && sameNormRect(t.lastShot.part, whole) && sameSample(nowSample, t.lastShot.sample)) {
-        AskShot reused = t.lastShot.black ? AskShot{} : t.lastShot;
-        finishOrShrink(std::move(reused));
-        return;
-    }
 
     const bool old = showRewindScrubber_ && rewindFrozen_;
     const std::vector<uint8_t>& px = old ? rewindCachedFrameBgra_ : frameBufferBgra_;
@@ -385,7 +367,6 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     AskShot shot;
     shot.what = AskWhat::Screen;
     shot.part = whole;
-    shot.sample = nowSample;
     shot.no = ++askShots_;
     ++askPacks_;
     std::vector<ai::AiPicture> ownPics;
@@ -411,7 +392,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
                 if (screen) shot.pic = std::move(*screen);
             }
         }
-        return AskPrepared{ std::move(shot), std::move(ownPics), true };
+        return AskPrepared{ std::move(shot), std::move(ownPics) };
     });
     if (snapshotFrozen_) {
         askMaking_.wait();
@@ -985,7 +966,7 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
         shot.sourceBgra = std::move(bgra);
         shot.sourceW = w;
         shot.sourceH = h;
-        return AskPrepared{ std::move(shot), {}, false };
+        return AskPrepared{ std::move(shot), {} };
     });
     if (snapshotFrozen_) {
         askMaking_.wait();
@@ -1016,7 +997,7 @@ void AppUi::askPictureMade() {
             for (size_t i = 0; i < p.own.size(); ++i) p.own[i].pic = std::move(prepared.ownPics[i]);
         }
         if (shot.pic.png.empty() || shot.black) shot = {};
-        else if (prepared.cacheLastShot) t.lastShot = shot;
+        else if (shot.what == AskWhat::Screen && shot.hidden.empty()) t.lastShot = shot;
         finishSendAsk(at->first, std::move(p), std::move(shot));
         return;
     }

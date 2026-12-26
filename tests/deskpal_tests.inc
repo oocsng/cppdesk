@@ -581,16 +581,34 @@ void testDeskpalAutoScreen() {
         ops = s.answer("A screen.");
         TEST_ASSERT(!drawsPart(ops, "The last picture goes along again."));
 
-        // 2. Unchanged screen: reused without packing anew
-        TEST_ASSERT(s.ask("Still the same?") && s.b.app->askPacksForTest() == 1);
-        TEST_ASSERT(s.ai->asked.back().turns.back().picture && s.ai->asked.back().turns.back().picture->w == 1920);
-        s.answer("Yes.");
+        // 2. Small change (430 x 120 message box on 1920 x 1080, ~2.5%): never reused as stale, sent bytes hold the new rectangle
+        std::vector<uint8_t> withBox = flat(1920, 1080, 120, 120, 120);
+        s.b.net->injectViewerFrameForTest(withBox, 1920, 1080);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.ask("Before message?") && s.b.app->askPacksForTest() == 2);
+        const std::vector<uint8_t> beforePng = s.ai->asked.back().turns.back().picture->png;
+        s.answer("Clean screen.");
+        for (int y = 480; y < 600; ++y) {
+            for (int x = 745; x < 1175; ++x) {
+                uint8_t* p = &withBox[(static_cast<size_t>(y) * 1920 + static_cast<size_t>(x)) * 4];
+                p[0] = 20; p[1] = 230; p[2] = 240; p[3] = 255;
+            }
+        }
+        s.b.net->injectViewerFrameForTest(withBox, 1920, 1080);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.ask("What does this message mean?") && s.b.app->askPacksForTest() == 3);
+        const std::vector<uint8_t> afterPng = s.ai->asked.back().turns.back().picture->png;
+        const std::vector<uint8_t> expectedPng = cppdesk::ai::makePicture(withBox.data(), 1920, 1080, { 0.0f, 0.0f, 1.0f, 1.0f }, cppdesk::ai::kPictureLongSide).png;
+        TEST_ASSERT(afterPng != beforePng && afterPng == expectedPng);
+        s.answer("A warning box.");
 
-        // 3. Changed screen: packed anew
+        // 3. Another whole-frame change: packed anew
         s.b.net->injectViewerFrameForTest(flat(1920, 1080, 180, 140, 100), 1920, 1080);
         s.b.app->onFrameReady();
         s.b.settle();
-        TEST_ASSERT(s.ask("And now?") && s.b.app->askPacksForTest() == 2);
+        TEST_ASSERT(s.ask("And now?") && s.b.app->askPacksForTest() == 4);
         s.answer("Changed.");
 
         // 4. Cross turns it off for this talk until "+" -> "Office's screen" adds it again

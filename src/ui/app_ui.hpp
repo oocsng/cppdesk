@@ -1141,7 +1141,7 @@ private:
         bool                 screenOn = true;            // in a session: the other screen goes along by itself until crossed off
         std::string          question, message;          // in the boxes
         AskShot              shot;                       // a chosen part or prepared picture
-        AskShot              lastShot;                   // the last packed whole screen, reused while unchanged
+        AskShot              lastShot;                   // the last packed whole screen, for the small preview
         std::vector<AskOwnPic> own;                      // pictures from this PC attached to the draft
         std::string          ownSay;                     // why an own picture was refused, or "At most 4 pictures."
         std::deque<AskQueued> queue;                     // up to 5 questions queued while an answer runs
@@ -1181,7 +1181,6 @@ private:
     struct AskPrepared {
         AskShot shot;
         std::vector<ai::AiPicture> ownPics;              // shrunk own pictures, when fitPictures ran
-        bool cacheLastShot = false;
     };
     std::future<AskPrepared> askMaking_;                 // the picture being cut, packed, or shrunk
     uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
