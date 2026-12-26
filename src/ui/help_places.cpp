@@ -136,6 +136,8 @@ const std::vector<HelpPlace>& helpPlaces() {
           { "internet", "problem", "check", "fail", "trouble", "not", "work", "working" }, sett, P::Network, "", { "sett_ping_btn" }, false },
         { "glide", "Move the mouse to another computer", "Glide: push the pointer past the edge of the screen.",
           { "glide", "pointer", "cursor" }, sett, P::Glide, "", { "sett_page_glide" }, false },
+        { "ai_helper", "AI helper", "Add your OpenAI or Claude key to ask an AI.",
+          { "ai", "openai", "claude", "chatgpt", "gpt", "api", "key", "assistant", "ask", "question" }, sett, P::AiHelper, "", { "sett_page_ai" }, false },
 #ifdef _WIN32   // these settings exist only there
         { "lock", "Lock this computer after a session", "Locks the screen when the other person leaves.",
           { "locked", "disconnect" }, sett, P::Access, "Incoming connections", { "sett_lock_disc" }, false },

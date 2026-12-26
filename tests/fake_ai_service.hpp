@@ -11,6 +11,7 @@ struct FakeAiService : cppdesk::ai::AiService {
 
     cppdesk::ai::AiChoice chosen;
     cppdesk::ai::AiSetup setups[2];             // by Maker
+    bool usable[2] = { true, true };            // false with saved: a key is kept, but it cannot be asked with
     std::vector<cppdesk::ai::AiModel> list{ { "model-a", "Model A" }, { "model-b", "Model B" } };
     std::vector<cppdesk::ai::AiUpdate> updates;   // what the next takeUpdates() hands out
     cppdesk::ai::AiUsage used;
@@ -20,6 +21,8 @@ struct FakeAiService : cppdesk::ai::AiService {
     std::vector<uint64_t> stopped;
     bool busy = false;                          // a question runs; ends with say(..., done)
     bool said = false;                          // some of its answer has come
+    bool refuseTest = false;                    // testKey() cannot start
+    bool testedEurope = false;                  // given with the last of them
     int listed = 0;                             // calls of listModels()
     uint64_t talk = 0;
     bool isBlocked = false;
@@ -47,22 +50,31 @@ struct FakeAiService : cppdesk::ai::AiService {
         s.fail = fail;
         s.say = cppdesk::ai::failText(fail, m);
         if (fail != cppdesk::ai::AiFail::None) return;
-        s.saved = true;
+        s.saved = usable[static_cast<int>(m)] = true;
         s.kept = kept;
+        s.say = "Key accepted.";   // the words of the real one
+        if (kept == cppdesk::ai::Kept::UntilClose) s.say += " There is no safe place for it on this PC, so it is gone when CppDesk closes.";
+        if (kept == cppdesk::ai::Kept::OldKeyLeft) s.say += " It could not be saved and is gone when CppDesk closes. An older key may still be saved on this PC and is then used again after a restart: use Remove.";
+        if (m == Maker::OpenAI) chosen.europe = testedEurope;
         const std::string& key = tested.back();
         s.keyEnd = key.substr(key.size() < 4 ? 0 : key.size() - 4);
         chosen.maker = m;
     }
 
-    bool ready() const override { return chosen.way == cppdesk::ai::Way::Account ? chatGpt.state == cppdesk::ai::SignIn::Done : setups[static_cast<int>(chosen.maker)].saved; }
+    bool ready() const override {
+        if (chosen.way == cppdesk::ai::Way::Account) return chatGpt.state == cppdesk::ai::SignIn::Done;
+        return setups[static_cast<int>(chosen.maker)].saved && usable[static_cast<int>(chosen.maker)];
+    }
     cppdesk::ai::AiChoice choice() const override { return chosen; }
     void choose(const cppdesk::ai::AiChoice& c) override { chosen = c; }
     bool testKey(Maker m, cppdesk::ai::Secret key, bool europe) override {
         auto& s = setups[static_cast<int>(m)];
-        if (isBlocked || s.working) return false;
+        if (isBlocked || s.working || refuseTest) return false;
         tested.emplace_back(key.view());
-        if (m == Maker::OpenAI) chosen.europe = europe;
+        testedEurope = europe;
         s.working = true;
+        s.fail = cppdesk::ai::AiFail::None;
+        s.say.clear();
         return true;
     }
     bool listModels() override {

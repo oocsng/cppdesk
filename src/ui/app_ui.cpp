@@ -1134,6 +1134,7 @@ void AppUi::drawFrame(float width, float height) {
         drawLinkConnectModal(width, height, linkConnectModalAnimT_);
     }
 
+    if (ai_) drawAiVisitCard(width, height);
     // Floating Capsule Toast
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
@@ -1526,6 +1527,7 @@ void AppUi::drawSidebar(float height) {
         for (const auto& [id, label, icon, page] : pages) {
             rows.push_back({ id, label, icon, 0, settingsPage_ == page, [this, p = page]() { openSettingsPage(p); } });
         }
+        if (ai_) rows.push_back({ "sett_page_ai", "AI helper", UiIcon::Chat, 0, settingsPage_ == SettingsPage::AiHelper, [this]() { openSettingsPage(SettingsPage::AiHelper); } });
     }
 
     drawUserRow(height);
@@ -4111,7 +4113,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
     const float start = bounds.top + std::min(20.0f, bounds.height() * 0.03f) - settingsScrollOffset_;
     float y = start;
     settingsJumpY_.reset();
-    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide" };
+    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide", "AI helper" };
     drawText(titles[static_cast<size_t>(settingsPage_)], { x, y, rx, y + 38.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     y += 56.0f;
     switch (settingsPage_) {
@@ -4120,6 +4122,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         case SettingsPage::Access:       drawSettingsAccess(x, rx, y); break;
         case SettingsPage::Network:      drawSettingsNetwork(x, rx, y); break;
         case SettingsPage::Glide:        drawGlideSettings(x, rx, y); break;
+        case SettingsPage::AiHelper:     drawSettingsAi(x, rx, y); break;
     }
     if (alpha < 0.995f) canvas_->popOpacity();
     canvas_->popClip();
@@ -4156,7 +4159,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         fillRoundRect(settingsScrollThumbRect_, 3.0f, withAlpha(COL_TEXT_MUTED, (hot ? 0.75f : 0.35f) * alpha));
     }
 
-    if (settingsPage_ == SettingsPage::PictureSound && (pickOpen_ || pickAnimT_ >= 0.005f)) {
+    if ((settingsPage_ == SettingsPage::PictureSound || settingsPage_ == SettingsPage::AiHelper) && (pickOpen_ || pickAnimT_ >= 0.005f)) {
         drawPopoverMenu(pickValues_, pickAt_.right, pickAt_.bottom + 4.0f, true, pickOpen_, pickAnimT_, bounds.right, bounds.bottom, "sett_pick");
     }
 
@@ -8703,6 +8706,10 @@ void AppUi::onCharInput(char16_t ch) {
         return;
     }
 
+    if (focusedField_ == FocusedField::AiKey) {
+        aiKeyChar(ch);
+        return;
+    }
     std::string* target = activeFocusedTextBuffer();
     if (!target) return;
 
@@ -10278,6 +10285,7 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
+    tickAi();
     // Only the window locks, and not during a session. An unattended PC still answers, so it can be updated from afar.
     if (latestUpdateInfo_.mandatory && !updateLockLifted_ && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
         showUpdateRequiredModal_ = true;

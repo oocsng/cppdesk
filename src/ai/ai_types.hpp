@@ -26,6 +26,7 @@ struct AiChoice {
     bool openAiKey = false, claudeKey = false;   // a key is kept from an earlier run: only then is it looked for at the start
     bool chatGpt = false;                        // the same for a ChatGPT sign-in
     std::string planModel;                       // as openAiModel, with the ChatGPT account
+    bool operator==(const AiChoice&) const = default;
 };
 
 struct AiPicture {

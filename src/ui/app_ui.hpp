@@ -21,6 +21,7 @@
 #include "host_permissions.hpp"
 #include "../net/updater.hpp"
 #include "glide.hpp"
+#include "../ai/ai_service.hpp"
 
 #include <string>
 #include <vector>
@@ -62,7 +63,7 @@ enum class ActiveTab : uint8_t {
     Fleet         = 3     // "Group control": a grid of paired PCs
 };
 
-enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide };
+enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide, AiHelper };
 
 enum class FocusedField : uint8_t {
     None            = 0,
@@ -99,7 +100,8 @@ enum class FocusedField : uint8_t {
     FileBrowserNewDir  = 32,
     FileBrowserRename  = 33,
     DisplayName        = 34,
-    HelpSearch         = 35
+    HelpSearch         = 35,
+    AiKey              = 36   // has no text buffer: see aiKeyChar
 };
 
 enum class DrawerTab : uint8_t {
@@ -225,6 +227,13 @@ public:
     void openHelp();
     void showPlace(const std::string& id);   // a HelpPlace; an unknown id does nothing
 
+    // The AI helper (app_ui_ai_settings.cpp). Without a service the app shows nothing of it.
+    void setAiService(std::unique_ptr<ai::AiService> service);
+    bool aiReady() const;                    // set up, and nobody is connected to this PC
+    void openAiSettings();
+    bool aiNoteSeen(ai::Maker maker, ai::Way way) const;   // the line that says who gets a question
+    void setAiNoteSeen(ai::Maker maker, ai::Way way);
+
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
     NotificationManager* notifications() const { return notificationMgr_.get(); }
@@ -251,9 +260,14 @@ public:
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
-    void showGuestForTest(const std::string& name) {
+    bool clipboardHeldForTest() const { return aiClipHold_.has_value(); }
+    const std::string& keyOffClipboardForTest() const { return aiKeyHash_; }
+    static bool takeOffClipboardForTest(const std::string& text) { return takeOffClipboard(text); }
+    void showGuestForTest(const std::string& name, uint8_t permissions = PERM_ALL, bool paired = false) {   // no name: they left
         snapshotHostStatus_.emplace();
-        snapshotHostStatus_->active = true;
+        snapshotHostStatus_->active = !name.empty();
+        snapshotHostStatus_->permissions = permissions;
+        snapshotHostStatus_->paired = paired;
         snapshotHostStatus_->viewerHostname = name;
     }
 
@@ -395,6 +409,7 @@ private:
     void drawSettingsPictureSound(float x, float rx, float& y);
     void drawSettingsAccess(float x, float rx, float& y);
     void drawSettingsNetwork(float x, float rx, float& y);
+    void drawSettingsAi(float x, float rx, float& y);
     void saveNetworkSettings();
     void saveWindowTitles();
     void commitDisplayName();                       // normalises displayNameEdit_ and saves it when it changed
@@ -963,6 +978,37 @@ private:
         float settingsScroll = 0.0f, sideScroll = 0.0f;
         bool drawer = false, gridSelect = false;
     } tourReturn_;
+
+    // The AI helper
+    std::unique_ptr<ai::AiService> ai_;
+    void tickAi();                                       // from onTick
+    void onAiUpdate(const ai::AiUpdate& u);              // a piece of an answer, for the talk it names
+    bool aiPageOpen() const { return ai_ && activeTab_ == ActiveTab::Settings && settingsPage_ == SettingsPage::AiHelper; }
+    void holdClipboard(bool hold);
+    void keepOffClipboard(const std::string& text);      // this text is never sent
+    static bool takeOffClipboard(const std::string& text);   // false: it may still be there
+    void aiKeyChar(char16_t ch);                         // the key box: only a paste gets in, and nothing out
+    void pasteAiKey();
+    void testAiKey();
+    void forgetAiKey();                                  // the one in the box, and what was said about it
+    void showAiMaker(ai::Maker maker);
+    void drawAiVisitCard(float width, float height);
+    ai::Secret              aiKey_;                      // pasted; stays until it was accepted, because a maker shows a key once
+    ai::Maker               aiShown_ = ai::Maker::OpenAI;   // the maker on the page; the one in use once it has a key
+    bool                    aiEurope_ = false;           // for the key in the box, else for the one that is saved
+    bool                    aiTesting_ = false;          // the key in the box is being tested
+    bool                    aiAccepted_ = false;         // it was, since the page or its maker was opened
+    bool                    aiListed_ = false;           // the models were asked for since their menu was opened
+    bool                    aiListSaid_[2] = {};         // by maker: what the service says is about that, not about a key
+    std::string             aiKeyNote_;                  // about the last paste
+    bool                    aiKeyNoteBad_ = false;
+    std::string             aiKeyHash_;                  // SHA-256 of the last key that was on the clipboard
+    bool                    aiPageWasOpen_ = false;
+    struct ClipboardPause {};                            // shortcut: does nothing until ClipboardManager::Pause takes its place
+    std::optional<ClipboardPause> aiClipHold_;           // while there is one, no copied text goes to or comes from any session
+    uint64_t                aiClipLookMs_ = 0;
+    bool                    aiVisitorHadInput_ = false;  // this visit: not paired, and may use mouse and keyboard
+    bool                    aiVisitCard_ = false;
 
     // The Help panel, and the place it shows: a tour of one step
     bool                    showHelp_ = false;

@@ -344,6 +344,7 @@ CppDeskWindow::CppDeskWindow(IdentityManager& identity, NetworkEngine& network, 
     liveToken_->w = this;
     shell_ = std::make_unique<WinShell>(*this);
     app_ = std::make_unique<AppUi>(identity_, network_, *shell_, autoConnectTarget);
+    app_->setAiService(ai::systemAiService(identity_.settings().ai));
 
     // Network callbacks arrive on worker threads; hand them to the UI thread as window messages.
     std::shared_ptr<LiveToken> token = liveToken_;
