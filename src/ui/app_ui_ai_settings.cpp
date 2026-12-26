@@ -59,7 +59,10 @@ bool AppUi::aiReady() const { return ai_ && ai_->ready() && !ai_->blocked() && !
 void AppUi::openAiSettings() {
     if (!ai_) return;
     closeHelp();
+    if (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
+    showFileDrawer_ = false;   // it would lie over the page
     switchTab(ActiveTab::Settings);
+    focusedField_ = FocusedField::None;
     openSettingsPage(SettingsPage::AiHelper);
     shell_->invalidate();
 }
@@ -116,8 +119,6 @@ void AppUi::tickAi() {
     if (!(identity_.settings().ai == choice)) changeSettings([&](AppSettings& s) { s.ai = choice; });
     for (const ai::AiUpdate& u : ai_->takeUpdates()) onAiUpdate(u);
 }
-
-void AppUi::onAiUpdate(const ai::AiUpdate&) {}   // the panel's
 
 void AppUi::holdClipboard(bool hold) {
     if (hold) aiClipHold_.emplace();
