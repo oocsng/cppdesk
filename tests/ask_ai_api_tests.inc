@@ -456,7 +456,7 @@ void testAiServiceKeys() {
 
     // A refused key is forgotten, the one from before stays
     d.answer({ 401, { "{\"error\":{\"type\":\"authentication_error\",\"message\":\"" + kAiKey + "\"}}" }, {}, {}, false });
-    TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey + "BAD" }, false) && !d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false) && d.settled(AiMaker::Claude));
+    TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey + "BAD" }, false) && d.settled(AiMaker::Claude));
     const auto s = d.ai->setup(AiMaker::Claude);
     TEST_ASSERT(s.saved && s.fail == AiFail::KeyWrong && s.say == ai::failText(AiFail::KeyWrong, AiMaker::Claude) && s.keyEnd == kAiKey.substr(kAiKey.size() - 4));
     // One that may only ask is a good one
@@ -466,6 +466,7 @@ void testAiServiceKeys() {
     d.answer({ 200, { "{\"data\":[]}" }, {}, {}, true });
     const size_t before = d.net->count();
     TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey + "3333" }, false) && aiWait([&] { return d.net->count() > before; }));
+    TEST_ASSERT(!d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false));   // one at a time
     d.ai->block(true);
     TEST_ASSERT(d.settled(AiMaker::Claude) && d.ai->setup(AiMaker::Claude).keyEnd == "2222" && d.ai->setup(AiMaker::Claude).fail == AiFail::Stopped);
     TEST_ASSERT(!d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false) && !d.ai->listModels() && !d.ai->ask(aiQuestion("?")) && d.ai->ready());
