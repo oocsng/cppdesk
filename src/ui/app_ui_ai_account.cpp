@@ -104,4 +104,36 @@ void AppUi::drawChatGptAccount(float x, float rx, float& y) {
     drawGroup("Do you have a ChatGPT plan?", rows, x, rx, y);
 }
 
+// OpenAI's guidelines for apps want this said in a window of its own after the first sign-in, and never again
+bool AppUi::planWindowOpen() const {
+    return aiPageOpen() && !someoneOnThisDesk() && !guiding() && ai_->way() == ai::Way::Account && ai_->account().state == ai::SignIn::Done && !identity_.settings().aiPlanSaid;
+}
+
+void AppUi::closePlanWindow() {
+    if (planWindowOpen()) changeSettings([](AppSettings& s) { s.aiPlanSaid = true; });
+    shell_->invalidate();
+}
+
+void AppUi::drawPlanWindow(float width, float height) {
+    const float t = glideTo("gpt_plan_window", planWindowOpen() ? 100.0f : 0.0f) * 0.01f;
+    if (t < 0.01f || someoneOnThisDesk()) return;
+    fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(0, 0, 0, 0.30f * t));
+    clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "gpt_plan_scrim", [this]() { closePlanWindow(); }, false });
+    const float w = 440.0f, h = 178.0f;
+    const UiRect card = { (width - w) * 0.5f, (height - h) * 0.5f, (width + w) * 0.5f, (height + h) * 0.5f };
+    clickRegions_.push_back({ card, "gpt_plan_absorb", []() {}, false });
+    const float scale = 0.96f + 0.04f * t;
+    canvas_->setTransform(ui::Transform2D::scale(scale, scale, card.centerX(), card.centerY()));
+    canvas_->pushOpacity(t);
+    drawCardSurface(card, 18.0f, 1.0f);
+    const float x = card.left + 26.0f, rx = card.right - 26.0f, top = card.top + 22.0f;
+    drawText("You're using your ChatGPT plan", { x, top, rx, top + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+    drawText("What you ask the AI helper now uses your ChatGPT plan.", { x, top + 36.0f, rx, top + 56.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText("You can manage your usage in ChatGPT settings.", { x, top + 58.0f, rx, top + 78.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawButton("gpt_plan_ok", { rx - 100.0f, card.bottom - 56.0f, rx, card.bottom - 22.0f }, "Got it", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
+               [this]() { closePlanWindow(); }, ui::FontRole::Small);
+    canvas_->popOpacity();
+    canvas_->setTransform(ui::Transform2D::identity());
+}
+
 } // namespace cppdesk

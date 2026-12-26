@@ -23,10 +23,10 @@ void testAiChoicesAreKept() {
         std::filesystem::remove(id.configFilePath(), ec);
         id.loadOrCreate();
         AppSettings s = id.settings();
-        TEST_ASSERT(s.ai == cppdesk::ai::AiChoice{} && s.aiNotesSeen == 0 && !s.aiPictureNoteSeen);
+        TEST_ASSERT(s.ai == cppdesk::ai::AiChoice{} && s.aiNotesSeen == 0 && !s.aiPictureNoteSeen && !s.aiPlanSaid);
         s.ai = { Maker::Claude, Way::Account, "model-o\nwelcome_seen=0", "model-c", true, true, true, true, "model-p" };
         s.aiNotesSeen = 5;
-        s.aiPictureNoteSeen = true;
+        s.aiPictureNoteSeen = s.aiPlanSaid = true;
         id.updateSettings(s);
     }
     {
@@ -34,9 +34,9 @@ void testAiChoicesAreKept() {
         id.loadOrCreate();
         const AppSettings s = id.settings();
         TEST_ASSERT(s.ai.maker == Maker::Claude && s.ai.way == Way::Account && s.ai.claudeModel == "model-c" && s.ai.openAiModel.starts_with("model-o"));
-        TEST_ASSERT(s.ai.europe && s.ai.openAiKey && s.ai.claudeKey && s.ai.chatGpt && s.ai.planModel == "model-p" && s.aiNotesSeen == 5 && s.aiPictureNoteSeen);
+        TEST_ASSERT(s.ai.europe && s.ai.openAiKey && s.ai.claudeKey && s.ai.chatGpt && s.ai.planModel == "model-p" && s.aiNotesSeen == 5 && s.aiPictureNoteSeen && s.aiPlanSaid);
         id.resetSettingsToDefault();   // the keys are still there, so where they are stays known; what was said is said again
-        TEST_ASSERT(id.settings().ai == s.ai && id.settings().aiNotesSeen == 0 && !id.settings().aiPictureNoteSeen);
+        TEST_ASSERT(id.settings().ai == s.ai && id.settings().aiNotesSeen == 0 && !id.settings().aiPictureNoteSeen && id.settings().aiPlanSaid);
         std::filesystem::remove(id.configFilePath(), ec);
     }
 }

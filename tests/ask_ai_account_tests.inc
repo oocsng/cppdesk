@@ -5,7 +5,10 @@ namespace {
 using cppdesk::ai::SignIn;
 
 struct AccountBench : AiBench {
-    explicit AccountBench(uint64_t instance) : AiBench(instance) {
+    explicit AccountBench(uint64_t instance, bool planSaid = true) : AiBench(instance) {
+        AppSettings s = b.id.settings();
+        s.aiPlanSaid = planSaid;
+        b.id.updateSettings(s);
         ai->offered = true;
         tick();
     }
@@ -97,6 +100,42 @@ void testAccountVisit() {
     TEST_ASSERT(drawsText(t.tick(), "Someone controlled this PC. Replace your AI key and sign out of ChatGPT if you do not trust them."));
 }
 
+// OpenAI asks for it: once, after the first sign-in
+void testAccountPlanSaid() {
+    const std::string title = "You're using your ChatGPT plan";
+    for (const char* way : { "gpt_plan_ok", "gpt_plan_scrim", "Esc" }) {
+        AccountBench t(5635, false);
+        UiBench& b = t.b;
+        TEST_ASSERT(!drawsText(t.tick(), title));
+        t.ai->chatGpt.state = SignIn::IsThisYou;
+        TEST_ASSERT(!drawsText(t.tick(), title) && b.click("sett_gpt_yes"));
+        std::string ops = t.tick();
+        TEST_ASSERT(drawsText(ops, title) && b.has("gpt_plan_ok") && ops.find("ChatGPT settings") != std::string::npos && wordsFit(ops) && !b.id.settings().aiPlanSaid);
+        // Not for a visitor, who cannot take it away either
+        b.app->showGuestForTest("Someone");
+        TEST_ASSERT(!drawsText(b.frame(), title) && !b.has("gpt_plan_ok"));
+        b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+        TEST_ASSERT(!drawsText(t.tick(), title) && !b.id.settings().aiPlanSaid);
+        b.app->showGuestForTest("");
+        b.app->openAiSettings();
+        TEST_ASSERT(drawsText(t.tick(), title));
+        if (way == std::string("Esc")) b.app->onKey(KeyEvent{ VK_ESCAPE, 0x01, true, false });
+        else if (way == std::string("gpt_plan_ok")) TEST_ASSERT(b.click(way));
+        else {   // beside the window
+            b.app->onMouseButton(MouseButtonId::Left, true, 640.0f, 780.0f);
+            b.app->onMouseButton(MouseButtonId::Left, false, 640.0f, 780.0f);
+        }
+        TEST_ASSERT(!drawsText(t.tick(), title) && !b.has("gpt_plan_ok") && b.id.settings().aiPlanSaid && b.has("sett_gpt_out"));
+        // Not again after the next sign-in, nor after a reset of the settings
+        b.id.resetSettingsToDefault();
+        t.ai->signOut();
+        t.tick();
+        t.ai->chatGpt.state = SignIn::IsThisYou;
+        t.tick();
+        TEST_ASSERT(b.click("sett_gpt_yes") && !drawsText(t.tick(), title) && t.ai->chosen.way == Way::Account);
+    }
+}
+
 // Every state in the smallest windows with the largest text
 void testAccountFits() {
     WideCanvas wide;
@@ -127,5 +166,6 @@ void testAskAiAccount() {
     testAccountSignIn();
     testAccountOrKey();
     testAccountVisit();
+    testAccountPlanSaid();
     testAccountFits();
 }

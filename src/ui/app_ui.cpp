@@ -1104,6 +1104,7 @@ void AppUi::drawFrame(float width, float height) {
     if (hwAccelModalAnimT_ > 0.004f) {
         drawHwAccelRestartModal(width, height, hwAccelModalAnimT_);
     }
+    if (ai_) drawPlanWindow(width, height);
 
     // Session Recording Player Sheet Modal
     if (recordingPlayerModalAnimT_ > 0.004f) {
@@ -8137,7 +8138,7 @@ bool AppUi::anyModalActive(bool besidesPlayer) const {
            (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
            runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
-           showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
+           planWindowOpen() || showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
 }
 
 bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const {
@@ -9178,6 +9179,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             if (showHwAccelRestartModal_) {
                 showHwAccelRestartModal_ = false;
                 shell_->invalidate();
+                return;
+            }
+            if (planWindowOpen()) {
+                closePlanWindow();
                 return;
             }
             if (showRecordingPlayer_) {

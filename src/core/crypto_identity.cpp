@@ -689,6 +689,8 @@ bool IdentityManager::loadOrCreate() {
                 try { settings_.aiNotesSeen = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 15)); } catch (...) {}
             } else if (key == "ai_picture_note_seen") {
                 settings_.aiPictureNoteSeen = val == "1";
+            } else if (key == "ai_plan_said") {
+                settings_.aiPlanSaid = val == "1";
             } else if (key == "sidebar_collapsed") {
                 settings_.sidebarCollapsed = (val == "1" || val == "true");
             } else if (key == "reduce_motion") {
@@ -958,6 +960,7 @@ bool IdentityManager::save() const {
         out << "ai_chatgpt_kept=" << (settings_.ai.chatGpt ? 1 : 0) << "\n";
         out << "ai_notes_seen=" << static_cast<int>(settings_.aiNotesSeen) << "\n";
         out << "ai_picture_note_seen=" << (settings_.aiPictureNoteSeen ? 1 : 0) << "\n";
+        out << "ai_plan_said=" << (settings_.aiPlanSaid ? 1 : 0) << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";
         out << "text_size=" << static_cast<int>(settings_.textSize) << "\n";
         out << "target_fps=" << static_cast<int>(clampTargetFps(settings_.targetFps)) << "\n";
@@ -1358,12 +1361,13 @@ void IdentityManager::updateSettings(const AppSettings& newSettings) {
 void IdentityManager::resetSettingsToDefault() {
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
-        const bool localRelay = settings_.localRelay, welcomeSeen = settings_.welcomeSeen;
+        const bool localRelay = settings_.localRelay, welcomeSeen = settings_.welcomeSeen, planSaid = settings_.aiPlanSaid;
         const ai::AiChoice ai = settings_.ai;
         settings_ = AppSettings{};
         settings_.ai = ai;                   // its keys are not in this file and stay
         settings_.localRelay = localRelay;   // a reset must not open a port the user closed
         settings_.welcomeSeen = welcomeSeen;
+        settings_.aiPlanSaid = planSaid;     // the login stays too, so there is no first sign-in to come
         relayServerAddr_ = settings_.relayServer;
     }
     totpManager_.clear();
