@@ -107,10 +107,11 @@ void AppUi::tickAi() {
     aiPageWasOpen_ = open;
     if (open && !aiClipHold_) {
         holdClipboard(true);
-    } else if (!open && aiClipHold_ && shell_->nowMs() - aiClipLookMs_ >= 500) {
+    } else if (!open && aiClipHold_ && shell_->nowMs() - aiClipLookMs_ >= (aiClipUnread_ < 5 ? 500u : 10000u)) {   // each look at a program that hangs takes a moment
         aiClipLookMs_ = shell_->nowMs();
         bool unread = false;
         const WipedText clip{ ClipboardManager::getClipboardUtf8(unread) };
+        aiClipUnread_ = unread ? aiClipUnread_ + 1 : 0;
         if (!unread && !looksLikeApiKey(clip.s) && CryptoUtils::sha256Hex(clip.s) != aiKeyHash_) holdClipboard(false);
     }
     if (!open || !pickOpen_ || pickId_ != "sett_ai_model") aiListed_ = false;

@@ -1028,6 +1028,7 @@ private:
     bool                    aiPageWasOpen_ = false;
     std::optional<ClipboardManager::Pause> aiClipHold_;  // while there is one, no copied text goes to or comes from any session
     uint64_t                aiClipLookMs_ = 0;
+    int                     aiClipUnread_ = 0;           // looks in a row that found it busy
     bool                    aiVisitorHadInput_ = false;  // this visit: not paired, and may use mouse and keyboard
     bool                    aiVisitCard_ = false;
 

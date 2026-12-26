@@ -615,31 +615,77 @@ void testAiKeyNowhere() {
 }
 
 #if defined(_WIN32)
+// Another program that has the clipboard open, until this ends. Needs a PrivateClipboard.
+struct ClipboardHog {
+    const HDESK desk = CreateDesktopW(L"cppdesk_test", nullptr, nullptr, 0, GENERIC_ALL, nullptr);   // for a window beside the user's
+    std::promise<bool> held;
+    std::promise<void> release;
+    std::thread holder;
+    ClipboardHog() {
+        holder = std::thread([this] {
+            SetThreadDesktop(desk);
+            const HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+            const bool open = w && OpenClipboard(w);
+            held.set_value(open);
+            release.get_future().wait();
+            if (open) CloseClipboard();
+            if (w) DestroyWindow(w);
+        });
+        TEST_ASSERT(desk && held.get_future().get());
+    }
+    ~ClipboardHog() {
+        release.set_value();
+        holder.join();
+        CloseDesktop(desk);
+    }
+};
+
 // Another program has the clipboard open: the page must not say that the key is gone from it
 void testAiClipboardBusy() {
     const PrivateClipboard clipboard;
-    const HDESK desk = CreateDesktopW(L"cppdesk_test", nullptr, nullptr, 0, GENERIC_ALL, nullptr);   // for a window beside the user's
-    TEST_ASSERT(desk && ClipboardManager::setClipboardUtf8(kOpenAiKey));
-    std::promise<bool> held;
-    std::promise<void> release;
-    std::thread holder([&] {
-        SetThreadDesktop(desk);
-        const HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
-        const bool open = w && OpenClipboard(w);
-        held.set_value(open);
-        release.get_future().wait();
-        if (open) CloseClipboard();
-        if (w) DestroyWindow(w);
-    });
-    TEST_ASSERT(held.get_future().get());
-    TEST_ASSERT(!AppUi::takeOffClipboardForTest(kOpenAiKey));
-    release.set_value();
-    holder.join();
+    TEST_ASSERT(ClipboardManager::setClipboardUtf8(kOpenAiKey));
+    {
+        const ClipboardHog hog;
+        TEST_ASSERT(!AppUi::takeOffClipboardForTest(kOpenAiKey));
+    }
     TEST_ASSERT(ClipboardManager::getClipboardUtf8() == kOpenAiKey);
     TEST_ASSERT(AppUi::takeOffClipboardForTest(kOpenAiKey) && ClipboardManager::getClipboardUtf8().empty());
     ClipboardManager::setClipboardUtf8("something newer");
     TEST_ASSERT(AppUi::takeOffClipboardForTest(kOpenAiKey) && ClipboardManager::getClipboardUtf8() == "something newer");
-    CloseDesktop(desk);
+}
+#elif defined(__linux__)
+// Another program that owns the clipboard and never answers, until this ends
+struct ClipboardHog {
+    Display* const peer = XOpenDisplay(nullptr);
+    ClipboardHog() {
+        XSetSelectionOwner(peer, XInternAtom(peer, "CLIPBOARD", 0), XCreateSimpleWindow(peer, DefaultRootWindow(peer), 0, 0, 1, 1, 0, 0, 0), CurrentTime);
+        XSync(peer, 0);
+    }
+    ~ClipboardHog() { XCloseDisplay(peer); }
+};
+#endif
+
+#if defined(_WIN32) || defined(__linux__)
+// A program that hangs has the clipboard, and each look waits for it: after a few they are rare. A key may be there, so the pause stays.
+void testAiClipboardHung() {
+#if defined(__linux__)
+    if (!X11Clipboard::instance().available()) return;
+#endif
+    AiBench t(5619);
+    TEST_ASSERT(ClipboardManager::setClipboardUtf8("not a key"));
+    {
+        const ClipboardHog hog;
+        TEST_ASSERT(t.b.click("sett_page_glide"));
+        for (int i = 0; i < 7; ++i) {
+            t.tick();
+            TEST_ASSERT(t.b.app->clipboardHeldForTest());
+        }
+    }
+    TEST_ASSERT(ClipboardManager::setClipboardUtf8("something else"));
+    t.tick();
+    TEST_ASSERT(t.b.app->clipboardHeldForTest());   // not looked at yet
+    t.tick(10000);
+    TEST_ASSERT(!t.b.app->clipboardHeldForTest());
 }
 #endif
 
@@ -849,6 +895,9 @@ void testAskAiSettings() {
     testAiKeyTakenBack();
     testAiKeyTakenBackReal();
     testAiHoldsClipboard();
+#if defined(_WIN32) || defined(__linux__)
+    testAiClipboardHung();
+#endif
     testAiPageLeft();
     testAiPageStopsSessions();
     testAiPastedKeyBlocked();
