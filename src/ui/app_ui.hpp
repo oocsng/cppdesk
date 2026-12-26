@@ -1068,6 +1068,7 @@ private:
     struct AiSwitchAsk {
         std::string           words;
         std::function<void()> go;
+        bool                  focusGo = false;   // Cancel has focus at first; Tab / Shift+Tab switch between Cancel and Go on
     };
     std::optional<AiSwitchAsk> aiSwitchAsk_;
     std::optional<std::pair<ai::Maker, std::optional<ai::Way>>> aiReplaceOk_;   // already confirmed for this target

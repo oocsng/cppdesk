@@ -170,7 +170,7 @@ void testAskButton() {
     TEST_ASSERT(s.click("sess_deskpal") && s.b.has("field_ask_question") && s.b.has("ask_plus"));
     TEST_ASSERT(s.click("sess_deskpal") && !s.b.has("field_ask_question"));
 
-    s.ai->setups[0].saved = false;   // no key: the choice of an AI, and that leads to Settings
+    s.ai->setups[0].saved = s.ai->setups[1].saved = false;   // no key: the choice of an AI, and that leads to Settings
     s.b.settle();
     TEST_ASSERT(s.click("sess_deskpal") && !s.b.has("field_ask_question") && s.click("ask_connect"));
     TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && s.b.has("sett_ai_openai"));

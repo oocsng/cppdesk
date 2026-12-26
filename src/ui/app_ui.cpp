@@ -8789,7 +8789,7 @@ void AppUi::onMouseWheel(int delta) {
 
 void AppUi::onCharInput(char16_t ch) {
     if (shortcutHeld_ != 0 || askChoosing_) return;   // the letter of Ctrl+Alt+C, where the layout has one, is not for the chat box
-    if (showUpdateRequiredModal_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
+    if (showUpdateRequiredModal_ || aiSwitchAsk_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
         return;
     }
     if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas) {
@@ -9008,6 +9008,28 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         return;
     }
+    if (aiSwitchAsk_) {
+        if (!isDown) return;
+        if (vk == VK_ESCAPE) {
+            aiSwitchAsk_.reset();
+            guideKeyHeld_ = VK_ESCAPE;
+            shell_->invalidate();
+        } else if (vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+            aiSwitchAsk_->focusGo = !aiSwitchAsk_->focusGo;
+            shell_->invalidate();
+        } else if (vk == VK_RETURN && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+            guideKeyHeld_ = VK_RETURN;
+            if (aiSwitchAsk_->focusGo) {
+                auto go = std::move(aiSwitchAsk_->go);
+                aiSwitchAsk_.reset();
+                if (go) go();
+            } else {
+                aiSwitchAsk_.reset();
+            }
+            shell_->invalidate();
+        }
+        return;
+    }
     if (askChoosing_) {   // Esc ends it, and no other key does anything, here or there
         if (isDown && vk == VK_ESCAPE) endChoosing();
         return;
@@ -9190,11 +9212,6 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
         if (vk == VK_ESCAPE) {
-            if (aiSwitchAsk_) {
-                aiSwitchAsk_.reset();
-                shell_->invalidate();
-                return;
-            }
             if (showLinkConnectModal_) {
                 showLinkConnectModal_ = false;
                 shell_->invalidate();

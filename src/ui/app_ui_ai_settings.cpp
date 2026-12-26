@@ -298,17 +298,21 @@ void AppUi::drawAiSwitchModal(float width, float height) {
     const float goW = std::max(84.0f, std::ceil(canvas_->measureTextWidth("Go on", ui::FontRole::Small)) + 26.0f);
     const float cancelW = std::max(84.0f, std::ceil(canvas_->measureTextWidth("Cancel", ui::FontRole::Small)) + 26.0f);
     const float btnTop = card.bottom - 54.0f, btnBot = card.bottom - 20.0f;
-    drawButton("ai_switch_cancel", { rx - goW - 10.0f - cancelW, btnTop, rx - goW - 10.0f, btnBot }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+    const UiRect cancelR = { rx - goW - 10.0f - cancelW, btnTop, rx - goW - 10.0f, btnBot };
+    const UiRect goR = { rx - goW, btnTop, rx, btnBot };
+    drawButton("ai_switch_cancel", cancelR, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
         aiSwitchAsk_.reset();
         shell_->invalidate();
     }, ui::FontRole::Small);
-    drawButton("ai_switch_go", { rx - goW, btnTop, rx, btnBot }, "Go on", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
+    drawButton("ai_switch_go", goR, "Go on", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
         if (!aiSwitchAsk_) return;
         auto go = std::move(aiSwitchAsk_->go);
         aiSwitchAsk_.reset();
         if (go) go();
         shell_->invalidate();
     }, ui::FontRole::Small);
+    const UiRect focusR = aiSwitchAsk_->focusGo ? goR : cancelR;
+    strokeRoundRect(focusR.inflate(3.0f, 3.0f), 10.0f, COL_BORDER_FOCUS, 2.0f);
 }
 
 void AppUi::drawSettingsAi(float x, float rx, float& y) {

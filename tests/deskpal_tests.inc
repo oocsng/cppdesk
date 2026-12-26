@@ -1217,6 +1217,55 @@ void testDeskpalBoxOneAi() {
         TEST_ASSERT(s.click("ask_menu") && s.click("askm_change") && s.click("ai_switch_go"));
         TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && s.ai->setups[1].saved);
 
+        // Keyboard: Cancel has focus at first (visible ring), typing/other keys do not leak under modal,
+        // Enter activates focused button, Tab and Shift+Tab switch between Cancel and Go on, Esc closes
+        s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+        s.tick();
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("keep me");
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_change"));
+        auto ringAround = [&](const std::string& id, const std::string& frameOps) {
+            const UiRect* r = nullptr;
+            for (const ClickRegion& c : s.b.app->regionsForTest()) if (c.id == id) r = &c.rect;
+            if (!r) return false;
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "strokeRoundRect %.2f %.2f %.2f %.2f", r->left - 3.0f, r->top - 3.0f, r->right + 3.0f, r->bottom + 3.0f);
+            return frameOps.find(buf) != std::string::npos;
+        };
+        std::string kops = s.b.settle();
+        TEST_ASSERT(ringAround("ai_switch_cancel", kops) && !ringAround("ai_switch_go", kops));
+        // Typing and other keys must NOT leak to what is under the modal
+        s.type("leaked");
+        tourKey(s.b, VK_BACK);
+        tourKey(s.b, VK_F1);
+        kops = s.b.settle();
+        TEST_ASSERT(s.b.has("ai_switch_go") && !s.b.has("help_ask") && !drawsPart(kops, "leaked"));
+        // Enter on Cancel (default focus) cancels and leaves underlying draft untouched
+        tourKey(s.b, VK_RETURN);
+        kops = s.b.settle();
+        TEST_ASSERT(!s.b.has("ai_switch_go") && s.b.app->activeTabForTest() == ActiveTab::RemoteSession && drawsPart(kops, "keep me") && !drawsPart(kops, "leaked"));
+        // Tab -> Go on, Shift+Tab -> Cancel, Tab -> Go on, Enter -> proceeds to Settings
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_change"));
+        tourKey(s.b, VK_TAB);
+        kops = s.b.settle();
+        TEST_ASSERT(ringAround("ai_switch_go", kops) && !ringAround("ai_switch_cancel", kops));
+        s.b.shell.held.insert(VK_SHIFT);
+        tourKey(s.b, VK_TAB);
+        s.b.shell.held.erase(VK_SHIFT);
+        kops = s.b.settle();
+        TEST_ASSERT(ringAround("ai_switch_cancel", kops) && !ringAround("ai_switch_go", kops));
+        tourKey(s.b, VK_TAB);
+        tourKey(s.b, VK_RETURN);
+        s.b.settle();
+        TEST_ASSERT(!s.b.has("ai_switch_go") && s.b.app->activeTabForTest() == ActiveTab::Settings);
+        // Esc closes modal
+        s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+        s.tick();
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_change"));
+        tourKey(s.b, VK_ESCAPE);
+        s.b.settle();
+        TEST_ASSERT(!s.b.has("ai_switch_go") && s.b.app->activeTabForTest() == ActiveTab::RemoteSession);
+
         // Disconnect calls ai_->disconnect() (removes everything connected)
         s.ai->offered = true;
         s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
