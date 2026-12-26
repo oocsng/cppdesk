@@ -340,9 +340,9 @@ public:
         });
     }
 
-    void waitForEnd(int ms, const std::atomic<bool>* stop = nullptr) {
+    void waitForEnd(int ms) {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-        while (!ended() && !(stop && *stop) && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        while (!ended() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     void end();
@@ -884,7 +884,7 @@ ClaudeCodeRun runProgram(const ClaudeCodeSetup& setup, const fs::path& folder, c
             }
             spec.onLine(one, json, type, run);
             if (type == "result") {
-                program.waitForEnd(2000, &stop);   // it puts its own things in order
+                program.waitForEnd(2000);   // it puts its own things in order
                 return run;
             }
         }

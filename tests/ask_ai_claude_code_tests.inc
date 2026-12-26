@@ -167,6 +167,11 @@ int playClaudeCode(int argc, char** argv) {
     if (how("again", "") != "") event(R"({"type":"message_start","message":{"usage":{"input_tokens":12}}})");
     if (how("assistant", "") != "") tell(play["assistant"]);
     if (how("done", kCodeDone) != "") tell(how("done", kCodeDone));
+    if (how("after_done", "") != "" || (isUsage && how("after_done_usage", "") != "")) {
+        codeAppend(dir / "result_sent", "x");
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        std::ofstream(dir / "settled", std::ios::binary | std::ios::trunc) << "ok";
+    }
     if (how("stays", "") != "") std::this_thread::sleep_for(std::chrono::seconds(60));
     return 0;
 }
@@ -994,6 +999,28 @@ void testCodePlanUsageForgetting() {
     ai::detail::planUsageClockAdvanceForTest = 0;
 }
 
+void testCodeAfterResult() {
+    ai::detail::planUsageClockAdvanceForTest = 0;
+    CodeDesk d;
+    TEST_ASSERT(d.turnOn().on);
+
+    // After a question: program gets time after "result" to finish writing its own files
+    std::error_code ec;
+    std::filesystem::remove(d.bin / "settled", ec);
+    d.play({ { "after_done", "1" } });
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None && d.file("settled") == "ok");
+
+    // After a /usage reading: a question coming in after "result" does not cut the grace wait short
+    std::filesystem::remove(d.bin / "settled", ec);
+    std::filesystem::remove(d.bin / "result_sent", ec);
+    d.play({ { "after_done_usage", "1" }, { "assistant", kPlanUsageLine } });
+    d.ai->readPlanUsage();
+    TEST_ASSERT(aiWait([&] { return d.file("result_sent") == "x"; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));   // runProgram has read "result" and is in waitForEnd
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None && d.file("settled") == "ok");
+    TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
+}
+
 void testCodeSource() {
 #if defined(CPPDESK_SOURCE_DIR)
     const std::filesystem::path src = std::filesystem::path(CPPDESK_SOURCE_DIR) / "src";
@@ -1026,5 +1053,6 @@ void testAskAiClaudeCode() {
     testCodePlanUsageCases();
     testCodePlanUsageTiming();
     testCodePlanUsageForgetting();
+    testCodeAfterResult();
     testCodeSource();
 }
