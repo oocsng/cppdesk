@@ -97,26 +97,30 @@ D2DCanvas::D2DCanvas(ID2D1Factory* d2d, IDWriteFactory* dwrite) : d2d_(d2d), dwr
     if (!dwrite_) return;
     const BuiltInFont& inter = builtInFont(dwrite_);
     const wchar_t* const ui = inter.fonts ? inter.family.c_str() : L"Segoe UI";
-    struct Spec { const wchar_t* family; theme::type::Style style; bool wrap; };
-    const Spec specs[9] = {
-        { ui, theme::type::hero, false },                 // HeroId
-        { ui, theme::type::heading, false },              // Heading
-        { ui, theme::type::subheading, false },           // Subheading
-        { ui, theme::type::body, false },                 // Body
-        { ui, theme::type::bodyBold, false },             // BodyBold
-        { ui, theme::type::caption, false },              // Small
-        { L"Consolas", theme::type::mono, false },        // Mono
-        { ui, theme::type::tooltip, true },               // Tooltip
-        { ui, theme::type::title, false },                // Title
+    struct Spec { const wchar_t* family; theme::type::Style style; float lineHeight; };
+    const Spec specs[10] = {
+        { ui, theme::type::hero, 0.0f },                  // HeroId
+        { ui, theme::type::heading, 0.0f },               // Heading
+        { ui, theme::type::subheading, 0.0f },            // Subheading
+        { ui, theme::type::body, 0.0f },                  // Body
+        { ui, theme::type::bodyBold, 0.0f },              // BodyBold
+        { ui, theme::type::caption, 0.0f },               // Small
+        { L"Consolas", theme::type::mono, 0.0f },         // Mono
+        { ui, theme::type::tooltip, 1.33f },              // Tooltip
+        { ui, theme::type::title, 0.0f },                 // Title
+        { ui, theme::type::body, 1.45f },                 // Chat
     };
     for (size_t i = 0; i < formats_.size(); ++i) {
         dwrite_->CreateTextFormat(specs[i].family, specs[i].family == ui ? inter.fonts : nullptr, static_cast<DWRITE_FONT_WEIGHT>(specs[i].style.weight),
                                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, specs[i].style.size, L"en-us",
                                   &formats_[i]);
         if (formats_[i]) {
-            formats_[i]->SetWordWrapping(specs[i].wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-            if (specs[i].wrap && inter.fonts) {   // Inter's own lines are too close together to read as a paragraph
-                formats_[i]->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, specs[i].style.size * 1.33f, specs[i].style.size * 1.03f);
+            const bool wrap = specs[i].lineHeight > 0.0f;
+            formats_[i]->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+            if (wrap && inter.fonts) {   // Inter's own lines are too close together to read as a paragraph
+                const float lh = specs[i].lineHeight;
+                formats_[i]->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, specs[i].style.size * lh,
+                                            specs[i].style.size * (0.865f + (lh - 1.0f) * 0.5f));
             }
         }
     }

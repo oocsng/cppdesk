@@ -665,12 +665,12 @@ void AppUi::drawAskBox(const std::string& id, FocusedField field, const UiRect& 
         strokeRoundRect(r, 8.0f, focused ? COL_BORDER_FOCUS : COL_BORDER_ALT, 1.0f);
     }
     const UiRect in = { r.left + 12.0f, r.top + 8.0f, r.right - 12.0f, r.bottom - 8.0f };
-    const auto high = [&](std::string_view s) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, in.width()).y; };
+    const auto high = [&](std::string_view s) { return canvas_->measureTextBlock(s, ui::FontRole::Chat, in.width()).y; };
     const float line = high("Ag");
     const float h = value.empty() ? line : high(value + (value.back() == '\n' ? " " : ""));
     const float top = focused && h > in.height() ? in.bottom - h : in.top;
     canvas_->pushClip({ in.left - 1.0f, r.top + 2.0f, in.right + 2.0f, r.bottom - 2.0f });
-    drawText(value.empty() ? placeholder : value, { in.left, top, in.right, top + std::max(h, value.empty() ? in.height() : h) + 2.0f }, ui::FontRole::Tooltip,
+    drawText(value.empty() ? placeholder : value, { in.left, top, in.right, top + std::max(h, value.empty() ? in.height() : h) + 2.0f }, ui::FontRole::Chat,
              value.empty() ? COL_TEXT_MUTED : COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Top);
     if (focused) {
         // The last line starts with the word that first made the text this high
@@ -687,7 +687,7 @@ void AppUi::drawAskBox(const std::string& id, FocusedField field, const UiRect& 
             from = value.find_last_of(" \n", hi - 1);
             from = from == std::string::npos || from < lo / 2 ? lo : from + 1;
         }
-        const float w = canvas_->measureTextWidth(std::string_view(value).substr(from), ui::FontRole::Tooltip);
+        const float w = canvas_->measureTextWidth(std::string_view(value).substr(from), ui::FontRole::Chat);
         const float cx = std::min(in.left + w + 0.5f, in.right), cy = top + h - line * 0.5f;
         const float a = std::clamp(0.5f + 1.2f * std::sin(animTimeSec_ * 5.8f), 0.0f, 1.0f);
         fillRoundRect({ cx, cy - 8.0f, cx + 1.5f, cy + 8.0f }, 0.75f, withAlpha(COL_PRIMARY_ACCENT, a));
@@ -736,8 +736,8 @@ std::string AppUi::askShotName(const AskShot& s) const { return (s.what == AskWh
 void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
     const float w = view.width();
     const bool app = key == kHelpTalk;
-    const auto high = [&](const std::string& s, float width) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, width).y; };
-    const auto words = [&](const std::string& s, const UiRect& r, ui::Color c) { drawText(s, { r.left, r.top, r.right, r.bottom + 2.0f }, ui::FontRole::Tooltip, c, ui::HAlign::Leading, ui::VAlign::Top); };
+    const auto high = [&](const std::string& s, float width, ui::FontRole role = ui::FontRole::Tooltip) { return canvas_->measureTextBlock(s, role, width).y; };
+    const auto words = [&](const std::string& s, const UiRect& r, ui::Color c, ui::FontRole role = ui::FontRole::Tooltip) { drawText(s, { r.left, r.top, r.right, r.bottom + 2.0f }, role, c, ui::HAlign::Leading, ui::VAlign::Top); };
     const auto inView = [&](const std::string& id, const UiRect& r, const std::function<void()>& act) {   // not over what is above or below the talk
         const bool seen = r.top >= view.top && r.bottom <= view.bottom;
         if (!seen && act) clickRegions_.push_back({ { -1.0e4f, r.top, -1.0e4f, r.bottom }, id, act, false });   // for Tab, which brings it into view
@@ -772,13 +772,13 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         float line = 0.0f;
         for (size_t from = 0; from <= a.question.size();) {
             const size_t end = std::min(a.question.find('\n', from), a.question.size());
-            line = std::max(line, canvas_->measureTextWidth(std::string_view(a.question).substr(from, end - from), ui::FontRole::Tooltip));
+            line = std::max(line, canvas_->measureTextWidth(std::string_view(a.question).substr(from, end - from), ui::FontRole::Chat));
             from = end + 1;
         }
-        const float qw = std::min(std::ceil(line) + 2.0f, std::floor(w * 0.82f) - 24.0f), qh = high(a.question, qw);
+        const float qw = std::min(std::ceil(line) + 2.0f, std::floor(w * 0.82f) - 24.0f), qh = high(a.question, qw, ui::FontRole::Chat);
         const UiRect bubble = { view.right - qw - 24.0f, y, view.right, y + qh + 16.0f };
         fillRoundRect(bubble, 12.0f, COL_SEC_BTN_BG);
-        words(a.question, { bubble.left + 12.0f, y + 8.0f, bubble.right - 12.0f, y + 8.0f + qh }, COL_TEXT_PRIMARY);
+        words(a.question, { bubble.left + 12.0f, y + 8.0f, bubble.right - 12.0f, y + 8.0f + qh }, COL_TEXT_PRIMARY, ui::FontRole::Chat);
         y = bubble.bottom + 14.0f;
 
         // Names of places as they are read, with their button under the answer
@@ -798,8 +798,8 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             }
         }
         if (!blank(answer)) {
-            const float h = high(answer, w);
-            words(answer, { view.left, y, view.right, y + h }, COL_TEXT_PRIMARY);
+            const float h = high(answer, w, ui::FontRole::Chat);
+            words(answer, { view.left, y, view.right, y + h }, COL_TEXT_PRIMARY, ui::FontRole::Chat);
             y += h + 10.0f;
         }
         if (writing) {
@@ -916,9 +916,9 @@ void AppUi::drawAskPage(const UiRect& area) {
     // The box: what goes along, the question, and the row with its buttons
     const UiRect across = { area.left + 14.0f, 0.0f, area.right - 14.0f, 0.0f };
     const float chipH = open && (picture || old) ? 40.0f : 0.0f, messageH = open && t.messageOpen ? 68.0f : 0.0f, rowH = 40.0f;
-    const float line = canvas_->measureTextBlock("Ag", ui::FontRole::Tooltip, 100.0f).y;
+    const float line = canvas_->measureTextBlock("Ag", ui::FontRole::Chat, 100.0f).y;
     const float most = std::max(line + 16.0f, std::min((area.bottom - panelTop()) / 3.0f, area.height() - 14.0f - aboveH - chipH - messageH - rowH - 70.0f));
-    const float questionH = std::min(most, 16.0f + std::max(line, canvas_->measureTextBlock(t.question + (t.question.ends_with('\n') ? " " : ""), ui::FontRole::Tooltip, across.width() - 28.0f).y));
+    const float questionH = std::min(most, 16.0f + std::max(line, canvas_->measureTextBlock(t.question + (t.question.ends_with('\n') ? " " : ""), ui::FontRole::Chat, across.width() - 28.0f).y));
     const float boxH = 4.0f + chipH + messageH + questionH + rowH;
 
     // In the middle until there is a talk, then at the bottom

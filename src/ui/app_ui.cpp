@@ -1029,7 +1029,7 @@ void AppUi::drawFrame(float frameWidth, float height) {
             else changeSettings([](AppSettings& s) { s.sidebarCollapsed = !s.sidebarCollapsed; });
         });
         if (guest && !sideOpen_ && !docked) drawBadge(r, COL_BG_MAIN);
-        if (!sideOpen_ && !docked) drawDeskpalButton("side_deskpal", { 46.0f, 6.0f, 78.0f, theme::barHeight - 6.0f }, false);
+        if (!sideOpen_ && !docked) drawDeskpalButton("side_deskpal", { 50.0f, 6.0f, 82.0f, theme::barHeight - 6.0f }, false);
     }
 
     // Floating macOS Side Sheet Drawer
@@ -1552,7 +1552,7 @@ void AppUi::drawSidebar(float height) {
 
     drawUserRow(height);
     drawDeskpalButton("side_deskpal", { 10.0f, theme::barHeight + 2.0f, w - 10.0f, theme::barHeight + 36.0f }, true);
-    const float listTop = theme::barHeight + 42.0f, listBottom = drawDeskBlock(height - kUserRowH);
+    const float listTop = theme::barHeight + 50.0f, listBottom = drawDeskBlock(height - kUserRowH);
     sideListRect_ = { 0.0f, listTop, w - 1.0f, listBottom };
     canvas_->pushClip(sideListRect_);
     // The two lists trade places: the new one fades in, coming from the side it lives on
@@ -2560,6 +2560,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
         }
     });
 
+    right -= 8.0f;   // 8 more pixels between Deskpal and the Pointer control button
     const bool words = bar.width() >= 640.0f;
     drawDeskpalButton("sess_deskpal", place(words ? 45.0f + std::ceil(canvas_->measureTextWidth(ai::kDeskpal, ui::FontRole::Body)) : 32.0f), words);
 

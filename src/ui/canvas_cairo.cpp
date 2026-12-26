@@ -58,9 +58,9 @@ CairoCanvas::CairoCanvas() {
     // Then Segoe UI and Consolas, so a Linux box that has them looks like Windows; then close relatives.
     const char* uiFamilies = "Inter Variable,Segoe UI,Inter,Noto Sans,Ubuntu,Cantarell,DejaVu Sans,Sans";
     const char* monoFamilies = "Consolas,DejaVu Sans Mono,Noto Sans Mono,Monospace";
-    const theme::type::Style styles[9] = { theme::type::hero, theme::type::heading, theme::type::subheading,
-                                           theme::type::body, theme::type::bodyBold, theme::type::caption,
-                                           theme::type::mono, theme::type::tooltip, theme::type::title };
+    const theme::type::Style styles[10] = { theme::type::hero, theme::type::heading, theme::type::subheading,
+                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
+                                            theme::type::mono, theme::type::tooltip, theme::type::title, theme::type::body };
     for (size_t i = 0; i < fonts_.size(); ++i) {
         fonts_[i] = pango_font_description_new();
         const bool mono = i == static_cast<size_t>(FontRole::Mono);
@@ -282,8 +282,9 @@ PangoLayout* CairoCanvas::layout(cairo_t* cr, std::string_view utf8, FontRole fo
         tnum->end_index = static_cast<guint>(i);
         pango_attr_list_insert(attrs, tnum);
     }
-    if (font == FontRole::Tooltip) {   // the wrapped text needs more room between its lines than Inter gives
-        pango_attr_list_insert(attrs, pango_attr_line_height_new_absolute(static_cast<int>(1.33f * theme::type::tooltip.size * PANGO_SCALE)));
+    if (fontWraps(font)) {   // wrapped text needs more room between its lines than Inter gives
+        const float lh = font == FontRole::Chat ? 1.45f * theme::type::body.size : 1.33f * theme::type::tooltip.size;
+        pango_attr_list_insert(attrs, pango_attr_line_height_new_absolute(static_cast<int>(lh * PANGO_SCALE)));
     }
     pango_layout_set_attributes(l, attrs);
     pango_attr_list_unref(attrs);
@@ -295,7 +296,7 @@ void CairoCanvas::drawText(std::string_view utf8, Rect r, FontRole font, Color c
     if (!cr_ || utf8.empty()) return;
     const float w = r.right - r.left, hgt = r.bottom - r.top;
     PangoLayout* l = layout(cr_, utf8, font);
-    const bool wraps = font == FontRole::Tooltip;   // only the tooltip format wraps, as on Windows
+    const bool wraps = fontWraps(font);   // only Tooltip and Chat wrap, as on Windows
     if (wraps) {
         pango_layout_set_width(l, static_cast<int>(w * PANGO_SCALE));
         pango_layout_set_wrap(l, PANGO_WRAP_WORD_CHAR);
@@ -333,7 +334,7 @@ float CairoCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
 Point CairoCanvas::measureTextBlock(std::string_view utf8, FontRole font, float maxWidth) {
     if (utf8.empty()) return Point{};
     PangoLayout* l = layout(measureCr_, utf8, font);
-    if (font == FontRole::Tooltip) {
+    if (fontWraps(font)) {
         pango_layout_set_width(l, static_cast<int>(maxWidth * PANGO_SCALE));
         pango_layout_set_wrap(l, PANGO_WRAP_WORD_CHAR);
     }

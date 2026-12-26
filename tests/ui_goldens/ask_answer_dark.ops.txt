@@ -19,15 +19,14 @@ strokePath M672.90,19.40 A672.90,24.60,3.70,cw,small c0.71,0.71,0.73,1.00 w1.50
 strokePath M675.30,16.90 A675.30,27.10,7.30,cw,small c0.71,0.71,0.73,1.00 w1.50
 fillPath M627.90,17.45 A629.45,15.90,1.20,cw,small L638.73,19.34 A638.78,21.57,1.20,cw,small L635.56,22.91 A634.91,23.56,1.20,ccw,small L633.57,26.78 A631.34,26.73,1.20,cw,small Z c0.94,0.58,0.42,0.27
 strokePath M627.90,17.45 A629.45,15.90,1.20,cw,small L638.73,19.34 A638.78,21.57,1.20,cw,small L635.56,22.91 A634.91,23.56,1.20,ccw,small L633.57,26.78 A631.34,26.73,1.20,cw,small Z c0.94,0.58,0.42,1.00 w1.50
-fillRoundRect 520.00 6.00 614.00 38.00 r7.00 c0.77,0.33,0.18,0.12
-strokeRoundRect 520.00 6.00 614.00 38.00 r7.00 c0.77,0.33,0.18,1.00 w1.00
-fillPath M532.82,18.13 A534.13,16.82,1.02,cw,small L542.02,19.74 A542.06,21.64,1.02,cw,small L539.32,22.77 A538.77,23.32,1.02,ccw,small L537.64,26.06 A535.74,26.02,1.02,cw,small Z c0.94,0.58,0.42,0.27
-strokePath M532.82,18.13 A534.13,16.82,1.02,cw,small L542.02,19.74 A542.06,21.64,1.02,cw,small L539.32,22.77 A538.77,23.32,1.02,ccw,small L537.64,26.06 A535.74,26.02,1.02,cw,small Z c0.94,0.58,0.42,1.00 w1.28
-drawText 553.00 6.00 614.00 38.00 Body LC c0.94,0.58,0.42,1.00 |Deskpal
+fillRoundRect 512.00 6.00 606.00 38.00 r7.00 c0.77,0.33,0.18,0.12
+strokeRoundRect 512.00 6.00 606.00 38.00 r7.00 c0.77,0.33,0.18,1.00 w1.00
+fillPath M524.56,17.87 A525.87,16.56,1.02,cw,small L533.77,19.48 A533.80,21.38,1.02,cw,small L531.07,22.52 A530.52,23.07,1.02,ccw,small L529.38,25.80 A527.48,25.77,1.02,cw,small Z c0.77,0.33,0.18,1.00
+drawText 545.00 6.00 606.00 38.00 Body LC c0.94,0.58,0.42,1.00 |Deskpal
 strokeRoundRect 17.75 15.75 34.25 28.25 r2.20 c0.71,0.71,0.73,1.00 w1.50
 strokePath M23.25,15.75 L23.25,28.25 c0.71,0.71,0.73,1.00 w1.50
 fillRoundRect 17.75 15.75 23.25 28.25 r2.20 c0.71,0.71,0.73,0.27
-pushClip 48.00 0.00 476.00 43.00
+pushClip 48.00 0.00 468.00 43.00
 fillRoundRect 48.00 6.00 178.00 38.00 r7.00 c0.23,0.23,0.24,1.00
 pushClip 48.00 6.00 178.00 38.00
 drawText 112.00 6.00 156.00 38.00 Small LC c0.67,0.67,0.69,1.00 |0 FPS
@@ -56,34 +55,34 @@ fillRoundRect 896.00 0.00 1280.00 800.00 r0.00 c0.12,0.12,0.13,1.00
 fillRoundRect 896.00 0.00 897.00 800.00 r0.00 c0.22,0.22,0.24,1.00
 drawText 910.00 7.00 972.00 37.00 Body CC c0.71,0.71,0.73,1.00 |OpenAI
 strokePath M1247.00,18.00 L1255.00,26.00 M1255.00,18.00 L1247.00,26.00 c0.71,0.71,0.73,1.00 w1.50
-pushClip 920.00 48.00 1270.00 639.00
+pushClip 920.00 48.00 1270.00 635.42
 drawText 920.00 48.00 1256.00 66.00 Tooltip TT c0.67,0.67,0.69,1.00 |Office's screen
-fillRoundRect 981.00 70.00 1256.00 118.00 r12.00 c0.20,0.20,0.21,1.00
-drawText 993.00 78.00 1244.00 112.00 Tooltip LT c0.96,0.96,0.97,1.00 |The printer does not print. What does this message mean?
-drawText 920.00 132.00 1256.00 246.00 Tooltip LT c0.96,0.96,0.97,1.00 |The spooler, the Windows service that passes documents to the printer, has stopped. That is quite sure: the message names it.
+fillRoundRect 981.00 70.00 1256.00 125.15 r12.00 c0.20,0.20,0.21,1.00
+drawText 993.00 78.00 1244.00 119.15 Chat LT c0.96,0.96,0.97,1.00 |The printer does not print. What does this message mean?
+drawText 920.00 139.15 1256.00 297.75 Chat LT c0.96,0.96,0.97,1.00 |The spooler, the Windows service that passes documents to the printer, has stopped. That is quite sure: the message names it.
 
 Check without changing anything: open Services and look for "Print Spooler". It should say Running.
 
 If it does not, choose Start there. This only starts the service again; documents that were waiting may print twice.
-fillRoundRect 920.00 254.00 964.00 280.00 r7.00 c0.20,0.20,0.21,1.00
-drawText 920.00 254.00 964.00 280.00 Small CC c0.96,0.96,0.97,1.00 |Copy
-fillRoundRect 970.00 254.00 1056.00 280.00 r7.00 c0.20,0.20,0.21,1.00
-drawText 970.00 254.00 1056.00 280.00 Small CC c0.96,0.96,0.97,1.00 |Make a note
-drawText 920.00 288.00 1256.00 306.00 Tooltip LT c0.67,0.67,0.69,1.00 |AI answers can be wrong. Check before you act.
+fillRoundRect 920.00 305.75 964.00 331.75 r7.00 c0.20,0.20,0.21,1.00
+drawText 920.00 305.75 964.00 331.75 Small CC c0.96,0.96,0.97,1.00 |Copy
+fillRoundRect 970.00 305.75 1056.00 331.75 r7.00 c0.20,0.20,0.21,1.00
+drawText 970.00 305.75 1056.00 331.75 Small CC c0.96,0.96,0.97,1.00 |Make a note
+drawText 920.00 339.75 1256.00 357.75 Tooltip LT c0.67,0.67,0.69,1.00 |AI answers can be wrong. Check before you act.
 popClip
-drawText 920.00 647.00 1256.00 665.00 Tooltip LT c0.71,0.71,0.73,1.00 |The last picture goes along again.
-fillRoundRect 907.00 667.00 1269.00 789.00 r17.00 c0.77,0.33,0.18,0.22
-fillRoundRect 910.00 670.00 1266.00 786.00 r14.00 c0.17,0.17,0.18,1.00
-strokeRoundRect 910.00 670.00 1266.00 786.00 r14.00 c0.77,0.33,0.18,1.00 w1.00
-fillRoundRect 918.00 678.00 1052.00 712.00 r8.00 c0.16,0.16,0.17,1.00
-strokeRoundRect 918.00 678.00 1052.00 712.00 r8.00 c0.22,0.22,0.24,1.00 w1.00
-pushClip 928.00 678.00 1022.00 712.00
-drawText 928.00 678.00 1022.00 712.00 Small LC c0.71,0.71,0.73,1.00 |Office's screen
+drawText 920.00 643.42 1256.00 661.42 Tooltip LT c0.71,0.71,0.73,1.00 |The last picture goes along again.
+fillRoundRect 907.00 663.42 1269.00 789.00 r17.00 c0.77,0.33,0.18,0.22
+fillRoundRect 910.00 666.42 1266.00 786.00 r14.00 c0.17,0.17,0.18,1.00
+strokeRoundRect 910.00 666.42 1266.00 786.00 r14.00 c0.77,0.33,0.18,1.00 w1.00
+fillRoundRect 918.00 674.42 1052.00 708.42 r8.00 c0.16,0.16,0.17,1.00
+strokeRoundRect 918.00 674.42 1052.00 708.42 r8.00 c0.22,0.22,0.24,1.00 w1.00
+pushClip 928.00 674.42 1022.00 708.42
+drawText 928.00 674.42 1022.00 708.42 Small LC c0.71,0.71,0.73,1.00 |Office's screen
 popClip
-strokePath M1032.00,691.00 L1040.00,699.00 M1040.00,691.00 L1032.00,699.00 c0.71,0.71,0.73,1.00 w1.50
-pushClip 923.00 716.00 1254.00 744.00
-drawText 924.00 722.00 1252.00 740.00 Tooltip LT c0.67,0.67,0.69,1.00 |Reply
-fillRoundRect 924.50 722.00 926.00 738.00 r0.75 c0.77,0.33,0.18,1.00
+strokePath M1032.00,687.42 L1040.00,695.42 M1040.00,687.42 L1032.00,695.42 c0.71,0.71,0.73,1.00 w1.50
+pushClip 923.00 712.42 1254.00 744.00
+drawText 924.00 718.42 1252.00 740.00 Chat LT c0.67,0.67,0.69,1.00 |Reply
+fillRoundRect 924.50 720.21 926.00 736.21 r0.75 c0.77,0.33,0.18,1.00
 popClip
 strokePath M928.25,762.00 L939.75,762.00 c0.71,0.71,0.73,1.00 w1.50
 strokePath M934.00,756.25 L934.00,767.75 c0.71,0.71,0.73,1.00 w1.50
