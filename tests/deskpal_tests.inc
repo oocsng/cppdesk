@@ -448,7 +448,25 @@ void testDeskpalSnapshots() {
             else if (std::string(base) == "deskpal_session") TEST_ASSERT(b.has("field_ask_question") && b.has("ask_plus") && b.has("ask_row_0"));
             else if (std::string(base) == "deskpal_menu_maker") TEST_ASSERT(b.has("askm_new") && b.has("askm_settings"));
             else if (std::string(base) == "deskpal_menu_plus") TEST_ASSERT(b.has("askm_part") && b.has("askm_screen") && b.has("askm_details"));
-            else if (std::string(base) == "deskpal_menu_model") TEST_ASSERT(drawsPart(ops, "tokens since CppDesk was started"));
+            else if (std::string(base) == "deskpal_menu_model") {
+                TEST_ASSERT(drawsPart(ops, "tokens since CppDesk was started"));
+                WideCanvas wide;
+                for (int f = 0; f < 4; ++f) b.app->render(wide, b.w, b.h, 1.0 / 60.0);
+                const std::string wops = wide.serialize();
+                const size_t at = wops.find("tokens since CppDesk was started"), bol = wops.rfind('\n', at);
+                const std::string line = wops.substr(bol == std::string::npos ? 0 : bol + 1, wops.find('\n', at) - (bol == std::string::npos ? 0 : bol + 1));
+                float l = 0.0f, t = 0.0f, r = 0.0f, bt = 0.0f;
+                char font[16] = {};
+                TEST_ASSERT(std::sscanf(line.c_str(), "drawText %f %f %f %f %15s", &l, &t, &r, &bt, font) == 5);
+                const std::string text = line.substr(line.find('|') + 1);
+                TEST_ASSERT(std::string(font) == "Small" ? wide.measureTextWidth(text, ui::FontRole::Small) <= r - l + 1.0f
+                                                         : wide.measureTextBlock(text, ui::FontRole::Tooltip, r - l).y <= bt - t + 1.0f);
+            }
+            if (std::string(base).starts_with("deskpal_menu_")) {   // menus stay inside the panel, never over the other screen
+                const auto& regs = b.app->regionsForTest();
+                const auto it = std::find_if(regs.begin(), regs.end(), [](const ClickRegion& c) { return c.id == "askm_menu_absorb"; });
+                TEST_ASSERT(it != regs.end() && it->rect.left >= b.app->contentWidth() + 4.0f && it->rect.right <= b.w - 4.0f);
+            }
             else if (std::string(base) == "deskpal_hidden_side") TEST_ASSERT(b.id.settings().sidebarCollapsed && b.has("side_deskpal") && b.has("field_ask_question"));
             else if (std::string(base) == "deskpal_fullscreen") TEST_ASSERT(b.has("island_fs_btn") && b.has("sess_deskpal") && b.has("field_ask_question"));
             else if (std::string(base) == "deskpal_locked") TEST_ASSERT(drawsText(ops, kAskGuest) && !b.has("field_ask_question"));

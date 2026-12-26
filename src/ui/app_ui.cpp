@@ -2080,11 +2080,16 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     const float pad = 6.0f, groupH = 27.0f;
     float w = 212.0f;
     for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.label, ui::FontRole::Body)) + 2.0f * pad + 20.0f + (e.checked ? 24.0f : 0.0f)));
-    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.group, ui::FontRole::Small)) + 2.0f * pad + 12.0f));
+    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.group, ui::FontRole::Small)) + 2.0f * pad + 20.0f));
     const bool sep = items.back().danger;
-    float groups = 0.0f;
-    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
-    const float fixedH = pad * 2.0f + groupH * groups + (sep ? 9.0f : 0.0f);
+    const float textW = w - 2.0f * pad - 20.0f;
+    auto groupWraps = [&](const std::string& g) { return canvas_->measureTextWidth(g, ui::FontRole::Small) > textW; };
+    auto groupHeight = [&](const std::string& g) {
+        return groupWraps(g) ? std::max(groupH, std::ceil(canvas_->measureTextBlock(g, ui::FontRole::Tooltip, textW).y) + 12.0f) : groupH;
+    };
+    float groupsH = 0.0f;
+    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groupsH += groupHeight(items[i].group);
+    const float fixedH = pad * 2.0f + groupsH + (sep ? 9.0f : 0.0f);
     const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
     const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
@@ -2109,8 +2114,10 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     for (const auto& e : items) {
         if (e.group != group) {
             group = e.group;
-            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad, y + groupH }, ui::FontRole::Small, COL_TEXT_MUTED);
-            y += groupH;
+            const float gh = groupHeight(group);
+            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad - 10.0f, y + gh },
+                     groupWraps(group) ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_MUTED);
+            y += gh;
         }
         if (e.danger) {
             fillRoundRect({ menu.left + 10.0f, y + 4.0f, menu.right - 10.0f, y + 5.0f }, 0.0f, COL_BORDER);

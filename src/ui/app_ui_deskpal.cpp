@@ -308,7 +308,7 @@ void AppUi::drawPanel(const UiRect& r) {
     if (uses && (askMenuOpen_ || askMenuT_ > 0.004f)) {
         const std::vector<MenuEntry> items = askMenuItems();
         const bool below = askMenuAt_.bottom + 52.0f + 32.0f * static_cast<float>(items.size()) <= frameHeight_, right = askMenu_ == AskMenu::Model;
-        drawPopoverMenu(items, right ? askMenuAt_.right : askMenuAt_.left, below ? askMenuAt_.bottom + 4.0f : askMenuAt_.top - 4.0f, right, askMenuOpen_, askMenuT_, frameWidth_, frameHeight_, "askm_menu");
+        drawPopoverMenu(items, right ? r.right - 12.0f : askMenuAt_.left, below ? askMenuAt_.bottom + 4.0f : askMenuAt_.top - 4.0f, right, askMenuOpen_, askMenuT_, frameWidth_, frameHeight_, "askm_menu");
     }
 
     if (askTab_.empty()) return;

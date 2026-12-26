@@ -84,7 +84,7 @@ fillRoundRect 908.00 41.00 1124.00 212.00 r12.00 c0.00,0.00,0.00,0.02
 fillRoundRect 909.50 41.75 1122.50 209.75 r10.50 c0.00,0.00,0.00,0.02
 fillRoundRect 910.00 41.00 1122.00 208.00 r10.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 910.00 41.00 1122.00 208.00 r10.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 926.00 52.00 1116.00 74.00 Small LC c0.39,0.39,0.41,1.00 |Using OpenAI with your API key
+drawText 926.00 52.00 1106.00 74.00 Small LC c0.39,0.39,0.41,1.00 |Using OpenAI with your API key
 drawText 926.00 74.00 1106.00 106.00 Body LC c0.11,0.11,0.12,1.00 |New chat
 drawText 926.00 106.00 1106.00 138.00 Body LC c0.11,0.11,0.12,1.00 |Change AI
 drawText 926.00 138.00 1106.00 170.00 Body LC c0.11,0.11,0.12,1.00 |Disconnect
