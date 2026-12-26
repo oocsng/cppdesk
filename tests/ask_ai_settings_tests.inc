@@ -236,6 +236,130 @@ void testAiKeyKeptAfterFailure() {
     TEST_ASSERT(drawsText(ops, kKeyDots) && drawsText(ops, "The test could not start. Try again in a moment."));
 }
 
+// What was said while a test ran does not hide how it ended
+void testAiResultShown() {
+    AiBench t(5622);
+    for (const AiFail end : { AiFail::KeyWrong, AiFail::None }) {
+        for (const bool typed : { true, false }) {
+            t.paste(kOpenAiKey);
+            TEST_ASSERT(t.b.click("sett_ai_test"));
+            const char* const note = typed ? "Copy your key and paste it here. It can't be typed." : "This does not look like an OpenAI key. It starts with sk-";
+            if (typed) t.b.app->onText("x");
+            TEST_ASSERT(drawsText(typed ? t.b.settle() : t.paste("hello, this is a sentence"), note));
+            t.ai->tellTest(Maker::OpenAI, end);
+            const std::string ops = t.tick();
+            TEST_ASSERT(drawsText(ops, t.ai->setups[0].say) && !drawsText(ops, note));
+        }
+    }
+}
+
+// A key that the person took out of the box while it was tested is not kept, however late the maker says yes
+void testAiKeyTakenBack() {
+    AiBench t(5623);
+    UiBench& b = t.b;
+    t.ai->setups[1].saved = true;   // a question runs with the other maker's key, and goes on
+    t.ai->chosen.maker = Maker::Claude;
+    TEST_ASSERT(t.ai->ask({}));
+    auto away = [&] {
+        b.click("sett_page_glide");
+        t.tick();
+        b.click("sett_page_ai");
+        t.tick();
+    };
+    const std::function<void()> ways[] = { [&] { b.click("field_ai_key"); b.app->onText("\b"); }, [&] { b.click("sett_ai_claude"); },
+        [&] { t.paste(kOpenAiKey + "Second"); }, [&] { away(); b.click("sett_ai_claude"); } };
+    for (const auto& takeBack : ways) {
+        b.click("sett_ai_openai");
+        b.settle();
+        t.paste(kOpenAiKey);
+        TEST_ASSERT(b.click("sett_ai_test") && t.ai->setups[0].working);
+        b.settle();
+        takeBack();
+        TEST_ASSERT(b.settle().find("Testing") == std::string::npos && !t.ai->setups[0].working);
+        t.ai->tellTest(Maker::OpenAI);
+        TEST_ASSERT(!drawsText(t.tick(), "Key ending in 6789") && !t.ai->setups[0].saved && t.ai->chosen.maker == Maker::Claude);
+        t.ai->setups[0] = {};
+        t.ai->chosen.maker = Maker::Claude;
+    }
+    TEST_ASSERT(t.ai->busy && t.ai->stopped.empty());
+
+    // Only leaving the page is not taking it back. The switch then shows what goes with the key that was accepted.
+    b.click("sett_ai_openai");
+    t.ai->setups[0].saved = true;
+    t.ai->chosen.maker = Maker::OpenAI;
+    t.tick();
+    t.paste(kOpenAiKey);
+    TEST_ASSERT(b.click("sett_ai_europe") && b.click("sett_ai_test") && t.ai->testedEurope && !t.ai->chosen.europe);
+    away();
+    t.ai->tellTest(Maker::OpenAI);
+    TEST_ASSERT(drawsText(t.tick(), "Key accepted.") && t.ai->chosen.europe);
+    TEST_ASSERT(b.click("sett_ai_europe") && !t.ai->chosen.europe);
+}
+
+// The same with the real service, and a maker of the test's own that answers when the key is already gone from the box
+void testAiKeyTakenBackReal() {
+    for (const bool otherMaker : { false, true }) {
+        std::atomic<bool> release{ false };
+        std::atomic<int> answered{ 0 };
+        AiServer server([&](socket_t s) {
+            aiWait([&] { return release.load(); });
+            aiSay(s, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"data\":[]}");
+            ++answered;
+        });
+        cppdesk::ai::setTestServer(server.at.port);
+        AiFolder keys;
+        {
+            const PrivateClipboard clipboard;
+            UiBench b(5624, "dashboard_light");
+            auto own = cppdesk::ai::systemAiService({}, keys.path);
+            cppdesk::ai::AiService* const ai = own.get();
+            b.app->setAiService(std::move(own));
+            auto tick = [&] {
+                b.shell.clock += 1000;
+                b.app->onTick();
+                return b.settle();
+            };
+            auto test = [&](const std::string& key) {
+                TEST_ASSERT(ClipboardManager::setClipboardUtf8(key));
+                b.click("field_ai_key");
+                b.app->onText("\x16");
+                b.settle();
+                TEST_ASSERT(b.click("sett_ai_test") && ai->setup(Maker::OpenAI).working);
+                b.settle();
+            };
+            b.app->openAiSettings();
+            tick();
+            test(kOpenAiKey);
+            TEST_ASSERT(aiWait([&] { return server.seen().size() == 1; }));
+            if (otherMaker) TEST_ASSERT(b.click("sett_ai_claude"));
+            else b.app->onText("\b");
+            TEST_ASSERT(!ai->setup(Maker::OpenAI).working);
+            release = true;
+            TEST_ASSERT(aiWait([&] { return answered.load() == 1; }));
+            tick();
+            if (otherMaker) TEST_ASSERT(b.click("sett_ai_openai"));
+            tick();
+            // The next key has its turn after the first one, so what the late answer does is done by then
+            test(kOpenAiKey + "Second");
+            const bool second = aiWait([&] { return !ai->setup(Maker::OpenAI).working && answered.load() == 2; });
+            const auto s = ai->setup(Maker::OpenAI);
+            TEST_ASSERT(second && s.saved && s.keyEnd == "cond" && aiLoads(keys.path, "openai-key", kOpenAiKey + "Second"));
+            TEST_ASSERT(drawsText(tick(), "Key ending in cond"));
+
+            // And one that is taken back leaves the one from before in its place
+            release = false;
+            test(kOpenAiKey + "Third");
+            TEST_ASSERT(aiWait([&] { return server.seen().size() == 3; }));
+            b.app->onText("\b");
+            release = true;
+            TEST_ASSERT(aiWait([&] { return answered.load() == 3; }));
+            TEST_ASSERT(drawsText(tick(), "Key ending in cond") && ai->ready() && aiLoads(keys.path, "openai-key", kOpenAiKey + "Second"));
+        }
+        cppdesk::ai::setTestServer(0);
+        cppdesk::ai::SecretStore(keys.path).remove("openai-key");
+    }
+}
+
 // The tray, the taskbar and a visitor count as leaving the page
 void testAiPageLeft() {
     AiBench t(5618);
@@ -567,6 +691,9 @@ void testAskAiSettings() {
     testAiKeyBox();
     testAiKeyRefused();
     testAiKeyKeptAfterFailure();
+    testAiResultShown();
+    testAiKeyTakenBack();
+    testAiKeyTakenBackReal();
     testAiHoldsClipboard();
     testAiPageLeft();
     testAiServiceBusy();

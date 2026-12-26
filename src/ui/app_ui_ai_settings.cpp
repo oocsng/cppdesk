@@ -92,11 +92,11 @@ void AppUi::tickAi() {
         const ai::AiSetup setup = ai_->setup(aiShown_);
         aiTesting_ = setup.working;
         aiAccepted_ = !setup.working && setup.saved && setup.fail == ai::AiFail::None;
-        if (aiAccepted_) {
-            aiKey_.wipe();
-            aiEurope_ = ai_->choice().europe;
-        }
+        if (!aiTesting_) aiKeyNote_.clear();   // how it ended matters more than what was said meanwhile
+        if (aiAccepted_) aiKey_.wipe();
     }
+    // Also after a test that ended while the page was left
+    if (aiKey_.empty() && ai_->setup(ai::Maker::OpenAI).saved) aiEurope_ = ai_->choice().europe;
     if (open && !aiPageWasOpen_ && focusedField_ == FocusedField::None && !ai_->setup(aiShown_).saved) focusedField_ = FocusedField::AiKey;
     aiPageWasOpen_ = open;
     if (open && !aiClipHold_) {
@@ -130,6 +130,7 @@ void AppUi::aiKeyChar(char16_t ch) {
     } else if (ch == u'\r' || ch == u'\n') {
         testAiKey();
     } else if (ch == u'\b' || ch == 127 || ch == 1) {
+        ai_->stopTest(aiShown_);
         forgetAiKey();
     } else if (ch >= 32) {
         aiKeyNote_ = "Copy your key and paste it here. It can't be typed.";
@@ -164,7 +165,8 @@ void AppUi::pasteAiKey() {
     if (aiKeyNoteBad_) return;   // the key that is in the box stays
 
     aiKey_ = ai::Secret(key.s);
-    aiTesting_ = false;   // a test that still runs is about the one before
+    ai_->stopTest(aiShown_);   // it is about the one before
+    aiTesting_ = false;
     if (!takeOffClipboard(clip.s)) {
         aiKeyNote_ = "The key may still be on the clipboard. Copy something else now.";
         aiKeyNoteBad_ = true;
@@ -186,6 +188,7 @@ void AppUi::testAiKey() {
 
 void AppUi::showAiMaker(ai::Maker maker) {
     if (aiShown_ == maker) return;
+    ai_->stopTest(aiShown_);
     aiShown_ = maker;
     forgetAiKey();
     settingsAsk_.clear();

@@ -705,6 +705,74 @@ void testAiServiceAsks() {
     }
 }
 
+// The person takes a key back while it is tested, or while it is being saved
+void testAiServiceStopTest() {
+    using ai::AiFail;
+    {
+        AiDesk d;
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey));
+        d.answer({ 200, {}, {}, {}, true });
+        TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey + "2222" }, false) && aiWait([&] { return d.net->count() == 2; }));
+        d.ai->stopTest(AiMaker::Claude);
+        auto s = d.ai->setup(AiMaker::Claude);
+        TEST_ASSERT(!s.working && s.saved && s.fail == AiFail::None && s.say.empty() && s.keyEnd == kAiKey.substr(kAiKey.size() - 4));
+
+        // One that waits for a question is never sent, and the question goes on
+        d.answer({ 200, { aiStart(AiMaker::Claude) + aiPiece(AiMaker::Claude, "Well, ") }, {}, {}, true });
+        TEST_ASSERT(d.ai->ask(aiQuestion("Long?")) && aiWait([&] { return d.net->count() == 3; }));
+        TEST_ASSERT(d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false));
+        d.ai->stopTest(AiMaker::OpenAI);
+        TEST_ASSERT(!d.ai->setup(AiMaker::OpenAI).working && !d.ai->ask(aiQuestion("Another?")));   // it still runs
+        for (const auto& u : d.ai->takeUpdates()) TEST_ASSERT(!u.done);
+        d.ai->stopAll();
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && d.net->count() == 4 && !d.ai->setup(AiMaker::OpenAI).saved);
+
+        d.answer({ 200, {}, {}, {}, true });   // asking for the models is no test
+        TEST_ASSERT(d.ai->listModels());
+        d.ai->stopTest(AiMaker::Claude);
+        TEST_ASSERT(d.ai->setup(AiMaker::Claude).working);
+        d.ai->stopAll();
+        TEST_ASSERT(d.settled(AiMaker::Claude));
+        ai::SecretStore(d.keys.path).remove("claude-key");
+    }
+#if defined(_WIN32)
+    for (const bool hadOne : { true, false }) for (const bool visitor : { false, true }) {
+        AiDesk d;
+        const std::filesystem::path sealed = d.keys.path / "claude-key.sealed", next = sealed.string() + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+        if (hadOne) TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey));
+        std::filesystem::create_directories(d.keys.path);
+        // Somebody holds the file, so that saving takes a moment
+        const HANDLE held = CreateFileW(sealed.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        d.answer({ 200, { "{\"data\":[]}" }, {}, {}, false });
+        TEST_ASSERT(held != INVALID_HANDLE_VALUE && d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey + "2222" }, false));
+        TEST_ASSERT(aiWait([&] { return std::filesystem::exists(next); }));
+        if (visitor) d.ai->block(true);
+        else d.ai->stopTest(AiMaker::Claude);
+        CloseHandle(held);
+        d.ai->block(false);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && d.addKey(AiMaker::OpenAI, kAiOtherKey));   // its turn comes after the saving
+        const auto s = d.ai->setup(AiMaker::Claude);
+        TEST_ASSERT(s.saved == hadOne && s.keyEnd == (hadOne ? kAiKey.substr(kAiKey.size() - 4) : "") && d.ai->choice().claudeKey == hadOne);
+        TEST_ASSERT(aiLoads(d.keys.path, "claude-key", hadOne ? kAiKey : ""));
+    }
+    {   // Its place cannot be cleared: the page says so and offers Remove
+        AiDesk d;
+        const std::filesystem::path sealed = d.keys.path / "claude-key.sealed", next = sealed.string() + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+        std::filesystem::create_directories(d.keys.path);
+        const HANDLE held = CreateFileW(sealed.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        d.answer({ 200, { "{\"data\":[]}" }, {}, {}, false });
+        TEST_ASSERT(held != INVALID_HANDLE_VALUE && d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false));
+        TEST_ASSERT(aiWait([&] { return std::filesystem::exists(next); }));
+        d.ai->stopTest(AiMaker::Claude);
+        TEST_ASSERT(aiWait([&] { return d.ai->setup(AiMaker::Claude).say.find("could not be removed") != std::string::npos; }));
+        TEST_ASSERT(d.ai->setup(AiMaker::Claude).saved && d.ai->choice().claudeKey && !d.ai->ready());
+        CloseHandle(held);
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->setup(AiMaker::Claude).saved && !d.ai->choice().claudeKey);
+    }
+#endif
+}
+
 #if defined(__linux__)
 // The keyring's window is open and nobody answers it
 void testAiServiceKeyring() {
@@ -790,6 +858,7 @@ void testAskAiApi() {
     testAiServiceKeys();
     testAiServiceOrder();
     testAiServiceAsks();
+    testAiServiceStopTest();
 #if defined(__linux__)
     testAiServiceKeyring();
 #endif

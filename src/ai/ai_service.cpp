@@ -238,6 +238,14 @@ public:
         list(maker, std::make_shared<const Secret>(std::move(key)), europe, true);
         return true;
     }
+    void stopTest(Maker maker) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        One& one = at(maker);
+        if (!one.test || !one.test->ofNewKey) return;
+        one.test->now();
+        one.test = nullptr;
+        one.setup.working = false;
+    }
     bool listModels() override {
         std::lock_guard<std::mutex> lk(mu_);
         const One& one = at(choice_.maker);
@@ -324,6 +332,7 @@ private:
     struct Stop {
         std::atomic<bool> asked{ false };   // by the person, or CppDesk closes: nothing of this may show any more
         std::atomic<bool> halt{ false };    // for the client; also when the answer is at its end
+        bool ofNewKey = false;              // a test, not a list for the key in use
         void now() { asked = halt = true; }
     };
     struct Job {
@@ -355,6 +364,7 @@ private:
 #else
     static constexpr Kept kSafePlace = Kept::Sealed;
 #endif
+    static constexpr const char* kNotRemoved = "CppDesk does not use this key now, but it could not be removed from this PC and may be used again after a restart. Use Remove again, and delete the key at the maker.";
 
     One& at(Maker m) { return ones_[m == Maker::OpenAI ? 0 : 1]; }
     const One& at(Maker m) const { return ones_[m == Maker::OpenAI ? 0 : 1]; }
@@ -377,6 +387,7 @@ private:
         one.setup.fail = AiFail::None;
         one.setup.say.clear();
         one.test = std::make_shared<Stop>();
+        one.test->ofNewKey = isNew;
         Job job{ Job::List, maker, std::move(key), europe, isNew };
         job.stop = one.test;
         jobs_.push_back(std::move(job));
@@ -509,13 +520,19 @@ private:
     }
 
     void listed(const Job& job, List got) {
-        const AiFail fail = got.fail;
+        AiFail fail = got.fail;
         // The maker knows the key, which may only not list models: a key for asking alone is a good one
-        const bool accepted = fail == AiFail::None || fail == AiFail::KeyNoRight;
-        const bool keep = job.isNew && accepted && !job.stop->asked;
+        bool accepted = fail == AiFail::None || fail == AiFail::KeyNoRight;
+        bool keep = job.isNew && accepted && !job.stop->asked;
         Kept where = keep ? store_.save(nameOf(job.maker), *job.key) : Kept::Sealed;   // may wait for the keyring's password
 
-        std::lock_guard<std::mutex> lk(mu_);
+        std::unique_lock<std::mutex> lk(mu_);
+        if (keep && job.stop->asked) {   // stopped while it was being saved
+            putBack(job.maker, lk);
+            got = { AiFail::Stopped };
+            fail = got.fail;
+            accepted = keep = false;
+        }
 #if defined(__linux__)
         if (keep && where == Kept::UntilClose && kept(job.maker)) where = Kept::OldKeyLeft;   // a keyring that cannot be reached now had one
 #endif
@@ -539,6 +556,22 @@ private:
         choice_.maker = job.maker;
         choice_.way = Way::Key;
         if (job.maker == Maker::OpenAI) choice_.europe = job.europe;
+    }
+
+    // The saved key was replaced by one that is not to be kept: the one in use takes its place again, or none
+    void putBack(Maker maker, std::unique_lock<std::mutex>& lk) {
+        const std::shared_ptr<const Secret> before = at(maker).key;
+        lk.unlock();
+        const Kept where = before ? store_.save(nameOf(maker), *before) : kSafePlace;
+        const bool left = !before && !store_.remove(nameOf(maker));
+        lk.lock();
+        One& one = at(maker);
+        if (one.key != before || one.removing) return;   // the removal comes after this
+        kept(maker) = before ? where != Kept::UntilClose : left;
+        one.setup.saved = before || left;
+        one.setup.kept = where;
+        if (!before) one.setup.keyEnd.clear();
+        if (left && !one.test) one.setup.say = kNotRemoved;
     }
 
     void load(Maker maker) {
@@ -569,7 +602,7 @@ private:
         if (!one.setup.saved) one.setup.keyEnd.clear();
         if (gone) one.setup.say = "Key removed from this PC. To make sure that nobody can use it, delete it at the maker too.";
         else if (unknown) one.setup.say = "CppDesk does not use this key now, but the keyring could not be checked, so a key may still be in it. Use Remove again when the keyring works, and delete the key at the maker.";
-        else one.setup.say = "CppDesk does not use this key now, but it could not be removed from this PC and may be used again after a restart. Use Remove again, and delete the key at the maker.";
+        else one.setup.say = kNotRemoved;
     }
 
     std::unique_ptr<HttpsClient> client_;
