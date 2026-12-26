@@ -93,6 +93,7 @@ struct ClipboardCopy {
     // Unknown: X11, the owner does not say when it copied, so the same text or files copied again are not noticed.
     // Maybe: Windows' number has risen, which it also does when the app that copied closes and hands its text over; or another
     // X11 app owns the clipboard, which may only keep what an app that has quit left behind.
+    // Contents that could not be read at the start, and that a clipboard tool takes over before the next look, count as new.
     enum class Now : uint8_t { Same, Unknown, Maybe, New };
     uint64_t owner = 0;    // Windows, X11: the window that offers it, 0 for none
     uint64_t number = 0;   // Windows, macOS: the clipboard's counter; X11: when the owner copied it, 0 for unknown
@@ -146,8 +147,10 @@ public:
     void noteTextNotSent(TextNotSent why) { textNotSent_.store(why); }
     TextNotSent takeTextNotSent() { return textNotSent_.exchange(TextNotSent::No); }   // once per text kept back
 
-    // Apply incoming remote clipboard text and record hash to avoid echo loop
-    void applyRemoteClipboard(const std::string& utf8Text);
+    // Apply incoming remote clipboard text and record hash to avoid echo loop. On Windows, when another program has the
+    // clipboard open, pollLocalChange tries again, unless something else has been copied or has arrived since.
+    void applyRemoteClipboard(const std::string& utf8Text, SessionTarget from = SessionTarget::Auto);
+    void endOfSession(SessionTarget session);   // its text that still waits for the clipboard is dropped
 
     ClipboardHistoryManager& history() { return history_; }
     const ClipboardHistoryManager& history() const { return history_; }
@@ -160,6 +163,12 @@ private:
     bool acceptLocalTextLocked(std::string& text, std::string hash, bool isPassword, std::string& outNewText);
     void notePlacedLocked(std::string hash);   // this text is on both sides now
 
+    struct NotPlaced {
+        std::string   text;
+        SessionTarget from;
+        uint32_t      number;   // the clipboard's, when it was busy
+    };
+
     std::mutex              mutex_;   // the session loop polls while the reader thread applies the peer's text
     uint32_t                lastSeqNumber_ = 0;
     std::string             lastAppliedHash_;
@@ -167,6 +176,7 @@ private:
     bool                    seenUnread_ = false;   // that text could not be read then: the first one read of the same copy is it
     bool                    seenSaid_ = false;     // CopiedBefore was noted for it
     ClipboardCopy           seenCopy_;
+    std::optional<NotPlaced> notPlaced_;   // Windows: the newest text from the other side, while the clipboard is busy
     uint32_t                pausesSeen_;
     std::atomic<TextNotSent> textNotSent_{TextNotSent::No};
     std::atomic<uint32_t>    copies_{0};

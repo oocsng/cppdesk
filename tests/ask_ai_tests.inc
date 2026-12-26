@@ -93,7 +93,8 @@ void askAiWhileHeld(const std::function<void()>& body) {
 class AskAiLateOwner {
 public:
     // For CF_HDROP the content is the path of a file
-    explicit AskAiLateOwner(std::wstring content, UINT format = CF_UNICODETEXT) : content_(std::move(content)), format_(format) {
+    explicit AskAiLateOwner(std::wstring content, UINT format = CF_UNICODETEXT, const wchar_t* second = L"CppDesk test late format")
+        : content_(std::move(content)), format_(format), second_(RegisterClipboardFormatW(second)) {
         std::promise<bool> copied;
         thread_ = std::thread([this, &copied] {
             HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
@@ -103,7 +104,7 @@ public:
             if (ok) {
                 EmptyClipboard();
                 SetClipboardData(format_, nullptr);
-                SetClipboardData(privateFormat(), nullptr);
+                SetClipboardData(second_, nullptr);
                 CloseClipboard();
             }
             id_ = GetCurrentThreadId();
@@ -120,9 +121,10 @@ public:
         PostThreadMessageW(id_, WM_QUIT, 0, 0);
         thread_.join();
     }
+    std::atomic<UINT> refuses{0};   // the format it does not hand over when asked
+    std::atomic<int> refused{0};    // how often it was asked for that one
 
 private:
-    static UINT privateFormat() { return RegisterClipboardFormatW(L"CppDesk test late format"); }
     static AskAiLateOwner& of(HWND w) { return *reinterpret_cast<AskAiLateOwner*>(GetWindowLongPtrW(w, GWLP_USERDATA)); }
     static void hand(HWND w, UINT format) {
         const std::wstring& content = of(w).content_;
@@ -138,6 +140,10 @@ private:
         SetClipboardData(format, mem);
     }
     static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+        if (msg == WM_RENDERFORMAT && wp == of(w).refuses) {
+            ++of(w).refused;
+            return 0;
+        }
         if (msg == WM_RENDERFORMAT) {
             hand(w, static_cast<UINT>(wp));
             return 0;
@@ -146,7 +152,7 @@ private:
             if (OpenClipboard(w)) {
                 if (GetClipboardOwner() == w) {
                     hand(w, of(w).format_);
-                    hand(w, privateFormat());
+                    hand(w, of(w).second_);
                 }
                 CloseClipboard();
             }
@@ -155,7 +161,7 @@ private:
         return DefWindowProcW(w, msg, wp, lp);
     }
     const std::wstring content_;
-    const UINT format_;
+    const UINT format_, second_;
     std::thread thread_;
     DWORD id_ = 0;
 };
@@ -298,6 +304,51 @@ void testAskAi_ClipboardManager() {
         TEST_ASSERT(fixICopyText("copied before"));
         TEST_ASSERT(askAiPolled(clip) == "copied before");
         TEST_ASSERT(clip.takeTextNotSent() == TextNotSent::No);
+    }
+#endif
+#if defined(_WIN32)
+    // Text that arrives while another program has the clipboard open is put there at a later look
+    {
+        ClipboardManager clip;
+        const auto lies = [] { return ClipboardManager::getClipboardUtf8(); };
+        const auto arrivesWhileHeld = [&clip](const std::string& text) {
+            askAiWhileHeld([&] {
+                clip.applyRemoteClipboard(text, SessionTarget::Viewer);
+                TEST_ASSERT(askAiPolled(clip).empty());
+            });
+        };
+        TEST_ASSERT(fixICopyText("mine"));
+        TEST_ASSERT(askAiPolled(clip) == "mine");
+        arrivesWhileHeld("theirs, first");
+        arrivesWhileHeld("theirs, second");
+        TEST_ASSERT(askAiPolled(clip).empty() && lies() == "theirs, second");
+        TEST_ASSERT(askAiPolled(clip).empty() && clip.takeTextNotSent() == TextNotSent::No);   // not sent back
+        // unless something newer was copied here
+        arrivesWhileHeld("overtaken");
+        TEST_ASSERT(fixICopyText("mine, newer"));
+        TEST_ASSERT(askAiPolled(clip) == "mine, newer");
+        TEST_ASSERT(askAiPolled(clip).empty() && lies() == "mine, newer");
+        // or arrived
+        arrivesWhileHeld("overtaken");
+        clip.applyRemoteClipboard("theirs, newer", SessionTarget::Viewer);
+        TEST_ASSERT(askAiPolled(clip).empty() && lies() == "theirs, newer");
+        // not in a pause, but after it
+        arrivesWhileHeld("around a pause");
+        {
+            const ClipboardManager::Pause pause;
+            TEST_ASSERT(askAiPolled(clip).empty() && lies() == "theirs, newer");
+        }
+        TEST_ASSERT(askAiPolled(clip).empty() && askAiPolled(clip).empty() && lies() == "around a pause");
+        // and not once its session has ended or another one has started
+        arrivesWhileHeld("other session");
+        clip.endOfSession(SessionTarget::Host);
+        TEST_ASSERT(askAiPolled(clip).empty() && lies() == "other session");
+        arrivesWhileHeld("of an ended session");
+        clip.endOfSession(SessionTarget::Viewer);
+        TEST_ASSERT(askAiPolled(clip).empty() && lies() == "other session");
+        arrivesWhileHeld("before a new session");
+        clip.startOfSession();
+        TEST_ASSERT(askAiPolled(clip).empty() && lies() == "other session");
     }
 #endif
     // "Copy" in the history is a copy, also of the text that was there before
@@ -467,6 +518,18 @@ void testAskAi_Files() {
         TEST_ASSERT(offered().empty() && !mgr.takeCopiedBefore());
     }
 
+    {   // An app that does not hand the list over when it is asked at the start, only when it closes
+        AskAiLateOwner explorer((dir / "new.txt").wstring(), CF_HDROP);
+        explorer.refuses = CF_HDROP;
+        mgr.startOfSession();
+        TEST_ASSERT(explorer.refused > 0);
+        TEST_ASSERT(offered().empty());
+        explorer.close();
+        TEST_ASSERT(offered().empty() && mgr.takeCopiedBefore());
+        TEST_ASSERT(copy("old.txt"));
+        TEST_ASSERT(offered() == "old.txt");
+    }
+
     // Some of the files that were there before are another selection, so a new copy
     const auto path = [&dir](const char* name) { return (dir / name).wstring(); };
     const std::wstring two = path("old.txt") + L'\0' + path("new.txt"), three = two + L'\0' + path("third.txt");
@@ -558,6 +621,16 @@ void askAiBackAndForth(NetworkEngine& net, FixHWire& wire) {
 #endif
 }
 
+// Text from the other side, until clip has it and has tried to put it on the clipboard
+void askAiSend(ClipboardManager& clip, FixHWire& wire, const std::string& text) {
+    ByteWriter w;
+    w.writeString(text);
+    const uint32_t had = clip.copies();
+    TEST_ASSERT(wire.send(PacketType::CLIPBOARD_TEXT, w.buffer()));
+    TEST_ASSERT(fixIWait([&] { return clip.copies() != had; }, 4000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+}
+
 // The same rules in a running session. wire is the other side, played by hand.
 void askAiSessionRules(NetworkEngine& net, FixHWire& wire, const std::string& before) {
     auto arrives = [&wire](const std::string& text) {
@@ -598,6 +671,18 @@ void askAiSessionRules(NetworkEngine& net, FixHWire& wire, const std::string& be
     TEST_ASSERT(arrives("after the pause"));
 
 #if defined(_WIN32)
+    askAiWhileHeld([&] { askAiSend(clip, wire, "arrived while the clipboard was busy"); });
+    TEST_ASSERT(fixIWait([] { return ClipboardManager::getClipboardUtf8() == "arrived while the clipboard was busy"; }, 4000));
+    TEST_ASSERT(quiet());
+    askAiWhileHeld([&] {
+        askAiSend(clip, wire, "arrived, then sharing went off");
+        net.setClipboardSyncEnabled(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));   // a look that began before gives up
+    });
+    TEST_ASSERT(quiet() && ClipboardManager::getClipboardUtf8() == "arrived while the clipboard was busy");
+    net.setClipboardSyncEnabled(true);
+    TEST_ASSERT(quiet() && ClipboardManager::getClipboardUtf8() == "arrived while the clipboard was busy");
+
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "cppdesk_ask_ai_session.txt";
     fixIMakeFile(file, 5);
     auto noFiles = [&wire] { return !wire.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800); };
@@ -675,9 +760,10 @@ void testAskAi_Sessions() {
     uint8_t mode = 0;
     std::string digest;
 #if defined(_WIN32)
-    {   // and for the start of viewing
-        fixIMakeFile(old, 5);
-        TEST_ASSERT(fixICopyFile(old.wstring()));
+    {   // and for the start of viewing. Another file: the sessions before have seen that one
+        const std::filesystem::path other = std::filesystem::temp_directory_path() / "cppdesk_ask_ai_other.txt";
+        fixIMakeFile(other, 5);
+        TEST_ASSERT(fixICopyFile(other.wstring()));
         FixHListener there;
         FixHWire viewed;
         TEST_ASSERT(net.connectToRemote("127.0.0.1:" + std::to_string(there.port), "pw"));
@@ -686,7 +772,7 @@ void testAskAi_Sessions() {
         TEST_ASSERT(!viewed.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800));
         TEST_ASSERT(net.viewerStats().state == ViewerConnectionState::Connected);
         net.disconnectViewer();
-        std::filesystem::remove(old);
+        std::filesystem::remove(other);
     }
 #endif
     FixHListener listener;
@@ -720,6 +806,18 @@ void testAskAi_Sessions() {
     FixHWire second;
     TEST_ASSERT(second.loginAsViewer(net.hostListenPort()));
     TEST_ASSERT(fixIWait([&] { return net.hostSessionStatus().active; }, 4000));
+#if defined(_WIN32)
+    // Text that could not be put on the clipboard goes with its session, also while the other one still looks
+    ClipboardManager& clip = net.clipboardManager();
+    TEST_ASSERT(fixICopyText("nothing arrived"));
+    askAiWhileHeld([&] {
+        askAiSend(clip, host, "from the desk just left");
+        net.disconnectViewer();
+    });
+    TEST_ASSERT(net.hostSessionStatus().active);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1800));
+    TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "nothing arrived");
+#endif
     net.disconnectViewer();
     TEST_ASSERT(history() > 0);
     second.close();
@@ -845,36 +943,44 @@ void testAskAi_GridPaste() {
     } shell;
     std::error_code ec;
     std::vector<std::string> cfgs;
-    for (int inst : { 4985, 4986 }) {
+    for (int inst : { 4985, 4986, 4987 }) {
         IdentityManager probe(inst);
         cfgs.push_back(probe.configFilePath());
         std::filesystem::remove(cfgs.back(), ec);
     }
     {
-        IdentityManager hostId(4985), viewerId(4986);
-        TEST_ASSERT(hostId.loadOrCreate() && viewerId.loadOrCreate());
-        hostId.addPairedViewer({ viewerId.deskId(), "V", viewerId.pairingKey().publicKey(), 1 });
-        viewerId.addPairedHost({ hostId.deskId(), "H", hostId.pairingKey().publicKey(), 1 });
+        IdentityManager hostId(4985), viewerId(4986), otherId(4987);
+        TEST_ASSERT(hostId.loadOrCreate() && viewerId.loadOrCreate() && otherId.loadOrCreate());
+        for (IdentityManager* h : { &hostId, &otherId }) {
+            h->addPairedViewer({ viewerId.deskId(), "V", viewerId.pairingKey().publicKey(), 1 });
+            viewerId.addPairedHost({ h->deskId(), "H", h->pairingKey().publicKey(), 1 });
+        }
         std::mutex m;
         std::vector<uint16_t> down;
         auto count = [&](uint16_t vk) {
             std::lock_guard<std::mutex> lk(m);
             return std::count(down.begin(), down.end(), vk);
         };
-        NetworkEngine host(hostId), own(viewerId);
+        NetworkEngine host(hostId), own(viewerId), other(otherId);
         host.setClipboardSyncEnabled(false);
+        other.setClipboardSyncEnabled(false);
         own.setClipboardSyncEnabled(false);
         host.setHostKeySinkForTest([&](uint16_t vk, bool isDown) {
             std::lock_guard<std::mutex> lk(m);
             if (isDown) down.push_back(vk);
         });
-        TEST_ASSERT(host.start());
+        TEST_ASSERT(host.start() && other.start());
         {
             AppUi app(viewerId, own, shell, "");
             ui::RecordingCanvas rc;
             auto frame = [&] { app.render(rc, 1280, 800, 1.0 / 60.0); return rc.serialize(); };
-            app.openFleetGrid({ { hostId.deskId(), "H", "127.0.0.1:" + std::to_string(host.hostListenPort()) } });
-            TEST_ASSERT(fixIWait([&] { return frame().find("|Live") != std::string::npos; }, 8000));
+            app.openFleetGrid({ { hostId.deskId(), "H", "127.0.0.1:" + std::to_string(host.hostListenPort()) },
+                                { otherId.deskId(), "O", "127.0.0.1:" + std::to_string(other.hostListenPort()) } });
+            TEST_ASSERT(fixIWait([&] {
+                const std::string shown = frame();
+                const size_t first = shown.find("|Live");
+                return first != std::string::npos && shown.find("|Live", first + 1) != std::string::npos;
+            }, 8000));
             const auto all = app.regionRect("fleet_type_all");
             TEST_ASSERT(all.has_value());
             if (all) {
@@ -910,6 +1016,12 @@ void testAskAi_GridPaste() {
 #if defined(_WIN32)
             TEST_ASSERT(askAiCopyMarked("correct horse", L"ExcludeClipboardContentFromMonitorProcessing", 0));
             TEST_ASSERT(pressesV(ctrlV));   // private text may go by hand
+            {   // the mark is read once for all of them: an app that never hands it over is asked each time
+                AskAiLateOwner manager(L"asked once", CF_UNICODETEXT, L"CanIncludeInClipboardHistory");
+                manager.refuses = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+                TEST_ASSERT(pressesV(ctrlV));
+                TEST_ASSERT(manager.refused == 1);
+            }
             TEST_ASSERT(fixICopyFile(L"C:\\no such file.txt"));
             TEST_ASSERT(pressesV(ctrlV));   // no text to send: each PC pastes what it has
             TEST_ASSERT(fixICopyText("behind a closed door"));

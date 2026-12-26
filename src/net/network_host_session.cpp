@@ -316,6 +316,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
         InputInjector::releaseAllModifiers();
         fileManager_.abortActiveTransfers(SessionTarget::Host);
         clipFileMgr_.reset(SessionTarget::Host);
+        clipboardManager_.endOfSession(SessionTarget::Host);
         hostEncrypted_.store(false);
         {
             std::lock_guard<std::mutex> lock(hostCipherMutex_);
@@ -1300,7 +1301,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                             if (perms & PERM_CLIPBOARD) {
                                 std::string txt = incomingText.read(r);
                                 if (clipboardSyncEnabled_.load()) {
-                                    clipboardManager_.applyRemoteClipboard(txt);
+                                    clipboardManager_.applyRemoteClipboard(txt, SessionTarget::Host);
                                 }
                             }
                             break;

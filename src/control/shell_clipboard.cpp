@@ -164,7 +164,10 @@ bool ShellClipboard::getLocalClipboardFiles(std::vector<VirtualFileEntry>& outFi
     }
 
     HANDLE hDrop = GetClipboardData(CF_HDROP);
-    if (!hDrop) return false;
+    if (!hDrop) {   // the app that copied them has not handed them over
+        if (outBusy) *outBusy = true;
+        return false;
+    }
 
     HDROP h = static_cast<HDROP>(hDrop);
     UINT count = DragQueryFileW(h, 0xFFFFFFFF, nullptr, 0);

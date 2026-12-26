@@ -1493,7 +1493,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                         case PacketType::CLIPBOARD_TEXT: {
                             std::string txt = incomingText.read(r);
                             if (clipboardSyncEnabled_.load()) {
-                                clipboardManager_.applyRemoteClipboard(txt);
+                                clipboardManager_.applyRemoteClipboard(txt, SessionTarget::Viewer);
                             }
                             break;
                         }
@@ -1880,6 +1880,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
     }
     viewerActive_.store(false);
     fileManager_.abortActiveTransfers(SessionTarget::Viewer);
+    clipboardManager_.endOfSession(SessionTarget::Viewer);
     {
         std::lock_guard<std::mutex> lock(viewerStatsMutex_);
         if (viewerStats_.state != ViewerConnectionState::Error) {

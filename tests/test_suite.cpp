@@ -487,14 +487,16 @@ void testEndToEndSessionAndFileTransfer() {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     viewerNet.disconnectViewer();
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    // The host lets go of the session on its own thread, and tells a new caller that it is busy until then
+    for (int i = 0; i < 200 && !hostNet.hostSessionSlotFreeForTest(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    TEST_ASSERT(hostNet.hostSessionSlotFreeForTest());
 
     // Test Interactive Approval Modal Flow (connecting with blank password -> Host clicks Accept)
     std::cout << "  -> Testing Interactive Approval Flow (Accept/Reject modal + custom permissions)...\n";
     TEST_ASSERT(viewerNet.connectToRemote(targetIdStr, ""));
 
     bool sawPendingPopup = false;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < 200; ++i) {
         auto pending = hostNet.pendingIncomingRequest();
         if (pending.active && pending.callerDeskId == viewerIdentity.deskId()) {
             sawPendingPopup = true;

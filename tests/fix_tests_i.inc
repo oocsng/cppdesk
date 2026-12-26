@@ -693,16 +693,19 @@ void testFixesI_LongClipboard(const std::filesystem::path& base) {
                 const std::string megabyte(MAX_CLIPBOARD_TEXT, fill++);
                 settle();
                 from->setClipboardSyncEnabled(byLoop);
+                const uint32_t had = from->clipboardManager().copies();
                 TEST_ASSERT(copy(megabyte));
-                if (byLoop) {
-                    std::this_thread::sleep_for(std::chrono::seconds(5));
+                if (byLoop) {   // the loop may sit in a picture on the slow link for a while
+                    TEST_ASSERT(fixIWait([&] { return from->clipboardManager().copies() != had; }, 60000));
                     TEST_ASSERT(fixIEmptyClipboard());   // nothing newer to send instead
                 } else {
                     TEST_ASSERT(from->pushLocalClipboardNow());
                     TEST_ASSERT(copy("copied while it travels " + std::string(1, fill)));
                 }
                 to->setClipboardSyncEnabled(true);
-                TEST_ASSERT(fixIWait([&] { return ClipboardManager::getClipboardUtf8() == megabyte; }, 240000));
+                const bool arrived = fixIWait([&] { return ClipboardManager::getClipboardUtf8() == megabyte; }, 240000);
+                if (!arrived) std::cout << "  not sent, because: " << static_cast<int>(from->clipboardManager().takeTextNotSent()) << std::endl;
+                TEST_ASSERT(arrived);
                 TEST_ASSERT(connected());
             }
             const std::string after = "after the megabyte " + std::string(1, fill++);
