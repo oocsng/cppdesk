@@ -669,7 +669,8 @@ struct ClipboardHog {
 // A program that hangs has the clipboard, and each look waits for it: after a few they are rare. A key may be there, so the pause stays.
 void testAiClipboardHung() {
 #if defined(__linux__)
-    if (!X11Clipboard::instance().available()) return;
+    if (Display* const x = XOpenDisplay(nullptr)) XCloseDisplay(x);
+    else return;
 #endif
     AiBench t(5619);
     TEST_ASSERT(ClipboardManager::setClipboardUtf8("not a key"));
