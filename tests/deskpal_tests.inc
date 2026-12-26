@@ -3,7 +3,7 @@
 // Whether every control but the panel's and the window's own ends left of the panel
 bool staysBeside(const UiBench& b, float edge) {
     for (const ClickRegion& c : b.app->regionsForTest())
-        if (!c.id.starts_with("deskpal_") && !c.id.starts_with("ask_") && !c.id.starts_with("field_ask_") && !c.id.starts_with("win_") && c.rect.right > edge + 0.01f) {
+        if (!c.id.starts_with("deskpal_") && !c.id.starts_with("ask_") && !c.id.starts_with("field_ask_") && !c.id.starts_with("queue_") && !c.id.starts_with("win_") && c.rect.right > edge + 0.01f) {
             std::cerr << "  " << c.id << " ends at " << c.rect.right << "\n";
             return false;
         }
@@ -940,6 +940,197 @@ void testDeskpalBoxOwnPictures() {
     fs::remove_all(dir, ec);
 }
 
+// Box 6 & Box 7: queue (max 5, cards, Edit/Remove/Send now, Ctrl+Enter, double-click/same-tick guard, Stop/error/other-tab/closed-panel, visitor, session over, key stripping, unified Send/Stop)
+void testDeskpalQueue() {
+    // 1. Unified Send/Stop button + queueing up to 5 + 6th shows "The queue is full." + key stripped in queued question + Edit & Remove
+    {
+        AskBench s(5836);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Running?"));
+        // Box is empty while running -> Stop button shown
+        TEST_ASSERT(s.b.has("ask_stop") && !s.b.has("ask_send"));
+        // Typing into box while running switches button to Send (Box 7)
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("First queued");
+        TEST_ASSERT(s.b.has("ask_send") && !s.b.has("ask_stop"));
+        // Enter queues it -> box becomes empty -> Stop returns
+        s.type("\r");
+        std::string ops = s.b.settle();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.b.has("ask_stop") && !s.b.has("ask_send"));
+        TEST_ASSERT(drawsText(ops, "Next in queue") && s.b.has("queue_edit_0") && s.b.has("queue_remove_0") && s.b.has("queue_now_0"));
+
+        // Queue 2nd..5th (including a pasted API key in the 2nd)
+        s.type(std::string("Second with ") + kAskKey);
+        TEST_ASSERT(s.click("ask_send"));
+        s.type("Third\r");
+        s.type("Fourth\r");
+        s.type("Fifth\r");
+        ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "Next in queue") && drawsText(ops, "2nd in queue") && drawsText(ops, "3rd in queue") && drawsText(ops, "4th in queue") && drawsText(ops, "5th in queue"));
+        TEST_ASSERT(!drawsPart(ops, "sk-ant") && drawsText(ops, "A key was taken out of the text."));
+
+        // 6th: "The queue is full.", words stay in box
+        s.type("Sixth overflow\r");
+        ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "The queue is full.") && drawsText(ops, "Sixth overflow") && !s.b.has("queue_now_5"));
+
+        // Edit when box is NOT empty puts queued words BEFORE existing box text
+        TEST_ASSERT(s.click("queue_edit_4"));
+        ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "Fifth\nSixth overflow") && !s.b.has("queue_edit_4"));
+        // Clear box, then Edit when box IS empty puts queued words cleanly into box
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("\x01\b");
+        TEST_ASSERT(s.click("queue_edit_3"));
+        TEST_ASSERT(drawsText(s.b.settle(), "Fourth") && !s.b.has("queue_edit_3"));
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("\x01\b");
+
+        // Remove drops 3rd ("Third")
+        TEST_ASSERT(s.click("queue_remove_2") && !s.b.has("queue_remove_2"));
+
+        // Answer ends well -> "Next in queue" ("First queued") goes automatically!
+        s.answer("Done running.");
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "First queued");
+        // Next answer ends well -> "Second with [key removed]" goes automatically, key stripped!
+        s.answer("Done first.");
+        TEST_ASSERT(s.ai->asked.size() == 3 && s.ai->asked.back().turns.back().question == "Second with [key removed]");
+        s.answer("Done second.");
+        TEST_ASSERT(!s.b.has("queue_now_0"));
+    }
+
+    // 2. Own pictures and choice of screen stay with their queued question; screen taken when it goes
+    {
+        AskBench s(5837);
+        const auto png = ai::makePicture(flat(80, 60, 10, 200, 10).data(), 80, 60, { 0, 0, 1, 1 }, 80).png;
+        const QolClipboard clip;
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Base?"));
+        // Queue Q1 with screen OFF and (if clipboard ready) an own picture
+        TEST_ASSERT(s.click("ask_drop_picture"));
+        if (clip.ready) {
+            s.b.shell.clipPic = png;
+            TEST_ASSERT(ClipboardManager::clearClipboard());
+            TEST_ASSERT(s.click("field_ask_question"));
+            s.type("\x16");
+            TEST_ASSERT(s.b.has("ask_drop_own_0"));
+        }
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("No screen Q1\r");
+        // Re-enable screen for Q2
+        TEST_ASSERT(addToAsk(s.b, "screen"));
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("With screen Q2\r");
+        s.answer("Base answer.");
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "No screen Q1");
+        TEST_ASSERT(!s.ai->asked.back().turns.back().picture.has_value());
+        if (clip.ready) TEST_ASSERT(s.ai->asked.back().turns.back().own.size() == 1);
+        // Change remote screen before Q2 goes -> Q2 takes the NEW screen when it goes
+        s.b.net->injectViewerFrameForTest(flat(640, 480, 30, 60, 210), 640, 480);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        s.answer("Q1 answer.");
+        TEST_ASSERT(s.ai->asked.size() == 3 && s.ai->asked.back().turns.back().question == "With screen Q2");
+        TEST_ASSERT(s.ai->asked.back().turns.back().picture && s.ai->asked.back().turns.back().picture->w == 640);
+        s.answer("Q2 answer.");
+    }
+
+    // 3. After Stop or error, queued questions stay and wait
+    {
+        AskBench s(5838);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("First?"));
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Wait after stop\r");
+        s.b.shell.clock += 1000;
+        TEST_ASSERT(s.click("ask_stop"));
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.b.has("queue_now_0"));   // stayed in queue!
+        // Send now sends it!
+        TEST_ASSERT(s.click("queue_now_0") && s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Wait after stop");
+        // Queue another, fail with error -> stays in queue!
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Wait after error\r");
+        s.ai->say("", true, AiFail::NoNetwork);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.b.has("queue_now_0"));
+    }
+
+    // 4. Send now (pressed twice, same-tick answer end) + Ctrl+Enter keeps queue order and marks running answer unfinished
+    {
+        AskBench s(5839);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Running?"));
+        s.ai->say("Partial answer");
+        s.tick();
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Queued A\r");
+        s.type("Queued B\r");
+        // Press Send now TWICE on Queued A before tick: goes ONCE, Queued B keeps its place!
+        TEST_ASSERT(s.b.click("queue_now_0"));
+        s.b.click("queue_now_0");   // second click must be ignored
+        const std::string ops = s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Queued A");
+        TEST_ASSERT(drawsPart(ops, "Partial answer") && drawsPart(ops, "Unfinished.") && s.b.has("queue_now_0") && !s.b.has("queue_now_1"));
+
+        // Send now at the exact same tick the answer finishes: goes ONCE!
+        s.ai->say("Finished A.", true);
+        TEST_ASSERT(s.b.click("queue_now_0"));
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 3 && s.ai->asked.back().turns.back().question == "Queued B" && !s.b.has("queue_now_0"));
+
+        // Ctrl+Enter in box ends running answer (marked unfinished) and sends box immediately; queued items keep order!
+        s.ai->say("Half B");
+        s.tick();
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Stay C\r");
+        s.type("Urgent D");
+        s.b.shell.held = { VK_CONTROL };
+        tourKey(s.b, VK_RETURN);
+        s.b.shell.held.clear();
+        const std::string ctrlOps = s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 4 && s.ai->asked.back().turns.back().question == "Urgent D");
+        TEST_ASSERT(drawsPart(ctrlOps, "Half B") && drawsPart(ctrlOps, "Unfinished.") && s.b.has("queue_now_0"));
+        s.answer("Done D.");
+        TEST_ASSERT(s.ai->asked.size() == 5 && s.ai->asked.back().turns.back().question == "Stay C");
+    }
+
+    // 5. Panel closed with a full queue: running answer finishes, queue stays and waits (no background captures while closed)
+    {
+        AskBench s(5840);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Open?"));
+        TEST_ASSERT(s.click("field_ask_question"));
+        for (int i = 1; i <= 5; ++i) s.type("Q" + std::to_string(i) + "\r");
+        TEST_ASSERT(s.click("ask_close") && !s.b.app->panelOpen());
+        s.answer("Finished while closed.");
+        TEST_ASSERT(s.ai->asked.size() == 1);   // queue did NOT auto-send while panel closed
+        TEST_ASSERT(s.click("sess_deskpal") && s.b.has("queue_now_4"));   // all 5 still waiting
+    }
+
+    // 6. Visitor connects while questions are queued, and session over: nothing sent, nothing shown, words back in box when usable
+    {
+        AskBench s(5841);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Running?"));
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Secret queued\r");
+        s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD, true);
+        std::string ops = s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && drawsText(ops, kAskGuest) && !drawsPart(ops, "Secret queued") && !s.b.has("queue_now_0"));
+        s.b.app->showGuestForTest("");
+        ops = s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && drawsPart(ops, "Secret queued") && !s.b.has("queue_now_0"));
+
+        // Session over with queued question: nothing sent, words back in box when usable again
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("\x01\b");
+        TEST_ASSERT(s.ask("Before drop?"));
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("After reconnect\r");
+        s.b.app->showViewerStateForTest(ViewerConnectionState::Error);
+        ops = s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && drawsText(ops, "The session has ended.") && !s.b.has("queue_now_0"));
+        s.b.app->showViewerStateForTest(ViewerConnectionState::Connected);
+        ops = s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && drawsPart(ops, "After reconnect") && !s.b.has("queue_now_0"));
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -959,4 +1150,5 @@ void testDeskpal() {
     testDeskpalAutoScreen();
     testDeskpalLargeView();
     testDeskpalBoxOwnPictures();
+    testDeskpalQueue();
 }

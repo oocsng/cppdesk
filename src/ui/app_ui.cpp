@@ -8504,7 +8504,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
     if (isDown && panelOpen_ && !anyModalActive()) {   // the keys go where the last click went
         const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
-        if (hit != clickRegions_.rend() && (hit->id == "deskpal_panel" || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_"))) {
+        if (hit != clickRegions_.rend() && (hit->id == "deskpal_panel" || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_") || hit->id.starts_with("queue_"))) {
             if (!panelFocus()) focusPanel();
         } else if (panelField()) {
             focusedField_ = FocusedField::None;
@@ -8864,6 +8864,9 @@ void AppUi::onCharInput(char16_t ch) {
             sendChatFromInput();
         } else if (focusedField_ == FocusedField::TerminalInput) {
             sendTerminalFromInput();
+        } else if (focusedField_ == FocusedField::AiQuestion && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+            sendNowFromBox(panelKey());
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;
         } else if (focusedField_ == FocusedField::AiQuestion && !shell_->isKeyDown(VK_SHIFT)) {
             sendTyped(panelKey());
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not send again what came back at once
@@ -9163,6 +9166,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             }
         }
 
+        if (vk == VK_RETURN && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && focusedField_ == FocusedField::AiQuestion && askTyping()) {
+            sendNowFromBox(panelKey());
+            guideKeyHeld_ = VK_RETURN;
+            return;
+        }
         if (!ctrlAlt && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && askKey(vk)) return;
         if (vk == VK_F1 && !ctrlAlt) {
             if (!anyModalActive()) openHelp();

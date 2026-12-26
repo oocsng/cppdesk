@@ -255,7 +255,7 @@ void testAskPictureInPanel() {
     cppdesk::ai::makePicture(went.data(), w, h, { 0.0f, 0.0f, 1.0f, 1.0f }, 264, &small);
     TEST_ASSERT(!shown.empty() && small.size() == shown.size() && std::equal(small.begin(), small.end(), shown.begin(), [](uint8_t a, uint8_t c) { return std::abs(a - c) <= 2; }));
 #endif
-    TEST_ASSERT(!s.b.has("ask_drop_picture") && drawsText(s.b.settle(), "Office's screen"));   // it went with that question, which shows it
+    TEST_ASSERT(s.b.has("ask_drop_picture") && drawsText(s.b.settle(), "Office's screen"));   // screen stays ready for the next queued question too
     s.answer("A blue screen.");
     TEST_ASSERT(!drawsPart(s.b.settle(), "The last picture goes along again."));
 
@@ -469,8 +469,8 @@ void testAskLongAnswer() {
     s.b.settle();
     const float running = s.b.app->askViewForTest();
     const auto stop = s.b.app->regionRect("ask_stop");
-    // The answer has the room of what cannot change it any more
-    TEST_ASSERT(!s.b.has("ask_plus") && !s.b.has("field_ask_message") && !s.b.has("ask_send"));
+    // Box is empty while answer runs: Stop is shown, and "+" stays available for queueing the next question
+    TEST_ASSERT(s.b.has("ask_plus") && !s.b.has("field_ask_message") && !s.b.has("ask_send"));
     TEST_ASSERT(s.click("ask_stop") && s.ai->stopped.empty());   // the second half of a double click on Send
     s.b.shell.clock += 1000;
     TEST_ASSERT(s.click("ask_stop") && s.ai->stopped.size() == 1);
@@ -678,28 +678,22 @@ void testAskDetailsAfterDrop() {
 void testAskStopIsNotSend() {
     AskBench s(5718);
     TEST_ASSERT(s.click("sess_deskpal") && s.ask("First?"));
-    s.type("Draft");
     for (int i = 0; i < 12 && s.b.app->askFocusForTest() != "ask_stop"; ++i) {
         tourKey(s.b, VK_TAB);
         s.b.settle();
     }
     TEST_ASSERT(s.b.app->askFocusForTest() == "ask_stop");
-    s.ai->say("Done.", true);
-    s.b.app->onTick();
-    s.b.settle();
-    tourKey(s.b, VK_RETURN);   // the keyboard went from Stop to the box
-    s.b.app->onText("\r");
-    TEST_ASSERT(s.ai->asked.size() == 1);
-    TEST_ASSERT(s.b.click("ask_send") && s.ai->asked.size() == 1 && drawsText(s.b.settle(), "Draft"));
-    s.b.shell.clock += 500;
-    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Draft");
-
-    // A double click on Stop, where the end is told between the two
+    // Stop arrives and gives "First?" back into the box; a click right after (within 500 ms) sends nothing
     s.b.shell.clock += 1000;
     TEST_ASSERT(s.b.click("ask_stop"));
     s.b.app->onTick();
     s.b.settle();
-    TEST_ASSERT(s.b.click("ask_send") && s.ai->asked.size() == 2 && drawsText(s.b.settle(), "Draft"));
+    tourKey(s.b, VK_RETURN);
+    s.b.app->onText("\r");
+    TEST_ASSERT(s.ai->asked.size() == 1 && drawsText(s.b.settle(), "First?"));
+    TEST_ASSERT(s.b.click("ask_send") && s.ai->asked.size() == 1);
+    s.b.shell.clock += 500;
+    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "First?");
 }
 
 void testAskGuest() {

@@ -25,6 +25,7 @@
 
 #include <string>
 #include <vector>
+#include <deque>
 #include <array>
 #include <map>
 #include <unordered_map>
@@ -1116,6 +1117,12 @@ private:
         std::optional<ui::Point> mouseNorm;
         std::vector<AskOwnPic> own;
     };
+    struct AskQueued {                                   // a question waiting in the queue above the box
+        std::string question, message, detailsText;
+        bool        messageOpen = false, details = false, screenOn = false;
+        AskShot     shot;                                // chosen part if any; whole screen is taken when it goes
+        std::vector<AskOwnPic> own;
+    };
     enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
     struct AskTalk {
         uint64_t             number = 0;                 // for the service; never used twice
@@ -1127,6 +1134,9 @@ private:
         AskShot              lastShot;                   // the last packed whole screen, reused while unchanged
         std::vector<AskOwnPic> own;                      // pictures from this PC attached to the draft
         std::string          ownSay;                     // why an own picture was refused, or "At most 4 pictures."
+        std::deque<AskQueued> queue;                     // up to 5 questions queued while an answer runs
+        std::optional<AskQueued> sendNow;                // waiting for the running answer to stop, then goes at once
+        bool                 queueFull = false;          // "The queue is full."
         std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
         std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
         bool                 picViewOpen = false;        // large view of the screen picture is open in the panel
@@ -1198,6 +1208,12 @@ private:
     bool askLocked() const;                              // somebody is connected to this PC: nothing of the talks is shown
     bool askEnded() const;                               // the session is over
     void sendAsk(uint32_t key, bool again = false);      // again: the last question once more, whatever is in the box
+    void sendQueuedItem(uint32_t key, AskQueued q);
+    void enqueueAsk(uint32_t key);
+    void sendNowFromQueue(uint32_t key, size_t index);
+    void sendNowFromBox(uint32_t key);
+    void editQueuedItem(uint32_t key, size_t index);
+    void drainQueueToBox(AskTalk& t);
     void finishSendAsk(uint32_t key, AskPending p, AskShot shot);
     void cancelPendingSend(AskTalk& t);
     bool askHasFrame() const;
