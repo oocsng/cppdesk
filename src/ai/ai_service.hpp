@@ -96,6 +96,8 @@ public:
     virtual void stopAll() = 0;             // the key test too
     virtual std::vector<AiUpdate> takeUpdates() = 0;   // from onTick, in one place for all talks
     virtual AiUsage usage() const = 0;
+    virtual std::optional<AiPlanUsage> planUsage() const = 0;   // the last numbers, nothing when there are none
+    virtual void readPlanUsage() = 0;                           // the panel calls it when it opens; the rules decide if anything is started
 
     // Somebody is connected to this PC: stops everything, a sign-in too, and refuses ask(), testKey() and startSignIn()
     virtual void block(bool blocked) = 0;

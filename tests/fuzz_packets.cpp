@@ -5,9 +5,11 @@
 #include "packet_targets.hpp"
 #include "../src/ai/maker_api.hpp"
 #include "../src/ai/picture.hpp"
+#include "../src/ai/plan_usage.hpp"
 #include "../src/capture/screen_capture.hpp"
 #include "../src/net/updater.hpp"
 
+#include <cmath>
 #include <cstdlib>
 
 // The first byte says how long the pieces are in which the answer arrives
@@ -54,11 +56,22 @@ static void readOwnPicture(const uint8_t* data, size_t size) {
     if (pic.png.empty() == why.empty() || pic.w > 64 || pic.h > 64) std::abort();
 }
 
+static void checkPlanUsage(std::string_view in) {
+    const auto got = cppdesk::ai::detail::readPlanUsage(in);
+    if (!got) return;
+    if (got->limits.empty() || got->limits.size() > 2) std::abort();
+    for (size_t i = 0; i < got->limits.size(); ++i) {
+        const auto& l = got->limits[i];
+        if ((l.name != "5 hours" && l.name != "Week") || !std::isfinite(l.percent) || l.percent < 0.0f || l.percent > 100.0f || l.resetsAt < 0) std::abort();
+        for (size_t j = i + 1; j < got->limits.size(); ++j) if (got->limits[j].name == l.name) std::abort();
+    }
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     static const std::vector<PacketTarget> targets = packetTargets();
     if (size == 0) return 0;
 
-    const size_t pick = data[0] % (targets.size() + 4);
+    const size_t pick = data[0] % (targets.size() + 5);
     ++data;
     --size;
     if (pick < targets.size()) {
@@ -67,6 +80,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     if (pick == targets.size() + 3) {
         readOwnPicture(data, size);
+        return 0;
+    }
+    if (pick == targets.size() + 4) {
+        checkPlanUsage({ reinterpret_cast<const char*>(data), size });
         return 0;
     }
     if (pick > targets.size()) {

@@ -121,9 +121,10 @@ struct AiBench {
 void testAiKeyBox() {
     AiBench t(5610, Maker::Claude);
     UiBench& b = t.b;
-    const std::string copied = "  " + kClaudeKey.substr(0, 20) + "\r\n" + kClaudeKey.substr(20) + " \n";
+    const std::string key = "sk-ant-api03-TEST_abcdef-012345WXYZ";   // non-hex ending cannot occur by chance in the random identity config
+    const std::string copied = "  " + key.substr(0, 20) + "\r\n" + key.substr(20) + " \n";
     std::string ops = t.paste(copied);
-    TEST_ASSERT(drawsText(ops, kKeyDots) && ops.find("sk-ant") == std::string::npos && ops.find("6789") == std::string::npos);
+    TEST_ASSERT(drawsText(ops, kKeyDots) && ops.find("sk-ant") == std::string::npos && ops.find("WXYZ") == std::string::npos);
     TEST_ASSERT(ClipboardManager::getClipboardUtf8().empty());
     TEST_ASSERT(b.app->keyOffClipboardForTest() == CryptoUtils::sha256Hex(copied));
     TEST_ASSERT(ops.find("Win+V") != std::string::npos);
@@ -134,23 +135,23 @@ void testAiKeyBox() {
     b.app->onText("x");
     TEST_ASSERT(drawsText(b.settle(), kKeyDots));
     TEST_ASSERT(b.click("sett_ai_test"));
-    TEST_ASSERT(t.ai->tested == std::vector<std::string>{ kClaudeKey });
+    TEST_ASSERT(t.ai->tested == std::vector<std::string>{ key });
     ops = b.settle();
     TEST_ASSERT(drawsText(ops, kKeyDots) && drawsText(ops, "Testing the key..."));   // stays until it is accepted
     TEST_ASSERT(b.click("sett_ai_test") && t.ai->tested.size() == 1);   // a double click
 
     t.ai->tellTest(Maker::Claude);
     ops = t.tick();
-    TEST_ASSERT(!drawsText(ops, kKeyDots) && drawsText(ops, "Key ending in 6789") && drawsText(ops, "Key accepted."));
-    TEST_ASSERT(ops.find("sk-ant") == std::string::npos && configText(b.id).find("TEST") == std::string::npos && configText(b.id).find("6789") == std::string::npos);
+    TEST_ASSERT(!drawsText(ops, kKeyDots) && drawsText(ops, "Key ending in WXYZ") && drawsText(ops, "Key accepted."));
+    TEST_ASSERT(ops.find("sk-ant") == std::string::npos && configText(b.id).find("TEST") == std::string::npos && configText(b.id).find("WXYZ") == std::string::npos);
 
     // A longer key looks the same; Backspace takes all of it, Enter tests it
-    TEST_ASSERT(drawsText(t.paste(kClaudeKey + std::string(80, 'Z')), kKeyDots));
+    TEST_ASSERT(drawsText(t.paste(key + std::string(80, 'Z')), kKeyDots));
     b.app->onText("\b");
     TEST_ASSERT(!drawsText(b.settle(), kKeyDots));
     b.app->onText("\r");
     TEST_ASSERT(t.ai->tested.size() == 1);
-    t.paste(kClaudeKey);
+    t.paste(key);
     b.app->onText("\r");
     TEST_ASSERT(t.ai->tested.size() == 2);
 }

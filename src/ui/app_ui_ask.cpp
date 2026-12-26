@@ -121,6 +121,8 @@ struct SnapshotAi : ai::AiService {
     void stopAll() override {}
     std::vector<ai::AiUpdate> takeUpdates() override { return {}; }
     ai::AiUsage usage() const override { return { 12, 41000, 5200 }; }
+    std::optional<ai::AiPlanUsage> planUsage() const override { return std::nullopt; }
+    void readPlanUsage() override {}
     void block(bool) override {}
     bool blocked() const override { return false; }
 };

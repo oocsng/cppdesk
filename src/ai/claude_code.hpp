@@ -34,9 +34,18 @@ struct ClaudeCodeSeen {
 ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const std::filesystem::path& folder, const AiAsk& ask, const std::string& model,
                             Effort effort, const ClaudeCodeSeen* seen, const std::function<void(std::string_view)>& onBody, const std::atomic<bool>& stop);
 
+struct ClaudeCodePlanUsage {
+    std::optional<AiPlanUsage> usage;
+    std::string who;
+};
+// Fixed "/usage" start: takes no AiAsk, so nothing of the person, the talk or the other computer can enter it.
+ClaudeCodePlanUsage runClaudeCodePlanUsage(const ClaudeCodeSetup& setup, const std::filesystem::path& folder,
+                                           const ClaudeCodeSeen& seen, const std::atomic<bool>& stop);
+
 #if defined(CPPDESK_TESTS)
 extern std::atomic<int> claudeCodeSleptForTest;   // seconds that this PC slept, taken once
 extern std::atomic<int> claudeCodeStartSecondsForTest;
+extern std::atomic<int64_t> planUsageClockAdvanceForTest;   // seconds added to the monotonic clock for plan usage timers
 #endif
 
 } // namespace cppdesk::ai::detail

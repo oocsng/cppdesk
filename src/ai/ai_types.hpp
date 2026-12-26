@@ -102,4 +102,9 @@ struct AiUsage {   // since CppDesk was started
     uint64_t tokensIn = 0, tokensOut = 0;
 };
 
+struct AiPlanUsage {
+    struct Limit { std::string name; float percent = 0; int64_t resetsAt = 0; };   // name: "5 hours" or "Week"; Unix seconds, 0: not known
+    std::vector<Limit> limits;                                                     // never empty when there is a value
+};
+
 } // namespace cppdesk::ai
