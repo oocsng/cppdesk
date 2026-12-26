@@ -136,6 +136,38 @@ void testAccountPlanSaid() {
     }
 }
 
+// Copy and paste is paused while the page is open. The sign-in goes through the browser and does not need the clipboard,
+// also when the page is left meanwhile.
+void testAccountClipboard() {
+    LoginDesk d;
+    AccountBench t(5637);
+    UiBench& b = t.b;
+    auto* const ai = d.ai.get();
+    b.app->setAiService(std::move(d.ai));
+    TEST_ASSERT(ClipboardManager::setClipboardUtf8("MINE"));
+    t.tick();
+    const auto is = [&](SignIn state) { return aiWait([&] { return ai->account().state == state && !ai->account().working; }); };
+    for (const bool left : { false, true }) {
+        TEST_ASSERT(ClipboardManager::syncPaused() && b.click("sett_gpt_start"));
+        const std::string start = b.shell.openedUrls.back();
+        t.tick();
+        if (left) {
+            b.app->switchTabForTest(ActiveTab::Dashboard);
+            t.tick();
+        }
+        TEST_ASSERT(ClipboardManager::syncPaused() != left && ai->account().state == SignIn::Browser);
+        TEST_ASSERT(d.back(start).starts_with("HTTP/1.1 200") && is(SignIn::IsThisYou));
+        t.tick();
+        TEST_ASSERT(ClipboardManager::syncPaused() != left && !b.app->aiReady());
+        b.app->openAiSettings();
+        TEST_ASSERT(drawsText(t.tick(), "Is this you?") && ClipboardManager::syncPaused() && ClipboardManager::getClipboardUtf8() == "MINE");
+        TEST_ASSERT(b.click(left ? "sett_gpt_yes" : "sett_gpt_no") && is(left ? SignIn::Done : SignIn::None));
+        t.tick();
+    }
+    TEST_ASSERT(b.app->aiReady());
+    b.app->setAiService(nullptr);
+}
+
 #if defined(_WIN32)
 // The login cannot be deleted: what the page then says to do has to work, with the page's own buttons
 void testAccountCannotRemove() {
@@ -199,6 +231,7 @@ void testAskAiAccount() {
     testAccountOrKey();
     testAccountVisit();
     testAccountPlanSaid();
+    testAccountClipboard();
 #if defined(_WIN32)
     testAccountCannotRemove();
 #endif
