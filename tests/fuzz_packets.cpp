@@ -24,7 +24,10 @@ static void readAnswer(cppdesk::ai::Maker maker, std::string_view in) {
     for (size_t at = 0; at < in.size() && !reader.ended(); at += step) text += reader.feed(in.substr(at, step));
     HttpResult whole;
     whole.status = 200;
-    text += reader.finish(whole).moreText;
+    const AiUpdate last = reader.finish(whole);
+    text += last.moreText;
+    if (("\n" + text).find("\n[next]") != std::string::npos || last.next.size() > 2) std::abort();
+    for (const std::string& n : last.next) if (n.empty() || n.size() > 80 || n.find('\n') != std::string::npos || cleanText(n, 80) != n) std::abort();
     if (text.size() > detail::kMaxText || cleanText(text, detail::kMaxText) != text) std::abort();
 }
 

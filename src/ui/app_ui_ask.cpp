@@ -99,6 +99,8 @@ struct SnapshotAi : ai::AiService {
     bool listModels() override { return false; }
     ai::AiSetup setup(ai::Maker) const override { return {}; }
     void removeAccount(ai::Maker) override {}
+    bool connected(ai::Maker, ai::Way) const override { return false; }
+    void disconnect() override {}
     bool signInOffered() const override { return true; }
     std::string startSignIn(bool) override { return {}; }
     void cancelSignIn() override {}

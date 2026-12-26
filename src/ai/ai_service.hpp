@@ -66,6 +66,9 @@ public:
     virtual AiSetup setup(Maker maker) const = 0;
     // The key is not used from now on. When it could not be taken out of its place, setup() still has it as saved.
     virtual void removeAccount(Maker maker) = 0;
+    // One AI at a time: a key, a login or Claude Code that works from now on takes away what was connected before it.
+    virtual bool connected(Maker maker, Way way) const = 0;   // it has something that would be taken away
+    virtual void disconnect() = 0;                            // whatever is connected; setup(), account() say how it went
 
     // "Continue with ChatGPT". False: this CppDesk does not offer it, so show nothing of it.
     virtual bool signInOffered() const = 0;

@@ -17,7 +17,8 @@ namespace cppdesk::ai::detail {
 constexpr size_t kMaxText = 32 * 1024;   // a question, a text of the other computer, an answer
 constexpr size_t kMaxTalk = 200 * 1024;  // all text of the turns that are sent
 constexpr size_t kMaxTurns = 10;
-constexpr int kAnswerSeconds = 300;
+constexpr bool thinksLong(Effort e) { return e >= Effort::High; }
+constexpr int answerSeconds(Effort e) { return thinksLong(e) ? 900 : 300; }
 
 // What an answer has said so far
 struct Reply {
@@ -38,7 +39,7 @@ struct Reply {
 struct MakerApi {
     AiModel defaultModel;
     HttpRequest (*modelsRequest)(bool europe);
-    HttpRequest (*askRequest)(const AiAsk& ask, const std::string& model, bool europe);
+    HttpRequest (*askRequest)(const AiAsk& ask, const std::string& model, bool europe, Effort effort);   // effort: one that the model has
     std::vector<AiModel> (*readModels)(const Json& list);     // only known families that read pictures
     void (*readEvent)(const Json& event, Reply& reply);       // unknown events change nothing
     AiFail (*readError)(int status, const Json& body, std::string& code);   // code: the maker's own name for it, as it came
@@ -53,17 +54,24 @@ const MakerApi& claudeCodeApi();   // with the person's own Claude Code, see cla
 // What both OpenAI ones send alike. space: the namespace of the made-up tool, for a plan.
 std::string openAiInput(const AiAsk& ask, const std::string& space = {});
 std::string openAiShownTool();
+std::string openAiReasoning(Effort effort);
 
 // A turn as it is sent, cleaned and without keys
 struct SentTurn {
-    std::string question;               // with what CppDesk says about itself in front
+    std::string question;               // with CppDesk's own words in front: facts, and where the mouse was
     std::string shown;                  // JSON about the other computer; empty: nothing was shown
     const AiPicture* picture = nullptr; // only in the newest turn that has one
+    std::vector<const AiPicture*> own{};   // the person's, also only in the newest turn that has some
     std::string answer;                 // empty in the last turn only
 };
 std::vector<SentTurn> sentTurns(const AiAsk& ask);
 bool tooLong(const AiTurn& turn);   // it would not be sent in full
-std::string rulesFor(Subject subject);
+bool tooManyPictures(const AiAsk& ask);
+std::string rulesFor(Subject subject, bool sumUp = false);
+
+// The levels of each model family, in one place: empty for a model that is not in the table
+std::vector<Effort> effortsOf(std::string_view model);
+Effort effortFor(std::string_view model, Effort wanted);   // that, else the nearest lower one, else the lowest; None: the model has no levels
 
 // What the other computer shows is given as the result of this tool, because both makers teach their models to distrust such
 // results. No model may call it (tool_choice "none"), and nothing would happen if one did.
@@ -72,6 +80,7 @@ extern const char* const kShownToolAbout;
 extern const char* const kShownBefore;   // the person's words before it
 
 std::string base64(const std::vector<uint8_t>& bytes);
+std::string claudeImage(const AiPicture& picture);   // as a block of a message
 
 // The events of one answer, from pieces cut anywhere
 class AnswerReader {
@@ -85,14 +94,19 @@ public:
 private:
     void event(std::string_view data);
     std::string takeClean(bool last);
+    std::string withoutNext(const std::string& text, bool last);
 
     Maker maker_;
     Way way_;
     Reply reply_;
     std::string line_, data_, start_;   // an unfinished line, the event so far, the first bytes for an error without events
     std::string held_;                  // clean text whose last word may still turn into a key
-    size_t shownBytes_ = 0;
-    bool anyEvent_ = false;
+    std::string lineStart_;             // the start of a line that may be a next question
+    std::string gap_;                   // blank lines, which are dropped when only next questions follow
+    std::vector<std::string> next_;
+    bool inLine_ = false, sawNext_ = false;   // inside a line of the answer; next questions came after the last one
+    size_t readBytes_ = 0;              // of the answer, next questions included
+    bool shown_ = false, anyEvent_ = false;
 };
 
 bool realClaudeCode(const std::filesystem::path& program);   // from Anthropic, as far as this system can tell

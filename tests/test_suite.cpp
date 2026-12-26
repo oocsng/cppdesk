@@ -13431,6 +13431,7 @@ void testOsAssignedPorts() {
 #include "ask_ai_api_tests.inc"
 #include "ask_ai_login_tests.inc"
 #include "ask_ai_claude_code_tests.inc"
+#include "ask_ai_service_tests.inc"
 #include "ask_ai_tests.inc"
 #include "update_signature_tests.inc"
 #include "ask_ai_settings_tests.inc"
@@ -14326,6 +14327,7 @@ int main(int argc, char** argv) {
         testAskAiApi(); std::cout << "Ask AI request and answer tests done\n" << std::flush;
         testAskAiLogin(); std::cout << "Ask AI sign-in tests done\n" << std::flush;
         testAskAiClaudeCode(); std::cout << "Ask AI Claude Code tests done\n" << std::flush;
+        testAskAiService(); std::cout << "Deskpal service tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;

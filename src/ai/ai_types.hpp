@@ -3,9 +3,13 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cppdesk::ai {
+
+inline constexpr const char* kDeskpal = "Deskpal";   // what people read
 
 enum class Maker : uint8_t { OpenAI, Claude };
 enum class Way : uint8_t { Key, Account };
@@ -15,8 +19,18 @@ inline constexpr bool kChatGptSignInAllowed = false;
 // "Run AI assistant on this PC" is off until the owner of CppDesk has decided what Anthropic's terms mean for it
 inline constexpr bool kClaudeCodeAllowed = false;
 
+// How much the model thinks before it answers. None: the model has no levels
+enum class Effort : uint8_t { None, Low, Medium, High, XHigh, Max };
+inline constexpr const char* kEffortWords[] = { "", "low", "medium", "high", "xhigh", "max" };   // the makers' own, also in the settings file
+constexpr const char* effortWord(Effort e) { return kEffortWords[static_cast<size_t>(e)]; }
+constexpr Effort effortFromWord(std::string_view word) {
+    for (const Effort e : { Effort::Medium, Effort::High, Effort::XHigh, Effort::Max }) if (word == effortWord(e)) return e;
+    return Effort::Low;
+}
+
 struct AiModel {
     std::string id, name;
+    std::vector<Effort> efforts{};   // lowest first
 };
 
 // What the settings file keeps: no secret in it
@@ -30,6 +44,7 @@ struct AiChoice {
     std::string planModel;                       // as openAiModel, with the ChatGPT account
     std::string claudeCode;                      // the version of Claude Code that passed the check; empty: not used
     std::string claudeCodeModel;                 // as openAiModel, with Claude Code
+    Effort effort = Effort::Low;                 // for every model; one that does not have it takes the nearest lower one
     bool operator==(const AiChoice&) const = default;
 };
 
@@ -38,11 +53,16 @@ struct AiPicture {
     int w = 0, h = 0;
 };
 
+constexpr size_t kMaxOwnPictures = 4;
+constexpr size_t kMaxPictureBytes = 16'000'000;   // PNG, of all pictures that go with a question
+
 struct AiTurn {
     std::string question;
     std::string untrusted;   // text of the other computer: a pasted message, its details
     std::optional<AiPicture> picture;
     std::string answer;
+    std::vector<AiPicture> own{};                        // pictures of the person, at most kMaxOwnPictures
+    std::optional<std::pair<int, int>> mouse{};          // in pixels of picture: where the person's mouse was last
 };
 
 // NotAccepted: the maker refuses this request, whatever is in it. TooLong: not sent, the question or its text is over the limit.
@@ -55,8 +75,9 @@ enum class Subject : uint8_t { CppDesk, OtherComputer };
 struct AiAsk {
     uint64_t talk = 0;              // the caller's number for the talk; comes back in every update
     Subject subject = Subject::CppDesk;
-    std::string appFacts;           // Subject::CppDesk only: page, controls, places
+    std::string appFacts;           // CppDesk's own words: page, controls, places
     std::vector<AiTurn> turns;      // the last one is the new question, its answer empty
+    bool sumUp = false;             // a note of the talk is wanted: the last turn has an empty question
 };
 
 // Add moreText to the answer. The last update of a question has done set, and then:
@@ -71,6 +92,7 @@ struct AiUpdate {
     AiFail fail = AiFail::None;
     std::string say;                // for people; empty when nothing failed
     uint32_t tokensIn = 0, tokensOut = 0;   // with done
+    std::vector<std::string> next{};        // with done and fail None: up to 2 questions the person may want to ask next
 };
 
 struct AiUsage {   // since CppDesk was started

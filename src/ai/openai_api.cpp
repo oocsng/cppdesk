@@ -29,6 +29,8 @@ std::string said(const char* role, const std::string& text) {
     return std::string("{\"role\":\"") + role + "\",\"content\":" + jsonText(text) + "}";
 }
 
+std::string image(const AiPicture& p) { return "{\"type\":\"input_image\",\"detail\":\"high\",\"image_url\":\"data:image/png;base64," + base64(p.png) + "\"}"; }
+
 } // namespace
 
 std::string openAiInput(const AiAsk& ask, const std::string& space) {
@@ -42,14 +44,22 @@ std::string openAiInput(const AiAsk& ask, const std::string& space) {
             input += said("user", kShownBefore) + ",{\"type\":\"function_call\",\"call_id\":\"" + id + "\",\"name\":\"" + kShownTool +
                      (space.empty() ? "" : "\",\"namespace\":\"" + space) + "\",\"arguments\":\"{}\"},{\"type\":\"function_call_output\",\"call_id\":\"" + id +
                      "\",\"output\":[{\"type\":\"input_text\",\"text\":" + jsonText(t.shown) + "}";
-            if (t.picture) input += ",{\"type\":\"input_image\",\"detail\":\"high\",\"image_url\":\"data:image/png;base64," + base64(t.picture->png) + "\"}";
+            if (t.picture) input += "," + image(*t.picture);
             input += "]},";
         }
-        input += said("user", t.question);
+        if (t.own.empty()) {
+            input += said("user", t.question);
+        } else {
+            input += "{\"role\":\"user\",\"content\":[";
+            for (const AiPicture* p : t.own) input += image(*p) + ",";
+            input += "{\"type\":\"input_text\",\"text\":" + jsonText(t.question) + "}]}";
+        }
         if (!t.answer.empty()) input += "," + said("assistant", t.answer);
     }
     return input;
 }
+
+std::string openAiReasoning(Effort effort) { return std::string("\"reasoning\":{\"effort\":\"") + (effort == Effort::None ? "low" : effortWord(effort)) + "\"}"; }
 
 std::string openAiShownTool() {
     return std::string("{\"type\":\"function\",\"name\":\"") + kShownTool + "\",\"description\":" + jsonText(kShownToolAbout) +
@@ -58,13 +68,13 @@ std::string openAiShownTool() {
 
 namespace {
 
-HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) {
+HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe, Effort effort) {
     HttpRequest r = request("POST", "/v1/responses", europe);
     r.headers = { { "Content-Type", "application/json" }, { "Accept", "text/event-stream" } };
-    r.maxSeconds = kAnswerSeconds;
+    r.maxSeconds = answerSeconds(effort);
     // max_output_tokens counts what the model thinks too; the length of the answer is limited by CppDesk
-    r.body = "{\"model\":" + jsonText(model) + ",\"max_output_tokens\":25000,\"store\":false,\"stream\":true,\"reasoning\":{\"effort\":\"low\"},\"instructions\":" +
-             jsonText(rulesFor(ask.subject));
+    r.body = "{\"model\":" + jsonText(model) + ",\"max_output_tokens\":" + (thinksLong(effort) ? "64000" : "25000") + ",\"store\":false,\"stream\":true," + openAiReasoning(effort) +
+             ",\"instructions\":" + jsonText(rulesFor(ask.subject, ask.sumUp));
     if (ask.subject == Subject::OtherComputer) {
         r.body += ",\"tool_choice\":\"none\",\"tools\":[" + openAiShownTool() + "]";
     }

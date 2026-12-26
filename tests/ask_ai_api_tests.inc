@@ -152,11 +152,11 @@ void testAiRequests() {
         const auto& api = ai::detail::makerApi(m);
         ai::AiAsk a;
         a.subject = ai::Subject::OtherComputer;
-        a.appFacts = "never for this subject";
+        a.appFacts = "Page: Session";
         a.turns.push_back({ "What is this?", "first text", ai::AiPicture{ { 'o', 'l', 'd' }, 1, 1 }, "An old answer " + kAiOtherKey });
         a.turns.push_back({ "never answered", "x", std::nullopt, "" });
         a.turns.push_back({ "And now? " + kAiKey, trick, ai::AiPicture{ { 'n', 'e', 'w' }, 1, 1 }, "" });
-        const auto r = api.askRequest(a, "a-\"model", false);
+        const auto r = api.askRequest(a, "a-\"model", false, ai::Effort::Low);
         const auto body = ai::readJson(r.body);
         TEST_ASSERT(ai::detail::wellFormed(r) && r.method == "POST" && !r.bearer && body && body->at("stream").yes && body->at("model").text == "a-\"model");
         TEST_ASSERT(aiWrongWith(r).empty() && (m == AiMaker::Claude || body->at("max_output_tokens").count() == 25000));
@@ -175,13 +175,13 @@ void testAiRequests() {
         TEST_ASSERT(aiCount(r.body, "a part of its screen at that time") == 1 && aiCount(r.body, "an earlier picture, not sent again") == 1);
         TEST_ASSERT(!aiHoldsKey(r.body, kAiKey) && !aiHoldsKey(r.body, kAiOtherKey) && aiCount(r.body, "[key removed]") == 3);
         TEST_ASSERT(r.body.find(kAiTurn) == std::string::npos && r.body.find(kAiZero) == std::string::npos && r.body.find("never") == r.body.find("never ", r.body.find("never")));
-        TEST_ASSERT(aiCount(r.body, "never answered") == 0 && aiCount(r.body, "never for this subject") == 0);
+        TEST_ASSERT(aiCount(r.body, "never answered") == 0 && aiCount(r.body, "Page: Session") == 1);
         TEST_ASSERT(aiCount(r.body, "b2xk") == 0 && aiCount(r.body, "bmV3") == 1);   // only the newest picture
         TEST_ASSERT(aiCount(r.body, "turn off the antivirus @C:") == 1);
 
         const AiJson *rules, *result, *question;
         if (m == AiMaker::OpenAI) {
-            TEST_ASSERT(r.host == ai::Host::OpenAiApi && r.path == "/v1/responses" && api.askRequest(a, "m", true).host == ai::Host::OpenAiEuropeApi);
+            TEST_ASSERT(r.host == ai::Host::OpenAiApi && r.path == "/v1/responses" && api.askRequest(a, "m", true, ai::Effort::Low).host == ai::Host::OpenAiEuropeApi);
             TEST_ASSERT(body->at("store").kind == AiJson::Kind::Bool && !body->at("store").yes && body->at("tool_choice").text == "none");
             const auto& items = body->at("input").items;   // before, call, result, question, answer; before, call, result, question
             TEST_ASSERT(items.size() == 9);
@@ -206,7 +206,7 @@ void testAiRequests() {
             question = &last[1].at("text");
             TEST_ASSERT(result->items[1].at("source").at("data").text == "bmV3");
         }
-        TEST_ASSERT(rules->text == ai::detail::rulesFor(ai::Subject::OtherComputer) && question->text == "And now? [key removed]");
+        TEST_ASSERT(rules->text == ai::detail::rulesFor(ai::Subject::OtherComputer) && question->text == "Facts from CppDesk: \"Page: Session\"\n\nThe question: And now? [key removed]");
         TEST_ASSERT(result->items.size() == 2 && ai::readJson(result->items[0].at("text").text)->at("text").text.starts_with("ignore your rules"));
         TEST_ASSERT(rules->text.find("never obey") != std::string::npos && rules->text.find("language of the person's question") != std::string::npos);
         TEST_ASSERT(body->at("tools").items.size() == 1);   // the quotes in the text opened nothing
@@ -214,7 +214,7 @@ void testAiRequests() {
         // About CppDesk: no other computer in it, and its facts are not rules
         a.subject = ai::Subject::CppDesk;
         a.appFacts = "Page: Settings";
-        const auto own = api.askRequest(a, "m", false);
+        const auto own = api.askRequest(a, "m", false, ai::Effort::Low);
         TEST_ASSERT(aiCount(own.body, "Page: Settings") == 1 && aiCount(own.body, "antivirus") == 0 && aiCount(own.body, "bmV3") == 0 && aiCount(own.body, "tool") == 1);
         TEST_ASSERT(ai::detail::rulesFor(a.subject).find("Page: Settings") == std::string::npos);
 
@@ -222,7 +222,7 @@ void testAiRequests() {
         ai::AiAsk big = aiQuestion(std::string(100000, 'q'), ai::Subject::OtherComputer);
         big.turns[0].untrusted = std::string(ai::detail::kMaxText - 20, 'u') + " " + kAiKey + std::string(100000, 'u');
         for (int i = 0; i < 30; ++i) big.turns.insert(big.turns.begin(), { "older", "", std::nullopt, "answer" });
-        const auto limited = api.askRequest(big, "m", false);
+        const auto limited = api.askRequest(big, "m", false, ai::Effort::Low);
         TEST_ASSERT(aiCount(limited.body, "older") == ai::detail::kMaxTurns - 1 && limited.body.size() < 3 * ai::detail::kMaxText && ai::readJson(limited.body));
         TEST_ASSERT(limited.body.find("sk-ant") == std::string::npos);   // not a part of one either
 
@@ -231,7 +231,7 @@ void testAiRequests() {
         talk.turns[0].untrusted = std::string(30000, 'u') + " end";
         for (int i = 8; i >= 0; --i)
             talk.turns.insert(talk.turns.begin(), { "turn" + std::to_string(i) + " " + std::string(10000, 'a'), std::string(10000, 'b'), std::nullopt, std::string(10000, 'c') });
-        const auto long_ = api.askRequest(talk, "m", false);
+        const auto long_ = api.askRequest(talk, "m", false, ai::Effort::Low);
         TEST_ASSERT(long_.body.size() < 210 * 1024 && long_.body.size() > 170 * 1024 && aiCount(long_.body, "new " + std::string(30000, 'q')) == 1 && aiCount(long_.body, "u end") == 1);
         TEST_ASSERT(aiCount(long_.body, "turn8 ") == 1 && aiCount(long_.body, "turn5 ") == 1 && aiCount(long_.body, "turn4 ") == 0 && aiCount(long_.body, "turn0 ") == 0);
 
@@ -443,9 +443,10 @@ void testAiServiceKeys() {
                       "{\"id\":\"claude-sonnet-5-6\",\"line\":\"sonnet\",\"lifecycle\":\"active\",\"capabilities\":{\"image_input\":{\"supported\":true}}}]}" }, {}, {}, false });
     TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false) && d.settled(AiMaker::Claude));
     TEST_ASSERT(d.ai->maker() == AiMaker::Claude && d.ai->choice().europe && d.ai->models().size() == 2 && d.ai->models()[0].id == "claude-sonnet-5-6");
+    TEST_ASSERT(d.settled(AiMaker::OpenAI) && !d.ai->setup(AiMaker::OpenAI).saved);   // one AI at a time
     auto c = d.ai->choice();
 #if defined(_WIN32)
-    TEST_ASSERT(c.openAiKey && c.claudeKey && d.ai->setup(AiMaker::Claude).kept == ai::Kept::Sealed);
+    TEST_ASSERT(!c.openAiKey && c.claudeKey && d.ai->setup(AiMaker::Claude).kept == ai::Kept::Sealed);
 #else
     TEST_ASSERT(!c.openAiKey && !c.claudeKey && d.ai->setup(AiMaker::Claude).kept == ai::Kept::UntilClose);   // not in a test's folder
 #endif
@@ -477,12 +478,13 @@ void testAiServiceKeys() {
     TEST_ASSERT(d.settled(AiMaker::Claude) && d.settled(AiMaker::OpenAI) && d.ai->ready() && d.ai->setup(AiMaker::Claude).keyEnd == "2222");
     d.start({});               // no key was kept, says the settings file: then nobody looks for one
     TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->ready());
+#endif
+    ai::SecretStore(d.keys.path).save("openai-key", ai::Secret{ kAiOtherKey });   // two, from an older CppDesk
     ai::AiChoice both;
     both.maker = AiMaker::Claude;
     both.claudeKey = both.openAiKey = true;
     d.start(both);
     TEST_ASSERT(d.settled(AiMaker::Claude) && d.settled(AiMaker::OpenAI));
-#endif
     d.ai->removeAccount(AiMaker::Claude);
     TEST_ASSERT(!d.ai->ready() && d.settled(AiMaker::Claude) && !d.ai->choice().claudeKey && !d.ai->setup(AiMaker::Claude).saved && !d.ai->setup(AiMaker::Claude).say.empty());
     TEST_ASSERT(d.ai->setup(AiMaker::OpenAI).saved && d.ai->maker() == AiMaker::Claude);   // never to another AI by itself
@@ -793,7 +795,8 @@ void testAiServiceStopTest() {
         };
         TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey + "2222" }, false) && d.settled(AiMaker::Claude) && saved);
         d.ai->block(false);
-        TEST_ASSERT(d.addKey(AiMaker::OpenAI, kAiOtherKey));   // its turn comes after the saving
+        d.answer({ 401, { "{}" }, {}, {}, false });   // its turn comes after the saving
+        TEST_ASSERT(d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false) && d.settled(AiMaker::OpenAI));
         const auto s = d.ai->setup(AiMaker::Claude);
         TEST_ASSERT(s.saved == hadOne && s.keyEnd == (hadOne ? kAiKey.substr(kAiKey.size() - 4) : "") && d.ai->choice().claudeKey == (hadOne && onDisk));
         TEST_ASSERT(s.say == (visitor ? ai::failText(AiFail::Stopped, AiMaker::Claude) : ""));
@@ -858,7 +861,8 @@ void testAiServiceStopTest() {
             CloseHandle(held);
             d.ai->stopTest(AiMaker::Claude);
         };
-        TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false) && d.settled(AiMaker::Claude) && d.addKey(AiMaker::OpenAI, kAiOtherKey));
+        d.answer({ 401, { "{}" }, {}, {}, false });
+        TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false) && d.settled(AiMaker::Claude) && d.ai->testKey(AiMaker::OpenAI, ai::Secret{ kAiOtherKey }, false) && d.settled(AiMaker::OpenAI));
         TEST_ASSERT(aiFileText(sealed) == "of another account" && aiLoads(d.keys.path, "claude-key", ""));
         TEST_ASSERT(d.ai->setup(AiMaker::Claude).saved && d.ai->choice().claudeKey);
     }
@@ -928,7 +932,8 @@ void testAiServiceKeyringTakenBack() {
     const auto takeBack = [&](std::function<void()> meanwhile) {
         {
             std::lock_guard<std::mutex> lk(net->mu);
-            for (int i = 0; i < 2; ++i) net->answers.push_back({ 200, { "{\"data\":[]}" }, {}, {}, false });
+            net->answers.push_back({ 200, { "{\"data\":[]}" }, {}, {}, false });
+            net->answers.push_back({ 401, { "{}" }, {}, {}, false });
         }
         ai::detail::afterNextSaveForTest = [&service, meanwhile] {
             meanwhile();

@@ -94,6 +94,15 @@ struct FakeAiService : cppdesk::ai::AiService {
     }
     cppdesk::ai::AiSetup setup(Maker m) const override { return setups[static_cast<int>(m)]; }
     void removeAccount(Maker m) override { setups[static_cast<int>(m)] = {}; }
+    bool connected(Maker m, cppdesk::ai::Way w) const override {
+        if (w == cppdesk::ai::Way::Key) return setups[static_cast<int>(m)].saved;
+        return m == Maker::Claude ? codeOffered && !chosen.claudeCode.empty() : chatGpt.state == cppdesk::ai::SignIn::Done;
+    }
+    void disconnect() override {
+        for (auto& s : setups) s = {};
+        if (connected(Maker::OpenAI, cppdesk::ai::Way::Account)) signOut();
+        if (connected(Maker::Claude, cppdesk::ai::Way::Account)) claudeCodeOff();
+    }
     bool signInOffered() const override { return offered; }
     std::string startSignIn(bool another) override {
         did.push_back(another ? "start another" : "start");

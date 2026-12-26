@@ -23,11 +23,11 @@ HttpRequest modelsRequest(bool) {
     return r;
 }
 
-HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool) {
+HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool, Effort effort) {
     HttpRequest r = request("POST", "/v1/responses");
     r.headers = { { "Content-Type", "application/json" }, { "Accept", "text/event-stream" } };
-    r.maxSeconds = kAnswerSeconds;
-    r.body = "{\"model\":" + jsonText(model) + ",\"store\":false,\"stream\":true,\"reasoning\":{\"effort\":\"low\"},\"instructions\":" + jsonText(rulesFor(ask.subject));
+    r.maxSeconds = answerSeconds(effort);
+    r.body = "{\"model\":" + jsonText(model) + ",\"store\":false,\"stream\":true," + openAiReasoning(effort) + ",\"instructions\":" + jsonText(rulesFor(ask.subject, ask.sumUp));
     if (ask.subject == Subject::OtherComputer) {
         r.body += std::string(",\"tool_choice\":\"none\",\"tools\":[{\"type\":\"namespace\",\"name\":\"") + kSpace + "\",\"description\":\"What CppDesk shows.\",\"tools\":[" + openAiShownTool() + "]}]";
     }

@@ -7,6 +7,8 @@
 
 namespace cppdesk::ai::detail {
 
+std::string claudeImage(const AiPicture& picture) { return "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"" + base64(picture.png) + "\"}}"; }
+
 namespace {
 
 HttpRequest request(const char* method, const char* path) {
@@ -29,7 +31,7 @@ std::string message(const char* role, const std::string& blocks) {
     return std::string("{\"role\":\"") + role + "\",\"content\":[" + blocks + "]}";
 }
 
-HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool) {
+HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool, Effort effort) {
     std::string messages;
     const std::vector<SentTurn> turns = sentTurns(ask);
     for (size_t i = 0; i < turns.size(); ++i) {
@@ -41,19 +43,19 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool) {
             messages += message("user", textBlock(kShownBefore)) + "," +
                         message("assistant", "{\"type\":\"tool_use\",\"id\":\"" + id + "\",\"name\":\"" + kShownTool + "\",\"input\":{}}") + ",";
             shown = "{\"type\":\"tool_result\",\"tool_use_id\":\"" + id + "\",\"content\":[" + textBlock(t.shown);
-            if (t.picture) {
-                shown += ",{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"" + base64(t.picture->png) + "\"}}";
-            }
+            if (t.picture) shown += "," + claudeImage(*t.picture);
             shown += "]},";
         }
+        for (const AiPicture* p : t.own) shown += claudeImage(*p) + ",";
         messages += message("user", shown + textBlock(t.question));
         if (!t.answer.empty()) messages += "," + message("assistant", textBlock(t.answer));
     }
     HttpRequest r = request("POST", "/v1/messages");
     r.headers.push_back({ "Content-Type", "application/json" });
-    r.maxSeconds = kAnswerSeconds;
+    r.maxSeconds = answerSeconds(effort);
     // max_tokens counts what the model thinks too; the length of the answer is limited by CppDesk
-    r.body = "{\"model\":" + jsonText(model) + ",\"max_tokens\":16000,\"stream\":true,\"system\":" + jsonText(rulesFor(ask.subject));
+    r.body = "{\"model\":" + jsonText(model) + ",\"max_tokens\":" + (thinksLong(effort) ? "64000" : "16000") + ",\"stream\":true,\"system\":" + jsonText(rulesFor(ask.subject, ask.sumUp));
+    if (effort != Effort::None) r.body += std::string(",\"output_config\":{\"effort\":\"") + effortWord(effort) + "\"}";   // a model without levels refuses the field
     if (ask.subject == Subject::OtherComputer) {
         r.body += std::string(",\"tool_choice\":{\"type\":\"none\"},\"tools\":[{\"name\":\"") + kShownTool + "\",\"description\":" +
                   jsonText(kShownToolAbout) + ",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}]";

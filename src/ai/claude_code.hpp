@@ -32,7 +32,7 @@ struct ClaudeCodeSeen {
     std::string who, checked;
 };
 ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const std::filesystem::path& folder, const AiAsk& ask, const std::string& model,
-                            const ClaudeCodeSeen* seen, const std::function<void(std::string_view)>& onBody, const std::atomic<bool>& stop);
+                            Effort effort, const ClaudeCodeSeen* seen, const std::function<void(std::string_view)>& onBody, const std::atomic<bool>& stop);
 
 #if defined(CPPDESK_TESTS)
 extern std::atomic<int> claudeCodeSleptForTest;   // seconds that this PC slept, taken once

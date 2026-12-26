@@ -24,6 +24,7 @@ set(CORE_SOURCES
     src/ai/chatgpt_login.cpp
     src/ai/claude_api.cpp
     src/ai/claude_code.cpp
+    src/ai/effort.cpp
     src/ai/json_text.cpp
     src/ai/openai_api.cpp
     src/ai/openai_plan.cpp
@@ -359,6 +360,7 @@ if(CPPDESK_FUZZ)
         src/ai/chatgpt_login.cpp
         src/ai/claude_api.cpp
         src/ai/claude_code.cpp
+        src/ai/effort.cpp
         src/ai/https_client.cpp
         src/ai/json_text.cpp
         src/ai/openai_api.cpp

@@ -60,6 +60,7 @@ $CoreSources = @(
     "src/ai/chatgpt_login.cpp",
     "src/ai/claude_api.cpp",
     "src/ai/claude_code.cpp",
+    "src/ai/effort.cpp",
     "src/ai/json_text.cpp",
     "src/ai/openai_api.cpp",
     "src/ai/openai_plan.cpp",

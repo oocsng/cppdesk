@@ -275,7 +275,7 @@ void testCodeStart() {
 
     const std::string folder = d.folder.string(), rules = (d.folder / "rules.txt").string(), settings = (d.folder / "settings.json").string();
     const std::vector<std::string> want{ "-p", "--safe-mode", "--setting-sources", "user", "--settings", settings, "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config",
-        "--disable-slash-commands", "--no-session-persistence", "--max-turns", "1", "--permission-mode", "dontAsk", "--no-chrome", "--model", "sonnet", "--system-prompt-file", rules,
+        "--disable-slash-commands", "--no-session-persistence", "--max-turns", "1", "--permission-mode", "dontAsk", "--no-chrome", "--model", "sonnet", "--effort", "low", "--system-prompt-file", rules,
         "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages" };
     TEST_ASSERT(codeLines(d.file("args")) == want);
 
