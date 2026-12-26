@@ -448,4 +448,40 @@ bool isBlack(const std::vector<uint8_t>& bgra) {
     return lit * 2000 < bgra.size() / 4;   // a few words on a black console are something to see
 }
 
+bool fitPictures(std::optional<AiPicture>& screen, std::vector<AiPicture>& own, size_t maxBytes) {
+    auto total = [&] {
+        size_t n = screen ? screen->png.size() : 0;
+        for (const AiPicture& p : own) n += p.png.size();
+        return n;
+    };
+    auto shrinkOne = [](AiPicture& p) -> bool {
+        const int side = std::max(p.w, p.h);
+        if (side <= kMinShrinkSide || p.png.empty()) return false;
+        const int nextSide = std::max(kMinShrinkSide, side * 3 / 4);
+        if (nextSide >= side) return false;
+        std::vector<uint8_t> bgra;
+        if (!decodePng(p.png, p.w, p.h, bgra)) return false;
+        AiPicture smaller = makePicture(bgra.data(), p.w, p.h, { 0.0f, 0.0f, 1.0f, 1.0f }, nextSide);
+        if (smaller.png.empty()) return false;
+        p = std::move(smaller);
+        return true;
+    };
+    while (total() > maxBytes) {
+        AiPicture* best = nullptr;
+        for (AiPicture& p : own) {
+            if (std::max(p.w, p.h) > kMinShrinkSide && (!best || p.png.size() > best->png.size())) best = &p;
+        }
+        if (best) {
+            if (!shrinkOne(*best)) break;
+            continue;
+        }
+        if (screen && std::max(screen->w, screen->h) > kMinShrinkSide) {
+            if (!shrinkOne(*screen)) break;
+            continue;
+        }
+        break;
+    }
+    return total() <= maxBytes;
+}
+
 } // namespace cppdesk::ai

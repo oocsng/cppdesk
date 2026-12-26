@@ -13,6 +13,7 @@ namespace cppdesk::ai {
 
 constexpr int kPictureLongSide = 2048;   // both makers take it as it is; a larger one they would shrink themselves
 constexpr int kOwnPictureLongSide = 1568;
+constexpr int kMinShrinkSide = 640;
 constexpr uint8_t kHiddenBgr[3] = { 0x7E, 0x86, 0x8C };   // the warm grey of a hidden part
 
 // The part (0 to 1 on both axes) of a BGRA picture, at most longSide pixels long, as a PNG without metadata.
@@ -24,6 +25,10 @@ AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int lo
 // A picture of the person's own. file: the bytes of a PNG or JPEG; nothing of it but the pixels, turned upright, gets into the
 // result. why: for people, set when the result is empty.
 AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown = nullptr);
+
+// Before sending: shrinks the largest own picture (3/4 of its long side) until the total fits maxBytes,
+// then the other screen's picture, never under 640 pixels. Returns true when they fit.
+bool fitPictures(std::optional<AiPicture>& screen, std::vector<AiPicture>& own, size_t maxBytes);
 
 // Nothing to see on it: the screen is off, locked or hidden
 bool isBlack(const std::vector<uint8_t>& bgra);

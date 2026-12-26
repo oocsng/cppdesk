@@ -267,31 +267,60 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     t.keyOut = p.keyOut;
     t.cut = t.noDetails = false;
 
+    const size_t maxBytes = ai::maxPictureBytes(ai_->maker(), ai_->way());
+    auto finishOrShrink = [&](AskShot readyShot) {
+        size_t bytes = readyShot.pic.png.size();
+        for (const AskOwnPic& o : p.own) bytes += o.pic.png.size();
+        if (bytes <= maxBytes) {
+            finishSendAsk(key, std::move(p), std::move(readyShot));
+            return;
+        }
+        // Too big together: shrink off the UI thread before sending
+        std::vector<ai::AiPicture> ownPics;
+        ownPics.reserve(p.own.size());
+        for (const AskOwnPic& o : p.own) ownPics.push_back(o.pic);
+        t.pendingSend = std::move(p);
+        t.sentMs = shell_->nowMs();
+        askMakingTalk_ = t.number;
+        askMakingForSend_ = true;
+        askMaking_ = std::async(std::launch::async, [shot = std::move(readyShot), ownPics = std::move(ownPics), maxBytes]() mutable {
+            std::optional<ai::AiPicture> screen;
+            if (!shot.pic.png.empty()) screen = shot.pic;
+            ai::fitPictures(screen, ownPics, maxBytes);
+            if (screen) shot.pic = std::move(*screen);
+            return AskPrepared{ std::move(shot), std::move(ownPics), false };
+        });
+        if (snapshotFrozen_) {
+            askMaking_.wait();
+            askPictureMade();
+        }
+    };
+
     if (key == kHelpTalk || !t.screenOn) {
-        finishSendAsk(key, std::move(p), {});
+        finishOrShrink({});
         return;
     }
     // Once something was hidden, no new picture is taken by itself in that talk: exactly this picture goes, with later questions too
     if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) {
-        finishSendAsk(key, std::move(p), t.shot.forTurn());
+        finishOrShrink(t.shot.forTurn());
         return;
     }
     if (t.shot.what == AskWhat::Part && !t.shot.pic.png.empty()) {
         AskShot chosen = std::exchange(t.shot, {});
         if (chosen.black) chosen = {};
-        finishSendAsk(key, std::move(p), chosen.forTurn());
+        finishOrShrink(chosen.forTurn());
         return;
     }
     t.shot = {};
     const UiRect whole{ 0.0f, 0.0f, 1.0f, 1.0f };
     if (!askHasFrame()) {
-        finishSendAsk(key, std::move(p), {});
+        finishOrShrink({});
         return;
     }
     const std::vector<uint8_t> nowSample = askSample(whole);
     if (!t.lastShot.pic.png.empty() && t.lastShot.what == AskWhat::Screen && sameNormRect(t.lastShot.part, whole) && sameSample(nowSample, t.lastShot.sample)) {
         AskShot reused = t.lastShot.black ? AskShot{} : t.lastShot;
-        finishSendAsk(key, std::move(p), std::move(reused));
+        finishOrShrink(std::move(reused));
         return;
     }
 
@@ -304,24 +333,30 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     shot.sample = nowSample;
     shot.no = ++askShots_;
     ++askPacks_;
+    std::vector<ai::AiPicture> ownPics;
+    ownPics.reserve(p.own.size());
+    for (const AskOwnPic& o : p.own) ownPics.push_back(o.pic);
     t.pendingSend = std::move(p);
     t.sentMs = shell_->nowMs();
     askMakingTalk_ = t.number;
     askMakingForSend_ = true;
-    askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot)]() mutable {
+    askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot), ownPics = std::move(ownPics), maxBytes]() mutable {
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
-        const ai::AiPicture lg = ai::makePicture(bgra.data(), w, h, shot.part, 800, &shot.large);
-        shot.largeW = lg.w;
-        shot.largeH = lg.h;
         const ai::AiPicture small = ai::makePicture(bgra.data(), w, h, shot.part, kThumbSide, &shot.small);
         shot.smallW = small.w;
         shot.smallH = small.h;
         shot.black = ai::isBlack(shown);
-        shot.sourceBgra = std::move(bgra);
-        shot.sourceW = w;
-        shot.sourceH = h;
-        return std::move(shot);
+        if (!shot.black && !shot.pic.png.empty()) {
+            size_t total = shot.pic.png.size();
+            for (const ai::AiPicture& op : ownPics) total += op.png.size();
+            if (total > maxBytes) {
+                std::optional<ai::AiPicture> screen = shot.pic;
+                ai::fitPictures(screen, ownPics, maxBytes);
+                if (screen) shot.pic = std::move(*screen);
+            }
+        }
+        return AskPrepared{ std::move(shot), std::move(ownPics), true };
     });
     if (snapshotFrozen_) {
         askMaking_.wait();
@@ -687,7 +722,7 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
         shot.sourceBgra = std::move(bgra);
         shot.sourceW = w;
         shot.sourceH = h;
-        return std::move(shot);
+        return AskPrepared{ std::move(shot), {}, false };
     });
     if (snapshotFrozen_) {
         askMaking_.wait();
@@ -698,7 +733,8 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
 
 void AppUi::askPictureMade() {
     if (!askMaking_.valid() || askMaking_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    AskShot shot = askMaking_.get();
+    AskPrepared prepared = askMaking_.get();
+    AskShot& shot = prepared.shot;
     const uint64_t number = std::exchange(askMakingTalk_, 0);
     const bool forSend = std::exchange(askMakingForSend_, false);
     const auto at = std::find_if(askTalks_.begin(), askTalks_.end(), [&](const auto& k) { return k.second.number == number; });
@@ -707,14 +743,17 @@ void AppUi::askPictureMade() {
     if (forSend) {
         AskTalk& t = at->second;
         if (!t.pendingSend) return;
-        if (at->first != sessionTabs_.activeTabId() || askLocked()) {
+        if ((at->first != kHelpTalk && at->first != sessionTabs_.activeTabId()) || askLocked()) {
             cancelPendingSend(t);
             return;
         }
         AskPending p = std::move(*t.pendingSend);
         t.pendingSend.reset();
+        if (prepared.ownPics.size() == p.own.size()) {
+            for (size_t i = 0; i < p.own.size(); ++i) p.own[i].pic = std::move(prepared.ownPics[i]);
+        }
         if (shot.pic.png.empty() || shot.black) shot = {};
-        else t.lastShot = shot;
+        else if (prepared.cacheLastShot) t.lastShot = shot;
         finishSendAsk(at->first, std::move(p), std::move(shot));
         return;
     }

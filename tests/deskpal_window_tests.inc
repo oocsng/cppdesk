@@ -288,6 +288,36 @@ void testHiddenParts() {
     TEST_ASSERT(left({ 0.5f, 0.5f, 1.0f, 1.0f }, { { 0.1f, 0.1f, 0.2f, 0.2f } }, 1500, painted) == 0 && painted == 0);
 }
 
+void testFitPictures() {
+    auto noisyPic = [](int w, int h, uint32_t seed) {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+        std::mt19937 rng(seed);
+        for (size_t i = 0; i < px.size(); ++i) px[i] = static_cast<uint8_t>(rng());
+        return ai::makePicture(px.data(), w, h, { 0.0f, 0.0f, 1.0f, 1.0f }, std::max(w, h));
+    };
+
+    // 1. Largest own picture shrinks first (3/4 of long side); screen stays full size when shrinking own is enough
+    {
+        std::optional<ai::AiPicture> screen = noisyPic(1000, 800, 1);
+        std::vector<ai::AiPicture> own = { noisyPic(1200, 900, 2), noisyPic(640, 480, 3) };
+        const size_t screenOrig = screen->png.size();
+        const size_t cap = screenOrig + own[1].png.size() + own[0].png.size() * 7 / 10;
+        TEST_ASSERT(ai::fitPictures(screen, own, cap));
+        TEST_ASSERT(screen->w == 1000 && screen->png.size() == screenOrig);   // screen untouched
+        TEST_ASSERT(own[0].w == 900 && own[1].w == 640);                       // 1200 * 3 / 4 = 900
+        TEST_ASSERT(screen->png.size() + own[0].png.size() + own[1].png.size() <= cap);
+    }
+
+    // 2. When shrinking own to 640 is not enough, screen shrinks next, never under 640
+    {
+        std::optional<ai::AiPicture> screen = noisyPic(1200, 900, 4);
+        std::vector<ai::AiPicture> own = { noisyPic(900, 600, 5) };
+        const size_t cap = 1000;   // impossibly small: both hit 640 floor and fitPictures returns false
+        TEST_ASSERT(!ai::fitPictures(screen, own, cap));
+        TEST_ASSERT(own[0].w == 640 && screen->w == 640);
+    }
+}
+
 #if defined(_WIN32)
 void putOnClipboard(UINT format, const void* data, size_t size) {
     HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, size);
@@ -504,6 +534,7 @@ void testDeskpalWindow() {
     testWidened();
     testReadPicture();
     testHiddenParts();
+    testFitPictures();
 #if defined(_WIN32) || defined(__linux__)
     testClipboardPicture();
 #endif

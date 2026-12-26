@@ -1157,7 +1157,12 @@ private:
     uint64_t                askNumbers_ = 0;
     uint32_t                askShots_ = 0;
     uint32_t                askPacks_ = 0;
-    std::future<AskShot>    askMaking_;                  // the picture being cut and packed
+    struct AskPrepared {
+        AskShot shot;
+        std::vector<ai::AiPicture> ownPics;              // shrunk own pictures, when fitPictures ran
+        bool cacheLastShot = false;
+    };
+    std::future<AskPrepared> askMaking_;                 // the picture being cut, packed, or shrunk
     uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
     bool                    askMakingForSend_ = false;   // true: send pendingSend when askMaking_ finishes
     std::vector<AskOwnRead> askOwnReading_;              // own pictures being read off the UI thread
