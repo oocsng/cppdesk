@@ -246,19 +246,22 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
         }, what });
     } else if (askMenu_ == AskMenu::Plus) {
         const AskTalk& t = panelTalk();
-        items.push_back({ "askm_part", "Choose a part of the screen", false, [this]() { startChoosing(); } });
-        items.push_back({ "askm_screen", askName() + "'s screen", false, [this]() {
-            AskTalk& talk = panelTalk();
-            talk.screenOn = true;
-            if (talk.shot.hidden.empty()) talk.shot = {};
-            shell_->invalidate();
-        }, {}, t.screenOn && t.shot.what != AskWhat::Part });
-        items.push_back({ "askm_message", "A message from that PC", false, [this]() {
-            panelTalk().messageOpen = true;
-            focusedField_ = FocusedField::AiMessage;
-            askTab_.clear();
-        }, {}, t.messageOpen });
-        items.push_back({ "askm_details", "Its system, memory, disk and uptime", false, [this]() { askDetails(!panelTalk().details); }, {}, t.details });
+        if (panelKey() != kHelpTalk) {
+            items.push_back({ "askm_part", "Choose a part of the screen", false, [this]() { startChoosing(); } });
+            items.push_back({ "askm_screen", askName() + "'s screen", false, [this]() {
+                AskTalk& talk = panelTalk();
+                talk.screenOn = true;
+                if (talk.shot.hidden.empty()) talk.shot = {};
+                shell_->invalidate();
+            }, {}, t.screenOn && t.shot.what != AskWhat::Part });
+            items.push_back({ "askm_message", "A message from that PC", false, [this]() {
+                panelTalk().messageOpen = true;
+                focusedField_ = FocusedField::AiMessage;
+                askTab_.clear();
+            }, {}, t.messageOpen });
+            items.push_back({ "askm_details", "Its system, memory, disk and uptime", false, [this]() { askDetails(!panelTalk().details); }, {}, t.details });
+        }
+        items.push_back({ "askm_own", "A picture from this PC", false, [this]() { openOwnPictureDialog(); } });
     } else {
         const auto field = askModelField();
         const std::string chosen = ai_->choice().*field;

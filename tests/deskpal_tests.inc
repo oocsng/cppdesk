@@ -155,7 +155,7 @@ void testDeskpalTalks() {
     s.type("Half a thought");
     s.b.app->switchTabForTest(ActiveTab::Dashboard);
     std::string ops = s.b.settle();
-    TEST_ASSERT(s.b.app->panelOpen() && !drawsPart(ops, "A desktop.") && !drawsPart(ops, "Half a thought") && !s.b.has("ask_plus") && s.b.has("ask_show_send_file"));
+    TEST_ASSERT(s.b.app->panelOpen() && !drawsPart(ops, "A desktop.") && !drawsPart(ops, "Half a thought") && s.b.has("ask_plus") && s.b.has("ask_show_send_file"));
     TEST_ASSERT(s.ask("How do I send a file?") && s.ai->asked.back().subject == cppdesk::ai::Subject::CppDesk && s.ai->asked.back().turns.size() == 1);
     ops = s.answer("Open Files. [send_file]");
     TEST_ASSERT(drawsText(ops, "Open Files. \"Send a file\"") && s.b.has("ask_show_send_file") && !s.b.has("ask_note_0"));
@@ -815,6 +815,131 @@ void testDeskpalLargeView() {
     }
 }
 
+// Box 3: pictures from this PC at home and in a session (+ file dialog, paste with text winning, drop on panel vs elsewhere, max 4, Reading tag, visitor, bad files)
+void testDeskpalBoxOwnPictures() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "cppdesk_test_own_pics";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const auto samplePng = ai::makePicture(flat(120, 80, 40, 140, 220).data(), 120, 80, { 0, 0, 1, 1 }, 120).png;
+    auto writeFile = [&](const std::string& name, const std::vector<uint8_t>& bytes) {
+        const fs::path p = dir / name;
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        if (!bytes.empty()) out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return p.string();
+    };
+    const std::string good1 = writeFile("p1.png", samplePng), good2 = writeFile("p2.png", samplePng),
+                      good3 = writeFile("p3.png", samplePng), good4 = writeFile("p4.png", samplePng),
+                      good5 = writeFile("p5.png", samplePng);
+    const std::string emptyFile = writeFile("empty.png", {});
+    const std::string renamedTxt = writeFile("fake.png", { 'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd' });
+    const fs::path subDir = dir / "subdir";
+    fs::create_directories(subDir, ec);
+
+    // 1. At home: "+" -> "A picture from this PC", drop 5 at once -> max 4 + "At most 4 pictures.", cross removes, sends in AiTurn::own
+    {
+        AskBench h(5832, "home_desks");
+        TEST_ASSERT(h.click("side_deskpal") && h.b.has("ask_plus"));
+        h.b.shell.pickPath = good1;
+        TEST_ASSERT(h.click("ask_plus") && drawsText(h.b.settle(), "A picture from this PC") && h.click("askm_own"));
+        TEST_ASSERT(h.b.has("ask_drop_own_0"));
+        TEST_ASSERT(h.click("ask_drop_own_0") && !h.b.has("ask_drop_own_0"));
+
+        // Drop 5 pictures at once on the panel (x >= contentWidth)
+        h.b.app->onFilesDropped({ good1, good2, good3, good4, good5 }, h.b.app->contentWidth() + 40.0f, 300.0f);
+        const std::string ops = h.b.settle();
+        TEST_ASSERT(h.b.has("ask_drop_own_0") && h.b.has("ask_drop_own_3") && !h.b.has("ask_drop_own_4"));
+        TEST_ASSERT(drawsText(ops, "At most 4 pictures."));
+        TEST_ASSERT(h.ask("Four pics") && h.ai->asked.size() == 1 && h.ai->asked[0].turns[0].own.size() == 4);
+        h.answer("Got four.");
+
+        // Bad drops: folder, 0-byte file, renamed text file -> readPicture error in panel, no preview added
+        for (const std::string& bad : { subDir.string(), emptyFile, renamedTxt }) {
+            h.b.app->onFilesDropped({ bad }, h.b.app->contentWidth() + 40.0f, 300.0f);
+            const std::string badOps = h.b.settle();
+            TEST_ASSERT(!h.b.has("ask_drop_own_0") && drawsText(badOps, "This is not a PNG or JPEG picture."));
+        }
+    }
+
+    // 2. Paste: text on clipboard wins over a picture; empty text pastes the picture
+    {
+        const QolClipboard clip;
+        AskBench h(5833, "home_desks");
+        TEST_ASSERT(h.click("side_deskpal") && h.click("field_ask_question"));
+        h.b.shell.clipPic = samplePng;
+        if (clip.ready) {
+            TEST_ASSERT(ClipboardManager::setClipboardUtf8("hello text"));
+            h.type("\x16");
+            TEST_ASSERT(drawsText(h.b.settle(), "hello text") && !h.b.has("ask_drop_own_0"));
+            TEST_ASSERT(ClipboardManager::clearClipboard());
+            h.type("\x16");
+            TEST_ASSERT(h.b.has("ask_drop_own_0"));
+        }
+    }
+
+    // 3. In a session: drop on the panel NEVER sends file to other computer; drop elsewhere still does
+    {
+        UiSession s(5834);
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(640, 480, 90, 60, 30), 640, 480);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+        s.b.app->onFilesDropped({ good1 }, s.b.app->contentWidth() + 40.0f, 300.0f);
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); s.b.settle(); return s.b.has("ask_drop_own_0"); }, 3000));
+        TEST_ASSERT(!s.host.waitFor(PacketType::FILE_OFFER, 250, [](const std::vector<uint8_t>&) { return true; }));
+        // Drop on remote canvas (left of panel) still sends FILE_OFFER to host
+        s.b.app->onFilesDropped({ good2 }, 300.0f, 300.0f);
+        TEST_ASSERT(s.host.waitFor(PacketType::FILE_OFFER, 3000, [](const std::vector<uint8_t>&) { return true; }));
+    }
+
+    // 4. Async off-UI-thread reading shows "Reading" tag, and visitor connecting while reading shows nothing & sends nothing
+    {
+        const QolClipboard clip;
+        if (clip.ready) {
+            UiBench b(5835);   // non-snapshot (snapshotFrozen_ == false)
+            AppSettings set = b.id.settings();
+            set.welcomeSeen = true;
+            b.id.updateSettings(set);
+            FakeAiService* ai = giveAi(b);
+            ai->setups[0].saved = true;
+            AskBench::sayAll(b);
+            b.settle();
+            TEST_ASSERT(b.click("side_deskpal"));
+            b.settle();
+            TEST_ASSERT(b.click("field_ask_question"));
+            std::promise<void> go;
+            std::shared_future<void> wait = go.get_future().share();
+            b.shell.clipPicFn = [wait, samplePng]() {
+                wait.wait();
+                return samplePng;
+            };
+            TEST_ASSERT(ClipboardManager::clearClipboard());
+            b.app->onText("\x16");
+            std::string ops = b.settle();
+            TEST_ASSERT(drawsText(ops, "Reading"));
+            // Visitor connects while reading: nothing shown, nothing sent
+            b.app->showGuestForTest("Someone", PERM_CLIPBOARD, true);
+            b.app->onTick();
+            ops = b.settle();
+            TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "Reading") && !b.app->askImageForTest());
+            go.set_value();
+            TEST_ASSERT(fixHWait([&] { b.app->onTick(); return !b.app->askOwnReadingForTest(); }, 3000));
+            TEST_ASSERT(drawsText(b.settle(), kAskGuest) && !b.app->askImageForTest() && ai->asked.empty());
+            b.app->showGuestForTest("");
+            b.app->onTick();
+            ops = b.settle();
+            TEST_ASSERT(!drawsPart(ops, "Reading") && b.has("ask_drop_own_0"));
+        }
+    }
+
+    fs::remove_all(dir, ec);
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -833,4 +958,5 @@ void testDeskpal() {
     testDeskpalLooks();
     testDeskpalAutoScreen();
     testDeskpalLargeView();
+    testDeskpalBoxOwnPictures();
 }

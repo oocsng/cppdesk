@@ -8954,6 +8954,9 @@ void AppUi::onCharInput(char16_t ch) {
             for (char c : clip) {
                 if (c >= '0' && c <= '9' && target->size() < maxLen) target->push_back(c);
             }
+        } else if (focusedField_ == FocusedField::AiQuestion && clip.empty() && askTyping()) {
+            addOwnPictureClipboard(panelKey());
+            return;
         } else {
             if (askTyping()) askPaste(*target, clip, maxLen);
             else textinput::appendUtf8Text(*target, clip, maxLen, true);
@@ -11011,6 +11014,9 @@ AppUi::~AppUi() {
         notificationMgr_->shutdown();
     }
     fleet_.closeAll();
+    if (askMaking_.valid()) askMaking_.wait();
+    for (auto& r : askOwnReading_) if (r.done.valid()) r.done.wait();
+    askOwnReading_.clear();
 }
 
 unsigned AppUi::uiDpi() const {
@@ -11465,6 +11471,14 @@ void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, f
         return;
     }
     if (placeOpen()) leavePlace();
+    if (panelOpen_ && dropX >= contentWidth() && dropY >= panelTop()) {
+        if (!askLocked() && askSet() && !askOver()) {
+            const uint32_t key = panelKey();
+            askTalk(key).ownSay.clear();
+            for (const std::string& path : paths) addOwnPictureFile(key, path);
+        }
+        return;   // a drop on the panel never sends the file to the other computer
+    }
     if (activeTab_ == ActiveTab::Fleet) {   // onto a tile: that PC only; anywhere else in the grid: every PC
         const int i = fleetTileAt(fleetTileRects_, dropX, dropY);
         size_t sent = 0;

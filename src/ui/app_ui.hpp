@@ -243,6 +243,7 @@ public:
     float askScrollForTest() { return panelTalk().scroll; }
     bool askImageForTest() const { return !askImages_.empty(); }
     bool askMakingForTest() const { return askMaking_.valid(); }
+    bool askOwnReadingForTest() const { return !askOwnReading_.empty(); }
     uint32_t askPacksForTest() const { return askPacks_; }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
 
@@ -1085,11 +1086,26 @@ private:
             return s;
         }
     };
+    struct AskOwnPic {
+        uint32_t             no = 0;
+        bool                 reading = false;
+        ai::AiPicture        pic;
+        std::vector<uint8_t> small;
+        int                  smallW = 0, smallH = 0;
+    };
+    struct AskOwnRead {
+        uint64_t talk = 0;
+        uint32_t no = 0;
+        bool     fromClipboard = false;
+        std::future<std::pair<AskOwnPic, std::string>> done;
+    };
     struct AskTurn {
         std::string question, message, details, answer;
         AskShot     shot;                                // the picture itself only of the newest one
         int         picW = 0, picH = 0;
         std::optional<std::pair<int, int>> mouse;        // in pixels of shot.pic
+        std::vector<AskOwnPic> own;
+        size_t      ownCount = 0;
         bool        unfinished = false;
         uint32_t    no = 0;                              // in its talk, from 1
     };
@@ -1098,6 +1114,7 @@ private:
         bool        again = false;
         bool        keyOut = false;
         std::optional<ui::Point> mouseNorm;
+        std::vector<AskOwnPic> own;
     };
     enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
     struct AskTalk {
@@ -1108,6 +1125,8 @@ private:
         std::string          question, message;          // in the boxes
         AskShot              shot;                       // a chosen part or prepared picture
         AskShot              lastShot;                   // the last packed whole screen, reused while unchanged
+        std::vector<AskOwnPic> own;                      // pictures from this PC attached to the draft
+        std::string          ownSay;                     // why an own picture was refused, or "At most 4 pictures."
         std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
         std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
         bool                 picViewOpen = false;        // large view of the screen picture is open in the panel
@@ -1141,6 +1160,7 @@ private:
     std::future<AskShot>    askMaking_;                  // the picture being cut and packed
     uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
     bool                    askMakingForSend_ = false;   // true: send pendingSend when askMaking_ finishes
+    std::vector<AskOwnRead> askOwnReading_;              // own pictures being read off the UI thread
     std::map<uint32_t, std::pair<ui::ImageId, bool>> askImages_;   // the small pictures, by the number of their shot; bool: drawn in this frame
     ui::ImageId             askLargeImage_{};
     uint32_t                askLargeNo_ = 0;
@@ -1193,6 +1213,11 @@ private:
     bool askPictureMouse(MouseButtonId btn, bool down, float x, float y);
     bool askPictureMove(float x, float y);
     void askPictureMade();
+    void openOwnPictureDialog();
+    void addOwnPictureFile(uint32_t key, const std::string& path);
+    void addOwnPictureClipboard(uint32_t key);
+    void askOwnPictureRead();
+    const ui::ImageId* askSmallOwn(const AskOwnPic& o);
     void askTextOnly();
     std::vector<uint8_t> askSample(const UiRect& part) const;
     void startChoosing();

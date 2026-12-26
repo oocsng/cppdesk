@@ -9381,6 +9381,9 @@ public:
     bool widens = false;   // whether the window can get wider or narrower now
     std::vector<float> widened;
     bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
+    std::vector<uint8_t> clipPic;
+    std::function<std::vector<uint8_t>()> clipPicFn;
+    std::vector<uint8_t> clipboardPicture() override { return clipPicFn ? clipPicFn() : clipPic; }
     ui::HostPermissionStatus hostPerms;
     std::vector<ui::HostPermission> requestedPerms, openedPerms;
     ui::HostPermissionStatus hostPermissions() const override { return hostPerms; }
