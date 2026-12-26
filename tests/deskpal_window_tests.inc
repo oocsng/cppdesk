@@ -444,24 +444,25 @@ void testWidenLinuxWindow() {
             pump(w, 60);
         };
         ui::PlatformShell& shell = w.shell();
+        const int by = static_cast<int>(std::lround(384 * shell.dpiScale())), least = static_cast<int>(900 * shell.dpiScale());
         TEST_ASSERT(DisplayWidth(peer, DefaultScreen(peer)) == 1920);
         place(100, 1220);
-        TEST_ASSERT(shell.widenWindow(384) && is(100, 1604));
-        TEST_ASSERT(!shell.widenWindow(384) && is(100, 1604));            // no room for a second one
+        TEST_ASSERT(shell.widenWindow(384) && is(100, 1220 + by));
+        TEST_ASSERT(!shell.widenWindow(384) && is(100, 1220 + by));            // no room for a second one
         TEST_ASSERT(shell.widenWindow(-384) && is(100, 1220));
         place(600, 1220);
-        TEST_ASSERT(shell.widenWindow(384) && is(316, 1604));             // moves left first
+        TEST_ASSERT(shell.widenWindow(384) && is(700 - by, 1220 + by));             // moves left first
         place(316, 1100);                                                 // the person made it smaller meanwhile
-        TEST_ASSERT(shell.widenWindow(-384) && is(316, 900));             // the least size
-        TEST_ASSERT(!shell.widenWindow(-384) && is(316, 900));
-        TEST_ASSERT(!shell.widenWindow(0) && is(316, 900));
+        TEST_ASSERT(shell.widenWindow(-384) && is(316, least));             // the least size
+        TEST_ASSERT(!shell.widenWindow(-384) && is(316, least));
+        TEST_ASSERT(!shell.widenWindow(0) && is(316, least));
 
         // A panel of the desktop on the right side is kept free
         const Atom area = XInternAtom(peer, "_NET_WORKAREA", False);
         const long room[4] = { 0, 0, 1800, 1080 };
         XChangeProperty(peer, root, area, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<const unsigned char*>(room), 4);
         place(600, 1200);
-        TEST_ASSERT(shell.widenWindow(384) && is(216, 1584));
+        TEST_ASSERT(shell.widenWindow(384) && is(600 - by, 1200 + by));
         XDeleteProperty(peer, root, area);
 
         const Atom state = XInternAtom(peer, "_NET_WM_STATE", False);
@@ -480,7 +481,7 @@ void testWidenLinuxWindow() {
         TEST_ASSERT(!shell.widenWindow(384) && is(100, 1220));
         XSelectInput(peer, root, NoEventMask);
         XSync(peer, False);
-        TEST_ASSERT(shell.widenWindow(384) && is(100, 1604));
+        TEST_ASSERT(shell.widenWindow(384) && is(100, 1220 + by));
         w.close();
     }
     XCloseDisplay(peer);
