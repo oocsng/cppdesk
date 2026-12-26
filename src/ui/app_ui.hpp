@@ -309,6 +309,8 @@ private:
     float                   frameHeight_ = 800.0f;
     bool                    panelOpen_ = false;
     bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
+    bool                    panelCloseDeferred_ = false; // close happened while maximized/snapped; wait for normal size
+    float                   panelWideW_ = 0.0f;         // normal widened width observed after opening the panel
     void closePanel();
     void givePanelWidth();
     void drawPanel(const UiRect& r);

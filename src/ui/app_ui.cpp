@@ -11041,6 +11041,7 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     canvas_ = &canvas;
     frameWidth_ = widthDip;
     frameHeight_ = heightDip;
+    if (panelOpen_ && panelWide_ && !shell_->windowMaximized() && frameWidth_ > panelWideW_) panelWideW_ = frameWidth_;
     if (dtSec > 0.0) {
         // After a still moment the time since the last frame is only waiting, and counting it would make a move start with a jump
         lastDt_ = std::clamp(static_cast<float>(dtSec), 0.001f, wantsAnimationFrame() ? 0.04f : 1.0f / 60.0f);
@@ -11140,7 +11141,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = panelOpen_ = panelWide_ = askMenuOpen_ = false;
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = false;
+    panelWideW_ = 0.0f;
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     askTab_.clear();

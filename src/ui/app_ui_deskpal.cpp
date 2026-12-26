@@ -52,7 +52,17 @@ void AppUi::closePanel() {
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
-    givePanelWidth();
+    if (panelWide_) {
+        if (shell_->widenWindow(-kPanelW)) {
+            panelWide_ = false;
+            panelCloseDeferred_ = false;
+        } else if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
+            panelWide_ = false;   // already at minimum normal width
+            panelCloseDeferred_ = false;
+        } else {
+            panelCloseDeferred_ = true;
+        }
+    }
     shell_->invalidate();
 }
 
@@ -63,10 +73,12 @@ void AppUi::togglePanel() {
         return;
     }
     panelOpen_ = true;
+    panelCloseDeferred_ = false;
     askMenuOpen_ = false;
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;   // the box is simply where it belongs
     const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(kPanelW));
+    if (grew) panelWideW_ = frameWidth_;
     const float widthAfter = frameWidth_ + (grew ? kPanelW : 0.0f);
     if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(kPanelW, widthAfter * 0.48f) < 640.0f) {
         const ActiveTab back = settingsBack_ == ActiveTab::Settings || (settingsBack_ == ActiveTab::Fleet && fleet_.size() == 0) ? ActiveTab::Dashboard : settingsBack_;
@@ -77,9 +89,14 @@ void AppUi::togglePanel() {
     shell_->invalidate();
 }
 
-// Also from onTick: a maximized window can only do it once it is a window again
+// Also from onTick: a maximized or snapped window gives the width back once it is normal again, not when resized narrower
 void AppUi::givePanelWidth() {
-    if (panelWide_ && !panelOpen_ && shell_->widenWindow(-kPanelW)) panelWide_ = false;
+    if (!panelWide_ || panelOpen_) return;
+    if (panelCloseDeferred_ && frameWidth_ < panelWideW_ - 1.0f) return;
+    if (shell_->widenWindow(-kPanelW)) {
+        panelWide_ = false;
+        panelCloseDeferred_ = false;
+    }
 }
 
 void AppUi::openPanelWith(const std::string& words) {

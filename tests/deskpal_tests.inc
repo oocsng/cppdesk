@@ -1281,6 +1281,66 @@ void testDeskpalBoxSumUp() {
     TEST_ASSERT(s.click("ask_note_back") && s.b.has("field_ask_question"));
 }
 
+// Box 12: closing while maximized or snapped defers widenWindow(-x) until normal again, once, and NOT when user resized narrower
+void testDeskpalBoxDeferredWidth() {
+    // 1. Maximized -> close -> user resizes narrower (1100 < 1604): must NOT take width off again
+    {
+        UiBench b(5847, "home_desks");
+        b.w = 1220.0f;
+        b.settle();
+        b.shell.widens = true;
+        b.app->togglePanel();
+        TEST_ASSERT(b.shell.widened == std::vector<float>{ 384.0f });
+        b.w = 1604.0f;   // window grew by 384
+        b.settle();
+        // Maximize and close panel
+        b.w = 1920.0f;
+        b.shell.maximized = true;
+        b.shell.widens = false;
+        b.settle();
+        b.app->togglePanel();
+        const size_t atClose = b.shell.widened.size();
+        TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
+        // User resizes normal window narrower than the widened size (1100)
+        b.w = 1100.0f;
+        b.shell.maximized = false;
+        b.shell.widens = true;
+        b.settle();
+        b.app->onTick();
+        b.app->onTick();
+        TEST_ASSERT(b.shell.widened.size() == atClose);   // did NOT shrink the narrower window!
+    }
+
+    // 2. Snapped (960) -> close -> unsnapped back to 1604: gives width back ONCE
+    {
+        UiBench b(5848, "home_desks");
+        b.w = 1220.0f;
+        b.settle();
+        b.shell.widens = true;
+        b.app->togglePanel();
+        b.w = 1604.0f;
+        b.settle();
+        b.w = 960.0f;   // snapped half-screen
+        b.shell.widens = false;
+        b.settle();
+        b.app->togglePanel();
+        const size_t atClose = b.shell.widened.size();
+        TEST_ASSERT(b.shell.widened.back() == -384.0f);
+        b.app->onTick();
+        TEST_ASSERT(b.shell.widened.size() == atClose);   // still snapped
+        // Unsnap back to normal widened width (1604)
+        b.w = 1604.0f;
+        b.shell.widens = true;
+        b.settle();
+        b.app->onTick();
+        TEST_ASSERT(b.shell.widened.size() == atClose + 1 && b.shell.widened.back() == -384.0f);
+        b.w = 1220.0f;
+        b.settle();
+        b.app->onTick();
+        TEST_ASSERT(b.shell.widened.size() == atClose + 1);   // given back once only
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1305,4 +1365,5 @@ void testDeskpal() {
     testDeskpalBoxModelEffort();
     testDeskpalBoxOneAi();
     testDeskpalBoxSumUp();
+    testDeskpalBoxDeferredWidth();
 }
