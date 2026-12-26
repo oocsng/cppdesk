@@ -237,7 +237,7 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     const std::string maker = claude ? "Claude" : "OpenAI", site = claude ? "Anthropic" : "OpenAI";
     const ai::AiSetup setup = ai_->setup(aiShown_);
     const ai::AiChoice choice = ai_->choice();
-    const bool inUse = setup.saved && choice.maker == aiShown_ && (claude || choice.way == ai::Way::Key);
+    const bool inUse = setup.saved && choice.maker == aiShown_ && (claude || ai_->way() == ai::Way::Key);
     const bool usable = !inUse || ai_->ready();   // a kept key may be unreadable, or be one that could not be removed
     const bool aboutList = aiListSaid_[static_cast<int>(aiShown_)];
 

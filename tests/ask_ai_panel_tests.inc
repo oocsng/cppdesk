@@ -165,6 +165,7 @@ void testAskFirstTime() {
         { Maker::OpenAI, Way::Account, "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan." },
         { Maker::Claude, Way::Account, "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years." } };
     AskBench s(5703, "session_view", false);
+    s.ai->offered = true;
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
     TEST_ASSERT(s.click("sess_ask") && s.click("ask_send") && s.ai->asked.empty());   // nothing to ask
     size_t asked = 0;
@@ -185,6 +186,26 @@ void testAskFirstTime() {
     const std::string ops = s.b.settle();
     TEST_ASSERT(drawsText(ops, kAskPictureNote) && drawsText(ops, "For other people's screens an API key is the better choice.") && !drawsPart(ops, "Claude Code sign-in"));
     TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == asked + 1 && s.ai->asked.back().turns.back().picture && s.b.id.settings().aiPictureNoteSeen);
+}
+
+// The plan was chosen earlier and is not offered any more, so the key is used: the note about the key is the one that is due
+void testAskNoteOfUsedWay() {
+    for (const bool help : { false, true }) {
+        AskBench s(5725, "session_view", false);
+        s.ai->chosen.way = Way::Account;
+        s.b.app->setAiNoteSeen(Maker::OpenAI, Way::Account);
+        if (help) {
+            s.b.app->openHelp();
+            s.type("why so?");
+            TEST_ASSERT(s.click("help_ask") && s.ai->asked.empty());
+        } else {
+            TEST_ASSERT(s.click("sess_ask") && !s.ask("Why?"));
+        }
+        const std::string ops = s.b.settle();
+        TEST_ASSERT(drawsPart(ops, "Sent to OpenAI with your key.") && !drawsPart(ops, "ChatGPT plan"));
+        TEST_ASSERT(s.click(help ? "help_ask_ok" : "ask_ok") && s.ai->asked.size() == 1);
+        TEST_ASSERT(s.b.app->aiNoteSeen(Maker::OpenAI, Way::Key));
+    }
 }
 
 // Keeps the last picture that was put on the screen
@@ -1300,6 +1321,7 @@ void testAskAiPanel() {
     testAskPicture();
     testAskButton();
     testAskFirstTime();
+    testAskNoteOfUsedWay();
     testAskPictureInPanel();
     testAskTalk();
     testAskCopyAndNote();

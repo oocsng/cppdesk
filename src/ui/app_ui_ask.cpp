@@ -687,7 +687,7 @@ AppUi::MenuEntry AppUi::askFixButton(AskFix fix) {
 
 void AppUi::drawAskWho(const std::string& usageId, const UiRect& r) {
     if (!aiReady()) return;   // nobody gets it
-    const bool openAi = ai_->maker() == ai::Maker::OpenAI, plan = openAi && ai_->way() == ai::Way::Account && ai_->signInOffered();   // not offered: the key is used, whatever the settings say
+    const bool openAi = ai_->maker() == ai::Maker::OpenAI, plan = openAi && ai_->way() == ai::Way::Account;
     const float w = plan ? std::ceil(canvas_->measureTextWidth("Manage usage", ui::FontRole::Small)) + 20.0f : 0.0f;
     drawText(plan ? "Using your ChatGPT plan" : openAi ? "Using OpenAI with your API key" : "Using Claude with your API key", { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     if (plan) drawButton(usageId, { r.right - w, r.top, r.right, r.bottom }, "Manage usage", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() { openPlanUsage(); }, ui::FontRole::Small);

@@ -64,7 +64,7 @@ struct FakeAiService : cppdesk::ai::AiService {
     }
 
     bool ready() const override {
-        if (chosen.way == cppdesk::ai::Way::Account) return chatGpt.state == cppdesk::ai::SignIn::Done;
+        if (way() == cppdesk::ai::Way::Account) return chatGpt.state == cppdesk::ai::SignIn::Done;
         return setups[static_cast<int>(chosen.maker)].saved && usable[static_cast<int>(chosen.maker)];
     }
     cppdesk::ai::AiChoice choice() const override { return chosen; }

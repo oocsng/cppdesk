@@ -42,7 +42,7 @@ public:
     virtual AiChoice choice() const = 0;   // changes by itself after testKey and removeAccount: compare and save it in onTick
     virtual void choose(const AiChoice& c) = 0;   // another maker or model; a running question goes on with the old one
     Maker maker() const { return choice().maker; }
-    Way way() const { return choice().way; }
+    Way way() const { return signInOffered() ? choice().way : Way::Key; }   // the one that is used: a plan chosen earlier may not be offered now
 
     // Only lists models. A key that is accepted is kept, and its maker chosen; a refused one is forgotten and the key from
     // before stays. False: one is being tested, or blocked.
