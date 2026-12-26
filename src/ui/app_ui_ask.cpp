@@ -333,13 +333,14 @@ void AppUi::askTick() {
     for (uint32_t key : gone) dropTalk(key);
 
     AskTalk* t = askOpen() && !ended ? sessionTalk() : nullptr;
-    if (const ViewerSessionStats stats = network_.viewerStats(); t && t->details && t->detailsText.empty() &&
-        stats.state == ViewerConnectionState::Connected && (stats.grantedPermissions & PERM_INPUT) == 0) {   // it would never answer
+    const ViewerSessionStats stats = network_.viewerStats();
+    if (t && t->details && t->detailsText.empty() && stats.state == ViewerConnectionState::Connected && (stats.grantedPermissions & PERM_INPUT) == 0) {   // it would never answer
         t->details = false;
         t->noDetails = true;
         shell_->invalidate();
     }
-    const bool want = t && t->details && t->detailsText.empty();
+    // Only while connected: after a drop the other computer has forgotten it, and is asked again
+    const bool want = t && t->details && t->detailsText.empty() && (snapshotViewerState_ ? *snapshotViewerState_ : stats.state) == ViewerConnectionState::Connected;
     if (want != askDiag_) {
         askDiag_ = want;
         if (want) network_.clearDiagnostics();   // never those of another computer

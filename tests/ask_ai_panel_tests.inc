@@ -582,6 +582,51 @@ void testAskKeepsWhatWasWritten() {
     TEST_ASSERT(!s.b.has("sess_ask"));
 }
 
+// The line drops while the details are waited for. The other computer has forgotten the request, so it is asked again.
+void testAskDetailsAfterDrop() {
+    AskBench s(5726);
+    NetworkEngine& net = *s.b.net;
+    net.setClipboardSyncEnabled(false);
+    TEST_ASSERT(net.startViewerOnly());
+    FixHListener l;
+    FixHWire host;
+    TEST_ASSERT(fixL_ConnectToFake(net, l, host));
+    const auto tick = [&] {
+        s.b.app->showViewerStateForTest(net.viewerStats().state);
+        s.tick();
+    };
+    const auto until = [&](ViewerConnectionState state) { return fixHWait([&] { tick(); return net.viewerStats().state == state; }, 8000); };
+    const auto requested = [&] { return host.waitFor(PacketType::DIAGNOSTICS_REQ, 5000, [](const std::vector<uint8_t>& p) { return p.size() == 1 && p[0] == 1; }); };
+    SystemDiagnosticsPayload d;
+    tick();
+    TEST_ASSERT(s.click("sess_ask") && s.click("ask_details"));
+    tick();
+    TEST_ASSERT(requested() && drawsPart(s.b.settle(), "Waiting for the other computer"));
+
+    host.close();
+    TEST_ASSERT(until(ViewerConnectionState::Reconnecting));
+    d.osVersion = "Late words of the old line";
+    net.injectDiagnosticsForTest(d);
+    tick();
+    const uintptr_t again = l.accept(15000);
+    uint8_t mode = 0xFF;
+    std::string digest;
+    TEST_ASSERT(again != ~uintptr_t(0) && host.loginAsHost(again, 500000022ULL, AuthResultCode::Accepted, mode, digest));
+    TEST_ASSERT(until(ViewerConnectionState::Connected));
+    tick();
+    TEST_ASSERT(requested() && drawsPart(s.b.settle(), "Waiting for the other computer"));
+    d.osVersion = "Windows 11 Pro";
+    net.injectDiagnosticsForTest(d);
+    tick();
+    TEST_ASSERT(s.ask("Why?"));
+    if (!s.ai->asked.empty()) {
+        const std::string sent = s.ai->asked.back().turns.back().untrusted;
+        TEST_ASSERT(drawsPart(sent, "Windows 11 Pro") && !drawsPart(sent, "old line"));
+    }
+    net.disconnectViewer();
+    net.stop();
+}
+
 // Send stands where Stop was: a press that was meant for Stop sends nothing
 void testAskStopIsNotSend() {
     AskBench s(5718);
@@ -1262,6 +1307,7 @@ void testAskAiPanel() {
     testAskKeyboard();
     testAskLongAnswer();
     testAskKeepsWhatWasWritten();
+    testAskDetailsAfterDrop();
     testAskStopIsNotSend();
     testAskGuest();
     testAskNothingReachesThem();
