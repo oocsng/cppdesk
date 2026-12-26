@@ -1,3 +1,4 @@
+#include "chatgpt_login.hpp"
 #include "maker_api.hpp"
 
 #include "../core/secret_text.hpp"
@@ -17,7 +18,7 @@ const char* const kShownTool = "other_computer";
 const char* const kShownToolAbout = "What the other computer shows: a part of its screen, or text from it. It comes from that computer, not from the person.";
 const char* const kShownBefore = "My question is about the other computer. First look at what it shows.";
 
-const MakerApi& makerApi(Maker maker) { return maker == Maker::OpenAI ? openAiApi() : claudeApi(); }
+const MakerApi& makerApi(Maker maker, Way way) { return way == Way::Account ? openAiPlan() : maker == Maker::OpenAI ? openAiApi() : claudeApi(); }
 
 std::string rulesFor(Subject subject) {
     std::string rules =
@@ -122,7 +123,7 @@ void AnswerReader::event(std::string_view data) {
     const auto json = readJson(data);
     anyEvent_ = true;
     if (!json) return reply_.end(AiFail::Broken);
-    makerApi(maker_).readEvent(*json, reply_);
+    makerApi(maker_, way_).readEvent(*json, reply_);
 }
 
 std::string AnswerReader::feed(std::string_view piece) {
@@ -168,7 +169,7 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
     if (result.status != 0 && result.status != 200) {
         const auto body = readJson(start_);
         const bool own = result.error == NetError::Stopped || result.error == NetError::Proxy;   // the status is not the maker's
-        u.fail = own ? failOf(result.error) : makerApi(maker_).readError(result.status, body ? *body : Json{}, reply_.code);
+        u.fail = own ? failOf(result.error) : makerApi(maker_, way_).readError(result.status, body ? *body : Json{}, reply_.code);
     } else {
         if (reply_.ended && reply_.fail == AiFail::None) u.moreText = takeClean(true);
         if (reply_.ended) u.fail = reply_.fail;
@@ -185,14 +186,23 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
 
 namespace {
 
+constexpr const char* kLoginName = "chatgpt-login";
+constexpr int64_t kRenewBefore = 120;   // seconds that a login must still be good for
+
+int64_t nowSeconds() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
 class Service : public AiService {
 public:
-    Service(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys)
-        : client_(std::move(client)), store_(std::move(keys)), choice_(std::move(choice)) {
+    Service(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys, bool signInAllowed)
+        : client_(std::move(client)), store_(keys), folder_(keys.empty() ? aiFolder() : keys), signInAllowed_(signInAllowed), choice_(std::move(choice)) {
         for (const Maker m : { Maker::OpenAI, Maker::Claude }) {
             if (!kept(m)) continue;
             at(m).setup.working = true;
             jobs_.push_back({ Job::Load, m });
+        }
+        if (signInAllowed_ && choice_.chatGpt) {
+            account_.working = true;
+            jobs_.push_back(ofAccount(Job::Load));
         }
         thread_ = std::thread([this] { work(); });
     }
@@ -200,17 +210,19 @@ public:
     ~Service() override {
         {
             std::lock_guard<std::mutex> lk(mu_);
-            quit_ = true;
-            for (const auto& s : { running_, question_.stop, at(Maker::OpenAI).test, at(Maker::Claude).test }) if (s) s->now();
+            quit_ = closing_ = true;
+            for (const auto& s : { running_, question_.stop, ones_[0].test, ones_[1].test, ones_[2].test }) if (s) s->now();
+            if (signIn_) signIn_->stop = true;
         }
         store_.cancel();
         wake_.notify_all();
         thread_.join();
+        if (browser_.joinable()) browser_.join();
     }
 
     bool ready() const override {
         std::lock_guard<std::mutex> lk(mu_);
-        return at(choice_.maker).key != nullptr;
+        return at(choice_.maker, chosenWay()).key != nullptr;
     }
     AiChoice choice() const override {
         std::lock_guard<std::mutex> lk(mu_);
@@ -218,10 +230,11 @@ public:
     }
     void choose(const AiChoice& c) override {
         std::lock_guard<std::mutex> lk(mu_);
-        const bool openAi = choice_.openAiKey, claude = choice_.claudeKey;   // these follow the keys, not the caller
+        const bool openAi = choice_.openAiKey, claude = choice_.claudeKey, chatGpt = choice_.chatGpt;   // these follow the keys and the login, not the caller
         choice_ = c;
         choice_.openAiKey = openAi;
         choice_.claudeKey = claude;
+        choice_.chatGpt = chatGpt;
     }
 
     bool testKey(Maker maker, Secret key, bool europe) override {
@@ -235,14 +248,14 @@ public:
                                                                           : "This is a key for OpenAI, not for Claude. It was not sent.";
             return true;
         }
-        list(maker, std::make_shared<const Secret>(std::move(key)), europe, true);
+        list(maker, Way::Key, std::make_shared<const Secret>(std::move(key)), europe, true);
         return true;
     }
     bool listModels() override {
         std::lock_guard<std::mutex> lk(mu_);
-        const One& one = at(choice_.maker);
+        const One& one = at(choice_.maker, chosenWay());
         if (blocked_ || one.setup.working || !one.key) return false;
-        list(choice_.maker, one.key, choice_.europe, false);
+        list(choice_.maker, chosenWay(), one.key, choice_.europe, false);
         return true;
     }
     AiSetup setup(Maker maker) const override {
@@ -252,7 +265,7 @@ public:
     void removeAccount(Maker maker) override {
         std::lock_guard<std::mutex> lk(mu_);
         One& one = at(maker);
-        if (question_.stop && question_.maker == maker) stopQuestion();
+        if (question_.stop && question_.maker == maker && question_.way == Way::Key) stopQuestion();
         if (one.test) one.test->now();
         const std::string keyEnd = one.setup.kept == Kept::OldKeyLeft ? "" : one.setup.keyEnd;   // it would be the newer one's
         one = {};
@@ -262,10 +275,65 @@ public:
         wake_.notify_all();
     }
 
+    bool signInOffered() const override { return signInAllowed_; }
+    std::string startSignIn(bool another) override {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!mayStart()) return "";
+        }
+        if (browser_.joinable()) browser_.join();   // of a sign-in that has ended
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!mayStart()) return "";
+        account_ = {};
+        const auto run = std::make_shared<Run>();
+        auto t = run->listener.open() ? newSignInTry(loadAppIds(folder_), run->listener.port(), another, askConsent_) : std::nullopt;
+        if (!t) {
+            account_.say = "CppDesk cannot wait for the browser on this PC. Try again, or use an API key.";
+            return "";
+        }
+        run->t = std::move(*t);
+        signIn_ = run;
+        account_.state = SignIn::Browser;
+        browser_ = std::thread([this, run] { waitForBrowser(run); });
+        return run->listener.startAddress();
+    }
+    void cancelSignIn() override {
+        std::lock_guard<std::mutex> lk(mu_);
+        dropSignIn("");
+    }
+    void answerIsThisYou(bool yes) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!asked_) return;
+        account_.working = true;
+        Job job = ofAccount(yes ? Job::Keep : Job::Drop);
+        job.login = std::exchange(asked_, nullptr);
+        job.forget = !yes;
+        push(std::move(job));
+    }
+    AiAccount account() const override {
+        std::lock_guard<std::mutex> lk(mu_);
+        const AiSetup& listing = at(Maker::OpenAI, Way::Account).setup;
+        AiAccount out = account_;
+        out.working = out.working || listing.working;
+        out.fail = listing.fail;
+        if (!listing.say.empty()) out.say = listing.say;
+        return out;
+    }
+    void signOut() override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!signInAllowed_ || account_.working || signIn_ || asked_ || (!login_ && !choice_.chatGpt)) return;
+        Job job = ofAccount(Job::Remove);
+        job.login = login_;
+        letGo();
+        account_ = {};
+        account_.working = true;
+        push(std::move(job));
+    }
+
     std::vector<AiModel> models() const override {
         std::lock_guard<std::mutex> lk(mu_);
-        const std::string& mine = modelOf(choice_.maker);
-        std::vector<AiModel> out = offered(choice_.maker);
+        const std::string& mine = modelOf(choice_.maker, chosenWay());
+        std::vector<AiModel> out = offered(choice_.maker, chosenWay());
         if (!mine.empty() && std::none_of(out.begin(), out.end(), [&](const AiModel& m) { return m.id == mine; })) out.push_back({ mine, mine });
         return out;
     }
@@ -273,7 +341,8 @@ public:
     bool ask(AiAsk ask) override {
         std::lock_guard<std::mutex> lk(mu_);
         const Maker maker = choice_.maker;
-        if (blocked_ || question_.stop || !at(maker).key || ask.turns.empty() || ask.turns.back().question.empty()) return false;
+        const Way way = chosenWay();
+        if (blocked_ || question_.stop || !at(maker, way).key || ask.turns.empty() || ask.turns.back().question.empty()) return false;
         if (tooLong(ask.turns.back())) {
             AiUpdate u;
             u.talk = ask.talk;
@@ -283,15 +352,15 @@ public:
             updates_.push_back(std::move(u));
             return true;
         }
-        question_ = { ask.talk, maker, false, std::make_shared<Stop>() };
+        question_ = { ask.talk, maker, way, false, std::make_shared<Stop>() };
         Job job{ Job::Ask, maker };
-        job.key = at(maker).key;
+        job.way = way;
+        job.key = at(maker, way).key;
         job.europe = choice_.europe;
-        job.model = modelOf(maker);
+        job.model = modelOf(maker, way);
         job.ask = std::move(ask);
         job.stop = question_.stop;
-        jobs_.push_back(std::move(job));
-        wake_.notify_all();
+        push(std::move(job));
         return true;
     }
     void stop(uint64_t talk) override {
@@ -313,7 +382,9 @@ public:
     void block(bool blocked) override {
         std::lock_guard<std::mutex> lk(mu_);
         blocked_ = blocked;
-        if (blocked) stopEverything();
+        if (!blocked) return;
+        stopEverything();
+        dropSignIn("Somebody is connected to this PC, so the sign-in was ended. Nothing was kept.");
     }
     bool blocked() const override {
         std::lock_guard<std::mutex> lk(mu_);
@@ -326,16 +397,27 @@ private:
         std::atomic<bool> halt{ false };    // for the client; also when the answer is at its end
         void now() { asked = halt = true; }
     };
+    struct Run {   // a sign-in while the browser is open and the login is fetched
+        SignInTry t;
+        SignInListener listener;
+        std::atomic<bool> stop{ false };
+    };
     struct Job {
-        enum Kind : uint8_t { Load, Remove, List, Ask } kind;
+        enum Kind : uint8_t { Load, Remove, List, Ask, Fetch, Keep, Drop } kind;   // the last three: a new login
         Maker maker;
         std::shared_ptr<const Secret> key{};
         bool europe = false, isNew = false;   // isNew: a key to keep when it is accepted
         std::string model{};   // empty: none was chosen
         AiAsk ask{};
         std::shared_ptr<Stop> stop{};
+        Way way = Way::Key;
+        AiFail loginFail = AiFail::None;        // why the login could not be renewed
+        std::shared_ptr<Run> run{};             // Fetch; key is the code from the browser then
+        std::shared_ptr<const Login> login{};   // Keep, Drop, Remove
+        std::string client{};                   // Fetch
+        bool forget = false;                    // Drop: the client too
     };
-    struct One {   // what is known about one maker
+    struct One {   // what is known about one maker, or the ChatGPT account
         std::shared_ptr<const Secret> key;
         AiSetup setup;
         std::vector<AiModel> models;
@@ -346,6 +428,7 @@ private:
     struct Question {
         uint64_t talk = 0;
         Maker maker = Maker::OpenAI;
+        Way way = Way::Key;
         bool said = false;
         std::shared_ptr<Stop> stop;   // none: nothing is being asked
     };
@@ -356,31 +439,43 @@ private:
     static constexpr Kept kSafePlace = Kept::Sealed;
 #endif
 
-    One& at(Maker m) { return ones_[m == Maker::OpenAI ? 0 : 1]; }
-    const One& at(Maker m) const { return ones_[m == Maker::OpenAI ? 0 : 1]; }
+    static size_t placeOf(Maker m, Way w) { return w == Way::Account ? 2 : m == Maker::OpenAI ? 0 : 1; }
+    One& at(Maker m, Way w = Way::Key) { return ones_[placeOf(m, w)]; }
+    const One& at(Maker m, Way w = Way::Key) const { return ones_[placeOf(m, w)]; }
+    Way chosenWay() const { return choice_.maker == Maker::OpenAI && signInAllowed_ ? choice_.way : Way::Key; }
+    static Job ofAccount(Job::Kind kind) {
+        Job job{ kind, Maker::OpenAI };
+        job.way = Way::Account;
+        return job;
+    }
     bool& kept(Maker m) { return m == Maker::OpenAI ? choice_.openAiKey : choice_.claudeKey; }
-    const std::string& modelOf(Maker m) const { return m == Maker::OpenAI ? choice_.openAiModel : choice_.claudeModel; }
+    const std::string& modelOf(Maker m, Way w) const { return w == Way::Account ? choice_.planModel : m == Maker::OpenAI ? choice_.openAiModel : choice_.claudeModel; }
     static const char* nameOf(Maker m) { return m == Maker::OpenAI ? "openai-key" : "claude-key"; }
 
     // All with mu_ held
-    std::vector<AiModel> offered(Maker m) const {   // never empty; the first one is asked when none was chosen
-        const AiModel& usual = makerApi(m).defaultModel;
-        std::vector<AiModel> out = at(m).models;
+    std::vector<AiModel> offered(Maker m, Way w) const {   // never empty; the first one is asked when none was chosen
+        const AiModel& usual = makerApi(m, w).defaultModel;
+        std::vector<AiModel> out = at(m, w).models;
         if (out.empty()) return { usual };
+        if (w == Way::Account) return out;   // OpenAI puts the one it recommends first
         const auto it = std::find_if(out.begin(), out.end(), [&](const AiModel& x) { return x.id == usual.id; });
         if (it != out.end()) std::rotate(out.begin(), it, it + 1);
         return out;
     }
-    void list(Maker maker, std::shared_ptr<const Secret> key, bool europe, bool isNew) {
-        One& one = at(maker);
+    void push(Job job) {
+        jobs_.push_back(std::move(job));
+        wake_.notify_all();
+    }
+    void list(Maker maker, Way way, std::shared_ptr<const Secret> key, bool europe, bool isNew) {
+        One& one = at(maker, way);
         one.setup.working = true;
         one.setup.fail = AiFail::None;
         one.setup.say.clear();
         one.test = std::make_shared<Stop>();
         Job job{ Job::List, maker, std::move(key), europe, isNew };
         job.stop = one.test;
-        jobs_.push_back(std::move(job));
-        wake_.notify_all();
+        job.way = way;
+        push(std::move(job));
     }
     void stopQuestion() {
         question_.stop->now();
@@ -398,6 +493,58 @@ private:
         for (One& one : ones_) if (one.test) one.test->now();
     }
 
+    bool mayStart() {
+        if (!signInAllowed_ || login_ || signIn_ || asked_ || account_.working) return false;
+        if (blocked_) account_.say = "Somebody is connected to this PC. You can sign in when the connection has ended.";
+        return !blocked_;
+    }
+    void dropSignIn(const char* say) {
+        if (!signIn_ && !asked_) return;
+        if (signIn_) signIn_->stop = true;   // a login that is being fetched is ended by the worker
+        signIn_ = nullptr;
+        if (asked_) {
+            Job job = ofAccount(Job::Drop);
+            job.login = std::exchange(asked_, nullptr);
+            push(std::move(job));
+        }
+        account_ = {};
+        account_.say = say;
+    }
+    void letGo() {   // of the login in use
+        if (question_.stop && question_.way == Way::Account) stopQuestion();
+        One& one = at(Maker::OpenAI, Way::Account);
+        if (one.test) one.test->now();
+        one = {};
+        login_ = nullptr;
+    }
+    void use(Login login) {
+        login_ = std::make_shared<const Login>(std::move(login));
+        at(Maker::OpenAI, Way::Account).key = std::shared_ptr<const Secret>(login_, &login_->access);
+        account_.state = SignIn::Done;
+        account_.who = login_->email;
+    }
+
+    void waitForBrowser(const std::shared_ptr<Run>& run) {
+        Callback got = run->listener.wait(run->t, std::chrono::minutes(5), run->stop);
+        std::lock_guard<std::mutex> lk(mu_);
+        if (signIn_ != run) return;
+        const std::string client = got.kind == Callback::Kind::Code ? clientFor(run->t, got) : "";
+        if (!client.empty()) {
+            account_.working = true;
+            Job job = ofAccount(Job::Fetch);
+            job.key = std::make_shared<const Secret>(std::move(got.code));
+            job.run = run;
+            job.client = client;
+            return push(std::move(job));
+        }
+        signIn_ = nullptr;
+        account_ = {};
+        if (got.kind == Callback::Kind::Denied) askConsent_ = true;
+        account_.say = got.kind == Callback::Kind::Denied ? "It was not allowed in the browser, so CppDesk is not signed in."
+                     : got.kind == Callback::Kind::TimeUp ? "Nothing came back from the browser in 5 minutes. Try again."
+                                                          : kNotComplete;
+    }
+
     void work() {
         std::unique_lock<std::mutex> lk(mu_);
         for (;;) {
@@ -410,6 +557,10 @@ private:
             try {
                 if (job.kind == Job::Ask) answer(job);
                 else if (job.kind == Job::List) listed(job, fetchModels(job, 30));
+                else if (job.kind == Job::Fetch) fetchLogin(job);
+                else if (job.kind == Job::Keep) keepLogin(job);
+                else if (job.kind == Job::Drop) dropLogin(job);
+                else if (job.way == Way::Account) job.kind == Job::Load ? loadLogin() : removeLogin(job);
                 else if (job.kind == Job::Load) load(job.maker);
                 else removeKey(job.maker);
             } catch (const std::exception&) {   // no memory for it
@@ -422,6 +573,11 @@ private:
     }
 
     void giveUp(const Job& job) {
+        if (job.way == Way::Account && job.kind != Job::Ask && job.kind != Job::List) {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (job.kind != Job::Fetch || signIn_ == job.run) endSignIn(failText(AiFail::Broken, Maker::OpenAI));
+            return;
+        }
         if (job.kind != Job::Ask) return listed(job, { AiFail::Broken });
         AiUpdate u;
         u.done = true;
@@ -447,39 +603,60 @@ private:
     }
 
     // Once after a start: the key may not have the usual model
-    void listBefore(const Job& job) {
+    void listBefore(Job& job) {
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (std::exchange(at(job.maker).listed, true)) return;
+            if (std::exchange(at(job.maker, job.way).listed, true)) return;
         }
         List got = fetchModels(job, 10);   // whatever goes wrong here, the question itself says it better
         std::lock_guard<std::mutex> lk(mu_);
-        One& one = at(job.maker);
+        One& one = at(job.maker, job.way);
         if (one.key != job.key) return;
         if (got.fail == AiFail::Stopped) one.listed = false;
         if (!got.models.empty()) one.models = std::move(got.models);
     }
 
-    void answer(const Job& job) {
+    // Sends with the key, or with a login that is good now. again: before the same is sent once more with a new login
+    HttpResult sendAs(Job& job, HttpRequest request, const std::function<void(std::string_view)>& onBody, const std::function<void()>& again) {
+        const bool account = job.way == Way::Account;
+        HttpResult result;
+        result.error = NetError::Stopped;
+        if (account && (job.loginFail = renew(job, false)) != AiFail::None) return result;
+        if (job.stop->asked) return result;
+        request.bearer = job.key.get();
+        result = client_->send(request, onBody, job.stop->halt);
+        if (!account || result.status != 401 || job.stop->asked) return result;
+        if ((job.loginFail = renew(job, true)) != AiFail::None || job.stop->asked) return result;
+        again();
+        request.bearer = job.key.get();
+        result = client_->send(request, onBody, job.stop->halt);
+        if (result.status == 401) endLogin(job.key);   // a new one is refused as well
+        return result;
+    }
+
+    void answer(Job& job) {
         if (job.stop->asked) return;
         if (job.model.empty()) listBefore(job);
         std::string model = job.model;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (job.stop->asked) return;
-            if (model.empty()) model = offered(job.maker).front().id;
+            if (model.empty()) model = offered(job.maker, job.way).front().id;
             ++usage_.questions;
         }
-        HttpRequest request = makerApi(job.maker).askRequest(job.ask, model, job.europe);
-        request.bearer = job.key.get();
-        AnswerReader reader(job.maker);
-        const HttpResult result = client_->send(request, [&](std::string_view piece) {
+        AnswerReader reader(job.maker, job.way);
+        const HttpResult result = sendAs(job, makerApi(job.maker, job.way).askRequest(job.ask, model, job.europe), [&](std::string_view piece) {
             AiUpdate u;
             u.moreText = reader.feed(piece);
             tell(job, std::move(u));
             if (reader.ended()) job.stop->halt = true;
-        }, job.stop->halt);
-        tell(job, reader.finish(result));
+        }, [&] { reader = AnswerReader(job.maker, job.way); });
+        AiUpdate u = reader.finish(result);
+        if (job.loginFail != AiFail::None) {
+            u.fail = job.loginFail;
+            u.say = failText(u.fail, job.maker);
+        }
+        tell(job, std::move(u));
     }
 
     struct List {
@@ -488,24 +665,25 @@ private:
         int wait = 0;
         std::string code{};
     };
-    List fetchModels(const Job& job, int maxSeconds) {
+    List fetchModels(Job& job, int maxSeconds) {
         List out;
         HttpResult result;
         std::string body;
         if (job.stop->asked) {
             result.error = NetError::Stopped;
         } else {
-            HttpRequest request = makerApi(job.maker).modelsRequest(job.europe);
-            request.bearer = job.key.get();
+            HttpRequest request = makerApi(job.maker, job.way).modelsRequest(job.europe);
             request.maxSeconds = std::min(request.maxSeconds, maxSeconds);
-            result = client_->send(request, [&](std::string_view piece) { body += piece; }, job.stop->halt);
+            result = sendAs(job, std::move(request), [&](std::string_view piece) { body += piece; }, [&] { body.clear(); });
         }
         const auto json = readJson(body);
+        const MakerApi& api = makerApi(job.maker, job.way);
         if (job.stop->asked) out.fail = AiFail::Stopped;
+        else if (job.loginFail != AiFail::None) out.fail = job.loginFail;
         else if (result.error != NetError::None) out.fail = failOf(result.error);
-        else if (result.status != 200) out.fail = makerApi(job.maker).readError(result.status, json ? *json : Json{}, out.code);
-        else if (!json || json->at("data").kind != Json::Kind::List) out.fail = AiFail::Broken;
-        else out.models = makerApi(job.maker).readModels(*json);
+        else if (result.status != 200) out.fail = api.readError(result.status, json ? *json : Json{}, out.code);
+        else if (!json || json->at(api.listName).kind != Json::Kind::List) out.fail = AiFail::Broken;
+        else out.models = api.readModels(*json);
         if (out.fail == AiFail::NotAccepted) out.fail = AiFail::Broken;   // its words are about a question
         out.wait = waitSeconds(result);
         return out;
@@ -523,7 +701,7 @@ private:
         if (keep && where == Kept::UntilClose && kept(job.maker)) where = Kept::OldKeyLeft;   // a keyring that cannot be reached now had one
 #endif
         if (keep) kept(job.maker) = where != Kept::UntilClose;   // also when it is removed in the meantime: that can fail
-        One& one = at(job.maker);
+        One& one = at(job.maker, job.way);
         if (one.test != job.stop) return;   // removed in the meantime; the removal comes after this
         one.test = nullptr;
         one.setup.working = false;
@@ -576,26 +754,284 @@ private:
         else one.setup.say = "CppDesk does not use this key now, but it could not be removed from this PC and may be used again after a restart. Use Remove again, and delete the key at the maker.";
     }
 
+    // ---- The ChatGPT account. All but endSignIn() without mu_ ----
+    static constexpr const char* kNotComplete = "The sign-in was not complete. Try again.";
+
+    struct AuthAnswer {
+        HttpResult result;
+        Json json;
+    };
+    // To OpenAI's sign-in host. Only the end of CppDesk stops it: the answer may be the only login there is.
+    AuthAnswer talk(HttpRequest request) {
+        std::string body;
+        AuthAnswer out;
+        out.result = client_->send(request, [&](std::string_view piece) { addWiped(body, piece); }, closing_);
+        if (auto json = readJson(body)) out.json = std::move(*json);
+        wipeText(body);
+        wipeText(request.body);
+        return out;
+    }
+    static AiFail failOfTalk(const HttpResult& r) {
+        if (r.error != NetError::None) return failOf(r.error);
+        return r.status == 429 ? AiFail::TooFast : r.status >= 500 ? AiFail::Busy : AiFail::Broken;
+    }
+    void endSignIn(const std::string& say) {   // with mu_ held
+        signIn_ = nullptr;
+        account_ = {};
+        account_.say = say;
+    }
+
+    void fetchLogin(const Job& job) {
+        const SignInTry& t = job.run->t;
+        const auto wanted = [&] {
+            std::lock_guard<std::mutex> lk(mu_);
+            return signIn_ == job.run;
+        };
+        if (!wanted()) return;
+        if (t.client.empty()) {   // first of all: if CppDesk ends now, the next sign-in is still by the same CppDesk
+            AppIds ids = loadAppIds(folder_);
+            ids.client = job.client;
+            ids.user.clear();
+            saveAppIds(folder_, ids);
+        }
+        Login login;
+        login.client = job.client;
+        AuthAnswer got = talk(codeRequest(t, job.client, *job.key));
+        std::string say;
+        bool whole = got.result.error == NetError::None && got.result.status == 200 && takeTokens(got.json, nowSeconds(), login);
+        const bool there = whole;
+        if (!whole) {
+            const std::string error = tokenError(got.json);
+            if (error == "invalid_client") forgetClient(job.client);
+            say = error == "invalid_grant" || error == "invalid_client" ? kNotComplete : failText(failOfTalk(got.result), Maker::OpenAI, waitSeconds(got.result));
+        } else if (!mayUsePlan(got.json)) {
+            whole = false;
+            say = "OpenAI did not give CppDesk the right to use your ChatGPT plan. Try again and allow it, or use an API key.";
+        } else {
+            const AuthAnswer keys = talk(keysRequest());
+            TokenCheck check = TokenCheck::Bad;
+            if (keys.result.error == NetError::None && keys.result.status == 200) {
+                check = checkIdToken(got.json.at("id_token").text, keys.json, job.client, t.nonce, nowSeconds(), login.user, login.email);
+                say = check == TokenCheck::Clock ? "The date and time of this PC look wrong, so the sign-in could not be checked. Set them and try again." : failText(AiFail::Broken, Maker::OpenAI);
+            } else {
+                say = failText(failOfTalk(keys.result), Maker::OpenAI);
+            }
+            whole = check == TokenCheck::Good;
+            if (whole && !t.user.empty() && login.user != t.user) {
+                whole = false;
+                say = "This is another ChatGPT account than last time, so it was not used. To change it, choose Use another account.";
+            }
+        }
+        const bool mayPlan = !there || mayUsePlan(got.json);
+        wipeJson(got.json);
+
+        std::unique_lock<std::mutex> lk(mu_);
+        if (whole && signIn_ == job.run) {
+            signIn_ = nullptr;
+            askConsent_ = false;
+            account_ = {};
+            account_.state = SignIn::IsThisYou;
+            account_.who = login.email;
+            asked_ = std::make_shared<const Login>(std::move(login));
+            return;
+        }
+        if (!mayPlan) askConsent_ = true;
+        lk.unlock();
+        if (there) revoke(login);
+        lk.lock();
+        if (signIn_ == job.run) endSignIn(say);
+    }
+
+    void keepLogin(const Job& job) {
+        const LoginLock lock(folder_, closing_);
+        bool may = static_cast<bool>(lock);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            may = may && !blocked_;
+        }
+        auto login = unpackLogin(packLogin(*job.login));
+        if (!may || !login) {
+            revoke(*job.login);
+            std::lock_guard<std::mutex> lk(mu_);
+            return endSignIn(kNotComplete);
+        }
+        const Kept where = store_.save(kLoginName, packLogin(*login));
+        AppIds ids = loadAppIds(folder_);
+        ids.client = login->client;
+        ids.user = login->user;
+        saveAppIds(folder_, ids);
+
+        std::lock_guard<std::mutex> lk(mu_);
+        account_ = {};
+        account_.kept = where;
+        account_.say = where == Kept::UntilClose ? "There is no safe place for the login on this PC, so you are signed out when CppDesk closes." : "Signed in.";
+        choice_.chatGpt = where != Kept::UntilClose;
+        choice_.maker = Maker::OpenAI;
+        choice_.way = Way::Account;
+        use(std::move(*login));
+    }
+
+    void dropLogin(const Job& job) {
+        revoke(*job.login);
+        if (!job.forget) return;
+        forgetClient(job.login->client);
+        std::lock_guard<std::mutex> lk(mu_);
+        endSignIn("Nothing was kept of this account.");
+    }
+
+    void forgetClient(const std::string& client) {
+        AppIds ids = loadAppIds(folder_);
+        if (ids.client != client) return;
+        ids.client.clear();
+        ids.user.clear();
+        saveAppIds(folder_, ids);
+    }
+
+    void loadLogin() {
+        const auto packed = store_.load(kLoginName);
+        auto login = packed ? unpackLogin(*packed) : std::nullopt;
+        const AppIds ids = loadAppIds(folder_);
+        if (login && !ids.user.empty() && ids.user != login->user) login.reset();   // an older one that could not be replaced
+        std::lock_guard<std::mutex> lk(mu_);
+        account_.working = false;
+        account_.kept = kSafePlace;
+        if (login) use(std::move(*login));
+        else account_.say = "The saved ChatGPT login cannot be read. Sign in again.";
+    }
+
+    // Leaves job with a login that is good for a while. refused: OpenAI did not take the one that job has.
+    AiFail renew(Job& job, bool refused) {
+        std::shared_ptr<const Login> have;
+        bool isSaved;
+        const auto used = job.key;
+        const auto take = [&] {
+            have = login_;
+            isSaved = choice_.chatGpt;
+            job.key = at(Maker::OpenAI, Way::Account).key;
+        };
+        const auto good = [](const Login& l) { return l.expires > nowSeconds() + kRenewBefore; };
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            take();
+        }
+        if (!have) return AiFail::SignInAgain;
+        if (refused ? job.key != used : good(*have)) return AiFail::None;
+
+        const LoginLock lock(folder_, closing_);
+        if (!lock) return AiFail::Busy;
+        const auto packed = isSaved ? store_.load(kLoginName) : std::optional<Secret>(packLogin(*have));
+        auto next = packed ? unpackLogin(*packed) : std::nullopt;
+        if (!next || next->client != have->client || next->user != have->user) {   // another CppDesk of this PC signed out, or in as somebody else
+            loseLogin(have, !next);
+            return AiFail::SignInAgain;
+        }
+        const bool renewed = next->access.view() != have->access.view() && good(*next);   // by another CppDesk
+        Kept where = isSaved ? kSafePlace : Kept::UntilClose;
+        if (!renewed) {
+            AuthAnswer got = talk(renewRequest(*next));
+            const bool whole = got.result.error == NetError::None && got.result.status == 200 && takeTokens(got.json, nowSeconds(), *next);
+            const std::string error = tokenError(got.json);
+            wipeJson(got.json);
+            if (!whole) {
+                if (got.result.status < 400 || got.result.status >= 500 || !endsLogin(error)) return failOfTalk(got.result);
+                if (error == "invalid_client") forgetClient(next->client);
+                loseLogin(have, true);
+                return AiFail::SignInAgain;
+            }
+            // Before anything else: the old login is worth nothing from now on
+            if (isSaved) isSaved = (where = store_.save(kLoginName, packLogin(*next))) != Kept::UntilClose;
+        }
+        std::lock_guard<std::mutex> lk(mu_);
+        if (login_ != have) return AiFail::SignInAgain;   // signed out meanwhile; that comes after this and ends the new one
+        use(std::move(*next));
+        if (where == Kept::UntilClose && account_.kept != where) account_.say = "The login could not be saved, so you are signed out when CppDesk closes.";
+        account_.kept = where;
+        choice_.chatGpt = isSaved;
+        take();
+        return AiFail::None;
+    }
+
+    // It is of no use any more. Needs the LoginLock when it is deleted.
+    void loseLogin(const std::shared_ptr<const Login>& login, bool remove) {
+        const bool gone = remove && store_.remove(kLoginName);
+        std::lock_guard<std::mutex> lk(mu_);
+        if (gone) choice_.chatGpt = false;
+        if (login_ != login) return;
+        login_ = nullptr;   // the question that found it out goes on to say so
+        at(Maker::OpenAI, Way::Account) = {};
+        account_ = {};
+        account_.say = failText(AiFail::SignInAgain, Maker::OpenAI);
+    }
+    void endLogin(const std::shared_ptr<const Secret>& key) {
+        std::shared_ptr<const Login> login;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (at(Maker::OpenAI, Way::Account).key == key) login = login_;
+        }
+        const LoginLock lock(folder_, closing_);
+        if (!login || !lock) return;
+        revoke(*login);
+        loseLogin(login, true);
+    }
+
+    void removeLogin(const Job& job) {
+        const LoginLock lock(folder_, closing_);   // without it too: who signs out must not stay signed in
+        if (closing_) return;
+        const auto packed = store_.load(kLoginName);
+        const auto saved = packed ? unpackLogin(*packed) : std::nullopt;   // another CppDesk may have renewed it
+        const bool ended = saved ? revoke(*saved) : job.login && revoke(*job.login);
+        const bool removed = store_.remove(kLoginName);
+        std::lock_guard<std::mutex> lk(mu_);
+        choice_.chatGpt = choice_.chatGpt && !removed;
+        account_ = {};
+        account_.say = choice_.chatGpt ? "CppDesk does not use the login now, but it could not be removed from this PC. Sign out again." : "Signed out. CppDesk has no login for ChatGPT any more.";
+        if (!ended) account_.say += " OpenAI did not confirm it. To make sure, open ChatGPT > Settings > Security and login > Sign in with ChatGPT, and disconnect CppDesk there (Disconnect).";
+    }
+
+    // At OpenAI, so that nobody can use a copy. True when OpenAI said that it is done.
+    bool revoke(const Login& login) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 1; !closing_; ++i) {
+            AuthAnswer got = talk(discoveryRequest());
+            const std::string path = got.result.status == 200 ? revokePath(got.json) : "";
+            if (!path.empty()) got = talk(revokeRequest(path, login));
+            if (!path.empty() && got.result.error == NetError::None && got.result.status == 200) return true;
+            const bool mayPass = got.result.error != NetError::None || got.result.status >= 500 || got.result.status == 429;
+            if (!mayPass || i == 3 || std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) return false;
+            for (int k = 0; k < 20 * i && !closing_; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return false;
+    }
+
     std::unique_ptr<HttpsClient> client_;
     SecretStore store_;   // only for the worker, but for cancel()
+    const std::filesystem::path folder_;
+    const bool signInAllowed_;
 
     mutable std::mutex mu_;
     std::condition_variable wake_;
     std::deque<Job> jobs_;
     AiChoice choice_;
-    One ones_[2];
+    One ones_[3];   // the keys, and the ChatGPT account
+    AiAccount account_;
+    std::shared_ptr<const Login> login_;   // in use
+    std::shared_ptr<Run> signIn_;          // running; none: also when it was cancelled
+    std::shared_ptr<const Login> asked_;   // waits for "Is this you?"
+    bool askConsent_ = false;
     Question question_;
     std::shared_ptr<Stop> running_;
     std::vector<AiUpdate> updates_;
     AiUsage usage_;
     bool blocked_ = false, quit_ = false;
+    std::atomic<bool> closing_{ false };
     std::thread thread_;
+    std::thread browser_;   // waits for the browser; only the caller's thread touches it
 };
 
 } // namespace
 
-std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys) {
-    return std::make_unique<Service>(std::move(client), std::move(choice), std::move(keys));
+std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys, bool signInAllowed) {
+    return std::make_unique<Service>(std::move(client), std::move(choice), std::move(keys), signInAllowed);
 }
 
 } // namespace detail
@@ -622,10 +1058,10 @@ std::string failText(AiFail fail, Maker maker, int waitSeconds, const std::strin
         case AiFail::NoCredit: return "There is no credit left for this key. Add credit at " + who + ".";
         case AiFail::SpendLimit: return "The spending limit of this key or its account is reached. You can change it at " + who + ".";
         case AiFail::TooFast: return "Too many questions or too much text in a short time." + wait;
-        case AiFail::PlanLimit: return "The limit of your plan is reached.";
+        case AiFail::PlanLimit: return "A limit of your plan, or of CppDesk in it, is reached. See Manage usage.";
         case AiFail::SignInAgain: return "Your sign-in has ended. Sign in again.";
         case AiFail::NotAvailable: return who + " does not offer this for your account or in your country.";
-        case AiFail::ModelGone: return "This model is not there any more, or not for this key. Choose another one in Settings.";
+        case AiFail::ModelGone: return "This model is not there any more, or you may not use it. Choose another one in Settings.";
         case AiFail::Refused: return "The AI did not answer this question. Ask it in another way.";
         case AiFail::CutOff: return "The answer was too long and was cut off.";
         case AiFail::NoNetwork: return "No connection to " + who + ", or it broke off. Check the network and try again.";

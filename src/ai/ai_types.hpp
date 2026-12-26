@@ -10,6 +10,9 @@ namespace cppdesk::ai {
 enum class Maker : uint8_t { OpenAI, Claude };
 enum class Way : uint8_t { Key, Account };
 
+// "Continue with ChatGPT" is off until the owner of CppDesk has accepted OpenAI's "Sign in with ChatGPT Terms"
+inline constexpr bool kChatGptSignInAllowed = false;
+
 struct AiModel {
     std::string id, name;
 };
@@ -21,6 +24,8 @@ struct AiChoice {
     std::string openAiModel, claudeModel;   // empty: the default
     bool europe = false;                    // the address for OpenAI keys of a European project
     bool openAiKey = false, claudeKey = false;   // a key is kept from an earlier run: only then is it looked for at the start
+    bool chatGpt = false;                        // the same for a ChatGPT sign-in
+    std::string planModel;                       // as openAiModel, with the ChatGPT account
 };
 
 struct AiPicture {

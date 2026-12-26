@@ -1,5 +1,7 @@
 #include "json_text.hpp"
 
+#include "../core/crypto_compat.hpp"
+
 #include <cstdlib>
 #include <iterator>
 
@@ -115,6 +117,7 @@ private:
     bool string(std::string& out) {
         if (peek() != '"') return false;
         ++at_;
+        if (const size_t end = s_.find('"', at_); end != std::string_view::npos) out.reserve(end - at_);   // a login that grows would leave copies behind
         while (at_ < s_.size()) {
             const char c = s_[at_++];
             if (c == '"') return true;
@@ -201,6 +204,11 @@ std::optional<Json> readJson(std::string_view text) {
     Json out;
     if (!Reader(text).whole(out)) return std::nullopt;
     return out;
+}
+
+void wipeJson(Json& json) {
+    crypto_secure_zero(json.text.data(), json.text.size());
+    for (Json& j : json.items) wipeJson(j);
 }
 
 std::string jsonText(std::string_view utf8) {

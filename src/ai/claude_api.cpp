@@ -122,7 +122,7 @@ void readEvent(const Json& event, Reply& reply) {
 } // namespace
 
 const MakerApi& claudeApi() {
-    static const MakerApi api{ { "claude-sonnet-5-6", "Claude Sonnet 5.6" }, modelsRequest, askRequest, readModels, readEvent, readError };
+    static const MakerApi api{ { "claude-sonnet-5-6", "Claude Sonnet 5.6" }, modelsRequest, askRequest, readModels, readEvent, readError, "data" };
     return api;
 }
 

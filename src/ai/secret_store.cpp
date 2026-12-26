@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -88,12 +89,6 @@ std::map<std::pair<std::filesystem::path, std::string>, Secret> g_memory;
 #if defined(_WIN32)
 
 constexpr DWORD kMaxFileBytes = 1024 * 1024;
-
-std::filesystem::path systemFolder() {
-    wchar_t local[MAX_PATH] = {};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local))) return {};
-    return std::filesystem::path(local) / L"CppDesk" / L"ai";
-}
 
 std::filesystem::path fileOf(const std::filesystem::path& folder, const std::string& name) { return folder / (name + ".sealed"); }
 
@@ -433,9 +428,20 @@ private:
 
 } // namespace
 
+std::filesystem::path aiFolder() {
+#if defined(_WIN32)
+    wchar_t local[MAX_PATH] = {};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local))) return {};
+    return std::filesystem::path(local) / L"CppDesk" / L"ai";
+#else
+    const char* home = std::getenv("HOME");
+    return home && *home ? std::filesystem::path(home) / ".cppdesk" / "ai" : std::filesystem::path();
+#endif
+}
+
 SecretStore::SecretStore(std::filesystem::path folder) : folder_(std::move(folder)), system_(folder_.empty()) {
 #if defined(_WIN32)
-    if (system_) folder_ = systemFolder();
+    if (system_) folder_ = aiFolder();
 #elif defined(__linux__)
     cancel_ = { g_cancellable_new(), g_object_unref };
 #endif

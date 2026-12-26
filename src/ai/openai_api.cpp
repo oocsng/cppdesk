@@ -29,7 +29,9 @@ std::string said(const char* role, const std::string& text) {
     return std::string("{\"role\":\"") + role + "\",\"content\":" + jsonText(text) + "}";
 }
 
-HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) {
+} // namespace
+
+std::string openAiInput(const AiAsk& ask, const std::string& space) {
     std::string input;
     const std::vector<SentTurn> turns = sentTurns(ask);
     for (size_t i = 0; i < turns.size(); ++i) {
@@ -38,7 +40,7 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) 
         if (!t.shown.empty()) {
             const std::string id = "shown_" + std::to_string(i);
             input += said("user", kShownBefore) + ",{\"type\":\"function_call\",\"call_id\":\"" + id + "\",\"name\":\"" + kShownTool +
-                     "\",\"arguments\":\"{}\"},{\"type\":\"function_call_output\",\"call_id\":\"" + id +
+                     (space.empty() ? "" : "\",\"namespace\":\"" + space) + "\",\"arguments\":\"{}\"},{\"type\":\"function_call_output\",\"call_id\":\"" + id +
                      "\",\"output\":[{\"type\":\"input_text\",\"text\":" + jsonText(t.shown) + "}";
             if (t.picture) input += ",{\"type\":\"input_image\",\"detail\":\"high\",\"image_url\":\"data:image/png;base64," + base64(t.picture->png) + "\"}";
             input += "]},";
@@ -46,6 +48,17 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) 
         input += said("user", t.question);
         if (!t.answer.empty()) input += "," + said("assistant", t.answer);
     }
+    return input;
+}
+
+std::string openAiShownTool() {
+    return std::string("{\"type\":\"function\",\"name\":\"") + kShownTool + "\",\"description\":" + jsonText(kShownToolAbout) +
+           ",\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}}";
+}
+
+namespace {
+
+HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) {
     HttpRequest r = request("POST", "/v1/responses", europe);
     r.headers = { { "Content-Type", "application/json" }, { "Accept", "text/event-stream" } };
     r.maxSeconds = kAnswerSeconds;
@@ -53,11 +66,9 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe) 
     r.body = "{\"model\":" + jsonText(model) + ",\"max_output_tokens\":25000,\"store\":false,\"stream\":true,\"reasoning\":{\"effort\":\"low\"},\"instructions\":" +
              jsonText(rulesFor(ask.subject));
     if (ask.subject == Subject::OtherComputer) {
-        r.body += std::string(",\"tool_choice\":\"none\",\"tools\":[{\"type\":\"function\",\"name\":\"") + kShownTool + "\",\"description\":" +
-                  jsonText(kShownToolAbout) +
-                  ",\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}}]";
+        r.body += ",\"tool_choice\":\"none\",\"tools\":[" + openAiShownTool() + "]";
     }
-    r.body += ",\"input\":[" + input + "]}";
+    r.body += ",\"input\":[" + openAiInput(ask) + "]}";
     return r;
 }
 
@@ -96,6 +107,9 @@ AiFail failOf(int status, const Json& error, std::string& name) {
              "organization_usage_limit_exceeded" })) return AiFail::SpendLimit;   // before its type, which is insufficient_quota too
     if (is({ "credit_balance_exhausted", "insufficient_quota" })) return AiFail::NoCredit;
     if (is({ "rate_limit_exceeded", "slow_down" })) return AiFail::TooFast;
+    if (is({ "subscription_sharing_usage_limit_exceeded" })) return AiFail::PlanLimit;
+    if (is({ "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" })) return AiFail::Busy;
+    if (is({ "subscription_sharing_user_not_eligible" })) return AiFail::NotAvailable;
     if (is({ "model_not_found" })) return AiFail::ModelGone;
     if (is({ "cyber_policy", "invalid_prompt", "bio_policy", "misalignment_policy_violation", "image_content_policy_violation" })) return AiFail::Refused;
     if (is({ "server_is_overloaded", "server_error" })) return AiFail::Busy;
@@ -134,7 +148,7 @@ void readEvent(const Json& event, Reply& reply) {
 } // namespace
 
 const MakerApi& openAiApi() {
-    static const MakerApi api{ { "gpt-6-luna", "GPT-6 Luna" }, modelsRequest, askRequest, readModels, readEvent, readError };
+    static const MakerApi api{ { "gpt-6-luna", "GPT-6 Luna" }, modelsRequest, askRequest, readModels, readEvent, readError, "data" };
     return api;
 }
 

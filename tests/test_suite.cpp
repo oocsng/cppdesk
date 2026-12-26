@@ -13311,6 +13311,7 @@ void testOsAssignedPorts() {
 #include "fps_tests.inc"
 #include "ask_ai_net_tests.inc"
 #include "ask_ai_api_tests.inc"
+#include "ask_ai_login_tests.inc"
 #include "ask_ai_tests.inc"
 #include "update_signature_tests.inc"
 
@@ -14199,6 +14200,7 @@ int main(int argc, char** argv) {
         testFps(); std::cout << "FPS tests done\n" << std::flush;
         testAskAiNet(); std::cout << "Ask AI network tests done\n" << std::flush;
         testAskAiApi(); std::cout << "Ask AI request and answer tests done\n" << std::flush;
+        testAskAiLogin(); std::cout << "Ask AI sign-in tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;

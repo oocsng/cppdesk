@@ -21,9 +21,11 @@ set(CORE_SOURCES
     src/ai/secret_store.cpp
     src/ai/https_client.cpp
     src/ai/ai_service.cpp
+    src/ai/chatgpt_login.cpp
     src/ai/claude_api.cpp
     src/ai/json_text.cpp
     src/ai/openai_api.cpp
+    src/ai/openai_plan.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp
@@ -347,10 +349,12 @@ if(CPPDESK_FUZZ)
         src/net/linux_updater.cpp
         src/core/secret_text.cpp
         src/ai/ai_service.cpp
+        src/ai/chatgpt_login.cpp
         src/ai/claude_api.cpp
         src/ai/https_client.cpp
         src/ai/json_text.cpp
         src/ai/openai_api.cpp
+        src/ai/openai_plan.cpp
         src/ai/secret_store.cpp
         tests/fuzz_packets.cpp
     )

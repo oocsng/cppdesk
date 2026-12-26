@@ -23,6 +23,9 @@ struct FakeAiService : cppdesk::ai::AiService {
     int listed = 0;                             // calls of listModels()
     uint64_t talk = 0;
     bool isBlocked = false;
+    bool offered = false;                       // "Continue with ChatGPT"
+    cppdesk::ai::AiAccount chatGpt;
+    std::vector<std::string> did;               // of the account: "start", "start another", "cancel", "yes", "no", "out"
 
     // An answer arrives
     void say(std::string text, bool done = false, cppdesk::ai::AiFail fail = cppdesk::ai::AiFail::None, bool unfinished = false) {
@@ -51,7 +54,7 @@ struct FakeAiService : cppdesk::ai::AiService {
         chosen.maker = m;
     }
 
-    bool ready() const override { return setups[static_cast<int>(chosen.maker)].saved; }
+    bool ready() const override { return chosen.way == cppdesk::ai::Way::Account ? chatGpt.state == cppdesk::ai::SignIn::Done : setups[static_cast<int>(chosen.maker)].saved; }
     cppdesk::ai::AiChoice choice() const override { return chosen; }
     void choose(const cppdesk::ai::AiChoice& c) override { chosen = c; }
     bool testKey(Maker m, cppdesk::ai::Secret key, bool europe) override {
@@ -69,6 +72,22 @@ struct FakeAiService : cppdesk::ai::AiService {
     }
     cppdesk::ai::AiSetup setup(Maker m) const override { return setups[static_cast<int>(m)]; }
     void removeAccount(Maker m) override { setups[static_cast<int>(m)] = {}; }
+    bool signInOffered() const override { return offered; }
+    std::string startSignIn(bool another) override {
+        did.push_back(another ? "start another" : "start");
+        if (!offered || isBlocked) return "";
+        chatGpt = {};
+        chatGpt.state = cppdesk::ai::SignIn::Browser;
+        return "http://127.0.0.1:1/start/TEST";
+    }
+    void cancelSignIn() override { did.push_back("cancel"); chatGpt = {}; }
+    void answerIsThisYou(bool yes) override {
+        did.push_back(yes ? "yes" : "no");
+        chatGpt.state = yes ? cppdesk::ai::SignIn::Done : cppdesk::ai::SignIn::None;
+        if (yes) chosen.way = cppdesk::ai::Way::Account;
+    }
+    cppdesk::ai::AiAccount account() const override { return chatGpt; }
+    void signOut() override { did.push_back("out"); chatGpt = {}; }
     std::vector<cppdesk::ai::AiModel> models() const override { return list; }
     bool ask(cppdesk::ai::AiAsk a) override {
         if (busy || isBlocked || !ready()) return false;

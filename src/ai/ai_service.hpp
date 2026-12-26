@@ -21,12 +21,24 @@ struct AiSetup {
     std::string say;                // for people, about the last thing done here; empty when there is nothing to say
 };
 
+enum class SignIn : uint8_t { None, Browser, IsThisYou, Done };
+
+// How it stands with the ChatGPT account
+struct AiAccount {
+    SignIn state = SignIn::None;
+    bool working = false;           // the login is being fetched, saved or ended
+    std::string who;                // with IsThisYou and Done: the e-mail address of the account
+    Kept kept = Kept::Sealed;       // with Done
+    AiFail fail = AiFail::None;     // of the last list of models
+    std::string say;                // for people, about the last thing done here; empty when there is nothing to say
+};
+
 // Asks the makers. Every call is for the UI thread and returns at once; the work is done on a thread of its own.
 class AiService {
 public:
     virtual ~AiService() = default;   // stops everything
 
-    virtual bool ready() const = 0;   // the chosen maker has a key; stays true while blocked
+    virtual bool ready() const = 0;   // the chosen maker has a key, or its account is signed in; stays true while blocked
     virtual AiChoice choice() const = 0;   // changes by itself after testKey and removeAccount: compare and save it in onTick
     virtual void choose(const AiChoice& c) = 0;   // another maker or model; a running question goes on with the old one
     Maker maker() const { return choice().maker; }
@@ -41,6 +53,16 @@ public:
     // The key is not used from now on. When it could not be taken out of its place, setup() still has it as saved.
     virtual void removeAccount(Maker maker) = 0;
 
+    // "Continue with ChatGPT". False: this CppDesk does not offer it, so show nothing of it.
+    virtual bool signInOffered() const = 0;
+    // Gives the address to open in the browser, which works once; it leads to OpenAI. Empty: not offered, blocked, signed in
+    // already or busy, and account() may say why. another: not the account from last time.
+    virtual std::string startSignIn(bool another) = 0;
+    virtual void cancelSignIn() = 0;
+    virtual void answerIsThisYou(bool yes) = 0;   // the login is kept and chosen, or ended at OpenAI and forgotten
+    virtual AiAccount account() const = 0;
+    virtual void signOut() = 0;                   // ended at OpenAI first, then deleted; account() says so when OpenAI did not confirm it
+
     virtual std::vector<AiModel> models() const = 0;   // of the chosen maker, the default first; only the default until it was asked
 
     // False, and nothing is sent: one is running, no key, or blocked. A question that is too long ends with TooLong.
@@ -50,7 +72,7 @@ public:
     virtual std::vector<AiUpdate> takeUpdates() = 0;   // from onTick, in one place for all talks
     virtual AiUsage usage() const = 0;
 
-    // Somebody is connected to this PC: stops everything, refuses ask() and testKey()
+    // Somebody is connected to this PC: stops everything, a sign-in too, and refuses ask(), testKey() and startSignIn()
     virtual void block(bool blocked) = 0;
     virtual bool blocked() const = 0;
 };

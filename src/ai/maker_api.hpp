@@ -32,7 +32,7 @@ struct Reply {
     }
 };
 
-// One maker: what to send, without the key, and how to read what comes back
+// One maker, or one way to it: what to send, without the key, and how to read what comes back
 struct MakerApi {
     AiModel defaultModel;
     HttpRequest (*modelsRequest)(bool europe);
@@ -40,10 +40,16 @@ struct MakerApi {
     std::vector<AiModel> (*readModels)(const Json& list);     // only known families that read pictures
     void (*readEvent)(const Json& event, Reply& reply);       // unknown events change nothing
     AiFail (*readError)(int status, const Json& body, std::string& code);   // code: the maker's own name for it, as it came
+    const char* listName;                                    // where the models stand in their answer
 };
-const MakerApi& makerApi(Maker maker);
+const MakerApi& makerApi(Maker maker, Way way = Way::Key);
 const MakerApi& openAiApi();
+const MakerApi& openAiPlan();   // with a ChatGPT plan
 const MakerApi& claudeApi();
+
+// What both OpenAI ones send alike. space: the namespace of the made-up tool, for a plan.
+std::string openAiInput(const AiAsk& ask, const std::string& space = {});
+std::string openAiShownTool();
 
 // A turn as it is sent, cleaned and without keys
 struct SentTurn {
@@ -67,7 +73,7 @@ std::string base64(const std::vector<uint8_t>& bytes);
 // The events of one answer, from pieces cut anywhere
 class AnswerReader {
 public:
-    explicit AnswerReader(Maker maker) : maker_(maker) {}
+    explicit AnswerReader(Maker maker, Way way = Way::Key) : maker_(maker), way_(way) {}
 
     std::string feed(std::string_view piece);   // text that can be shown
     bool ended() const { return reply_.ended; } // the rest is of no interest
@@ -78,6 +84,7 @@ private:
     std::string takeClean(bool last);
 
     Maker maker_;
+    Way way_;
     Reply reply_;
     std::string line_, data_, start_;   // an unfinished line, the event so far, the first bytes for an error without events
     std::string held_;                  // clean text whose last word may still turn into a key
@@ -86,6 +93,7 @@ private:
 };
 
 // client: a fake one in tests
-std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys);
+std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, AiChoice choice, std::filesystem::path keys,
+                                         bool signInAllowed = kChatGptSignInAllowed);
 
 } // namespace cppdesk::ai::detail

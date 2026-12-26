@@ -27,6 +27,8 @@ struct Json {
 // Nothing for text that is not JSON as a whole, is nested too deeply or has too many values
 std::optional<Json> readJson(std::string_view text);
 
+void wipeJson(Json& json);   // for an answer that holds a login
+
 std::string jsonText(std::string_view utf8);   // with its quotes
 
 // Valid UTF-8 without control, hidden and direction-changing characters, at most maxBytes long. Line breaks and tabs stay.
