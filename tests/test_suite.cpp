@@ -8594,6 +8594,23 @@ std::optional<std::string> requestClipboard(Display* d, Window requestor, Atom t
     return std::nullopt;
 }
 
+// The clipboard's own thread may be the one that finds the X server gone, at logout. Ending the usual way would have it wait for
+// itself and abort, and the core file of that would hold what was in memory.
+void testXServerGone() {
+    if (!std::getenv("DISPLAY")) return;
+    ClipboardManager::getClipboardUtf8();   // starts that thread
+    const pid_t child = fork();
+    if (child == 0) {
+        alarm(10);
+        Display* d = XOpenDisplay(nullptr);
+        if (d) shutdown(ConnectionNumber(d), SHUT_RDWR);
+        if (d) XSync(d, False);
+        _exit(2);
+    }
+    int status = 0;
+    TEST_ASSERT(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 1);
+}
+
 void testX11Clipboard() {
     std::cout << "[TEST 76] Clipboard text goes through the X11 CLIPBOARD selection..." << std::endl;
     Display* peer = XOpenDisplay(nullptr);
@@ -14270,7 +14287,7 @@ int main(int argc, char** argv) {
 #endif
 #if defined(__linux__)
         testLinuxWindow(); std::cout << "Test 75 done\n" << std::flush;
-        testX11Clipboard(); std::cout << "Test 76 done\n" << std::flush;
+        testX11Clipboard(); testXServerGone(); std::cout << "Test 76 done\n" << std::flush;
         testX11ClipboardFiles(); std::cout << "Test 105 done\n" << std::flush;
         testXdndDrop(); std::cout << "Test 77 done\n" << std::flush;
         testLinuxTray(); std::cout << "Test 78 done\n" << std::flush;
