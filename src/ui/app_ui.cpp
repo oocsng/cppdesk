@@ -159,7 +159,10 @@ void AppUi::setNotes(const std::string& text) {
 void AppUi::switchTab(ActiveTab newTab) {
     if (activeTab_ == newTab) return;
     settingsAsk_.clear();
-    if (newTab == ActiveTab::Settings) settingsBack_ = activeTab_;
+    if (newTab == ActiveTab::Settings) {
+        settingsBack_ = activeTab_;
+        if (panelOpen_ && contentWidth() < 640.0f) closePanel();
+    }
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab
         if (fleetKeepOnLeave_ && fleet_.size() > 0) {
@@ -7085,7 +7088,8 @@ void AppUi::answerWelcome(bool tour) {
 
 void AppUi::startTour() {
     if (tourStep_ >= 0 || guideMustWait()) return;
-    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_ };
+    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_, panelOpen_ };
+    if (panelOpen_) closePanel();
     showFileDrawer_ = homeGridSelect_ = false;
     focusedField_ = FocusedField::None;
     tourW_ = 0.0f;
@@ -7133,6 +7137,7 @@ void AppUi::endTour() {
     sideScroll_ = tourReturn_.sideScroll;
     showFileDrawer_ = tourReturn_.drawer;
     homeGridSelect_ = tourReturn_.gridSelect;
+    if (tourReturn_.panelOpen && !panelOpen_) togglePanel();
     focusedField_ = tourReturn_.focus;
 }
 
@@ -11194,7 +11199,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     } else if (name.starts_with("tour_")) {
         activeTab_ = ActiveTab::Dashboard;
         startTour();
-        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 4 : static_cast<int>(tourSteps().size()) - 1);
+        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 5 : static_cast<int>(tourSteps().size()) - 1);
     } else if (name == "help" || name == "help_none") {
         activeTab_ = ActiveTab::Dashboard;
         openHelp();

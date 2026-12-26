@@ -26,19 +26,35 @@ const HelpPlace* placeOf(const std::string& id) {
 
 float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - std::min(kPanelW, frameWidth_ * 0.48f) : frameWidth_; }
 
+void AppUi::closePanel() {
+    if (!panelOpen_) return;
+    const bool had = panelFocus() || focusedField_ == FocusedField::None;
+    panelOpen_ = false;
+    askMenuOpen_ = false;
+    askMenuT_ = askMenuVel_ = 0.0f;
+    askDownOf_ = 0;
+    if (had) leavePanel();   // not a box out of sight
+    givePanelWidth();
+    shell_->invalidate();
+}
+
 // The window gets wider by the panel where it can, so the content keeps its size; else the content gives way
 void AppUi::togglePanel() {
-    const bool had = panelFocus() || focusedField_ == FocusedField::None;
-    panelOpen_ = !panelOpen_;
+    if (panelOpen_) {
+        closePanel();
+        return;
+    }
+    panelOpen_ = true;
     askMenuOpen_ = false;
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;   // the box is simply where it belongs
-    if (panelOpen_) {
-        if (!panelWide_) panelWide_ = shell_->widenWindow(kPanelW);
-        focusPanel();
-    } else if (had) {
-        leavePanel();   // not a box out of sight
+    const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(kPanelW));
+    const float widthAfter = frameWidth_ + (grew ? kPanelW : 0.0f);
+    if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(kPanelW, widthAfter * 0.48f) < 640.0f) {
+        const ActiveTab back = settingsBack_ == ActiveTab::Settings || (settingsBack_ == ActiveTab::Fleet && fleet_.size() == 0) ? ActiveTab::Dashboard : settingsBack_;
+        switchTab(back);
     }
+    focusPanel();
     givePanelWidth();
     shell_->invalidate();
 }

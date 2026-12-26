@@ -317,6 +317,121 @@ void testDeskpalVisitor() {
     }
 }
 
+// Settings with the panel open: under 640 content width, Settings closes the panel and opening the panel leaves Settings
+void testDeskpalSettingsNarrow() {
+    // Panel open on Home at 900 wide -> opening Settings closes the panel and it stays closed after Back
+    for (int way = 0; way < 4; ++way) {
+        AskBench s(5813, "home_desks");
+        s.b.w = 900.0f;
+        s.b.h = 600.0f;
+        if (way == 2) s.ai->setups[0].saved = s.ai->setups[1].saved = false;   // Connect button in choice
+        s.b.settle();
+        TEST_ASSERT(s.click("side_deskpal") && s.b.app->panelOpen() && s.b.app->contentWidth() < 640.0f);
+        if (way == 0) {
+            s.b.app->switchTabForTest(ActiveTab::Settings);
+            s.b.settle();
+        } else if (way == 1) {   // Show me -> a Settings place
+            s.b.app->showPlace("theme");
+            s.b.settle();
+        } else if (way == 2) {   // Connect in the panel
+            TEST_ASSERT(s.click("ask_connect"));
+        } else {                 // Settings in the maker menu
+            TEST_ASSERT(s.click("ask_menu") && s.click("askm_settings"));
+        }
+        TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && !s.b.app->panelOpen());
+        if (way == 1) s.b.app->endTour();
+        s.b.settle();
+        TEST_ASSERT(s.click("side_back") && s.b.app->activeTabForTest() == ActiveTab::Dashboard && !s.b.app->panelOpen());
+    }
+
+    // Opening the panel while Settings is narrow leaves Settings for the page it came from
+    for (const bool fromSession : { false, true }) {
+        UiBench b(5814, fromSession ? "session_view" : "home_desks");
+        b.w = 900.0f;
+        b.h = 600.0f;
+        b.settle();
+        if (fromSession) {
+            TEST_ASSERT(b.click("sess_sidebar"));
+            b.settle();
+            TEST_ASSERT(b.openSettings());
+        } else {
+            TEST_ASSERT(b.openSettings());
+        }
+        b.settle();
+        TEST_ASSERT(b.app->activeTabForTest() == ActiveTab::Settings && !b.app->panelOpen());
+        TEST_ASSERT(b.click("side_deskpal") && b.app->panelOpen());
+        TEST_ASSERT(b.app->activeTabForTest() == (fromSession ? ActiveTab::RemoteSession : ActiveTab::Dashboard));
+    }
+
+    // Exact boundary: 1023 -> 639 (closes), 1024 -> 640 (stays), and when the window can widen at 900 it stays
+    for (const float w : { 1023.0f, 1024.0f }) {
+        UiBench b(5815, "home_desks");
+        b.w = w;
+        b.settle();
+        TEST_ASSERT(b.click("side_deskpal"));
+        b.app->switchTabForTest(ActiveTab::Settings);
+        b.settle();
+        TEST_ASSERT(b.app->panelOpen() == (w >= 1024.0f));
+    }
+    UiBench wide(5816, "home_desks");
+    wide.w = 900.0f;
+    wide.settle();
+    TEST_ASSERT(wide.openSettings());
+    wide.settle();
+    wide.shell.widens = true;
+    TEST_ASSERT(wide.click("side_deskpal") && wide.app->panelOpen() && wide.app->activeTabForTest() == ActiveTab::Settings);
+}
+
+// Task manager open, Deskpal's details wanted, drawer closed: the details are asked for again
+void testDeskpalDetailsAfterTaskManager() {
+    AskBench s(5817);
+    NetworkEngine& net = *s.b.net;
+    net.setClipboardSyncEnabled(false);
+    TEST_ASSERT(net.startViewerOnly());
+    FixHListener l;
+    FixHWire host;
+    TEST_ASSERT(fixL_ConnectToFake(net, l, host));
+    const auto tick = [&] {
+        s.b.app->showViewerStateForTest(net.viewerStats().state);
+        s.tick();
+    };
+    const auto waitDiag = [&](uint8_t want) {
+        return host.waitFor(PacketType::DIAGNOSTICS_REQ, 5000, [want](const std::vector<uint8_t>& p) { return p.size() == 1 && p[0] == want; });
+    };
+    tick();
+    TEST_ASSERT(s.click("sess_more") && s.click("sess_taskmgr"));
+    tick();
+    TEST_ASSERT(waitDiag(1));
+    TEST_ASSERT(s.click("sess_deskpal") && addToAsk(s.b, "details"));
+    tick();
+    TEST_ASSERT(s.click("drawer_close"));
+    TEST_ASSERT(waitDiag(0));
+    tick();
+    TEST_ASSERT(waitDiag(1));
+    SystemDiagnosticsPayload d;
+    d.osVersion = "Windows 11 Pro";
+    net.injectDiagnosticsForTest(d);
+    tick();
+    TEST_ASSERT(drawsPart(s.b.settle(), "Windows 11 Pro"));
+    net.disconnectViewer();
+    net.stop();
+}
+
+// With an AI connected, the tour still closes the panel, restores it afterwards, and never sends anything
+void testDeskpalTourWithAi() {
+    AskBench s(5818, "home_desks");
+    TEST_ASSERT(s.click("side_deskpal") && s.b.app->panelOpen());
+    s.b.app->startTour();
+    TEST_ASSERT(!s.b.app->panelOpen());
+    for (size_t i = 0; i < tourSteps().size(); ++i) {
+        s.b.settle();
+        TEST_ASSERT(!s.b.app->panelOpen());
+        s.b.app->goToTourStep(static_cast<int>(i) + 1);
+    }
+    s.b.settle();
+    TEST_ASSERT(s.b.app->panelOpen() && s.ai->asked.empty());
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -328,4 +443,7 @@ void testDeskpal() {
     testDeskpalBox();
     testDeskpalFromHelp();
     testDeskpalVisitor();
+    testDeskpalSettingsNarrow();
+    testDeskpalDetailsAfterTaskManager();
+    testDeskpalTourWithAi();
 }
