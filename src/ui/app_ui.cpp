@@ -8308,6 +8308,7 @@ void AppUi::onMouseMove(float x, float y) {
         askMove(x, y);
         return;
     }
+    if (askPictureMove(x, y)) return;
     if (draggingSettingsScrollbar_) {
         if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
             draggingSettingsScrollbar_ = false;
@@ -10802,6 +10803,8 @@ void AppUi::onGraphicsLost() {
     remoteBitmap_ = {};
     recordingPlayerBitmap_ = {};
     askImages_.clear();
+    askLargeImage_ = {};
+    askLargeNo_ = 0;
     bitmapW_ = 0;
     bitmapH_ = 0;
     recordingPlayerBitmapW_ = 0;

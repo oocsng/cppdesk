@@ -1072,6 +1072,18 @@ private:
         std::vector<uint8_t> sample;                     // what the screen looked like there
         uint32_t             no = 0;
         bool                 black = false, changed = false;
+        std::vector<UiRect>  hidden;                     // 0..1 of the WHOLE source picture, painted over in makePicture
+        std::vector<uint8_t> sourceBgra;                 // frozen whole frame while hiding or viewing large
+        int                  sourceW = 0, sourceH = 0;
+        std::vector<uint8_t> large;                      // BGRA for the large view
+        int                  largeW = 0, largeH = 0;
+        AskShot forTurn() const {
+            AskShot s;
+            s.what = what; s.part = part; s.pic = pic; s.small = small;
+            s.smallW = smallW; s.smallH = smallH; s.sample = sample;
+            s.no = no; s.black = black; s.changed = changed; s.hidden = hidden;
+            return s;
+        }
     };
     struct AskTurn {
         std::string question, message, details, answer;
@@ -1098,6 +1110,12 @@ private:
         AskShot              lastShot;                   // the last packed whole screen, reused while unchanged
         std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
         std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
+        bool                 picViewOpen = false;        // large view of the screen picture is open in the panel
+        bool                 picHideMode = true;
+        bool                 picNewConfirm = false;      // asking before taking a new picture when something is hidden
+        bool                 picDrag = false;
+        UiRect               picViewRect{};
+        ui::Point            picDragFrom{}, picDragTo{};
         bool                 messageOpen = false;        // its box is there
         bool                 details = false;
         std::string          detailsText;
@@ -1124,6 +1142,9 @@ private:
     uint64_t                askMakingTalk_ = 0;          // the number of the talk it is for; 0: nobody wants it any more
     bool                    askMakingForSend_ = false;   // true: send pendingSend when askMaking_ finishes
     std::map<uint32_t, std::pair<ui::ImageId, bool>> askImages_;   // the small pictures, by the number of their shot; bool: drawn in this frame
+    ui::ImageId             askLargeImage_{};
+    uint32_t                askLargeNo_ = 0;
+    bool                    askLargeUsed_ = false;
     enum class AskMenu : uint8_t { Maker, Disconnect, Plus, Model };
     AskMenu                 askMenu_ = AskMenu::Maker;
     UiRect                  askMenuAt_{};                // the button it belongs to
@@ -1165,6 +1186,12 @@ private:
     bool askKey(uint16_t vk);
     void askWheel(int delta);
     void takeAskPicture(AskWhat what, const UiRect& part);
+    void openAskPicture();
+    void rebuildAskShot(AskTalk& t);
+    void refreshAskPicture(AskTalk& t);
+    void drawAskPictureView(AskTalk& t, const UiRect& area);
+    bool askPictureMouse(MouseButtonId btn, bool down, float x, float y);
+    bool askPictureMove(float x, float y);
     void askPictureMade();
     void askTextOnly();
     std::vector<uint8_t> askSample(const UiRect& part) const;

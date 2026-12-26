@@ -644,6 +644,177 @@ void testDeskpalAutoScreen() {
     }
 }
 
+// Box 2: large view, hiding parts (whole and chosen part), frozen across Q2/Q3, New picture confirmation, Undo, Done, Esc, Tab, per-tab isolation
+void testDeskpalLargeView() {
+    auto decodeBgra = [](const std::vector<uint8_t>& png, int& w, int& h) {
+        std::string why;
+        std::vector<uint8_t> px;
+        const ai::AiPicture pic = ai::readPicture(png, 4096, why, &px);
+        w = pic.w;
+        h = pic.h;
+        return px;
+    };
+    auto pixelAt = [](const std::vector<uint8_t>& bgra, int w, int x, int y) {
+        const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+        return std::array<uint8_t, 3>{ bgra[i], bgra[i + 1], bgra[i + 2] };
+    };
+    const std::array<uint8_t, 3> kGrey{ ai::kHiddenBgr[0], ai::kHiddenBgr[1], ai::kHiddenBgr[2] };
+
+    // 1. Whole screen: open large view, hide a part, Undo, hide again, Done, then Q1/Q2/Q3 send exact frozen hidden picture
+    {
+        AskBench s(5829);
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.b.has("ask_open_picture"));
+        TEST_ASSERT(s.click("ask_open_picture"));
+        TEST_ASSERT(s.b.has("ask_pic_hide") && s.b.has("ask_pic_new") && s.b.has("ask_pic_done") && !s.b.has("ask_pic_undo"));
+        const auto picRect = s.b.app->regionRect("ask_pic_canvas");
+        TEST_ASSERT(picRect.has_value());
+        if (!picRect) return;
+
+        // Drag a box over the center quarter (0.25..0.75 on both axes)
+        auto dragBox = [&](float u0, float v0, float u1, float v1) {
+            const float x0 = picRect->left + u0 * picRect->width(), y0 = picRect->top + v0 * picRect->height();
+            const float x1 = picRect->left + u1 * picRect->width(), y1 = picRect->top + v1 * picRect->height();
+            s.b.app->onMouseButton(MouseButtonId::Left, true, x0, y0);
+            s.b.moveTo(x1, y1);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, x1, y1);
+            return s.b.settle();
+        };
+        std::string ops = dragBox(0.25f, 0.25f, 0.75f, 0.75f);
+        TEST_ASSERT(drawsText(ops, "Hidden") && s.b.has("ask_pic_undo"));
+
+        // Tab reaches every button in large view
+        std::set<std::string> tabbed;
+        for (int i = 0; i < 20; ++i) {
+            tourKey(s.b, VK_TAB);
+            s.b.settle();
+            if (!s.b.app->askFocusForTest().empty()) tabbed.insert(s.b.app->askFocusForTest());
+        }
+        for (const char* id : { "ask_pic_hide", "ask_pic_undo", "ask_pic_new", "ask_pic_done" }) TEST_ASSERT(tabbed.count(id) == 1);
+
+        // Undo removes the box and hides Undo button
+        TEST_ASSERT(s.click("ask_pic_undo") && !s.b.has("ask_pic_undo"));
+        dragBox(0.25f, 0.25f, 0.75f, 0.75f);
+        TEST_ASSERT(s.b.has("ask_pic_undo") && s.click("ask_pic_done") && !s.b.has("ask_pic_done"));
+
+        const uint32_t packsFrozen = s.b.app->askPacksForTest();
+        for (int q = 1; q <= 3; ++q) {
+            if (q > 1) {   // change the remote screen completely between questions: frozen hidden picture must stay!
+                s.b.net->injectViewerFrameForTest(flat(800, 600, static_cast<uint8_t>(20 * q), 240, 220), 800, 600);
+                s.b.app->onFrameReady();
+                s.b.settle();
+            }
+            TEST_ASSERT(s.ask("Question " + std::to_string(q)));
+            TEST_ASSERT(s.b.app->askPacksForTest() == packsFrozen);
+            const auto& sentPic = s.ai->asked.back().turns.back().picture;
+            TEST_ASSERT(sentPic.has_value());
+            if (sentPic) {
+                int w = 0, h = 0;
+                const auto px = decodeBgra(sentPic->png, w, h);
+                TEST_ASSERT(w == 800 && h == 600 && !px.empty());
+                if (!px.empty()) {
+                    TEST_ASSERT(pixelAt(px, w, 400, 300) == kGrey);                              // inside hidden box
+                    TEST_ASSERT((pixelAt(px, w, 50, 50) == std::array<uint8_t, 3>{ 200, 100, 40 }));   // original screen, not the changed one!
+                }
+            }
+            s.answer("Answer " + std::to_string(q));
+        }
+
+        // New picture asks first ("This shows the hidden parts again."), Cancel keeps it, Confirm replaces with new frame
+        TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_new"));
+        TEST_ASSERT(drawsText(s.b.settle(), "This shows the hidden parts again.") && s.b.has("ask_pic_new_cancel") && s.b.has("ask_pic_new_confirm"));
+        TEST_ASSERT(s.click("ask_pic_new_cancel") && s.b.has("ask_pic_undo"));
+        TEST_ASSERT(s.click("ask_pic_new") && s.click("ask_pic_new_confirm") && !s.b.has("ask_pic_undo"));
+        tourKey(s.b, VK_ESCAPE);
+        s.b.settle();
+        TEST_ASSERT(!s.b.has("ask_pic_done"));
+        TEST_ASSERT(s.ask("After new picture"));
+        if (s.ai->asked.back().turns.back().picture) {
+            int w = 0, h = 0;
+            const auto px = decodeBgra(s.ai->asked.back().turns.back().picture->png, w, h);
+            TEST_ASSERT(!px.empty() && pixelAt(px, w, 400, 300) != kGrey);
+        }
+    }
+
+    // 2. Chosen part + hidden box: hidden box is in 0..1 of the WHOLE source picture, painted at exact right place in the cropped part across Q1 & Q2
+    {
+        AskBench s(5830);
+        // 800x600 frame: top-left quadrant red, bottom-right quadrant blue
+        std::vector<uint8_t> frame = flat(800, 600, 20, 20, 220);
+        for (int y = 300; y < 600; ++y)
+            for (int x = 400; x < 800; ++x) {
+                uint8_t* p = &frame[(static_cast<size_t>(y) * 800 + static_cast<size_t>(x)) * 4];
+                p[0] = 220; p[1] = 80; p[2] = 20;
+            }
+        s.b.net->injectViewerFrameForTest(frame, 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && addToAsk(s.b, "part"));
+        // Choose bottom-right quadrant of the rendered remote canvas (contentWidth=896, stage 44..800, 800x600 fits 896x672 centered at y=44+42=86..758)
+        s.b.app->onMouseButton(MouseButtonId::Left, true, 448.0f, 422.0f);
+        s.b.moveTo(896.0f, 758.0f);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, 896.0f, 758.0f);
+        s.b.settle();
+        TEST_ASSERT(s.click("ask_open_picture"));
+        const auto picRect = s.b.app->regionRect("ask_pic_canvas");
+        TEST_ASSERT(picRect.has_value());
+        if (!picRect) return;
+        // Hide the top-left quarter of the chosen part (which is 0.5..0.75, 0.5..0.75 of the whole picture)
+        s.b.app->onMouseButton(MouseButtonId::Left, true, picRect->left + 0.05f * picRect->width(), picRect->top + 0.05f * picRect->height());
+        s.b.moveTo(picRect->left + 0.45f * picRect->width(), picRect->top + 0.45f * picRect->height());
+        s.b.app->onMouseButton(MouseButtonId::Left, false, picRect->left + 0.45f * picRect->width(), picRect->top + 0.45f * picRect->height());
+        s.b.settle();
+        TEST_ASSERT(s.click("ask_pic_done"));
+
+        for (int q = 1; q <= 2; ++q) {
+            TEST_ASSERT(s.ask("Part Q" + std::to_string(q)));
+            const auto& sentPic = s.ai->asked.back().turns.back().picture;
+            TEST_ASSERT(sentPic.has_value());
+            if (sentPic) {
+                int w = 0, h = 0;
+                const auto px = decodeBgra(sentPic->png, w, h);
+                TEST_ASSERT(w > 350 && w <= 410 && h > 250 && h <= 310 && !px.empty());
+                if (!px.empty()) {
+                    TEST_ASSERT(pixelAt(px, w, w / 4, h / 4) == kGrey);                              // hidden top-left of cropped part
+                    TEST_ASSERT((pixelAt(px, w, w * 3 / 4, h * 3 / 4) == std::array<uint8_t, 3>{ 220, 80, 20 }));   // unhidden bottom-right of cropped part
+                }
+            }
+            s.answer("Part A" + std::to_string(q));
+        }
+    }
+
+    // 3. New tab: its own talk has its own hidden boxes (hiding in Tab 1 never affects Tab 2)
+    {
+        AskBench s(5831, "session_tabs_3");
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 180, 90, 50), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_open_picture"));
+        const auto picRect = s.b.app->regionRect("ask_pic_canvas");
+        TEST_ASSERT(picRect.has_value());
+        if (!picRect) return;
+        s.b.app->onMouseButton(MouseButtonId::Left, true, picRect->left + 0.1f * picRect->width(), picRect->top + 0.1f * picRect->height());
+        s.b.moveTo(picRect->left + 0.9f * picRect->width(), picRect->top + 0.9f * picRect->height());
+        s.b.app->onMouseButton(MouseButtonId::Left, false, picRect->left + 0.9f * picRect->width(), picRect->top + 0.9f * picRect->height());
+        s.b.settle();
+        TEST_ASSERT(s.b.has("ask_pic_undo") && s.click("ask_pic_done"));
+        // Switch to tab 1 ("Office"): its talk has no hidden boxes
+        TEST_ASSERT(s.click("tab_chip_1"));
+        s.b.app->showViewerStateForTest(ViewerConnectionState::Connected);
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 40, 180, 90), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.ask("Tab 1 clean?"));
+        if (s.ai->asked.back().turns.back().picture) {
+            int w = 0, h = 0;
+            const auto px = decodeBgra(s.ai->asked.back().turns.back().picture->png, w, h);
+            TEST_ASSERT(!px.empty() && pixelAt(px, w, 400, 300) != kGrey);
+        }
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -661,4 +832,5 @@ void testDeskpal() {
     testDeskpalSnapshots();
     testDeskpalLooks();
     testDeskpalAutoScreen();
+    testDeskpalLargeView();
 }

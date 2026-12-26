@@ -266,10 +266,15 @@ void AppUi::sendAsk(uint32_t key, bool again) {
         finishSendAsk(key, std::move(p), {});
         return;
     }
+    // Once something was hidden, no new picture is taken by itself in that talk: exactly this picture goes, with later questions too
+    if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) {
+        finishSendAsk(key, std::move(p), t.shot.forTurn());
+        return;
+    }
     if (t.shot.what == AskWhat::Part && !t.shot.pic.png.empty()) {
         AskShot chosen = std::exchange(t.shot, {});
         if (chosen.black) chosen = {};
-        finishSendAsk(key, std::move(p), std::move(chosen));
+        finishSendAsk(key, std::move(p), chosen.forTurn());
         return;
     }
     t.shot = {};
@@ -301,10 +306,16 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot)]() mutable {
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
+        const ai::AiPicture lg = ai::makePicture(bgra.data(), w, h, shot.part, 800, &shot.large);
+        shot.largeW = lg.w;
+        shot.largeH = lg.h;
         const ai::AiPicture small = ai::makePicture(bgra.data(), w, h, shot.part, kThumbSide, &shot.small);
         shot.smallW = small.w;
         shot.smallH = small.h;
         shot.black = ai::isBlack(shown);
+        shot.sourceBgra = std::move(bgra);
+        shot.sourceW = w;
+        shot.sourceH = h;
         return std::move(shot);
     });
     if (snapshotFrozen_) {
@@ -426,6 +437,8 @@ void AppUi::dropTalk(uint32_t key) {
     askTalks_.erase(key);
     for (auto& [no, image] : askImages_) releaseImage(image.first);
     askImages_.clear();
+    releaseImage(askLargeImage_);
+    askLargeNo_ = 0;
 }
 
 void AppUi::onAiUpdate(const ai::AiUpdate& u) {
@@ -543,6 +556,11 @@ bool AppUi::askKey(uint16_t vk) {
         if (askMenuOpen_) {
             askMenuOpen_ = false;
             askTab_.clear();
+        } else if (!askLocked() && t.picNewConfirm) {
+            t.picNewConfirm = false;
+        } else if (!askLocked() && t.picViewOpen) {
+            t.picViewOpen = false;
+            t.picDrag = false;
         } else if (!askLocked() && (t.notes || t.noteOpen)) {
             t.notes = t.noteOpen = false;
         } else {
@@ -563,7 +581,7 @@ bool AppUi::askKey(uint16_t vk) {
     }
     if (askMenuOpen_ ? vk != VK_TAB && vk != VK_UP && vk != VK_DOWN : vk != VK_TAB) return !askMenuOpen_ && !t.noteOpen && !t.notes && !askLocked() && askScroll(t, vk);
     std::vector<const ClickRegion*> stops;
-    for (const ClickRegion& c : clickRegions_) if (askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : c.id.starts_with("ask_") || c.id.starts_with("field_ask_")) stops.push_back(&c);
+    for (const ClickRegion& c : clickRegions_) if (askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_")) stops.push_back(&c);
     if (stops.empty()) return true;
     const std::string here = !askTab_.empty() ? askTab_ : focusedField_ == FocusedField::AiQuestion ? "field_ask_question"
                            : focusedField_ == FocusedField::AiMessage ? "field_ask_message" : focusedField_ == FocusedField::AiNote ? "field_ask_note" : "";
@@ -641,10 +659,16 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
     askMaking_ = std::async(std::launch::async, [bgra = px, w, h, shot = std::move(shot)]() mutable {
         std::vector<uint8_t> shown;
         shot.pic = ai::makePicture(bgra.data(), w, h, shot.part, ai::kPictureLongSide, &shown);
+        const ai::AiPicture lg = ai::makePicture(bgra.data(), w, h, shot.part, 800, &shot.large);
+        shot.largeW = lg.w;
+        shot.largeH = lg.h;
         const ai::AiPicture small = ai::makePicture(bgra.data(), w, h, shot.part, kThumbSide, &shot.small);
         shot.smallW = small.w;
         shot.smallH = small.h;
         shot.black = ai::isBlack(shown);
+        shot.sourceBgra = std::move(bgra);
+        shot.sourceW = w;
+        shot.sourceH = h;
         return std::move(shot);
     });
     if (snapshotFrozen_) {
@@ -691,6 +715,9 @@ void AppUi::askTextOnly() {
     AskTalk* t = sessionTalk();
     if (!t) return;
     t->screenOn = false;
+    t->picViewOpen = false;
+    t->picNewConfirm = false;
+    t->picDrag = false;
     if (askMakingTalk_ == t->number && !askMakingForSend_) askMakingTalk_ = 0;
     t->shot = {};
     t->lastShot = {};
@@ -726,6 +753,7 @@ void AppUi::endChoosing() {
 
 bool AppUi::askMouse(MouseButtonId btn, bool down, float x, float y) {
     if (!askChoosing_) {
+        if (askPictureMouse(btn, down, x, y)) return true;
         if (!askSwallowUp_ || btn != MouseButtonId::Left) return false;
         askSwallowUp_ = false;
         if (!down) mouseLeftDown_ = false;
@@ -1072,8 +1100,8 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float questionH = std::min(most, 16.0f + std::max(line, canvas_->measureTextBlock(t.question + (t.question.ends_with('\n') ? " " : ""), ui::FontRole::Chat, across.width() - 28.0f).y));
     const float boxH = 4.0f + chipH + messageH + questionH + rowH;
 
-    // In the middle until there is a talk, then at the bottom
-    const bool talking = !t.turns.empty() || !t.say.empty() || t.notes;
+    // In the middle until there is a talk (or the large view is open), then at the bottom
+    const bool talking = !t.turns.empty() || !t.say.empty() || t.notes || t.picViewOpen;
     const float rowsH = talking ? 0.0f : drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - aboveH - boxH - 24.0f, true);
     const bool greets = kGreetingH + aboveH + boxH + 8.0f <= area.height();
     const float groupH = (greets ? kGreetingH : 0.0f) + aboveH + boxH + rowsH + 12.0f;
@@ -1110,6 +1138,8 @@ void AppUi::drawAskPage(const UiRect& area) {
             panelTalk().notes = false;
             focusPanel();
         }, ui::FontRole::Small);
+    } else if (t.picViewOpen) {
+        drawAskPictureView(t, { x, area.top + 4.0f, rx, std::max(area.top + 60.0f, cy - 8.0f) });
     } else if (talking) {
         const UiRect view = { x, area.top + 4.0f, rx, std::max(area.top + 5.0f, lowTop - aboveH - 10.0f) };   // the box is on its way there
         canvas_->pushClip({ view.left, view.top, view.right + 14.0f, std::min(view.bottom, cy - 4.0f) });
@@ -1149,6 +1179,10 @@ void AppUi::drawAskPage(const UiRect& area) {
         const UiRect chip = { left, y + 4.0f, tx + tw + (making ? 10.0f : 30.0f), y + 38.0f };
         fillRoundRect(chip, 8.0f, COL_BG_SUBTLE);
         strokeRoundRect(chip, 8.0f, COL_BORDER, 1.0f);
+        if (!making) {
+            drawButton("ask_open_picture", { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, "", { 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f,
+                       [this]() { openAskPicture(); });
+        }
         if (small) {
             canvas_->drawImage(*small, { left + 5.0f, chip.centerY() - ih * 0.5f, left + 5.0f + iw, chip.centerY() + ih * 0.5f }, 1.0f);
         } else if (!making) {

@@ -250,7 +250,7 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
         items.push_back({ "askm_screen", askName() + "'s screen", false, [this]() {
             AskTalk& talk = panelTalk();
             talk.screenOn = true;
-            talk.shot = {};
+            if (talk.shot.hidden.empty()) talk.shot = {};
             shell_->invalidate();
         }, {}, t.screenOn && t.shot.what != AskWhat::Part });
         items.push_back({ "askm_message", "A message from that PC", false, [this]() {
@@ -288,6 +288,7 @@ void AppUi::drawPanel(const UiRect& r) {
     const float top = panelTop();
     clickRegions_.push_back({ { r.left, top, r.right, r.bottom }, "deskpal_panel", []() {}, false });
     for (auto& [no, image] : askImages_) image.second = false;
+    askLargeUsed_ = false;
 
     const bool locked = askLocked() || someoneOnThisDesk(), set = askSet();
     const bool uses = set && !locked && ai_->ready();   // nobody is named who would not get the next question
@@ -311,6 +312,10 @@ void AppUi::drawPanel(const UiRect& r) {
     for (auto it = askImages_.begin(); it != askImages_.end();) {   // what is not on the page any more
         if (!it->second.second) releaseImage(it->second.first);
         it = it->second.second ? std::next(it) : askImages_.erase(it);
+    }
+    if (!askLargeUsed_) {
+        releaseImage(askLargeImage_);
+        askLargeNo_ = 0;
     }
 
     if (uses && (askMenuOpen_ || askMenuT_ > 0.004f)) {
