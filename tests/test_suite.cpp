@@ -13315,6 +13315,7 @@ void testOsAssignedPorts() {
 #include "ask_ai_tests.inc"
 #include "update_signature_tests.inc"
 #include "ask_ai_settings_tests.inc"
+#include "ask_ai_account_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14215,6 +14216,7 @@ int main(int argc, char** argv) {
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
         testAskAi(); std::cout << "Ask AI tests done\n" << std::flush;
         testAskAiSettings(); std::cout << "AI helper settings tests done\n" << std::flush;
+        testAskAiAccount(); std::cout << "AI helper account tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

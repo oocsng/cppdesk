@@ -681,6 +681,10 @@ bool IdentityManager::loadOrCreate() {
                 settings_.ai.openAiKey = val == "1";
             } else if (key == "ai_claude_kept") {
                 settings_.ai.claudeKey = val == "1";
+            } else if (key == "ai_plan_model") {
+                settings_.ai.planModel = val;
+            } else if (key == "ai_chatgpt_kept") {
+                settings_.ai.chatGpt = val == "1";
             } else if (key == "ai_notes_seen") {
                 try { settings_.aiNotesSeen = static_cast<uint8_t>(std::clamp(std::stoi(val), 0, 15)); } catch (...) {}
             } else if (key == "ai_picture_note_seen") {
@@ -950,6 +954,8 @@ bool IdentityManager::save() const {
         out << "ai_europe=" << (settings_.ai.europe ? 1 : 0) << "\n";
         out << "ai_openai_kept=" << (settings_.ai.openAiKey ? 1 : 0) << "\n";
         out << "ai_claude_kept=" << (settings_.ai.claudeKey ? 1 : 0) << "\n";
+        out << "ai_plan_model=" << sanitizeIniLine(settings_.ai.planModel) << "\n";
+        out << "ai_chatgpt_kept=" << (settings_.ai.chatGpt ? 1 : 0) << "\n";
         out << "ai_notes_seen=" << static_cast<int>(settings_.aiNotesSeen) << "\n";
         out << "ai_picture_note_seen=" << (settings_.aiPictureNoteSeen ? 1 : 0) << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";

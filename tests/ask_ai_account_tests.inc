@@ -1,0 +1,131 @@
+// Settings > AI helper > "Continue with ChatGPT". The service is a fake one; no browser is opened.
+
+namespace {
+
+using cppdesk::ai::SignIn;
+
+struct AccountBench : AiBench {
+    explicit AccountBench(uint64_t instance) : AiBench(instance) {
+        ai->offered = true;
+        tick();
+    }
+};
+
+void testAccountHidden() {
+    AiBench t(5630);
+    TEST_ASSERT(!t.b.has("sett_gpt_start") && t.tick().find("ChatGPT") == std::string::npos);   // not offered: not a word
+    t.ai->offered = true;
+    t.tick();
+    TEST_ASSERT(t.b.has("sett_gpt_start") && t.b.has("field_ai_key"));
+    TEST_ASSERT(t.b.click("sett_ai_claude"));
+    t.tick();
+    TEST_ASSERT(t.b.has("sett_gpt_start"));   // a plan is no matter of whose keys are looked at
+}
+
+void testAccountSignIn() {
+    AccountBench t(5631);
+    UiBench& b = t.b;
+    std::string ops = t.tick();
+    for (const char* said : { "sent to OpenAI under your ChatGPT plan", "used for training", "count against your plan", "To stop, sign out here" })
+        TEST_ASSERT(ops.find(said) != std::string::npos);   // before anything is sent
+    TEST_ASSERT(b.click("sett_gpt_start") && t.ai->did == std::vector<std::string>{ "start" } && b.shell.openedUrls == std::vector<std::string>{ "http://127.0.0.1:1/start/TEST" });
+    ops = t.tick();
+    TEST_ASSERT(drawsText(ops, "Go on in your browser") && ops.find("127.0.0.1") == std::string::npos && !b.has("sett_gpt_start"));
+    TEST_ASSERT(b.click("sett_gpt_cancel") && t.ai->did.back() == "cancel");
+    t.tick();
+    TEST_ASSERT(b.click("sett_gpt_other") && t.ai->did.back() == "start another" && b.shell.openedUrls.size() == 2);
+
+    // Nothing is used before "Is this you?" has its answer
+    t.ai->chatGpt.state = SignIn::IsThisYou;
+    t.ai->chatGpt.who = "someone@example.com";
+    ops = t.tick();
+    TEST_ASSERT(drawsText(ops, "Is this you?") && drawsText(ops, "someone@example.com") && t.ai->chosen.way == Way::Key && !b.app->aiReady());
+    TEST_ASSERT(b.click("sett_gpt_no") && t.ai->did.back() == "no");
+    t.tick();
+    TEST_ASSERT(b.click("sett_gpt_start"));
+    t.ai->chatGpt.state = SignIn::IsThisYou;
+    t.ai->chatGpt.who = "me@example.com";
+    t.tick();
+    TEST_ASSERT(b.click("sett_gpt_yes") && t.ai->did.back() == "yes");
+    ops = t.tick();
+    TEST_ASSERT(drawsText(ops, "Signed in to ChatGPT") && drawsText(ops, "me@example.com") && drawsText(ops, "Using your ChatGPT plan") && b.app->aiReady());
+    TEST_ASSERT(b.click("sett_gpt_usage") && b.shell.openedUrls.back() == "https://chatgpt.com/settings/usage");
+    TEST_ASSERT(b.id.settings().ai.way == Way::Account && configText(b.id).find("me@example.com") == std::string::npos);
+
+    // Signing out asks first
+    b.settle();
+    TEST_ASSERT(b.click("sett_gpt_out") && t.ai->did.back() == "yes");
+    b.settle();
+    TEST_ASSERT(b.click("sett_ask_yes") && t.ai->did.back() == "out");
+    t.ai->chatGpt.say = "OpenAI did not confirm it.";
+    TEST_ASSERT(drawsText(t.tick(), "OpenAI did not confirm it.") && b.has("sett_gpt_start"));
+}
+
+void testAccountOrKey() {
+    AccountBench t(5632);
+    UiBench& b = t.b;
+    t.ai->setups[0].saved = t.ai->setups[1].saved = true;
+    t.ai->chatGpt.state = SignIn::Done;
+    t.ai->chatGpt.who = "me@example.com";
+    t.ai->chosen.way = Way::Account;
+    t.tick();
+    // One list of models: the plan's
+    TEST_ASSERT(b.click("sett_ai_model"));
+    b.settle();
+    TEST_ASSERT(b.click("sett_ai_model_model-b") && t.ai->chosen.planModel == "model-b" && t.ai->chosen.openAiModel.empty() && !b.has("sett_ai_usage"));
+    b.settle();
+    TEST_ASSERT(b.click("sett_gpt_key") && t.ai->chosen.way == Way::Key);
+    t.tick();
+    TEST_ASSERT(b.has("sett_ai_usage") && t.ai->chosen.openAiModel.empty() && b.click("sett_gpt_plan") && t.ai->chosen.way == Way::Account);
+    t.tick();
+    // A look at Claude and back never ends at the key that costs money
+    TEST_ASSERT(b.click("sett_ai_claude") && t.ai->chosen.maker == Maker::Claude && t.ai->chosen.way == Way::Key);
+    t.tick();
+    TEST_ASSERT(b.click("sett_ai_openai") && t.ai->chosen.maker == Maker::OpenAI && t.ai->chosen.way == Way::Account);
+}
+
+void testAccountVisit() {
+    const std::string words = "Someone controlled this PC. Sign out of ChatGPT if you do not trust them.";
+    AccountBench t(5633);
+    t.ai->chatGpt.state = SignIn::Done;
+    t.ai->chosen.way = Way::Account;
+    t.b.app->showGuestForTest("Someone");
+    TEST_ASSERT(!drawsText(t.tick(), words) && !t.b.has("sett_gpt_out") && !t.b.has("sett_gpt_start") && t.ai->isBlocked);
+    t.b.app->showGuestForTest("");
+    TEST_ASSERT(drawsText(t.tick(), words));
+    t.ai->setups[0].saved = true;
+    TEST_ASSERT(drawsText(t.tick(), "Someone controlled this PC. Replace your AI key and sign out of ChatGPT if you do not trust them."));
+}
+
+// Every state in the smallest windows with the largest text
+void testAccountFits() {
+    WideCanvas wide;
+    AccountBench t(5634);
+    for (const SignIn state : { SignIn::None, SignIn::Browser, SignIn::IsThisYou, SignIn::Done }) {
+        t.ai->chatGpt.state = state;
+        t.ai->chatGpt.who = "a.long.name.of.somebody@a-long-company-name.example.com";
+        t.ai->chatGpt.say = "This is another ChatGPT account than last time, so it was not used. To change it, choose Use another account.";
+        t.ai->setups[0].saved = state == SignIn::Done;
+        t.ai->chosen.way = state == SignIn::Done ? Way::Account : Way::Key;
+        for (const auto& [w, h] : { std::pair{ 900.0f, 600.0f }, { 640.0f, 420.0f } }) {
+            for (int f = 0; f < 90; ++f) t.b.app->render(wide, w, h, 1.0 / 60.0);
+            for (const ClickRegion& c : t.b.app->regionsForTest())
+                if (c.id.starts_with("sett_gpt_") && c.rect.right > 0.0f) TEST_ASSERT(c.rect.left > 0.0f && c.rect.right <= w - 16.0f);
+        }
+        t.b.w = 900.0f;
+        t.b.h = 600.0f;
+        t.ai->chatGpt.who = "me@example.com";
+        TEST_ASSERT(wordsFit(t.tick()));
+    }
+}
+
+} // namespace
+
+void testAskAiAccount() {
+    std::cout << "[ASK] Continue with ChatGPT in Settings..." << std::endl;
+    testAccountHidden();
+    testAccountSignIn();
+    testAccountOrKey();
+    testAccountVisit();
+    testAccountFits();
+}

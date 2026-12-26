@@ -79,7 +79,7 @@ void AppUi::tickAi() {
         if (!visit.paired && (visit.permissions & PERM_INPUT) != 0) aiVisitorHadInput_ = true;
     } else if (aiVisitorHadInput_) {
         aiVisitorHadInput_ = false;
-        if (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved) aiVisitCard_ = true;
+        if (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved || ai_->account().state == ai::SignIn::Done) aiVisitCard_ = true;
         shell_->invalidate();
     }
 
@@ -107,7 +107,10 @@ void AppUi::tickAi() {
         if (!looksLikeApiKey(clip.s) && CryptoUtils::sha256Hex(clip.s) != aiKeyHash_) holdClipboard(false);
     }
     if (!open || !pickOpen_ || pickId_ != "sett_ai_model") aiListed_ = false;
-    else if (!aiListed_ && ai_->models().size() < 2 && ai_->listModels()) aiListed_ = aiListSaid_[static_cast<int>(aiShown_)] = true;
+    else if (!aiListed_ && ai_->models().size() < 2 && ai_->listModels()) {
+        aiListed_ = true;
+        if (ai_->way() == ai::Way::Key) aiListSaid_[static_cast<int>(aiShown_)] = true;
+    }
 
     const ai::AiChoice choice = ai_->choice();
     if (!(identity_.settings().ai == choice)) changeSettings([&](AppSettings& s) { s.ai = choice; });
@@ -189,11 +192,12 @@ void AppUi::showAiMaker(ai::Maker maker) {
     aiShown_ = maker;
     forgetAiKey();
     settingsAsk_.clear();
-    if (!ai_->setup(maker).saved) return;   // only looking: the one with a key stays in use
+    const bool account = maker == ai::Maker::OpenAI && ai_->account().state == ai::SignIn::Done;
+    if (!account && !ai_->setup(maker).saved) return;   // only looking: the one with a key stays in use
     const ai::AiChoice before = ai_->choice();
     ai::AiChoice c = before;
     c.maker = maker;
-    c.way = ai::Way::Key;
+    c.way = account ? ai::Way::Account : ai::Way::Key;   // before the key, which costs money
     const bool couldAsk = ai_->ready();
     ai_->choose(c);
     if (couldAsk && !ai_->ready()) ai_->choose(before);   // its key is kept, but cannot be used
@@ -220,10 +224,11 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     const std::string maker = claude ? "Claude" : "OpenAI", site = claude ? "Anthropic" : "OpenAI";
     const ai::AiSetup setup = ai_->setup(aiShown_);
     const ai::AiChoice choice = ai_->choice();
-    const bool inUse = setup.saved && choice.maker == aiShown_;
+    const bool inUse = setup.saved && choice.maker == aiShown_ && (claude || choice.way == ai::Way::Key);
     const bool usable = !inUse || ai_->ready();   // a kept key may be unreadable, or be one that could not be removed
     const bool aboutList = aiListSaid_[static_cast<int>(aiShown_)];
 
+    if (ai_->signInOffered()) drawChatGptAccount(x, rx, y);   // whatever maker the keys below are for, so that nothing moves away under a click
     std::vector<SettingRow> rows;
     rows.push_back(controlRow("Maker", 200.0f, [=, this](const UiRect& c) {
         drawSegmented(c, { { "sett_ai_openai", "OpenAI", false, [this]() { showAiMaker(ai::Maker::OpenAI); } },
@@ -282,20 +287,8 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     drawGroup("Do you have an API key?", rows, x, rx, y);
 
     if (inUse && usable) {
-        const std::vector<ai::AiModel> models = ai_->models();
-        const std::string& chosen = claude ? choice.claudeModel : choice.openAiModel;
-        std::vector<MenuEntry> values;
-        for (const ai::AiModel& m : models) {
-            values.push_back({ "sett_ai_model_" + m.id, m.name, false, [this, claude, id = m.id]() {
-                ai::AiChoice c = ai_->choice();
-                (claude ? c.claudeModel : c.openAiModel) = id;
-                ai_->choose(c);
-            }, {}, chosen.empty() ? &m == &models.front() : m.id == chosen });
-        }
-        if (std::none_of(values.begin(), values.end(), [](const MenuEntry& e) { return e.checked; }) && !chosen.empty())
-            values.push_back({ "sett_ai_model_now", chosen, false, []() {}, {}, true });   // the list was not asked for yet
         const ai::AiUsage used = ai_->usage();
-        std::vector<SettingRow> questions = { pickRow("Model", "Which one answers.", "sett_ai_model", values) };
+        std::vector<SettingRow> questions = { aiModelRow(claude ? &ai::AiChoice::claudeModel : &ai::AiChoice::openAiModel) };
         const std::string list = !aboutList ? "" : setup.working ? "Asking for the list of models..." : setup.say;
         if (!list.empty()) {
             questions.push_back({ std::ceil(canvas_->measureTextBlock(list, ui::FontRole::Tooltip, rx - x - 32.0f).y) + 24.0f, [=, bad = setup.fail != ai::AiFail::None](const UiRect& r) {
@@ -322,7 +315,8 @@ void AppUi::drawAiVisitCard(float width, float height) {
     const bool on = aiVisitCard_ && !guiding() && !someoneOnThisDesk();   // a visitor must not take it away
     const float t = glideTo("ai_visit_card", on ? 100.0f : 0.0f) * 0.01f;
     if (t < 0.01f) return;
-    const std::string text = "Someone controlled this PC. Replace your AI key if you do not trust them.";
+    const bool account = ai_->account().state == ai::SignIn::Done, key = ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved;
+    const std::string text = std::string("Someone controlled this PC. ") + (!account ? "Replace your AI key" : key ? "Replace your AI key and sign out of ChatGPT" : "Sign out of ChatGPT") + " if you do not trust them.";
     const float w = 340.0f, textH = std::ceil(canvas_->measureTextBlock(text, ui::FontRole::Tooltip, w - 36.0f).y);
     const float h = textH + 76.0f, bottom = height - 78.0f + (1.0f - t) * 12.0f;   // above the toast
     const UiRect card = { width - w - 22.0f, bottom - h, width - 22.0f, bottom };

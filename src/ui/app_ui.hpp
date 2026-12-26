@@ -993,6 +993,9 @@ private:
     void forgetAiKey();                                  // the one in the box, and what was said about it
     void showAiMaker(ai::Maker maker);
     void drawAiVisitCard(float width, float height);
+    SettingRow aiModelRow(std::string ai::AiChoice::* mine);
+    void startChatGpt(bool another);                     // app_ui_ai_account.cpp
+    void drawChatGptAccount(float x, float rx, float& y);
     ai::Secret              aiKey_;                      // pasted; stays until it was accepted, because a maker shows a key once
     ai::Maker               aiShown_ = ai::Maker::OpenAI;   // the maker on the page; the one in use once it has a key
     bool                    aiEurope_ = false;           // for the key in the box, else for the one that is saved

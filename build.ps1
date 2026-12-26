@@ -72,6 +72,7 @@ $CoreSources = @(
     "src/ui/app_ui_help.cpp",
     "src/ui/help_places.cpp",
     "src/ui/app_ui_ai_settings.cpp",
+    "src/ui/app_ui_ai_account.cpp",
     "src/ui/canvas_d2d.cpp",
     "src/ui/theme.cpp",
     "src/ui/glide.cpp"
