@@ -946,7 +946,7 @@ void testLoginPlan() {
     TEST_ASSERT(b && r.host == ai::Host::OpenAiApi && !aiHoldsKey(r.body, kAiKey) && b->at("max_output_tokens").kind == AiJson::Kind::Null && b->at("tool_choice").text == "none");
     const auto& items = b->at("input").items;
     TEST_ASSERT(items.size() == 4 && items[1].at("namespace").text == b->at("tools").items[0].at("name").text && b->at("tools").items[0].at("tools").items[0].at("name").text == items[1].at("name").text);
-    TEST_ASSERT(items[2].at("type").text == "function_call_output" && items[2].at("output").items.size() == 2 && b->at("instructions").text == login::rulesFor(a.subject));
+    TEST_ASSERT(items[2].at("type").text == "function_call_output" && items[2].at("output").items.size() == 2 && b->at("instructions").text == login::rulesFor(a.subject, false, true));
     TEST_ASSERT(login::openAiApi().askRequest(a, "m", false, ai::Effort::Low).body.find("namespace") == std::string::npos);
     TEST_ASSERT(plan.readModels(*ai::readJson("{\"models\":[{\"slug\":\"a b\",\"display_name\":\"x\",\"visibility\":\"list\"},{\"slug\":\"ok\",\"display_name\":\"O\\u202ek\",\"visibility\":\"list\"},{\"slug\":\"no\"},7]}")).size() == 1);
 

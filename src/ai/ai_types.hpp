@@ -18,6 +18,8 @@ enum class Way : uint8_t { Key, Account };
 inline constexpr bool kChatGptSignInAllowed = false;
 // "Run AI assistant on this PC" is off until the owner of CppDesk has decided what Anthropic's terms mean for it
 inline constexpr bool kClaudeCodeAllowed = false;
+// Pointing at one place on the other computer's screen; false switches the whole feature off
+inline constexpr bool kPointingAllowed = true;
 
 // How much the model thinks before it answers. None: the model has no levels
 enum class Effort : uint8_t { None, Low, Medium, High, XHigh, Max };
@@ -46,6 +48,12 @@ struct AiChoice {
     std::string claudeCodeModel;                 // as openAiModel, with Claude Code
     Effort effort = Effort::Low;                 // for every model; one that does not have it takes the nearest lower one
     bool operator==(const AiChoice&) const = default;
+};
+
+struct AiPoint {
+    int x = 0, y = 0, w = 0, h = 0;   // pixels of the sent picture
+    std::string label;
+    bool operator==(const AiPoint&) const = default;
 };
 
 struct AiPicture {
@@ -95,6 +103,7 @@ struct AiUpdate {
     std::string say;                // for people; empty when nothing failed
     uint32_t tokensIn = 0, tokensOut = 0;   // with done
     std::vector<std::string> next{};        // with done and fail None: up to 2 questions the person may want to ask next
+    std::optional<AiPoint> point{};         // with done and fail None: one place on the sent picture, in its pixels
 };
 
 struct AiUsage {   // since CppDesk was started

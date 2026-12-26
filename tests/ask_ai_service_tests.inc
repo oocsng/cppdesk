@@ -123,7 +123,10 @@ void testDeskpalOwnPictures() {
             const size_t first = session && m == AiMaker::Claude ? 1 : 0;   // the tool's result is in the same message there
             TEST_ASSERT(blocks.size() == first + 3);
             if (blocks.size() != first + 3) continue;
-            TEST_ASSERT(dataOf(blocks[first]) == front + "b25l" && dataOf(blocks[first + 1]) == front + "dHdv" && blocks[first + 2].at("text").text == "What is on these?");
+            const std::string wantQ = session
+                ? "Facts from CppDesk: \"The picture is 40 pixels wide and 30 pixels high.\"\n\nThe question: What is on these?"
+                : "What is on these?";
+            TEST_ASSERT(dataOf(blocks[first]) == front + "b25l" && dataOf(blocks[first + 1]) == front + "dHdv" && blocks[first + 2].at("text").text == wantQ);
             TEST_ASSERT(blocks[first].at("type").text == (m == AiMaker::OpenAI ? "input_image" : "image") && blocks[first + 2].at("type").text == (m == AiMaker::OpenAI ? "input_text" : "text"));
             TEST_ASSERT(aiCount(text, "c2Ny") == (session ? 1u : 0u) && aiCount(text, "b25l") == 1);
 
@@ -194,13 +197,14 @@ void testDeskpalMouseAndFacts() {
             const AiJson& content = ownMessage(*b, m);
             return content.items.empty() ? content.text : content.items.back().at("text").text;
         };
+        const std::string picFact = "Facts from CppDesk: \"The picture is 40 pixels wide and 30 pixels high.\"\n\n";
         ai::AiAsk a = aiQuestion("What is this?", ai::Subject::OtherComputer);
         a.turns[0].picture = ownPicture("scr");
         a.turns[0].mouse = { 12, 29 };
-        TEST_ASSERT(question(a) == line + "\n\nThe question: What is this?");
+        TEST_ASSERT(question(a) == picFact + line + "\n\nThe question: What is this?");
         for (const std::pair<int, int> out : { std::pair{ 40, 29 }, { 12, 30 }, { -1, 0 }, { 0, -1 } }) {
             a.turns[0].mouse = out;
-            TEST_ASSERT(question(a) == "What is this?");
+            TEST_ASSERT(question(a) == picFact + "The question: What is this?");
         }
         a.turns[0].mouse = { 0, 0 };
         TEST_ASSERT(aiCount(body(a), "last at 0, 0 ") == 1);
@@ -216,7 +220,8 @@ void testDeskpalMouseAndFacts() {
 
         // CppDesk's own words in a session: with the newest question, not in what the other computer shows
         a.appFacts = "Page: \"Session\"";
-        TEST_ASSERT(question(a).starts_with("Facts from CppDesk: \"Page: \\\"Session\\\"\"\n\nThe person's mouse") && question(a).ends_with("\n\nThe question: And now?") && aiCount(body(a), "Facts from CppDesk: ") == 1);
+        TEST_ASSERT(question(a).starts_with("Facts from CppDesk: \"Page: \\\"Session\\\"\\nThe picture is 40 pixels wide and 30 pixels high.\"\n\nThe person's mouse") &&
+                    question(a).ends_with("\n\nThe question: And now?") && aiCount(body(a), "Facts from CppDesk: ") == 1);
     }
     const std::string home = rulesFor(ai::Subject::CppDesk), session = rulesFor(ai::Subject::OtherComputer);
     for (const std::string& rules : { home, session }) {
@@ -488,6 +493,135 @@ void testDeskpalOneAtATime() {
 #endif
 }
 
+void testDeskpalPointing() {
+    using ai::AiPoint;
+    using ai::Effort;
+    using ai::detail::makerApi;
+    using ai::detail::parsePointLine;
+    using ai::detail::rulesFor;
+    using ai::detail::sentPictureSize;
+
+    static constexpr const char* kExactRule =
+        "When one place on the picture answers \"where\" or \"what do I choose\", write after the answer, before the [next] lines, one line \"[point] X Y W H words\": "
+        "the left edge, the top edge, the width and the height of that button, line or word in pixels of the picture, as whole numbers, and up to four words that name it. "
+        "Measure it closely. Only one such line, and none when you are not sure or when no place helps.";
+
+    // 1. rulesFor: exact wording ONLY for OtherComputer with a picture (not CppDesk, not sumUp, not without picture)
+    TEST_ASSERT(ai::kPointingAllowed);
+    TEST_ASSERT(rulesFor(ai::Subject::OtherComputer, false, true).find(kExactRule) != std::string::npos);
+    TEST_ASSERT(rulesFor(ai::Subject::OtherComputer, false, false).find("[point]") == std::string::npos);
+    TEST_ASSERT(rulesFor(ai::Subject::OtherComputer, true, true).find("[point]") == std::string::npos);
+    TEST_ASSERT(rulesFor(ai::Subject::CppDesk, false, true).find("[point]") == std::string::npos);
+    TEST_ASSERT(rulesFor(ai::Subject::CppDesk, false, false).find("[point]") == std::string::npos);
+
+    // 2. Sent requests include exact rule + "Facts from CppDesk" picture dimensions when a picture goes along
+    for (const AiMaker m : { AiMaker::OpenAI, AiMaker::Claude }) {
+        ai::AiAsk withPic = aiQuestion("Where is Start?", ai::Subject::OtherComputer);
+        withPic.turns[0].picture = ai::AiPicture{ { 'p', 'n', 'g' }, 1024, 768 };
+        TEST_ASSERT(sentPictureSize(withPic) == std::pair(1024, 768));
+        const std::string bodyWith = makerApi(m).askRequest(withPic, "m", false, Effort::Low).body;
+        const auto jsonWith = ai::readJson(bodyWith);
+        TEST_ASSERT(jsonWith.has_value());
+        const std::string& sysWith = m == AiMaker::OpenAI ? jsonWith->at("instructions").text : jsonWith->at("system").text;
+        TEST_ASSERT(sysWith.find(kExactRule) != std::string::npos);
+        const AiJson& msgWith = ownMessage(*jsonWith, m);
+        const std::string& qWith = msgWith.items.empty() ? msgWith.text : msgWith.items.back().at("text").text;
+        TEST_ASSERT(qWith.find("Facts from CppDesk:") != std::string::npos);
+        TEST_ASSERT(qWith.find("The picture is 1024 pixels wide and 768 pixels high.") != std::string::npos);
+
+        ai::AiAsk noPic = aiQuestion("Where is Start?", ai::Subject::OtherComputer);
+        TEST_ASSERT(sentPictureSize(noPic) == std::pair(0, 0));
+        const std::string bodyNo = makerApi(m).askRequest(noPic, "m", false, Effort::Low).body;
+        const auto jsonNo = ai::readJson(bodyNo);
+        TEST_ASSERT(jsonNo.has_value());
+        const std::string& sysNo = m == AiMaker::OpenAI ? jsonNo->at("instructions").text : jsonNo->at("system").text;
+        TEST_ASSERT(sysNo.find("[point]") == std::string::npos);
+    }
+
+    // 3. parsePointLine: valid cases and every refusal condition
+    const auto ok = parsePointLine("[point] 100 200 120 30 Start the service", 1000, 800);
+    TEST_ASSERT(ok && ok->x == 100 && ok->y == 200 && ok->w == 120 && ok->h == 30 && ok->label == "Start the service");
+    // Exactly half the picture's area is allowed; bigger than half is refused
+    TEST_ASSERT(parsePointLine("[point] 0 0 100 50 Half ok", 100, 100).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 0 0 100 51 Too big", 100, 100).has_value());
+    // Not four whole numbers
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 Only three", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] -1 20 30 40 Negative", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10.5 20 30 40 Float", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] abc 20 30 40 Word", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 99999999999999 0 10 10 Big", 1000, 800).has_value());
+    // w or h == 0
+    TEST_ASSERT(!parsePointLine("[point] 10 20 0 40 Zero w", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 0 Zero h", 1000, 800).has_value());
+    // Outside the picture (or no picture)
+    TEST_ASSERT(!parsePointLine("[point] 901 20 100 30 Past right", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 771 100 30 Past bottom", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40 No pic", 0, 0).has_value());
+    // No words
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40", 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40    \t  ", 1000, 800).has_value());
+    // Control chars + RTL marks stripped; empty after cleaning refused; >40 bytes refused (including 500 bytes); key refused
+    const auto cleaned = parsePointLine("[point] 10 20 30 40 \x07\xE2\x80\xAE" "Click\x01 here\xE2\x80\x8F", 1000, 800);
+    TEST_ASSERT(cleaned && cleaned->label == "Click here");
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40 \x07\xE2\x80\xAE\xE2\x80\x8F", 1000, 800).has_value());
+    TEST_ASSERT(parsePointLine("[point] 10 20 30 40 " + std::string(40, 'a'), 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40 " + std::string(41, 'a'), 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40 " + std::string(500, 'a'), 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40 " + kAiKey, 1000, 800).has_value());
+    TEST_ASSERT(!parsePointLine("[point] 10 20 30 40 [key removed]", 1000, 800).has_value());
+
+    // 4. Streaming AnswerReader extraction: stripped in arbitrary chunk splits, works with [next], first [point] counts, not with fail != None
+    auto readPoint = [](AiMaker m, const std::vector<std::string>& pieces, int pw, int ph, const std::string& end) {
+        ai::detail::AnswerReader reader(m, AiWay::Key, pw, ph);
+        std::string text;
+        bool leaked = false;
+        std::string stream = aiStart(m);
+        for (const std::string& p : pieces) {
+            text += reader.feed(stream + aiPiece(m, p));
+            stream.clear();
+            const size_t line = text.find_last_of('\n') + 1;
+            leaked = leaked || std::string_view(text).substr(line).starts_with("[p") || text.ends_with("\n[");
+        }
+        text += reader.feed(end);
+        ai::AiUpdate last = reader.finish({ 200, ai::NetError::None, {} });
+        text += last.moreText;
+        return std::tuple{ text, leaked, last };
+    };
+    for (const AiMaker m : { AiMaker::OpenAI, AiMaker::Claude }) {
+        const std::string full = "Choose Start the service.\n\n[point] 100 200 120 30 Start the service\n[next] How do I stop it?\n";
+        std::vector<std::string> oneByOne;
+        for (char c : full) oneByOne.push_back(std::string(1, c));
+        const auto [text, leaked, last] = readPoint(m, oneByOne, 1000, 800, aiEnd(m));
+        TEST_ASSERT(!leaked && text == "Choose Start the service.");
+        TEST_ASSERT(last.done && last.fail == ai::AiFail::None);
+        TEST_ASSERT(last.point && last.point->x == 100 && last.point->y == 200 && last.point->w == 120 && last.point->h == 30 && last.point->label == "Start the service");
+        TEST_ASSERT(last.next == std::vector<std::string>{ "How do I stop it?" });
+
+        // More than one [point] line: first counts, both stripped
+        const auto [t2, l2, u2] = readPoint(m, { "Click here.\n[point] 10 20 30 40 First spot\n[point] 50 60 70 80 Second spot\n" }, 1000, 800, aiEnd(m));
+        TEST_ASSERT(!l2 && t2 == "Click here." && u2.point && u2.point->label == "First spot" && u2.point->x == 10);
+
+        // First [point] invalid, second valid: first still counts (refused), both stripped
+        const auto [t3, l3, u3] = readPoint(m, { "Click here.\n[point] 10 20 0 40 Bad\n[point] 50 60 70 80 Second\n" }, 1000, 800, aiEnd(m));
+        TEST_ASSERT(!l3 && t3 == "Click here." && !u3.point);
+
+        // Non-[point] bracket word "[pointer]" stays in visible text
+        const auto [t4, l4, u4] = readPoint(m, { "Use [pointer] here.\n[points] too" }, 1000, 800, aiEnd(m));
+        TEST_ASSERT(t4 == "Use [pointer] here.\n[points] too" && !u4.point);
+
+        // With fail != None (CutOff): no point emitted
+        const std::string cut = m == AiMaker::OpenAI
+            ? aiSse("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}")
+            : aiSse("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":2}}") + aiSse("{\"type\":\"message_stop\"}");
+        const auto [t5, l5, u5] = readPoint(m, { "Answer.\n[point] 10 20 30 40 Spot\n" }, 1000, 800, cut);
+        TEST_ASSERT(u5.fail == ai::AiFail::CutOff && !u5.point);
+
+        // Key in [point] label via stream: refused
+        const auto [t6, l6, u6] = readPoint(m, { "Answer.\n[point] 10 20 30 40 " + kAiKey + "\n" }, 1000, 800, aiEnd(m));
+        TEST_ASSERT(t6 == "Answer." && !u6.point);
+    }
+}
+
 } // namespace
 
 void testAskAiService() {
@@ -500,4 +634,5 @@ void testAskAiService() {
     testDeskpalNextQuestions();
     testDeskpalSumUp();
     testDeskpalOneAtATime();
+    testDeskpalPointing();
 }

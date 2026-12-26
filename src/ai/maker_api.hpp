@@ -65,9 +65,11 @@ struct SentTurn {
     std::string answer;                 // empty in the last turn only
 };
 std::vector<SentTurn> sentTurns(const AiAsk& ask);
+std::pair<int, int> sentPictureSize(const AiAsk& ask);   // of the picture that goes with ask; {0, 0} when none goes
+std::optional<AiPoint> parsePointLine(std::string_view line, int picW, int picH);
 bool tooLong(const AiTurn& turn);   // it would not be sent in full
 bool tooManyPictures(const AiAsk& ask, size_t maxBytes = kMaxPictureBytes);
-std::string rulesFor(Subject subject, bool sumUp = false);
+std::string rulesFor(Subject subject, bool sumUp = false, bool hasPicture = false);
 
 // The levels of each model family, in one place: empty for a model that is not in the table
 std::vector<Effort> effortsOf(std::string_view model);
@@ -85,7 +87,7 @@ std::string claudeImage(const AiPicture& picture);   // as a block of a message
 // The events of one answer, from pieces cut anywhere
 class AnswerReader {
 public:
-    explicit AnswerReader(Maker maker, Way way = Way::Key) : maker_(maker), way_(way) {}
+    explicit AnswerReader(Maker maker, Way way = Way::Key, int picW = 0, int picH = 0) : maker_(maker), way_(way), picW_(picW), picH_(picH) {}
 
     std::string feed(std::string_view piece);   // text that can be shown
     bool ended() const { return reply_.ended; } // the rest is of no interest
@@ -98,13 +100,15 @@ private:
 
     Maker maker_;
     Way way_;
+    int picW_ = 0, picH_ = 0;
     Reply reply_;
     std::string line_, data_, start_;   // an unfinished line, the event so far, the first bytes for an error without events
     std::string held_;                  // clean text whose last word may still turn into a key
-    std::string lineStart_;             // the start of a line that may be a next question
+    std::string lineStart_;             // the start of a line that may be a next question or a point
     std::string gap_;                   // blank lines, which are dropped when only next questions follow
     std::vector<std::string> next_;
-    bool inLine_ = false, sawNext_ = false;   // inside a line of the answer; next questions came after the last one
+    std::optional<AiPoint> point_;
+    bool inLine_ = false, sawNext_ = false, sawPoint_ = false;   // inside a line of the answer; trailing lines seen
     size_t readBytes_ = 0;              // of the answer, next questions included
     bool shown_ = false, anyEvent_ = false;
 };

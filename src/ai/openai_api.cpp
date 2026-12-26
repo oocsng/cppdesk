@@ -74,7 +74,7 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool europe, 
     r.maxSeconds = answerSeconds(effort);
     // max_output_tokens counts what the model thinks too; the length of the answer is limited by CppDesk
     r.body = "{\"model\":" + jsonText(model) + ",\"max_output_tokens\":" + (thinksLong(effort) ? "64000" : "25000") + ",\"store\":false,\"stream\":true," + openAiReasoning(effort) +
-             ",\"instructions\":" + jsonText(rulesFor(ask.subject, ask.sumUp));
+             ",\"instructions\":" + jsonText(rulesFor(ask.subject, ask.sumUp, sentPictureSize(ask).first > 0));
     if (ask.subject == Subject::OtherComputer) {
         r.body += ",\"tool_choice\":\"none\",\"tools\":[" + openAiShownTool() + "]";
     }

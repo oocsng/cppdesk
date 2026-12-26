@@ -54,7 +54,7 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool, Effort 
     r.headers.push_back({ "Content-Type", "application/json" });
     r.maxSeconds = answerSeconds(effort);
     // max_tokens counts what the model thinks too; the length of the answer is limited by CppDesk
-    r.body = "{\"model\":" + jsonText(model) + ",\"max_tokens\":" + (thinksLong(effort) ? "64000" : "16000") + ",\"stream\":true,\"system\":" + jsonText(rulesFor(ask.subject, ask.sumUp));
+    r.body = "{\"model\":" + jsonText(model) + ",\"max_tokens\":" + (thinksLong(effort) ? "64000" : "16000") + ",\"stream\":true,\"system\":" + jsonText(rulesFor(ask.subject, ask.sumUp, sentPictureSize(ask).first > 0));
     if (effort != Effort::None) r.body += std::string(",\"output_config\":{\"effort\":\"") + effortWord(effort) + "\"}";   // a model without levels refuses the field
     if (ask.subject == Subject::OtherComputer) {
         r.body += std::string(",\"tool_choice\":{\"type\":\"none\"},\"tools\":[{\"name\":\"") + kShownTool + "\",\"description\":" +

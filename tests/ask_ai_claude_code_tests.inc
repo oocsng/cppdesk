@@ -378,7 +378,9 @@ void testCodeQuestion() {
         TEST_ASSERT(inner && inner->at("earlier").items.size() == 1 && inner->at("earlier").items[0].at("answer").text == "Before." && inner->at("earlier").items[0].at("shown").at("text").text == "an older text");
         // The person's own words
         TEST_ASSERT(mine.at("client_composed").yes && mine.at("origin").at("kind").text == "human" && !mine.at("isSynthetic").yes && mine.at("shouldQuery").kind == AiJson::Kind::Null);
-        TEST_ASSERT(mine.at("message").at("content").items.size() == 1 && mine.at("message").at("content").items[0].at("text").text == a.turns.back().question);
+        TEST_ASSERT(mine.at("message").at("content").items.size() == 1 &&
+                    mine.at("message").at("content").items[0].at("text").text ==
+                    "Facts from CppDesk: \"The picture is 4 pixels wide and 4 pixels high.\"\n\nThe question: " + a.turns.back().question);
     }
     const std::string line = d.file("args") + d.file("env") + aiFileText(d.folder / "settings.json") + aiFileText(d.folder / "rules.txt");
     for (const char* never : { "id_rsa", "whoami", "why?", "me@example.com" }) TEST_ASSERT(line.find(never) == std::string::npos);

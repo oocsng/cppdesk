@@ -7,6 +7,7 @@
 #include "../src/ai/picture.hpp"
 #include "../src/ai/plan_usage.hpp"
 #include "../src/capture/screen_capture.hpp"
+#include "../src/core/secret_text.hpp"
 #include "../src/net/updater.hpp"
 
 #include <cmath>
@@ -24,7 +25,7 @@ static void readAnswer(cppdesk::ai::Maker maker, std::string_view in) {
         (void)detail::makerApi(maker).readError(400, *json, code);
         (void)failText(AiFail::NotAccepted, maker, 0, code);
     }
-    detail::AnswerReader reader(maker);
+    detail::AnswerReader reader(maker, Way::Key, 1000, 800);
     std::string text;
     for (size_t at = 0; at < in.size() && !reader.ended(); at += step) text += reader.feed(in.substr(at, step));
     HttpResult whole;
@@ -32,6 +33,12 @@ static void readAnswer(cppdesk::ai::Maker maker, std::string_view in) {
     const AiUpdate last = reader.finish(whole);
     text += last.moreText;
     if (("\n" + text).find("\n[next]") != std::string::npos || last.next.size() > 2) std::abort();
+    if (last.point) {
+        const auto& p = *last.point;
+        if (p.x < 0 || p.y < 0 || p.w <= 0 || p.h <= 0 || int64_t(p.x) + p.w > 1000 || int64_t(p.y) + p.h > 800 ||
+            int64_t(p.w) * p.h * 2 > 1000LL * 800LL || p.label.empty() || p.label.size() > 40 ||
+            cleanText(p.label, 40) != p.label || cppdesk::looksLikeApiKey(p.label) || p.label.find("[key removed]") != std::string::npos) std::abort();
+    }
     for (const std::string& n : last.next) if (n.empty() || n.size() > 80 || n.find('\n') != std::string::npos || cleanText(n, 80) != n) std::abort();
     if (text.size() > detail::kMaxText || cleanText(text, detail::kMaxText) != text) std::abort();
 }
@@ -67,11 +74,25 @@ static void checkPlanUsage(std::string_view in) {
     }
 }
 
+static void checkPointLine(std::string_view in) {
+    if (in.size() < 4) return;
+    const int pw = (static_cast<unsigned char>(in[0]) << 8) | static_cast<unsigned char>(in[1]);
+    const int ph = (static_cast<unsigned char>(in[2]) << 8) | static_cast<unsigned char>(in[3]);
+    in.remove_prefix(4);
+    const auto got = cppdesk::ai::detail::parsePointLine(in, pw, ph);
+    if (!got) return;
+    if (pw <= 0 || ph <= 0 || got->x < 0 || got->y < 0 || got->w <= 0 || got->h <= 0 ||
+        int64_t(got->x) + got->w > pw || int64_t(got->y) + got->h > ph ||
+        int64_t(got->w) * got->h * 2 > int64_t(pw) * ph ||
+        got->label.empty() || got->label.size() > 40 || cppdesk::ai::cleanText(got->label, 40) != got->label ||
+        cppdesk::looksLikeApiKey(got->label) || got->label.find("[key removed]") != std::string::npos) std::abort();
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     static const std::vector<PacketTarget> targets = packetTargets();
     if (size == 0) return 0;
 
-    const size_t pick = data[0] % (targets.size() + 5);
+    const size_t pick = data[0] % (targets.size() + 6);
     ++data;
     --size;
     if (pick < targets.size()) {
@@ -84,6 +105,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     if (pick == targets.size() + 4) {
         checkPlanUsage({ reinterpret_cast<const char*>(data), size });
+        return 0;
+    }
+    if (pick == targets.size() + 5) {
+        checkPointLine({ reinterpret_cast<const char*>(data), size });
         return 0;
     }
     if (pick > targets.size()) {
