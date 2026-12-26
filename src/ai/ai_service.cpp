@@ -454,12 +454,15 @@ private:
         }
         List got = fetchModels(job, 10);   // whatever goes wrong here, the question itself says it better
         std::lock_guard<std::mutex> lk(mu_);
-        if (at(job.maker).key == job.key && !got.models.empty()) at(job.maker).models = std::move(got.models);
+        One& one = at(job.maker);
+        if (one.key != job.key) return;
+        if (got.fail == AiFail::Stopped) one.listed = false;
+        if (!got.models.empty()) one.models = std::move(got.models);
     }
 
     void answer(const Job& job) {
         if (job.stop->asked) return;
-        listBefore(job);
+        if (job.model.empty()) listBefore(job);
         std::string model = job.model;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -519,6 +522,7 @@ private:
 #if defined(__linux__)
         if (keep && where == Kept::UntilClose && kept(job.maker)) where = Kept::OldKeyLeft;   // a keyring that cannot be reached now had one
 #endif
+        if (keep) kept(job.maker) = where != Kept::UntilClose;   // also when it is removed in the meantime: that can fail
         One& one = at(job.maker);
         if (one.test != job.stop) return;   // removed in the meantime; the removal comes after this
         one.test = nullptr;
@@ -535,7 +539,6 @@ private:
         one.setup.say = fail == AiFail::None ? "Key accepted." : "Key saved. It may not list models, so ask a question to see if it works.";
         if (where == Kept::UntilClose) one.setup.say += " There is no safe place for it on this PC, so it is gone when CppDesk closes.";
         if (where == Kept::OldKeyLeft) one.setup.say += " It could not be saved and is gone when CppDesk closes. An older key may still be saved on this PC and is then used again after a restart: use Remove.";
-        kept(job.maker) = where != Kept::UntilClose;
         choice_.maker = job.maker;
         choice_.way = Way::Key;
         if (job.maker == Maker::OpenAI) choice_.europe = job.europe;
@@ -559,8 +562,9 @@ private:
 
     void removeKey(Maker maker) {
         bool unknown = false;
-        const bool gone = store_.remove(nameOf(maker), &unknown);
+        const bool removed = store_.remove(nameOf(maker), &unknown);
         std::lock_guard<std::mutex> lk(mu_);
+        const bool gone = removed || !kept(maker);   // it was only in memory
         One& one = at(maker);
         one.setup.working = one.removing = false;
         if (gone) kept(maker) = false;

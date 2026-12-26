@@ -577,8 +577,48 @@ void testAiServiceOrder() {
         TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.ai->ask(aiQuestion("?")) && aiWait([&] { return d.net->count() == 7; }));
         d.ai->stop(7);
         TEST_ASSERT(d.done() && d.got.size() == 1 && d.got[0].fail == AiFail::Stopped);
+        d.got.clear();                                                      // that was no answer: the next question asks for it again
+        d.answer({ 200, { list }, {}, {}, false });
+        d.answer(yes);
+        TEST_ASSERT(d.ai->ask(aiQuestion("?")) && d.done() && d.net->count() == 9 && asked(7) == "list" && asked(8) == "gpt-6-terra");
+
+        auto c = d.ai->choice();                                            // a model was chosen: no list is needed for it
+        c.openAiModel = "gpt-6-astra";
+        d.start(c);
+        d.got.clear();
+        d.answer(yes);
+        const size_t before = d.net->count();
+        TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.ai->ask(aiQuestion("?")) && d.done() && d.text() == "Yes." && d.net->count() == before + 1 && asked(before) == "gpt-6-astra");
         d.ai->removeAccount(AiMaker::OpenAI);
-        TEST_ASSERT(d.settled(AiMaker::OpenAI) && d.net->count() == 7 && d.ai->usage().questions == 0);
+        TEST_ASSERT(d.settled(AiMaker::OpenAI));
+    }
+#endif
+#if defined(_WIN32)
+    {   // Remove while a first key is being saved, and then neither works: that a key is there is not forgotten
+        AiDesk d;
+        std::filesystem::create_directories(d.keys.path);
+        const auto sealed = d.keys.path / "claude-key.sealed", next = d.keys.path / ("claude-key.sealed." + std::to_string(GetCurrentProcessId()) + ".tmp");
+        const HANDLE held = CreateFileW(sealed.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+        d.answer({ 200, { "{\"data\":[]}" }, {}, {}, false });
+        TEST_ASSERT(d.ai->testKey(AiMaker::Claude, ai::Secret{ kAiKey }, false) && aiWait([&] { return std::filesystem::exists(next); }));
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->ready() && d.ai->choice().claudeKey && d.ai->setup(AiMaker::Claude).saved);
+        CloseHandle(held);
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && !d.ai->choice().claudeKey && !d.ai->setup(AiMaker::Claude).saved);
+        // A key that was only in memory is gone when it is removed, whatever its place says
+        const auto folder = d.keys.path, inTheWay = folder / "file";
+        d.keys.path = inTheWay / "keys";
+        std::ofstream(inTheWay) << "x";
+        d.start({});
+        TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && d.ai->setup(AiMaker::Claude).kept == ai::Kept::UntilClose && !d.ai->choice().claudeKey);
+        std::filesystem::remove(inTheWay);
+        std::filesystem::create_directories(d.keys.path);
+        const HANDLE other = CreateFileW((d.keys.path / "claude-key.sealed").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+        d.ai->removeAccount(AiMaker::Claude);
+        TEST_ASSERT(d.settled(AiMaker::Claude) && d.ai->setup(AiMaker::Claude).say.starts_with("Key removed") && !d.ai->setup(AiMaker::Claude).saved);
+        CloseHandle(other);
+        d.keys.path = folder;
     }
 #endif
     {   // Remove during the test of a key: it is not kept
