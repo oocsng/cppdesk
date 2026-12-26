@@ -100,6 +100,13 @@ public:
     virtual void setWindowPresence(WindowPresence p) = 0;
     virtual bool windowMaximized() const { return false; }      // only asked for with Capability::OwnFrame
 
+    // Makes the window this much wider for a panel beside its content, to the right as far as there is room and then to the left;
+    // negative: narrower again, never under the least size. false: nothing was changed (maximized, full screen, snapped, no room,
+    // or the system did not do it). The first frame in the new size is drawn after the call, so show or hide the panel with it.
+    virtual bool widenWindow(float /*dips*/) { return false; }
+    // A copied picture as the bytes of a PNG or JPEG; empty: there is none. Text may be on the clipboard as well.
+    virtual std::vector<uint8_t> clipboardPicture() { return {}; }
+
     // Keep receiving mouse events while a button is held outside the window (scrubber drags).
     virtual void setMouseCapture(bool capture) = 0;
     // Current state of a key or mouse button, by Windows virtual-key code (VK_LBUTTON, VK_CONTROL, ...).

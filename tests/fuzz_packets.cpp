@@ -1,8 +1,11 @@
-// libFuzzer entry point for the parsers of peer packets, of the update JSON and of the AI makers' answers (CMake option CPPDESK_FUZZ).
+// libFuzzer entry point for the parsers of peer packets, of the update JSON, of the AI makers' answers and of a person's own
+// pictures (CMake option CPPDESK_FUZZ).
 // The first byte picks the parser and the rest is its input, so a saved crash file replays as it is.
 
 #include "packet_targets.hpp"
 #include "../src/ai/maker_api.hpp"
+#include "../src/ai/picture.hpp"
+#include "../src/capture/screen_capture.hpp"
 #include "../src/net/updater.hpp"
 
 #include <cstdlib>
@@ -28,15 +31,39 @@ static void readAnswer(cppdesk::ai::Maker maker, std::string_view in) {
     if (text.size() > detail::kMaxText || cleanText(text, detail::kMaxText) != text) std::abort();
 }
 
+// The first byte: the input as it is, or changes (two bytes where, one byte what) to a good PNG or JPEG
+static void readOwnPicture(const uint8_t* data, size_t size) {
+    using namespace cppdesk;
+    static const std::vector<uint8_t> pixels(48u * 32u * 4u, 0x60);
+    static const std::vector<uint8_t> png = ai::makePicture(pixels.data(), 48, 32, { 0.0f, 0.0f, 1.0f, 1.0f }, 48).png;
+    static const std::vector<uint8_t> jpeg = [] {
+        std::vector<uint8_t> out = TileCodec::encodeJpeg(pixels.data(), 48, 32, 85);
+        const uint8_t exif[] = { 0xFF, 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0 };
+        out.insert(out.begin() + 2, std::begin(exif), std::end(exif));
+        return out;
+    }();
+    if (size == 0) return;
+    const uint8_t kind = data[0] % 3;
+    std::vector<uint8_t> file = kind == 1 ? png : kind == 2 ? jpeg : std::vector<uint8_t>(data + 1, data + size);
+    for (size_t at = 1; kind && at + 3 <= size; at += 3) file[(size_t(data[at]) << 8 | data[at + 1]) % file.size()] = data[at + 2];
+    std::string why;
+    const ai::AiPicture pic = ai::readPicture(file, 64, why);
+    if (pic.png.empty() == why.empty() || pic.w > 64 || pic.h > 64) std::abort();
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     static const std::vector<PacketTarget> targets = packetTargets();
     if (size == 0) return 0;
 
-    const size_t pick = data[0] % (targets.size() + 3);
+    const size_t pick = data[0] % (targets.size() + 4);
     ++data;
     --size;
     if (pick < targets.size()) {
         targets[pick](data, size);
+        return 0;
+    }
+    if (pick == targets.size() + 3) {
+        readOwnPicture(data, size);
         return 0;
     }
     if (pick > targets.size()) {

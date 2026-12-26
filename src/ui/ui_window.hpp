@@ -97,6 +97,7 @@ private:
     bool loadAppIconPixels(std::vector<uint8_t>& bgra, int& width, int& height);
     void onDropFiles(HDROP hDrop);
     bool setFullscreenWindow(bool on);
+    bool widenWindow(float dips);
     // The title bar is gone: the page starts at the top edge and AppUi says which part of it is what
     bool ownFrame() const { return (GetWindowLongPtrW(hwnd_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION; }   // not in full screen
     void extendPageOverTitleBar(NCCALCSIZE_PARAMS& frame) const;
@@ -205,6 +206,7 @@ public:
     void requestConnect(const std::string& deskId);
     // The screens this window hosts.
     AppUi& app();
+    ui::PlatformShell& shell();   // for tests
     // The X window id (0 before create()).
     unsigned long nativeWindow() const;
     // The user asked to restart; main re-executes the app after the loop.

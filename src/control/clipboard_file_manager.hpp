@@ -111,6 +111,8 @@ public:
     static std::string getClipboardUtf8(bool& unread);   // unread: set to true when there is text that could not be read just now
     static bool setClipboardUtf8(const std::string& utf8Text);
     static bool clearClipboard();
+    // A copied picture as the bytes of a PNG or JPEG; empty: there is none
+    static std::vector<uint8_t> getClipboardPicture();
     static bool getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim = 640);
 
     // Returns true if user copied new text locally (ignores changes we applied from remote)

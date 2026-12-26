@@ -15,7 +15,7 @@ namespace cppdesk {
 
 namespace {
 
-constexpr size_t kMaxIncrIncomingBytes = 4u * 1024u * 1024u;
+constexpr size_t kMaxPictureBytes = 31u * 1024u * 1024u;   // a little more than readPicture takes, so that it says why
 constexpr size_t kMaxOutgoingIncr = 16u;
 constexpr auto kOutgoingIncrTimeout = std::chrono::seconds(30);
 
@@ -131,6 +131,8 @@ X11Clipboard::X11Clipboard() {
     gnomeFiles_ = XInternAtom(dpy_, "x-special/gnome-copied-files", False);
     passwordHint_ = XInternAtom(dpy_, "x-kde-passwordManagerHint", False);
     timestamp_ = XInternAtom(dpy_, "TIMESTAMP", False);
+    png_ = XInternAtom(dpy_, "image/png", False);
+    jpeg_ = XInternAtom(dpy_, "image/jpeg", False);
     XSelectInput(dpy_, win_, PropertyChangeMask);   // INCR replies arrive as property changes
     fetchWorker_ = std::thread([this] { runFetchWorker(); });
     thread_ = std::thread([this] { run(); });
@@ -246,6 +248,18 @@ std::optional<std::string> X11Clipboard::getText(int timeoutMs, bool* noAnswer) 
     return request(utf8_, timeoutMs, noAnswer);
 }
 
+std::vector<uint8_t> X11Clipboard::getPicture(int timeoutMs) {
+    for (const unsigned long target : { png_, jpeg_ }) {
+        const unsigned long from = owner();
+        if (from == None || from == win_) return {};   // CppDesk itself never offers one
+        bool noAnswer = false;
+        const auto bytes = request(target, timeoutMs, &noAnswer, kMaxPictureBytes);
+        if (bytes && !bytes->empty()) return { bytes->begin(), bytes->end() };
+        if (noAnswer) return {};
+    }
+    return {};
+}
+
 unsigned long X11Clipboard::owner() { return dpy_ ? XGetSelectionOwner(dpy_, clip_) : 0; }
 
 uint64_t X11Clipboard::copiedAt(int timeoutMs) {
@@ -263,7 +277,7 @@ bool X11Clipboard::holdsPassword(int timeoutMs) {
     return request(passwordHint_, timeoutMs).value_or("").starts_with("secret");
 }
 
-std::optional<std::string> X11Clipboard::request(unsigned long target, int timeoutMs, bool* noAnswer) {
+std::optional<std::string> X11Clipboard::request(unsigned long target, int timeoutMs, bool* noAnswer, size_t most) {
     // One request at a time: replies share one property and one reply slot.
     std::lock_guard<std::mutex> one(getMutex_);
     // Ask the server: our SelectionClear may not have been handled yet when another app has just copied.
@@ -276,6 +290,7 @@ std::optional<std::string> X11Clipboard::request(unsigned long target, int timeo
     reply_.reset();
     incoming_ = false;
     incomingText_.clear();
+    incomingMost_ = most;
     XConvertSelection(dpy_, clip_, target, prop_, win_, CurrentTime);
     XFlush(dpy_);
     const bool got = cv_.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this] { return replied_; });
@@ -404,7 +419,7 @@ void X11Clipboard::run() {
                                                &count, &after, &data) == Success;
             bool capExceeded = false;
             if (ok && data && format == 8) {
-                if (incomingText_.size() + count > kMaxIncrIncomingBytes) {
+                if (incomingText_.size() + count > incomingMost_) {
                     capExceeded = true;
                 } else {
                     incomingText_.append(reinterpret_cast<char*>(data), count);
@@ -445,6 +460,11 @@ void X11Clipboard::run() {
             }
             std::optional<std::string> text;
             bool incr = false;
+            size_t most = 0;
+            {
+                std::lock_guard<std::mutex> lock(m_);
+                most = incomingMost_;
+            }
             if (ev.xselection.property != None) {
                 Atom type = 0;
                 int format = 0;
@@ -454,7 +474,7 @@ void X11Clipboard::run() {
                 if (XGetWindowProperty(dpy_, win_, prop_, 0, 1 << 24, True, AnyPropertyType, &type, &format, &count,
                                        &after, &data) == Success) {
                     incr = type == incr_;
-                    if (!incr && format == 8 && data && count <= kMaxIncrIncomingBytes) {
+                    if (!incr && format == 8 && data && count <= most) {
                         text.emplace(reinterpret_cast<char*>(data), count);
                     } else if (!incr && format == 32 && data && count == 1 && ev.xselection.target == timestamp_) {
                         text = std::to_string(*reinterpret_cast<unsigned long*>(data) & 0xFFFFFFFFul);   // Xlib gives 32 bits as a long

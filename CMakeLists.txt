@@ -363,7 +363,9 @@ if(CPPDESK_FUZZ)
         src/ai/json_text.cpp
         src/ai/openai_api.cpp
         src/ai/openai_plan.cpp
+        src/ai/picture.cpp
         src/ai/secret_store.cpp
+        src/capture/screen_capture.cpp
         tests/fuzz_packets.cpp
     )
     target_compile_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)

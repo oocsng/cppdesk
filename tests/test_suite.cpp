@@ -13436,6 +13436,7 @@ void testOsAssignedPorts() {
 #include "ask_ai_settings_tests.inc"
 #include "ask_ai_account_tests.inc"
 #include "ask_ai_panel_tests.inc"
+#include "deskpal_window_tests.inc"
 #include "ask_ai_claude_code_ui_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
@@ -14330,6 +14331,7 @@ int main(int argc, char** argv) {
         testTour(); std::cout << "Tour tests done\n" << std::flush;
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
         testAskAiPanel(); std::cout << "Ask AI panel tests done\n" << std::flush;
+        testDeskpalWindow(); std::cout << "Deskpal window and picture tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;

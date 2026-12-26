@@ -1,6 +1,7 @@
 #include "ui_window.hpp"
 #include "theme.hpp"
 #include "recording_canvas.hpp"
+#include "widen.hpp"
 #include "../capture/screen_capture.hpp"
 #include <gdiplus.h>
 
@@ -236,6 +237,8 @@ public:
             case ui::WindowPresence::Hidden: ShowWindow(w_.hwnd_, SW_HIDE); break;
         }
     }
+    bool widenWindow(float dips) override { return w_.hwnd_ && w_.widenWindow(dips); }
+    std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     bool windowMaximized() const override { return w_.hwnd_ && IsZoomed(w_.hwnd_); }
     void setMouseCapture(bool capture) override {
         if (capture) {
@@ -1187,6 +1190,32 @@ bool CppDeskWindow::setFullscreenWindow(bool on) {
 }
 
 
+
+bool CppDeskWindow::widenWindow(float dips) {
+    // Snapped to a side or a corner. Windows 10 1903 and later say so
+    static const auto isArranged = reinterpret_cast<BOOL(WINAPI*)(HWND)>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged")));
+    if (!ownFrame() || IsZoomed(hwnd_) || IsIconic(hwnd_) || (isArranged && isArranged(hwnd_))) return false;
+    RECT outer{}, seen{};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetWindowRect(hwnd_, &outer) || !GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    // The edges that resize are part of the window but not seen: a window at the edge of the screen hangs over it by them
+    if (FAILED(DwmGetWindowAttribute(hwnd_, DWMWA_EXTENDED_FRAME_BOUNDS, &seen, sizeof(seen))) || IsRectEmpty(&seen)) seen = outer;
+    const int unseen = (outer.right - outer.left) - (seen.right - seen.left);
+    const auto to = ui::widened(WinShell::toRect(seen), WinShell::toRect(mi.rcWork), static_cast<float>(dipToPx(dips, dpi_)),
+                                static_cast<float>(dipToPx(kMinWidthDips, dpi_) - unseen));
+    if (!to) return false;
+    const int x = outer.left + static_cast<int>(to->left) - seen.left, width = static_cast<int>(to->right - to->left) + unseen;
+    const auto place = [&](int left, int w) {
+        RECT now{};
+        return SetWindowPos(hwnd_, nullptr, left, outer.top, w, outer.bottom - outer.top, SWP_NOZORDER | SWP_NOACTIVATE) &&
+               GetWindowRect(hwnd_, &now) && now.left == left && now.right - now.left == w;
+    };
+    if (place(x, width)) return true;
+    place(outer.left, outer.right - outer.left);
+    return false;
+}
 
 void CppDeskWindow::restoreFromTray(NotificationType contextType) {
     ShowWindow(hwnd_, SW_SHOW);

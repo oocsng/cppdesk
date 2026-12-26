@@ -64,6 +64,24 @@ bool macClipboardSetText(const std::string& utf8) {
     }
 }
 
+std::vector<uint8_t> macClipboardGetPicture() {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
+    @autoreleasepool {
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        if (pb.changeCount == g_offeredChangeCount.load()) return {};
+        NSData* data = [pb dataForType:NSPasteboardTypePNG];
+        if (!data) data = [pb dataForType:@"public.jpeg"];
+        if (!data) {
+            NSData* tiff = [pb dataForType:NSPasteboardTypeTIFF];   // what most Mac programs copy
+            NSBitmapImageRep* rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+            data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        }
+        if (!data) return {};
+        const auto* bytes = static_cast<const uint8_t*>(data.bytes);
+        return std::vector<uint8_t>(bytes, bytes + data.length);
+    }
+}
+
 uint64_t macClipboardChangeCount() {
     std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {

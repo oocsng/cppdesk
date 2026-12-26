@@ -3,6 +3,7 @@
 #include "ui_window.hpp"
 #include "canvas_cairo.hpp"
 #include "dpi.hpp"
+#include "widen.hpp"
 #include "../capture/wayland_helpers.hpp"
 #include "../capture/xlib_threads.hpp"
 #include "../control/input_injector.hpp"
@@ -648,6 +649,37 @@ public:
         XMoveWindow(w_->dpy, w_->win, static_cast<int>(m.left), static_cast<int>(m.top));
         XFlush(w_->dpy);
     }
+    bool widenWindow(float dips) override {
+        if (!live() || w_->iconified()) return false;
+        // Tiled to a side is maximized from top to bottom
+        const Atom tall = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False), wide = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        for (const unsigned long s : longs(w_->win, w_->netWmState, XA_ATOM)) {
+            if (s == w_->netWmStateFullscreen || s == tall || s == wide) return false;
+        }
+        const ui::Rect was = clientRect();
+        const std::vector<unsigned long> frame = longs(w_->win, XInternAtom(w_->dpy, "_NET_FRAME_EXTENTS", False), XA_CARDINAL);
+        const float left = frame.size() == 4 ? static_cast<float>(frame[0]) : 0.0f, right = frame.size() == 4 ? static_cast<float>(frame[1]) : 0.0f;
+        const int top = frame.size() == 4 ? static_cast<int>(frame[2]) : 0;
+        const ui::Rect framed{ was.left - left, was.top, was.right + right, was.bottom };
+        const auto to = ui::widened(framed, workArea({ (was.left + was.right) / 2, (was.top + was.bottom) / 2 }), std::round(dips * w_->scale),
+                                    static_cast<float>(w_->minWidthPx()) + left + right);
+        if (!to) return false;
+        const int width = static_cast<int>(to->right - to->left - left - right), height = static_cast<int>(was.bottom - was.top);
+        // A window manager takes the place as the one of its frame. Without a move it is not asked for one.
+        if (to->left == framed.left) XResizeWindow(w_->dpy, w_->win, static_cast<unsigned>(width), static_cast<unsigned>(height));
+        else XMoveResizeWindow(w_->dpy, w_->win, static_cast<int>(to->left), static_cast<int>(was.top) - top, static_cast<unsigned>(width), static_cast<unsigned>(height));
+        // The window manager decides and does not say no: look for a moment whether it was done
+        for (int i = 0; i < 50; ++i) {
+            const ui::Rect now = clientRect();
+            if (now.right - now.left == static_cast<float>(width) && std::abs(now.left - left - to->left) <= 2.0f) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        XMoveResizeWindow(w_->dpy, w_->win, static_cast<int>(framed.left), static_cast<int>(was.top) - top,
+                          static_cast<unsigned>(was.right - was.left), static_cast<unsigned>(height));
+        XFlush(w_->dpy);
+        return false;
+    }
+    std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     ui::WindowPresence windowPresence() const override {
         if (!live() || w_->hiddenInTray) return ui::WindowPresence::Hidden;
         if (w_->iconified()) return ui::WindowPresence::Minimized;
@@ -754,6 +786,42 @@ public:
 
 private:
     bool live() const { return w_ && w_->dpy && w_->win && !w_->closed; }
+
+    // A window property of 32-bit values; empty when there is none
+    std::vector<unsigned long> longs(Window of, Atom name, Atom wanted) const {
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0, after = 0;
+        unsigned char* data = nullptr;
+        std::vector<unsigned long> out;
+        if (XGetWindowProperty(w_->dpy, of, name, 0, 1024, False, wanted, &type, &format, &count, &after, &data) == Success && format == 32 && data) {
+            const auto* values = reinterpret_cast<const unsigned long*>(data);
+            out.assign(values, values + count);
+        }
+        if (data) XFree(data);
+        return out;
+    }
+    // The window without its frame, in root window coordinates
+    ui::Rect clientRect() const {
+        XWindowAttributes a{};
+        int x = 0, y = 0;
+        Window child = 0;
+        XGetWindowAttributes(w_->dpy, w_->win, &a);
+        XTranslateCoordinates(w_->dpy, w_->win, RootWindow(w_->dpy, w_->screen), 0, 0, &x, &y, &child);
+        return { static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + a.width), static_cast<float>(y + a.height) };
+    }
+    // The monitor at p without the desktop's bars. EWMH has one work area for all monitors, so a bar between two of them is not known.
+    ui::Rect workArea(ui::Point p) const {
+        const Window root = RootWindow(w_->dpy, w_->screen);
+        const ui::Rect m = monitorBoundsAt(p);
+        const std::vector<unsigned long> all = longs(root, XInternAtom(w_->dpy, "_NET_WORKAREA", False), XA_CARDINAL);
+        const std::vector<unsigned long> desktop = longs(root, XInternAtom(w_->dpy, "_NET_CURRENT_DESKTOP", False), XA_CARDINAL);
+        const size_t at = desktop.empty() ? 0 : desktop[0] * 4;
+        if (at + 4 > all.size()) return m;
+        const ui::Rect r{ std::max(m.left, static_cast<float>(all[at])), std::max(m.top, static_cast<float>(all[at + 1])),
+                          std::min(m.right, static_cast<float>(all[at] + all[at + 2])), std::min(m.bottom, static_cast<float>(all[at + 1] + all[at + 3])) };
+        return r.left < r.right && r.top < r.bottom ? r : m;
+    }
 
     // Each monitor's bounds; the whole root window when RandR lists none (older servers).
     std::vector<ui::Rect> monitors() const {
@@ -1031,11 +1099,12 @@ bool CppDeskWindow::create(void* displayContext, int /*showCommand*/) {
     attrs.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
                        PointerMotionMask | StructureNotifyMask | FocusChangeMask | EnterWindowMask |
                        LeaveWindowMask | PropertyChangeMask;
+    attrs.bit_gravity = NorthWestGravity;   // what is drawn stays while the window gets another size, instead of a black frame
     // Keep the window on screen whatever the instance offset, as Windows does with its work area.
     const int x = std::clamp(100 + offset, 0, std::max(0, screenW - widthPx));
     const int y = std::clamp(70 + offset, 0, std::max(0, screenH - heightPx));
     w.win = XCreateWindow(w.dpy, RootWindow(w.dpy, w.screen), x, y, widthPx, heightPx, 0,
-                          w.depth, InputOutput, w.visual, CWBackPixel | CWEventMask, &attrs);
+                          w.depth, InputOutput, w.visual, CWBackPixel | CWBitGravity | CWEventMask, &attrs);
     if (!w.win) return false;
 
     std::string title = "CppDesk";
@@ -1147,6 +1216,8 @@ void CppDeskWindow::requestConnect(const std::string& deskId) {
 }
 
 AppUi& CppDeskWindow::app() { return *pImpl_->app; }
+
+ui::PlatformShell& CppDeskWindow::shell() { return *pImpl_->shell; }
 
 unsigned long CppDeskWindow::nativeWindow() const { return pImpl_ ? pImpl_->win : 0; }
 

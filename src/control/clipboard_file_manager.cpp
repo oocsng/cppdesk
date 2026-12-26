@@ -2,6 +2,7 @@
 #include "../core/crypto_identity.hpp"
 #include "../core/secret_text.hpp"
 #include "../capture/screen_capture.hpp"
+#include "../ai/picture.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -37,6 +38,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <new>
 #include <set>
 #include <future>
 #include <thread>
@@ -514,6 +516,45 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
     return clipboard && writeClipboard(utf8Text);
 }
 
+std::vector<uint8_t> ClipboardManager::getClipboardPicture() try {
+    static const UINT png = RegisterClipboardFormatW(L"PNG");
+    std::vector<uint8_t> out;
+    int w = 0, h = 0;
+    {
+        const OpenedClipboard clipboard(8);
+        if (!clipboard) return {};
+        if (const HANDLE data = IsClipboardFormatAvailable(png) ? GetClipboardData(png) : nullptr) {
+            if (const auto* bytes = static_cast<const uint8_t*>(GlobalLock(data))) {
+                out.assign(bytes, bytes + GlobalSize(data));
+                GlobalUnlock(data);
+            }
+            if (!out.empty()) return out;
+        }
+        // Windows makes this one from CF_DIB and CF_DIBV5, so no header another program wrote is trusted here
+        const HBITMAP bitmap = IsClipboardFormatAvailable(CF_BITMAP) ? static_cast<HBITMAP>(GetClipboardData(CF_BITMAP)) : nullptr;
+        BITMAP bm{};
+        if (!bitmap || !GetObjectW(bitmap, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0) return {};
+        w = bm.bmWidth;
+        h = bm.bmHeight;
+        if (static_cast<int64_t>(w) * h > 50'000'000) return {};   // more than readPicture takes
+        BITMAPINFO to{};
+        to.bmiHeader.biSize = sizeof(to.bmiHeader);
+        to.bmiHeader.biWidth = w;
+        to.bmiHeader.biHeight = -h;   // from the top down
+        to.bmiHeader.biPlanes = 1;
+        to.bmiHeader.biBitCount = 32;
+        to.bmiHeader.biCompression = BI_RGB;
+        out.resize(static_cast<size_t>(w) * h * 4);
+        const HDC dc = GetDC(nullptr);
+        const int rows = GetDIBits(dc, bitmap, 0, static_cast<UINT>(h), out.data(), &to, DIB_RGB_COLORS);
+        ReleaseDC(nullptr, dc);
+        if (rows != h) return {};
+    }
+    return ai::makePicture(out.data(), w, h, { 0.0f, 0.0f, 1.0f, 1.0f }, ai::kOwnPictureLongSide).png;
+} catch (const std::bad_alloc&) {
+    return {};
+}
+
 bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& outJpeg, uint32_t& outW, uint32_t& outH, int maxDim) {
     if (!IsClipboardFormatAvailable(CF_BITMAP)) {
         return false;
@@ -671,6 +712,15 @@ bool ClipboardManager::setClipboardUtf8(const std::string& utf8Text) {
 }
 
 bool ClipboardManager::clearClipboard() { return setClipboardUtf8(""); }
+
+std::vector<uint8_t> ClipboardManager::getClipboardPicture() {
+#if defined(__linux__)
+    if (X11Clipboard::instance().available()) return X11Clipboard::instance().getPicture();
+#elif defined(__APPLE__)
+    return macClipboardGetPicture();
+#endif
+    return {};
+}
 
 bool ClipboardManager::getClipboardImageJpeg(std::vector<uint8_t>& /*outJpeg*/, uint32_t& /*outW*/, uint32_t& /*outH*/, int /*maxDim*/) {
     return false;

@@ -7,6 +7,7 @@
 #include "ui_window.hpp"
 #include "canvas_cg.hpp"
 #include "dpi.hpp"
+#include "widen.hpp"
 #include "../control/input_injector.hpp"
 #include "../control/mac_permissions.hpp"
 #include "../control/shortcut_manager.hpp"
@@ -655,6 +656,19 @@ public:
         const NSSize size = w_->window.frame.size;
         [w_->window setFrame:NSMakeRect(work.origin.x, NSMaxY(work) - size.height, size.width, size.height) display:YES];
     }
+    bool widenWindow(float dips) override {
+        NSScreen* screen = live() ? w_->window.screen : nil;
+        if (!screen || w_->window.isMiniaturized || w_->window.isZoomed || (w_->window.styleMask & NSWindowStyleMaskFullScreen)) return false;
+        const NSRect was = w_->window.frame;
+        const auto to = ui::widened(flipped(was), flipped(screen.visibleFrame), dips * w_->zoom, static_cast<float>(w_->window.contentMinSize.width));
+        if (!to) return false;
+        // Not drawn at once: that would stretch the old picture. The next frame of the loop has the new size.
+        [w_->window setFrame:NSMakeRect(to->left, was.origin.y, to->right - to->left, was.size.height) display:NO];
+        if (std::abs(w_->window.frame.size.width - (to->right - to->left)) < 1.0) return true;
+        [w_->window setFrame:was display:NO];
+        return false;
+    }
+    std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     ui::WindowPresence windowPresence() const override {
         if (!live()) return ui::WindowPresence::Hidden;
         if (w_->window.isMiniaturized) return ui::WindowPresence::Minimized;
