@@ -40,7 +40,7 @@ const char* keptText(ai::Kept kept) {
         case ai::Kept::Sealed:     return "Kept on this PC, locked to your Windows account.";
         case ai::Kept::Keyring:    return "Kept in this system's keyring.";
         case ai::Kept::UntilClose: return "Kept only until you close CppDesk. This PC has no safe place for it.";
-        case ai::Kept::OldKeyLeft: return "Kept only until you close CppDesk. It could not be saved.";
+        case ai::Kept::OldKeyLeft: return "Kept until you close CppDesk. Another key may still be saved: use Remove.";
     }
     return "";
 }
@@ -87,7 +87,7 @@ void AppUi::tickAi() {
     const bool open = aiPageOpen() && !someone && shell_->windowPresence() == ui::WindowPresence::Shown;
     const bool working = ai_->setup(aiShown_).working;
     // How it ended matters more than what was said meanwhile; a list of models has its own place
-    if ((aiWorking_ || aiTesting_) && !working && !aiListSaid_[static_cast<int>(aiShown_)]) aiKeyNote_.clear();
+    if ((aiWorking_ || aiTesting_) && !working && !aiPasted_ && !aiListSaid_[static_cast<int>(aiShown_)]) aiKeyNote_.clear();
     if (!open) {
         forgetAiKey();
         if (focusedField_ == FocusedField::AiKey) focusedField_ = FocusedField::None;
@@ -145,7 +145,7 @@ void AppUi::aiKeyChar(char16_t ch) {
 void AppUi::forgetAiKey() {
     aiKey_.wipe();
     aiKeyNote_.clear();
-    aiTesting_ = aiWorking_ = aiAccepted_ = false;
+    aiTesting_ = aiWorking_ = aiAccepted_ = aiPasted_ = false;
     if (ai_->setup(ai::Maker::OpenAI).saved) aiEurope_ = ai_->choice().europe;
 }
 
@@ -170,6 +170,7 @@ void AppUi::pasteAiKey() {
     aiKey_ = ai::Secret(key.s);
     ai_->stopTest(aiShown_);   // it is about the one before
     aiTesting_ = aiWorking_ = false;
+    aiPasted_ = true;
     if (!takeOffClipboard(clip.s)) {
         aiKeyNote_ = "The key may still be on the clipboard. Copy something else now.";
         aiKeyNoteBad_ = true;
@@ -181,7 +182,7 @@ void AppUi::pasteAiKey() {
 void AppUi::testAiKey() {
     if (!ai_ || aiKey_.empty() || someoneOnThisDesk() || ai_->blocked() || ai_->setup(aiShown_).working) return;
     aiKeyNote_.clear();
-    aiAccepted_ = aiListSaid_[static_cast<int>(aiShown_)] = false;
+    aiAccepted_ = aiPasted_ = aiListSaid_[static_cast<int>(aiShown_)] = false;
     aiTesting_ = ai_->testKey(aiShown_, ai::Secret(aiKey_.view()), aiEurope_);
     if (!aiTesting_) {
         aiKeyNote_ = "The test could not start. Try again in a moment.";

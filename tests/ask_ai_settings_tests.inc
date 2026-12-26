@@ -290,6 +290,16 @@ void testAiResultShown() {
     t.tick();
     setup.working = false;
     TEST_ASSERT(t.tick().find("Win+V") != std::string::npos);
+
+    // Or when a removal ends that ran during the paste
+    AiBench other(5625);   // no list was asked for here
+    other.ai->setups[0].working = true;
+    other.tick();
+    other.paste(kOpenAiKey);
+    other.ai->setups[0].working = true;   // the paste ends a test, not a removal
+    other.tick();
+    other.ai->setups[0].working = false;
+    TEST_ASSERT(other.tick().find("Win+V") != std::string::npos);
 }
 
 // A key that the person took out of the box while it was tested is not kept, however late the maker says yes
@@ -605,7 +615,7 @@ void testAiSetupShown() {
     TEST_ASSERT(b.click("sett_ai_test"));
 
     const std::pair<Kept, const char*> kept[] = { { Kept::Sealed, "Kept on this PC, locked to your Windows account." }, { Kept::Keyring, "Kept in this system's keyring." },
-        { Kept::UntilClose, "Kept only until you close CppDesk. This PC has no safe place for it." }, { Kept::OldKeyLeft, "Kept only until you close CppDesk. It could not be saved." } };
+        { Kept::UntilClose, "Kept only until you close CppDesk. This PC has no safe place for it." }, { Kept::OldKeyLeft, "Kept until you close CppDesk. Another key may still be saved: use Remove." } };
     for (const auto& [where, says] : kept) {
         t.ai->tellTest(Maker::OpenAI, AiFail::None, where);
         const std::string ops = t.tick();
