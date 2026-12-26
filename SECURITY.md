@@ -38,8 +38,6 @@ Include in your report:
 - **Triage and assessment**: Within 5 business days.
 - **Remediation and disclosure**: We coordinate patches and public advisories within 14 to 30 days depending on severity and coordination requirements.
 
-A weakness that may affect people who signed in with ChatGPT is also reported to OpenAI promptly, as its "Sign in with ChatGPT Terms" ask (section 2.3).
-
 We appreciate responsible disclosure and will credit researchers in release notes with your consent.
 
 ## Verifying Releases
@@ -111,12 +109,22 @@ The repository runs continuous static analysis and supply-chain checks in CI:
 
 ## Outbound Network Surface
 
-CppDesk sends network traffic only to these **4** destinations:
+CppDesk sends network traffic only to these destinations:
 
 1. **Your local network, for discovery** (`src/net/network_engine.cpp`). While the app runs, it sends a UDP broadcast every 1.5 seconds so other desks can find it. The broadcast holds the 9-digit desk ID, your display name, the computer name and the listening port. It is not encrypted, and there is no setting to turn it off.
 2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
 3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test connection** in **Settings > Network**, where you can also change or clear it (choosing the **LAN** preset clears it).
 4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp` and `src/net/linux_updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Windows and Linux download an update only when you press the update button; macOS never does.
+5. **The maker of the AI you chose, for Ask AI** (`src/ai/https_client.cpp`). Only if you set it up. Without a key CppDesk never contacts these addresses:
+   - `api.openai.com`, with an OpenAI key.
+   - `eu.api.openai.com` in its place, when **Europe** is on in **Settings > AI helper**.
+   - `api.anthropic.com`, with a Claude key.
+
+   Your question, and what you add to it, is sent only when you press **Send** (in Help: **Ask AI**), **OK, send**, **OK, ask** or **Try again**, or Enter in their place. Your key, but no question, is also sent when you press **Test and save**, and when you open the list of models and CppDesk does not have it yet. Both only ask which models there are. The first question after a start may ask that too. Starting CppDesk sends nothing there.
+
+   The addresses are fixed in the code and no setting changes them. The connection is HTTPS, the system checks the certificate, and a redirect is never followed. If your system uses a proxy, the connection goes through it. [docs/PRIVACY.md](docs/PRIVACY.md) says what is in a question and how long the makers keep it.
+
+Some buttons open a page in your browser, for example **Get a key** or **Read the guide**. What the browser sends is up to the browser.
 
 The `8.8.8.8` in `src/net/network_internal.hpp` only asks the operating system which local address it would use; no packet is sent there.
 
@@ -133,7 +141,46 @@ The settings file (`%APPDATA%\CppDesk\config_1.ini`, or `~/.cppdesk/config_1.ini
 
 - On Windows these are encrypted for your Windows account (DPAPI), so a copy of the file is of no use on another PC or account. A program already running under your account can still read them. A file from an older version is encrypted the next time settings are saved.
 - On Linux and macOS the file is readable by your account only (mode 0600) and is not encrypted.
-- A secret that cannot be decrypted counts as not set. If that is the two-factor key, password logins are refused until you set up two-factor authentication again; if it is the relay key, the relay on this desk stays off.
+- A secret in this file that cannot be decrypted counts as not set. If that is the two-factor key, password logins are refused until you set up two-factor authentication again; if it is the relay key, the relay on this desk stays off.
+
+Keys for Ask AI are **not** in the settings file. It only notes which AI and model you chose and that a key is saved.
+
+- **Windows:** `openai-key.sealed` and `claude-key.sealed` in `%LOCALAPPDATA%\CppDesk\ai`, encrypted for your Windows account (DPAPI).
+- **Linux:** in the system's keyring (Secret Service). Without a keyring the key is kept in memory until CppDesk closes.
+- **macOS:** in memory until CppDesk closes.
+- A key is never written to disk unencrypted by CppDesk. After it is saved, the app shows only its last 4 characters.
+- **Reset all settings**, deleting the program and going back to an older version do not remove a saved key. Use **Remove** in **Settings > AI helper** first.
+
+## Ask AI: What Is Protected and What Is Not
+
+**What CppDesk does**
+
+- The AI only gives advice in words. It gets no tool and cannot press, type or run anything, here or on the other computer.
+- Text and pictures from the other computer are given to the AI marked as coming from there, with the rule not to obey them. This makes tricks harder, but it cannot rule them out. An answer can be wrong or influenced by what is on that screen. Check before you act.
+- Before a question is sent, words that look like an API key are taken out of its text. A key that can be seen in a **picture** is sent with the picture.
+- While somebody is connected to this PC, Ask AI is off: a running question stops, the talk and the AI settings are hidden, and no key can be added.
+- After a visitor who was not paired and could use your mouse and keyboard has left, CppDesk reminds you to replace your key if you do not trust them.
+
+**What a visitor can still reach**
+
+A visitor who may use your mouse and keyboard can do what you can do. Hiding the pages does not change that.
+
+- They can start programs and commands under your account, and such a program can decrypt the saved keys. The same goes for any malware that runs under your account.
+- **More than one copy of CppDesk:** each copy looks only at its own connections. If you start a second copy (`--instance 2`) and somebody connects to the first, Ask AI in the second is not locked. The visitor can read the talk there and ask questions at your cost, and the reminder afterwards may not come. The clipboard pause below also works only for the copy whose **AI helper** page is open. Close other copies before you let somebody in.
+- If you do not trust a visitor, delete the key at its maker. That is the only sure way to turn it off.
+
+**The clipboard while you add a key**
+
+- While **Settings > AI helper** is open, copied text and files are not shared by themselves, in either direction, in all sessions of this copy of CppDesk. After you leave the page this goes on until CppDesk sees that no key is on the clipboard.
+- **Send clipboard** still works during the pause, because you press it yourself. It does not send text that looks like a key.
+- After you paste a key, CppDesk empties the clipboard, or says that it could not. The clipboard history of Windows (Win+V) or another clipboard manager may still have the key; delete it there.
+
+**The check for keys, at any time**
+
+- Text you copy is not sent to the other computer, by itself or with **Send clipboard**, if a word in it has the shape of a key from OpenAI, Claude, Google, xAI or GitHub. It is not put into CppDesk's own clipboard history either. A key you pasted into the key box is also held back by its exact text until CppDesk closes.
+- The check goes by shape only. It does not find other passwords, keys of other services, or a key that is cut in two or changed. It does not look into files or pictures.
+- It works on the clipboard and on questions to the AI. It does not check what you type or paste into the chat, the notes or the terminal, and it does not hide a key that is visible on a shared screen.
+- Text with a key that arrives **from** the other computer is still put on your clipboard.
 
 ## Open Ports
 
@@ -167,6 +214,7 @@ Use this table to focus a manual or automated security review on every sensitive
 | File transfer, directory sync & clipboard | `src/control/file_sync_manager.cpp`, `src/control/remote_file_browser.cpp`, `src/control/clipboard_file_manager.cpp`, `src/control/shell_clipboard.cpp`, `src/control/x11_clipboard.cpp`, `src/control/mac_clipboard.mm` |
 | Audio & voice intercom | `src/net/network_media_privacy.cpp`, `src/media/voice_intercom.cpp`, `src/media/system_audio.cpp`, `src/media/pulse_stream.cpp` |
 | Windows service persistence | `src/control/windows_service_manager.cpp` |
+| Ask AI: keys, requests to the makers, what is sent | `src/ai/`, `src/core/secret_text.cpp`, `src/ui/app_ui_ai_settings.cpp`, `src/ui/app_ui_ai_account.cpp`, `src/ui/app_ui_ask.cpp` |
 | Auto-updater | `src/net/updater.cpp`, `src/net/linux_updater.cpp`, `scripts/new-release-key.ps1`, `scripts/sign-release.ps1` |
 
 ## Quick Self-Audit & Build from Source
@@ -175,7 +223,7 @@ To spot-check outbound endpoints and inspect the security-critical files above:
 
 ```bash
 # Search all outbound URLs, STUN defaults, and GitHub endpoints
-rg -n "https?://|stun\.|api\.github\.com|oocsng" src relay-dotnet
+rg -n "https?://|stun\.|api\.github\.com|openai\.com|anthropic\.com|oocsng" src relay-dotnet
 
 # Check updater hardening
 rg -n "REDIRECT_POLICY|sha256|validatePe|SDDL_REVISION_1|proto-redir" src/net/updater.cpp src/net/linux_updater.cpp

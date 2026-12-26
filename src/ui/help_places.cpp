@@ -85,6 +85,8 @@ const std::vector<HelpPlace>& helpPlaces() {
           { "recording", "video", "capture", "film" }, session, none, "More", { "sess_record" }, true },
         { "rewind", "Go back a minute", "Shows again what just happened on the screen.",
           { "rewind", "replay", "missed", "earlier" }, session, none, "More", { "sess_rewind" }, true },
+        { "ask_ai", "Ask AI about the other computer", "Show it a part of the screen and ask what it means.",
+          { "ai", "error", "explain", "question", "assistant" }, session, none, "More", { "sess_ask_ai" }, true },
 
         // Settings
         { "profile", "Your name and picture", "Others see both when you connect with them.",
