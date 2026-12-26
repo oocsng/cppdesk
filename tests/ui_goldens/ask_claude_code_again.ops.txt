@@ -67,7 +67,7 @@ fillRoundRect 1067.00 142.00 1107.00 144.00 r1.00 c0.77,0.33,0.18,1.00
 fillRoundRect 891.00 144.00 1246.00 145.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 891.00 756.00 1246.00 774.00 Tooltip LC c0.35,0.35,0.36,1.00 |AI answers can be wrong. Check before you act.
 pushClip 891.00 156.00 1260.00 525.00
-drawText 891.00 156.00 1246.00 190.00 Tooltip LT c0.78,0.24,0.23,1.00 |Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. Press Send again if that is right.
+drawText 891.00 156.00 1246.00 222.00 Tooltip LT c0.78,0.24,0.23,1.00 |Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. If another address or rules are set in Claude Code, they hold here too, and others may see your questions. Press Send again if that is right.
 popClip
 fillRoundRect 891.00 525.00 1246.00 526.00 r0.00 c0.91,0.91,0.92,1.00
 fillRoundRect 891.00 536.00 1246.00 566.00 r8.00 c0.94,0.94,0.95,1.00

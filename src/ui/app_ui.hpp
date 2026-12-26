@@ -1032,7 +1032,9 @@ private:
     uint64_t                aiClipLookMs_ = 0;
     int                     aiClipUnread_ = 0;           // looks in a row that found it busy
     bool                    aiVisitorHadInput_ = false;  // this visit: not paired, and may use mouse and keyboard
+    bool                    aiVisitorHadFiles_ = false;  // this visit: not paired, and may send and get files
     bool                    aiVisitCard_ = false;
+    bool                    aiVisitFilesOnly_ = false;   // what the card is about: nobody had mouse and keyboard
 
     // Asking (app_ui_ask.cpp): a talk for each session tab, and one for Help. A talk is only ever found by its tab, so an
     // answer cannot show up in another session.

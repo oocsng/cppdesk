@@ -118,6 +118,11 @@ struct FakeAiService : cppdesk::ai::AiService {
         code.working = true;
         return true;
     }
+    void stopClaudeCodeCheck() override {
+        did.push_back("stop check");
+        code.working = false;
+        code.who = chosen.claudeCode.empty() ? "" : "your Claude plan (pro), me@example.com";
+    }
     void claudeCodeOff() override {
         did.push_back("off");
         code = {};

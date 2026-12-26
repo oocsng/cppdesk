@@ -14,6 +14,8 @@ const std::vector<AiModel>& claudeCodeModels();   // the names Claude Code itsel
 // What to say when the usual words for a fault are about keys; empty: they are not
 std::string claudeCodeText(AiFail fail, const std::string& code);
 
+inline constexpr const char* kClaudeCodeNotAsAdmin = "CppDesk runs as administrator. Start it normally to use Claude Code.";   // what it starts would have the same rights
+
 struct ClaudeCodeRun {
     HttpResult http;               // as if it had come over the network, for AnswerReader
     AiFail fail = AiFail::None;    // what stopped it before the question was given to it, with its words in say
@@ -34,6 +36,7 @@ ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const std::filesystem:
 
 #if defined(CPPDESK_TESTS)
 extern std::atomic<int> claudeCodeSleptForTest;   // seconds that this PC slept, taken once
+extern std::atomic<int> claudeCodeStartSecondsForTest;
 #endif
 
 } // namespace cppdesk::ai::detail

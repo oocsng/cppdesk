@@ -81,6 +81,7 @@ public:
     virtual bool claudeCodeOffered() const = 0;
     // Starts it with one short question of CppDesk's own; when that works it is chosen. False: one is going on, or blocked.
     virtual bool checkClaudeCode() = 0;
+    virtual void stopClaudeCodeCheck() = 0;   // what was on before it stays on
     virtual void claudeCodeOff() = 0;
     virtual AiClaudeCode claudeCode() const = 0;
 
@@ -104,5 +105,6 @@ std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::pat
 // The one table of words for what went wrong. waitSeconds: from the maker, 0 when it did not say.
 // code: the maker's own name for the fault, for a report; shown only when it looks like one.
 std::string failText(AiFail fail, Maker maker, int waitSeconds = 0, const std::string& code = {});
+std::string sendAgainText(const std::string& who);   // SendAgain, when it is known whose account Claude Code uses
 
 } // namespace cppdesk::ai

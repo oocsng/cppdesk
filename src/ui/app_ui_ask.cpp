@@ -62,6 +62,8 @@ std::string detailsOf(const SystemDiagnosticsPayload& d) {
     return out;
 }
 
+constexpr float kAskToEnd = 1.0e6f;   // scroll: as far as it goes
+
 // The newest picture goes with every question after it, unless its question got no answer
 bool goesAgain(const auto& turns) {
     return std::any_of(turns.begin(), turns.end(), [](const auto& a) { return !a.shot.pic.png.empty() && !a.answer.empty(); });
@@ -105,6 +107,7 @@ struct SnapshotAi : ai::AiService {
     void signOut() override {}
     bool claudeCodeOffered() const override { return codeOffered; }
     bool checkClaudeCode() override { return false; }
+    void stopClaudeCodeCheck() override {}
     void claudeCodeOff() override {}
     ai::AiClaudeCode claudeCode() const override {
         if (!codeOn) return {};
@@ -308,7 +311,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     t.fix = u.fail == ai::AiFail::Program ? AskFix::Settings : u.fail == ai::AiFail::SignInAgain ? AskFix::SignIn : u.fail == ai::AiFail::PlanLimit ? AskFix::Usage
           : u.fail == ai::AiFail::KeyWrong || u.fail == ai::AiFail::KeyNoRight || u.fail == ai::AiFail::ModelGone || u.fail == ai::AiFail::NotAvailable ? AskFix::Settings : AskFix::None;
     t.follow = false;
-    t.scroll = 1.0e6f;   // what went wrong stands at the end
+    t.scroll = kAskToEnd;   // what went wrong stands at the end
 }
 
 void AppUi::askTick() {
@@ -772,6 +775,7 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         y += 10.0f;
     }
     if (!t.say.empty() && (t.turns.empty() || !t.turns.back().unfinished)) {
+        if (t.scroll >= kAskToEnd) t.scroll = y - start;   // from its first line on, when it is longer than the view
         const float h = high(t.say, w);
         words(t.say, { view.left, y, view.right, y + h }, COL_DANGER_TEXT);
         y += h + 8.0f;
@@ -1131,7 +1135,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
         };
     } else if (name == "ask_claude_code_again") {
         t.question = question;
-        t.say = "Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. Press Send again if that is right.";
+        t.say = ai::sendAgainText("your Claude plan (pro), alex@example.com");
     } else if (name == "ask_notes") {
         t.question = question;
         t.notes = true;

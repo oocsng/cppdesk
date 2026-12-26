@@ -80,9 +80,14 @@ void AppUi::tickAi() {
     if (someone) {
         const HostSessionStatus visit = snapshotHostStatus_ ? *snapshotHostStatus_ : network_.hostSessionStatus();
         if (!visit.paired && (visit.permissions & PERM_INPUT) != 0) aiVisitorHadInput_ = true;
-    } else if (aiVisitorHadInput_) {
-        aiVisitorHadInput_ = false;
-        if (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved || ai_->account().state == ai::SignIn::Done || ai_->claudeCode().on) aiVisitCard_ = true;
+        if (!visit.paired && (visit.permissions & PERM_FILE_TRANSFER) != 0) aiVisitorHadFiles_ = true;
+    } else if (aiVisitorHadInput_ || aiVisitorHadFiles_) {
+        const bool input = std::exchange(aiVisitorHadInput_, false), code = ai_->claudeCode().on;
+        aiVisitorHadFiles_ = false;
+        if (code || (input && (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved || ai_->account().state == ai::SignIn::Done))) {   // Claude Code keeps its sign-in in a plain file
+            aiVisitFilesOnly_ = !input && (!aiVisitCard_ || aiVisitFilesOnly_);
+            aiVisitCard_ = true;
+        }
         shell_->invalidate();
     }
 
@@ -329,13 +334,14 @@ void AppUi::drawAiVisitCard(float width, float height) {
     const bool on = aiVisitCard_ && !guiding() && !someoneOnThisDesk();   // a visitor must not take it away
     const float t = glideTo("ai_visit_card", on ? 100.0f : 0.0f) * 0.01f;
     if (t < 0.01f) return;
-    const bool account = ai_->account().state == ai::SignIn::Done, key = ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved;
+    const bool files = aiVisitFilesOnly_, account = !files && ai_->account().state == ai::SignIn::Done;
+    const bool key = !files && (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved);
     std::string text;
-    for (const char* todo : { key ? "replace your AI key" : "", account ? "sign out of ChatGPT" : "", ai_->claudeCode().on ? "sign out in Claude Code with /logout and sign in again" : "" })
+    for (const char* todo : { key ? "replace your AI key" : "", account ? "sign out of ChatGPT" : "", files || ai_->claudeCode().on ? "sign out in Claude Code with /logout and sign in again" : "" })
         if (*todo) text += (text.empty() ? "" : " and ") + std::string(todo);
     if (text.empty()) text = "replace your AI key";   // it was taken away since
     text[0] = static_cast<char>(text[0] - 32);
-    text = "Someone controlled this PC. " + text + " if you do not trust them.";
+    text = (files ? "Someone could open files on this PC. " : "Someone controlled this PC. ") + text + " if you do not trust them.";
     const float w = 340.0f, textH = std::ceil(canvas_->measureTextBlock(text, ui::FontRole::Tooltip, w - 36.0f).y);
     const float h = textH + 76.0f, bottom = height - 78.0f + (1.0f - t) * 12.0f;   // above the toast
     const UiRect card = { width - w - 22.0f, bottom - h, width - 22.0f, bottom };
