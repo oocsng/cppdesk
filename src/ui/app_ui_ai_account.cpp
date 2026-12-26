@@ -63,9 +63,13 @@ void AppUi::drawChatGptAccount(float x, float rx, float& y) {
                 break;
             }
             rows.push_back(actionRow("Use your ChatGPT plan", "You sign in with your browser.", {
-                { "sett_gpt_start", "Continue with ChatGPT", false, [this]() { startChatGpt(false); } } }));
+                { "sett_gpt_start", "Continue with ChatGPT", false, [this]() {
+                    askBeforeReplaceAi(ai::Maker::OpenAI, ai::Way::Account, [this]() { startChatGpt(false); });
+                } } }));
             rows.push_back(actionRow("Another account", "Not the one from last time.", {
-                { "sett_gpt_other", "Use another account", false, [this]() { startChatGpt(true); } } }));
+                { "sett_gpt_other", "Use another account", false, [this]() {
+                    askBeforeReplaceAi(ai::Maker::OpenAI, ai::Way::Account, [this]() { startChatGpt(true); });
+                } } }));
             // Said before the first sign-in: what is sent, to whom, and how to stop
             lines.push_back({ "Your questions, and what you add to them, are sent to OpenAI under your ChatGPT plan. They may be used for training unless you turn that off in ChatGPT, and they count against your plan.", COL_TEXT_SECONDARY });
             lines.push_back({ "For other people's screens an API key is the better choice.", COL_TEXT_SECONDARY });
@@ -116,7 +120,9 @@ void AppUi::drawClaudeCode(float x, float rx, float& y) {
     const bool inUse = code.on && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account;
     std::vector<MenuEntry> buttons;
     if (code.working) buttons.push_back({ "sett_code_cancel", "Cancel", false, [this]() { ai_->stopClaudeCodeCheck(); } });
-    else buttons.push_back({ "sett_code_check", code.on ? "Check again" : "Check", false, [this]() { ai_->checkClaudeCode(); } });
+    else buttons.push_back({ "sett_code_check", code.on ? "Check again" : "Check", false, [this]() {
+        askBeforeReplaceAi(ai::Maker::Claude, ai::Way::Account, [this]() { ai_->checkClaudeCode(); });
+    } });
     if (code.on && !code.working) buttons.push_back({ "sett_code_off", "Turn off", false, [this]() { ai_->claudeCodeOff(); } });
     std::vector<SettingRow> rows{ actionRow("Run AI assistant on this PC", "Runs Claude Code on this PC with your own account.", buttons) };
     std::vector<std::pair<std::string, ui::Color>> lines;

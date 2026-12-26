@@ -1031,6 +1031,8 @@ private:
     void testAiKey();
     void forgetAiKey();                                  // the one in the box, and what was said about it
     void showAiMaker(ai::Maker maker);
+    bool askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> targetWay, std::function<void()> go);
+    void drawAiSwitchModal(float width, float height);
     void drawAiVisitCard(float width, float height);
     SettingRow aiModelRow(std::string ai::AiChoice::* mine);
     void startChatGpt(bool another);                     // app_ui_ai_account.cpp
@@ -1061,6 +1063,12 @@ private:
     bool                    aiVisitorHadFiles_ = false;  // this visit: not paired, and may send and get files
     bool                    aiVisitCard_ = false;
     bool                    aiVisitFilesOnly_ = false;   // what the card is about: nobody had mouse and keyboard
+    struct AiSwitchAsk {
+        std::string           words;
+        std::function<void()> go;
+    };
+    std::optional<AiSwitchAsk> aiSwitchAsk_;
+    std::optional<std::pair<ai::Maker, std::optional<ai::Way>>> aiReplaceOk_;   // already confirmed for this target
 
     // Asking (app_ui_ask.cpp): a talk for each session tab, and one for Help. A talk is only ever found by its tab, so an
     // answer cannot show up in another session.

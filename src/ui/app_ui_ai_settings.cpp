@@ -109,7 +109,16 @@ void AppUi::tickAi() {
     aiWorking_ = working;
     // Also after a test that ended while the page was left
     if (aiKey_.empty() && ai_->setup(ai::Maker::OpenAI).saved) aiEurope_ = ai_->choice().europe;
-    if (open && !aiPageWasOpen_ && focusedField_ == FocusedField::None && !ai_->setup(aiShown_).saved) focusedField_ = FocusedField::AiKey;
+    if (someone) aiSwitchAsk_.reset();
+    if (!open && !aiSwitchAsk_) aiReplaceOk_.reset();
+    const auto otherConnected = [this](ai::Maker m, ai::Way w) {
+        for (ai::Maker om : { ai::Maker::OpenAI, ai::Maker::Claude })
+            for (ai::Way ow : { ai::Way::Key, ai::Way::Account })
+                if ((om != m || ow != w) && ai_->connected(om, ow)) return true;
+        return false;
+    };
+    if (open && !aiPageWasOpen_ && focusedField_ == FocusedField::None && !ai_->setup(aiShown_).saved && !otherConnected(aiShown_, ai::Way::Key))
+        focusedField_ = FocusedField::AiKey;
     aiPageWasOpen_ = open;
     if (open && !aiClipHold_) {
         holdClipboard(true);
@@ -142,6 +151,9 @@ void AppUi::keepOffClipboard(const std::string& text) {
 
 void AppUi::aiKeyChar(char16_t ch) {
     if (!ai_ || someoneOnThisDesk()) return;
+    if (ch == 22 || ch >= 32) {
+        if (askBeforeReplaceAi(aiShown_, ai::Way::Key, [this]() { focusedField_ = FocusedField::AiKey; })) return;
+    }
     if (ch == 22) {
         pasteAiKey();
     } else if (ch == u'\r' || ch == u'\n') {
@@ -211,6 +223,7 @@ void AppUi::showAiMaker(ai::Maker maker) {
     aiShown_ = maker;
     forgetAiKey();
     settingsAsk_.clear();
+    if (aiReplaceOk_ && aiReplaceOk_->first != maker) aiReplaceOk_.reset();
     const bool account = maker == ai::Maker::OpenAI ? ai_->account().state == ai::SignIn::Done : ai_->claudeCode().on;
     if (!account && !ai_->setup(maker).saved) return;   // only looking: the one with a key stays in use
     const ai::AiChoice before = ai_->choice();
@@ -220,6 +233,82 @@ void AppUi::showAiMaker(ai::Maker maker) {
     const bool couldAsk = ai_->ready();
     ai_->choose(c);
     if (couldAsk && !ai_->ready()) ai_->choose(before);   // its key is kept, but cannot be used
+}
+
+bool AppUi::askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> targetWay, std::function<void()> go) {
+    if (!ai_) {
+        go();
+        return false;
+    }
+    if (aiReplaceOk_ && aiReplaceOk_->first == targetMaker && (!aiReplaceOk_->second.has_value() || aiReplaceOk_->second == targetWay)) {
+        go();
+        return false;
+    }
+    std::vector<std::string> removed;
+    const auto describe = [](ai::Maker m, ai::Way w) -> const char* {
+        if (m == ai::Maker::OpenAI) return w == ai::Way::Key ? "your OpenAI API key" : "your ChatGPT sign-in";
+        return w == ai::Way::Key ? "your Claude API key" : "your Claude Code setup";
+    };
+    for (ai::Maker m : { ai::Maker::OpenAI, ai::Maker::Claude }) {
+        for (ai::Way w : { ai::Way::Key, ai::Way::Account }) {
+            const bool same = targetWay ? (m == targetMaker && w == *targetWay) : (m == targetMaker);
+            if (!same && ai_->connected(m, w)) removed.push_back(describe(m, w));
+        }
+    }
+    if (removed.empty()) {
+        go();
+        return false;
+    }
+    std::string oldList;
+    for (size_t i = 0; i < removed.size(); ++i) {
+        if (i > 0) oldList += " and ";
+        oldList += removed[i];
+    }
+    const char* newName = targetMaker == ai::Maker::OpenAI
+        ? (targetWay == ai::Way::Key ? "OpenAI" : "ChatGPT")
+        : (targetWay == ai::Way::Account ? "Claude Code" : "Claude");
+    const std::string words = std::string("CppDesk uses one AI at a time. When ") + newName + " works, " + oldList +
+                              (removed.size() > 1 ? " are" : " is") + " removed from this PC.";
+    focusedField_ = FocusedField::None;
+    aiSwitchAsk_ = AiSwitchAsk{ words, [this, targetMaker, targetWay, act = std::move(go)]() {
+        aiReplaceOk_ = { targetMaker, targetWay };
+        act();
+    } };
+    shell_->invalidate();
+    return true;
+}
+
+void AppUi::drawAiSwitchModal(float width, float height) {
+    if (!aiSwitchAsk_ || someoneOnThisDesk()) return;
+    fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(0, 0, 0, 0.32f));
+    clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "ai_switch_scrim", [this]() {
+        aiSwitchAsk_.reset();
+        shell_->invalidate();
+    }, false });
+    const float w = std::min(440.0f, width - 32.0f);
+    const float textW = w - 48.0f;
+    const float textH = std::ceil(canvas_->measureTextBlock(aiSwitchAsk_->words, ui::FontRole::Tooltip, textW).y);
+    const float h = std::max(148.0f, 24.0f + 26.0f + 12.0f + textH + 22.0f + 34.0f + 22.0f);
+    const UiRect card = { std::floor((width - w) * 0.5f), std::floor((height - h) * 0.5f), std::floor((width + w) * 0.5f), std::floor((height + h) * 0.5f) };
+    clickRegions_.push_back({ card, "ai_switch_absorb", []() {}, false });
+    drawCardSurface(card, 16.0f, 1.0f);
+    const float x = card.left + 24.0f, rx = card.right - 24.0f, top = card.top + 22.0f;
+    drawText("Change AI", { x, top, rx, top + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+    drawText(aiSwitchAsk_->words, { x, top + 36.0f, rx, top + 40.0f + textH }, ui::FontRole::Tooltip, COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Top);
+    const float goW = std::max(84.0f, std::ceil(canvas_->measureTextWidth("Go on", ui::FontRole::Small)) + 26.0f);
+    const float cancelW = std::max(84.0f, std::ceil(canvas_->measureTextWidth("Cancel", ui::FontRole::Small)) + 26.0f);
+    const float btnTop = card.bottom - 54.0f, btnBot = card.bottom - 20.0f;
+    drawButton("ai_switch_cancel", { rx - goW - 10.0f - cancelW, btnTop, rx - goW - 10.0f, btnBot }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+        aiSwitchAsk_.reset();
+        shell_->invalidate();
+    }, ui::FontRole::Small);
+    drawButton("ai_switch_go", { rx - goW, btnTop, rx, btnBot }, "Go on", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f, [this]() {
+        if (!aiSwitchAsk_) return;
+        auto go = std::move(aiSwitchAsk_->go);
+        aiSwitchAsk_.reset();
+        if (go) go();
+        shell_->invalidate();
+    }, ui::FontRole::Small);
 }
 
 void AppUi::drawSettingsAi(float x, float rx, float& y) {
@@ -286,6 +375,11 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
         // Always the same dots: their number would say how long the key is
         drawTextField("field_ai_key", FocusedField::AiKey, { r.left, button.top, button.left - 10.0f, button.bottom }, aiKey_.empty() ? "" : "************",
                       setup.saved ? "Paste a new key to replace it" : "Paste your " + maker + " key", true);
+        if (!clickRegions_.empty() && clickRegions_.back().id == "field_ai_key") {
+            clickRegions_.back().onClick = [this]() {
+                askBeforeReplaceAi(aiShown_, ai::Way::Key, [this]() { focusedField_ = FocusedField::AiKey; });
+            };
+        }
         drawButton("sett_ai_test", button, label, ready ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, ready ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV,
                    ready ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 7.0f, [this]() { testAiKey(); }, ui::FontRole::Small);
         float top = r.top + 58.0f;

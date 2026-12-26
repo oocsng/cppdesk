@@ -210,7 +210,9 @@ void AppUi::drawAskChoice(const UiRect& area) {
         };
         pick("ask_pick_claude", "Claude", ai::Maker::Claude, x);
         pick("ask_pick_openai", "ChatGPT", ai::Maker::OpenAI, rx - half);
-        drawButton("ask_connect", { x, y + 76.0f, rx, y + 112.0f }, "Connect", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this]() { openAiSettings(); }, ui::FontRole::Body);
+        drawButton("ask_connect", { x, y + 76.0f, rx, y + 112.0f }, "Connect", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this]() {
+            askBeforeReplaceAi(aiShown_, std::nullopt, [this]() { openAiSettings(); });
+        }, ui::FontRole::Body);
         y += choiceH;
     }
     drawStartRows(x, rx, y, area.bottom - 8.0f, false);
@@ -243,9 +245,11 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
             focusPanel();
         }, who });
         items.push_back({ "askm_change", "Change AI", false, [this, other = openAi ? ai::Maker::Claude : ai::Maker::OpenAI]() {
-            aiShown_ = ai_->maker();
-            showAiMaker(other);   // takes it at once when it is connected
-            if (ai_->maker() != other) openAiSettings();
+            askBeforeReplaceAi(other, std::nullopt, [this, other]() {
+                aiShown_ = ai_->maker();
+                showAiMaker(other);   // takes it at once when it is connected
+                if (ai_->maker() != other) openAiSettings();
+            });
         }, who });
         if (openAi && account) items.push_back({ "askm_usage", "Manage usage", false, [this]() { openPlanUsage(); }, who });
         items.push_back({ "askm_disconnect", "Disconnect", false, [this]() { openAskMenu(AskMenu::Disconnect, askMenuAt_); }, who });
@@ -253,14 +257,11 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
     } else if (askMenu_ == AskMenu::Disconnect) {
         const std::string what = !account ? "Remove this key from CppDesk?" : openAi ? "Sign out of ChatGPT?" : "Stop using Claude Code here?";
         items.push_back({ "askm_cancel", "Cancel", false, []() {}, what });
-        items.push_back({ "askm_yes", !account ? "Remove" : openAi ? "Sign out" : "Disconnect", true, [this, maker, openAi, account]() {
-            if (!account) {
-                aiShown_ = maker;
-                aiKeyNote_.clear();
-                aiTesting_ = aiAccepted_ = aiListSaid_[static_cast<int>(maker)] = false;
-                ai_->removeAccount(maker);
-            } else if (openAi) ai_->signOut();
-            else ai_->claudeCodeOff();
+        items.push_back({ "askm_yes", !account ? "Remove" : openAi ? "Sign out" : "Disconnect", true, [this, maker]() {
+            aiShown_ = maker;
+            aiKeyNote_.clear();
+            aiTesting_ = aiAccepted_ = aiListSaid_[0] = aiListSaid_[1] = false;
+            ai_->disconnect();
         }, what });
     } else if (askMenu_ == AskMenu::Plus) {
         const AskTalk& t = panelTalk();

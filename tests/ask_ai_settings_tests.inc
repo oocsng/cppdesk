@@ -321,6 +321,17 @@ void testAiKeyTakenBack() {
     for (const auto& takeBack : ways) {
         b.click("sett_ai_openai");
         b.settle();
+        if (b.click("field_ai_key")) {
+            b.settle();
+            if (b.has("ai_switch_go")) {
+                TEST_ASSERT(b.click("ai_switch_cancel") && !b.app->isTextInputFocused());
+                b.settle();
+                TEST_ASSERT(b.click("field_ai_key"));
+                b.settle();
+                TEST_ASSERT(b.click("ai_switch_go"));
+                b.settle();
+            }
+        }
         t.paste(kOpenAiKey);
         TEST_ASSERT(b.click("sett_ai_test") && t.ai->setups[0].working);
         b.settle();
@@ -338,6 +349,10 @@ void testAiKeyTakenBack() {
     t.ai->setups[0].saved = true;
     t.ai->chosen.maker = Maker::OpenAI;
     t.tick();
+    if (b.click("field_ai_key")) {
+        b.settle();
+        if (b.has("ai_switch_go")) { b.click("ai_switch_go"); b.settle(); }
+    }
     t.paste(kOpenAiKey);
     TEST_ASSERT(b.click("sett_ai_europe") && b.click("sett_ai_test") && t.ai->testedEurope && !t.ai->chosen.europe);
     away();

@@ -1180,6 +1180,73 @@ void testDeskpalBoxModelEffort() {
     TEST_ASSERT(s.click("ask_model") && !s.b.has("askm_effort_low"));
 }
 
+// Box 10: One AI at a time (panel + Settings, Cancel keeps everything, Go on proceeds, Disconnect uses ai_->disconnect())
+void testDeskpalBoxOneAi() {
+    // 1. Panel Change AI with Claude API key connected -> exact wording, Cancel vs Go on, and Disconnect uses ai_->disconnect()
+    {
+        AskBench s(5844);
+        s.ai->setups[0] = {};   // only Claude API key is connected
+        s.ai->setups[1].saved = true;
+        s.ai->chosen.maker = Maker::Claude;
+        s.ai->chosen.way = Way::Key;
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_menu") && s.click("askm_change"));
+        const std::string ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "CppDesk uses one AI at a time. When ChatGPT works, your Claude API key is removed from this PC."));
+        TEST_ASSERT(s.b.has("ai_switch_cancel") && s.b.has("ai_switch_go"));
+        // Cancel: stays on session, nothing removed
+        TEST_ASSERT(s.click("ai_switch_cancel") && !s.b.has("ai_switch_go") && s.b.app->activeTabForTest() == ActiveTab::RemoteSession && s.ai->setups[1].saved);
+        // Go on: opens Settings for OpenAI
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_change") && s.click("ai_switch_go"));
+        TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && s.ai->setups[1].saved);
+
+        // Disconnect calls ai_->disconnect() (removes everything connected)
+        s.ai->offered = true;
+        s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
+        s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+        s.b.settle();
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_disconnect") && s.click("askm_yes"));
+        TEST_ASSERT(!s.ai->setups[0].saved && !s.ai->setups[1].saved && s.ai->chatGpt.state == cppdesk::ai::SignIn::None);
+    }
+
+    // 2. Settings > Deskpal: looking at another maker asks nothing; connecting asks before key/sign-in/Claude Code; same maker+way asks nothing
+    {
+        AskBench s(5845, "home_desks");
+        s.b.h = 1200.0f;
+        s.ai->setups[0].saved = true;
+        s.ai->setups[1] = {};
+        s.ai->offered = true;
+        s.ai->codeOffered = true;
+        s.b.app->openAiSettings();
+        s.b.settle();
+        // Clicking Claude maker tab only to look asks nothing
+        TEST_ASSERT(s.click("sett_ai_claude") && !s.b.has("ai_switch_go"));
+        // Clicking key box before typing/pasting asks first!
+        TEST_ASSERT(s.click("field_ai_key") && s.b.has("ai_switch_go") && s.b.has("ai_switch_cancel"));
+        TEST_ASSERT(drawsText(s.b.settle(), "CppDesk uses one AI at a time. When Claude works, your OpenAI API key is removed from this PC."));
+        TEST_ASSERT(s.click("ai_switch_cancel") && !s.b.app->isTextInputFocused());
+        TEST_ASSERT(s.click("field_ai_key") && s.click("ai_switch_go") && s.b.app->isTextInputFocused());
+
+        // Clicking Continue with ChatGPT asks first; Cancel starts nothing, Go on starts sign-in
+        TEST_ASSERT(s.click("sett_gpt_start") && s.b.has("ai_switch_go") && s.ai->did.empty());
+        TEST_ASSERT(drawsText(s.b.settle(), "CppDesk uses one AI at a time. When ChatGPT works, your OpenAI API key is removed from this PC."));
+        TEST_ASSERT(s.click("ai_switch_cancel") && s.ai->did.empty());
+        TEST_ASSERT(s.click("sett_gpt_start") && s.click("ai_switch_go") && s.ai->did == std::vector<std::string>{ "start" });
+        s.ai->cancelSignIn();
+        s.b.settle();
+
+        // Clicking Claude Code Check asks first; Cancel checks nothing, Go on checks
+        TEST_ASSERT(s.click("sett_code_check") && s.b.has("ai_switch_go") && s.ai->did.back() != "check");
+        TEST_ASSERT(drawsText(s.b.settle(), "CppDesk uses one AI at a time. When Claude Code works, your OpenAI API key is removed from this PC."));
+        TEST_ASSERT(s.click("ai_switch_cancel") && s.ai->did.back() != "check");
+        TEST_ASSERT(s.click("sett_code_check") && s.click("ai_switch_go") && s.ai->did.back() == "check");
+        s.ai->stopClaudeCodeCheck();
+        s.b.settle();
+
+        // Same maker and way (OpenAI key box while only OpenAI key is connected) asks nothing
+        TEST_ASSERT(s.click("sett_ai_openai") && s.click("field_ai_key") && !s.b.has("ai_switch_go") && s.b.app->isTextInputFocused());
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1202,4 +1269,5 @@ void testDeskpal() {
     testDeskpalQueue();
     testDeskpalBoxNextQuestions();
     testDeskpalBoxModelEffort();
+    testDeskpalBoxOneAi();
 }

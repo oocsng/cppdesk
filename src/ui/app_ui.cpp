@@ -1155,6 +1155,7 @@ void AppUi::drawFrame(float frameWidth, float height) {
         if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
         if (guiding() || anyModalActive()) clickRegions_.push_back({ panel, "tour_scrim", []() {}, false });
     }
+    if (aiSwitchAsk_) drawAiSwitchModal(frameWidth, height);
     // Floating Capsule Toast
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
@@ -8197,7 +8198,7 @@ bool AppUi::anyModalActive(bool besidesPlayer) const {
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
            (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
-           runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
+           runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f || aiSwitchAsk_.has_value() ||
            planWindowOpen() || showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
 }
 
@@ -9188,6 +9189,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
         if (vk == VK_ESCAPE) {
+            if (aiSwitchAsk_) {
+                aiSwitchAsk_.reset();
+                shell_->invalidate();
+                return;
+            }
             if (showLinkConnectModal_) {
                 showLinkConnectModal_ = false;
                 shell_->invalidate();
@@ -11138,6 +11144,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     askTab_.clear();
+    aiSwitchAsk_.reset();
+    aiReplaceOk_.reset();
     ai_.reset();   // a state shows no AI unless it brings one
 
     auto setDark = [this](bool dark) {
