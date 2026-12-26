@@ -573,6 +573,22 @@ void testAiKeyKeptNotUsable() {
     TEST_ASSERT(t.b.click("sett_ai_claude") && t.ai->chosen.maker == Maker::OpenAI);
 }
 
+// Resetting keeps the keys, and the question before it says so when there is one
+void testAiResetSaysKeysStay() {
+    AiBench t(5667);
+    t.b.h = 1400.0f;
+    TEST_ASSERT(t.b.click("sett_page_general"));
+    for (const int saved : { -1, 0, 1 }) {
+        for (int i : { 0, 1 }) t.ai->setups[i].saved = i == saved;
+        t.tick();
+        TEST_ASSERT(t.b.click("sett_reset_defaults"));
+        const std::string ops = t.b.settle();
+        TEST_ASSERT(drawsText(ops, saved < 0 ? "You can't undo this." : "You can't undo this. Saved AI keys are not removed."));
+        TEST_ASSERT(t.b.click("sett_ask_no"));
+        t.b.settle();
+    }
+}
+
 struct Redirect {
     std::streambuf *out, *err, *clog;
     explicit Redirect(std::streambuf* to) : out(std::cout.rdbuf(to)), err(std::cerr.rdbuf(to)), clog(std::clog.rdbuf(to)) {}
@@ -1002,6 +1018,7 @@ void testAskAiSettings() {
     testAiPauseEnds();
     testAiServiceBusy();
     testAiKeyKeptNotUsable();
+    testAiResetSaysKeysStay();
     testAiKeyNowhere();
     testAiKeyNowhereReal();
 #if defined(_WIN32)

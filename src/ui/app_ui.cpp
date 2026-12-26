@@ -3620,7 +3620,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
                 network_.setRelayAddressAndReconnect(relayServerEdit_);
                 updateTotpQrMatrix();
                 showToast("Settings reset to defaults");
-            } }, "Reset all settings?", "You can't undo this.", "Reset"),
+            } }, "Reset all settings?", ai_ && (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved) ? "You can't undo this. Saved AI keys are not removed." : "You can't undo this.", "Reset"),
     }, x, rx, y);
 
     std::vector<MenuEntry> tutorialButton;
