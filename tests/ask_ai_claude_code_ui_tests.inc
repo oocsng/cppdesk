@@ -122,25 +122,20 @@ void testCodeAsks() {
         AskBench s(5644, "session_view", false);
         s.ai->codeOffered = true;
         s.ai->tellCode();
-        TEST_ASSERT(s.click("sess_ask"));
-        if (help) {
-            s.b.app->openHelp();
-            s.type("why so?");
-        }
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_menu") && drawsText(s.b.settle(), "Using Claude Code with your own account") && !s.b.has("askm_usage"));
+        tourKey(s.b, VK_ESCAPE);
         std::string ops = s.tick();
-        TEST_ASSERT(drawsText(ops, "Using Claude Code with your own account") && !s.b.has("ask_plan_usage") && !s.b.has("help_plan_usage"));
-        TEST_ASSERT(help ? s.click("help_ask") : !s.ask("why so?"));
+        TEST_ASSERT(help ? askFromHelp(s.b, "why so?") : !s.ask("why so?"));
         TEST_ASSERT(s.ai->asked.empty() && s.b.settle().find("under your own Claude Code sign-in") != std::string::npos);
         AskBench::sayAll(s.b);
         s.b.settle();
-        TEST_ASSERT(help ? s.click("help_ask") : s.click("ask_send"));
+        TEST_ASSERT(s.click("ask_send"));
         TEST_ASSERT(s.ai->asked.size() == 1);
         // Another account than before: nothing was sent, and the question is still there to be sent again
         s.ai->say("", true, AiFail::SendAgain);
         ops = s.tick();
         TEST_ASSERT(!s.ai->busy && drawsPart(ops, "Nothing was sent yet") && drawsPart(ops, "why so?"));
-        TEST_ASSERT(!s.b.has("ask_sign_in") && !s.b.has("help_ask_sign_in") && !s.b.has("ask_usage"));
-        if (help) continue;
+        TEST_ASSERT(!s.b.has("ask_sign_in") && !s.b.has("ask_usage"));
         TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "why so?");
         s.ai->say("", true, AiFail::Program);
         s.tick();
@@ -152,7 +147,7 @@ void testCodeAsks() {
 const char* const kCodeLongWho = "an API key that is paid for every question (ANTHROPIC_API_KEY), a.long.name.of.somebody@a-long-company-name.example.com, with another address set: "
                                  "gateway.a-long-company-name.example.com:8443, bedrock-gateway.a-long-company-name.example.com:8443, with paid credits after its limit";
 
-// The words before the second Send, in the narrow panel and in Help: beside nothing, and all of them can be read by scrolling
+// The words before the second Send, in the narrow panel: beside nothing, and all of them can be read by scrolling
 void testCodeAgainFits() {
     const std::string say = cppdesk::ai::sendAgainText(kCodeLongWho);
     struct Place { UiRect words, view; };
@@ -169,8 +164,7 @@ void testCodeAgainFits() {
         return p;
     };
     for (const auto& [w, h] : { std::pair{ 900.0f, 600.0f }, { 1280.0f, 800.0f } }) {
-        for (const int where : { 0, 1, 2 }) {   // the panel, the panel with a picture and an earlier answer, which leave the least room, and Help
-            const bool help = where == 2;
+        for (const bool full : { false, true }) {   // full: with a picture and an earlier answer, which leave the least room
             AskBench s(5647);
             s.ai->codeOffered = true;
             s.ai->tellCode();
@@ -184,21 +178,14 @@ void testCodeAgainFits() {
                 s.b.shell.clock += 1000;   // nobody presses the next thing at once
                 return find(wide.serialize());
             };
-            if (help) {
-                s.b.app->openHelp();
-                s.type("why so?");
+            TEST_ASSERT(s.click("sess_deskpal"));
+            if (full) {
+                TEST_ASSERT(s.ask("And before?"));
+                s.ai->say(longText(), true);
                 draw();
-                TEST_ASSERT(s.click("help_ask"));
-            } else {
-                TEST_ASSERT(s.click("sess_ask"));
-                if (where == 1) {
-                    TEST_ASSERT(s.ask("And before?"));
-                    s.ai->say(longText(), true);
-                    draw();
-                    TEST_ASSERT(s.click("ask_what_screen"));
-                }
-                TEST_ASSERT(s.ask("why so?"));
+                TEST_ASSERT(addToAsk(s.b, "screen"));
             }
+            TEST_ASSERT(s.ask("why so?"));
             s.ai->say("", true, AiFail::SendAgain);
             s.ai->updates.back().say = say;
             draw();
@@ -206,7 +193,7 @@ void testCodeAgainFits() {
             const float high = wide.measureTextBlock(say, ui::FontRole::Tooltip, p.words.width()).y;
             TEST_ASSERT(p.words.width() > 100.0f && p.words.left >= p.view.left && p.words.right <= p.view.right && p.view.left >= 0.0f && p.view.right <= w && p.words.height() >= high);
             TEST_ASSERT(p.words.top >= p.view.top - 0.5f && p.view.height() > 40.0f && p.view.bottom <= h);   // whose account it is stands where one looks
-            const auto send = s.b.app->regionRect(help ? "help_ask" : "ask_send");
+            const auto send = s.b.app->regionRect("ask_send");
             TEST_ASSERT(send && send->left >= 0.0f && send->right <= w && send->top >= p.view.bottom - 0.5f && send->bottom <= h);
             for (int i = 0; i < 40; ++i) s.b.app->onWheel(0.0f, -120.0f, (p.view.left + p.view.right) * 0.5f, (p.view.top + p.view.bottom) * 0.5f);
             p = draw();

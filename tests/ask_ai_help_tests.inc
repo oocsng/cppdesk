@@ -5,7 +5,7 @@
 namespace {
 
 const char* const kHelpPrompt = "What are you looking for?";
-const char* const kHelpNothing = "Nothing found. Try another word or read the guide.";
+const char* const kHelpNothing = "Nothing found. Try another word, read the guide or ask Deskpal.";
 
 void helpOpen(UiBench& b, const std::string& typed = "") {
     b.app->openHelp();
@@ -28,7 +28,7 @@ void testHelpSearch() {
         { "where is my id", "my_id" }, { "share a file", "send_file" }, { "change my name", "profile" }, { "not working", "test_connection" },
         { "help", "tutorial" }, { "bigger", "text_size" }, { "laggy", "quality" }, { "lagging", "quality" },
         { "exit", "end" }, { "logout", "end" }, { "log out", "end" }, { "sync", "sync" }, { "shared folder", "sync_folder" }, { "tray", "tray" }, { "api key", "ai_helper" }, { "claude", "ai_helper" },
-        { "ask ai", "ask_ai" }, { "explain an error", "ask_ai" }, { "ask about the other computer", "ask_ai" } };
+        { "ask ai", "ask_ai" }, { "deskpal", "ask_ai" }, { "explain an error", "ask_ai" }, { "ask about the other computer", "ask_ai" } };
     for (const auto& c : cases) {
         const auto found = findPlaces(c.typed);
         const bool right = !found.empty() && found.front()->id == c.first;
@@ -70,8 +70,7 @@ void testHelpPanel() {
     b.app->onText("qwxzv");
     ops = b.settle();
     TEST_ASSERT(drawsText(ops, kHelpNothing) && !drawsText(ops, "Show me"));
-    tourKey(b, VK_RETURN);   // nothing chosen: Enter does nothing
-    TEST_ASSERT(b.shell.openedUrls.empty() && drawsText(b.settle(), kHelpNothing));
+    TEST_ASSERT(b.shell.openedUrls.empty());
     TEST_ASSERT(b.click("help_guide") && b.shell.openedUrls.size() == 1 && !drawsText(b.settle(), kHelpPrompt));
 
     // It starts empty each time, and closes with its cross, beside it, and with Esc
@@ -112,8 +111,9 @@ void testHelpKeys() {
     tourKey(b, VK_RETURN);
     TEST_ASSERT(!placeShown(b) && !drawsText(b.settle(), "Done"));
 
-    helpOpen(b, "sound");   // the guide comes after the last one
+    helpOpen(b, "sound");   // the guide comes after the last one, and "Ask Deskpal" after the guide
     for (int i = 0; i < 10; ++i) tourKey(b, VK_DOWN);
+    tourKey(b, VK_UP);
     tourKey(b, VK_RETURN);
     TEST_ASSERT(b.shell.openedUrls.size() == 1 && !placeShown(b));
 

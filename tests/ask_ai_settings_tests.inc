@@ -74,7 +74,7 @@ void testAiTick() {
     TEST_ASSERT(!ai->isBlocked && b.app->aiReady());
 
     b.app->openAiSettings();
-    TEST_ASSERT(b.app->activeTabForTest() == ActiveTab::Settings && drawsText(b.settle(), "AI helper"));
+    TEST_ASSERT(b.app->activeTabForTest() == ActiveTab::Settings && drawsText(b.settle(), "Deskpal"));
 }
 
 void testAiNotesSeen() {

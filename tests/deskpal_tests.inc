@@ -1,0 +1,331 @@
+// Deskpal, the panel beside the content: its place, its buttons, and what a click or a key in it does.
+
+// Whether every control but the panel's and the window's own ends left of the panel
+bool staysBeside(const UiBench& b, float edge) {
+    for (const ClickRegion& c : b.app->regionsForTest())
+        if (!c.id.starts_with("deskpal_") && !c.id.starts_with("ask_") && !c.id.starts_with("field_ask_") && !c.id.starts_with("win_") && c.rect.right > edge + 0.01f) {
+            std::cerr << "  " << c.id << " ends at " << c.rect.right << "\n";
+            return false;
+        }
+    return true;
+}
+
+void testDeskpalPlace() {
+    UiBench b(5801, "dashboard");
+    TEST_ASSERT(!b.app->panelOpen() && b.app->contentWidth() == 1280.0f);
+    b.shell.widens = true;
+    b.app->togglePanel();
+    TEST_ASSERT(b.app->panelOpen() && b.shell.widened == std::vector<float>{ 384.0f });
+    b.settle();
+    TEST_ASSERT(b.app->contentWidth() == 896.0f && staysBeside(b, 896.0f));
+    TEST_ASSERT(b.openSettings());
+    b.settle();
+    TEST_ASSERT(staysBeside(b, 896.0f));
+    b.w = 700.0f;   // never more than 48 percent
+    b.settle();
+    TEST_ASSERT(std::abs(b.app->contentWidth() - 364.0f) < 0.01f);
+    b.w = 1280.0f;
+    b.settle();
+
+    // Closing gives the width back. Where the window cannot do it now (it was maximized), it is done when it can.
+    b.shell.widens = false;
+    b.app->togglePanel();
+    TEST_ASSERT(!b.app->panelOpen() && b.app->contentWidth() == 1280.0f && b.shell.widened.back() == -384.0f);
+    b.shell.widens = true;
+    b.app->onTick();
+    const size_t calls = b.shell.widened.size();
+    TEST_ASSERT(b.shell.widened.back() == -384.0f);
+    b.app->onTick();
+    TEST_ASSERT(b.shell.widened.size() == calls);
+    b.shell.widens = false;   // a window that did not get wider is not made narrower
+    b.app->togglePanel();
+    b.app->togglePanel();
+    TEST_ASSERT(b.shell.widened.size() == calls + 1 && b.shell.widened.back() == 384.0f);
+
+    // The window's own buttons stay in its corner, over the panel; beside them it still drags
+    b.shell.ownFrame = true;
+    b.app->togglePanel();
+    b.settle();
+    TEST_ASSERT(b.app->regionRect("win_close") && b.app->regionRect("win_close")->right == 1280.0f && staysBeside(b, 896.0f));
+    TEST_ASSERT(b.app->windowAreaAt(1000.0f, 20.0f) == ui::WindowArea::Caption && b.app->windowAreaAt(1270.0f, 20.0f) == ui::WindowArea::Close);
+    TEST_ASSERT(b.app->windowAreaAt(1000.0f, 60.0f) == ui::WindowArea::Client);
+}
+
+// With the panel open the picture is scaled into what is left, and a click lands where it is seen
+void testDeskpalPicture() {
+    UiSession s(5802);
+    s.b.net->injectViewerFrameForTest(flat(640, 480, 90, 60, 30), 640, 480);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    tourKey(s.b, VK_F8);   // take control: a session with this PC starts as view only
+    s.b.app->togglePanel();
+    s.b.settle();
+    TEST_ASSERT(staysBeside(s.b, 896.0f));
+    inputAt(s.host, 300);
+
+    auto button = [&](bool down, float x, float y) {
+        s.b.moveTo(x, y);
+        s.b.app->onMouseButton(MouseButtonId::Left, down, x, y);
+        return s.host.waitFor(PacketType::INPUT_MOUSE_BUTTON, 3000, [&](const std::vector<uint8_t>& p) {
+            float at[2]{};
+            if (p.size() < 10 || (p[1] != 0) != down) return false;
+            std::memcpy(at, p.data() + 2, sizeof(at));
+            return !down || (std::abs(at[0] - x / 896.0f) < 0.001f && std::abs(at[1] - (y - 86.0f) / 672.0f) < 0.001f);   // 640x480, 1.4 times as large, in the middle
+        });
+    };
+    TEST_ASSERT(button(true, 895.0f, 400.0f) && button(false, 895.0f, 400.0f));
+    TEST_ASSERT(button(true, 448.0f, 100.0f));
+    TEST_ASSERT(button(false, 1000.0f, 400.0f));   // let go over the panel: over there it is let go too
+    inputAt(s.host, 300);
+
+    for (float x : { 897.0f, 1000.0f, 1279.0f }) {
+        s.b.shell.clock += 100;
+        s.b.moveTo(x, 700.0f);
+        s.b.app->onWheel(0.0f, 120.0f, x, 700.0f);
+        for (MouseButtonId btn : { MouseButtonId::Left, MouseButtonId::Right, MouseButtonId::Middle }) {
+            s.b.app->onMouseButton(btn, true, x, 700.0f);
+            s.b.app->onMouseButton(btn, false, x, 700.0f);
+        }
+        s.b.settle();
+    }
+    TEST_ASSERT(inputAt(s.host, 300) == 0);
+}
+
+// The same button at home, in Settings, with the sidebar folded, in a session and in full screen; it opens and closes
+void testDeskpalButtons() {
+    for (const char* state : { "home_desks", "settings_about", "sidebar_collapsed", "session_view", "session_fullscreen", "sessions_empty" }) {
+        UiBench b(5803, state);
+        const std::string id = std::string(state).starts_with("session_") ? "sess_deskpal" : "side_deskpal";
+        TEST_ASSERT(b.has(id) && !b.has("sess_ask") && !b.app->panelOpen());
+        const auto at = b.app->regionRect(id);
+        TEST_ASSERT(at && at->left >= 0.0f && at->width() >= 30.0f && at->height() >= 30.0f && at->bottom <= 90.0f);
+        TEST_ASSERT(b.click(id) && b.app->panelOpen());
+        const std::string ops = b.settle();
+        TEST_ASSERT(b.has("ask_close") && drawsText(ops, "Deskpal") && drawsText(ops, "How can I help, Jane?"));   // also without a service for an AI
+        TEST_ASSERT(b.has("ask_show_connect") == (id == "side_deskpal"));
+        TEST_ASSERT(b.click(id) && !b.app->panelOpen());
+        b.settle();
+        TEST_ASSERT(b.click(id));
+        b.settle();
+        TEST_ASSERT(b.click("ask_close") && !b.app->panelOpen());
+    }
+    UiBench b(5803, "session_view");
+    b.click("sess_more");
+    b.settle();
+    TEST_ASSERT(b.has("sess_taskmgr") && !b.has("sess_ask_ai"));
+
+    // Nothing connected: Claude or ChatGPT, then Connect, which leads to Settings
+    AskBench s(5804);
+    s.ai->setups[0].saved = s.ai->setups[1].saved = false;
+    TEST_ASSERT(s.click("sess_deskpal") && s.b.has("ask_pick_claude") && s.b.has("ask_pick_openai") && !s.b.has("field_ask_question") && !s.b.has("ask_menu"));
+    s.type("lost");
+    TEST_ASSERT(s.click("ask_pick_claude") && s.click("ask_connect"));
+    TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && drawsText(s.b.settle(), "Claude") && s.b.has("sett_ai_claude") && s.ai->asked.empty());
+    s.ai->setups[1].saved = true;
+    s.ai->chosen.maker = Maker::Claude;
+    TEST_ASSERT(!drawsPart(s.tick(), "lost") && s.b.has("field_ask_question"));
+}
+
+void testDeskpalGreeting() {
+    const auto greets = [](const std::string& name) {
+        UiBench b(5805, "home_desks");
+        AppSettings set = b.id.settings();
+        set.displayName = name;
+        b.id.updateSettings(set);
+        b.click("side_deskpal");
+        const std::string ops = b.settle();
+        const size_t at = ops.find("|How can I help"), end = ops.find('\n', at);
+        TEST_ASSERT(at != std::string::npos && ops.find(b.id.hostname(), at) == std::string::npos);
+        return at == std::string::npos ? std::string() : ops.substr(at + 1, end - at - 1);
+    };
+    TEST_ASSERT(greets("Jane") == "How can I help, Jane?" && greets("") == "How can I help you?");
+    const std::string cut = greets("Maximiliane Wolkenstein-Hohenfels");   // the name gives way, never the sentence
+    ui::RecordingCanvas rc;
+    TEST_ASSERT(cut.starts_with("How can I help, Max") && cut.ends_with("\xE2\x80\xA6?") && rc.measureTextWidth(cut, ui::FontRole::Title) <= 336.0f);
+}
+
+// At home the talk is about CppDesk, in a session about the other computer, and neither sees the other
+void testDeskpalTalks() {
+    AskBench s(5806);
+    TEST_ASSERT(s.click("sess_deskpal") && s.b.has("ask_plus") && s.click("ask_row_0"));
+    TEST_ASSERT(drawsText(s.b.settle(), "Explain what I see") && s.ai->asked.empty() && s.click("ask_send") && s.ai->asked.size() == 1);
+    TEST_ASSERT(s.ai->asked[0].subject == cppdesk::ai::Subject::OtherComputer && s.ai->asked[0].appFacts.empty());
+    TEST_ASSERT(drawsText(s.b.settle(), "Answering"));
+    s.answer("A desktop.");
+    s.type("Half a thought");
+    s.b.app->switchTabForTest(ActiveTab::Dashboard);
+    std::string ops = s.b.settle();
+    TEST_ASSERT(s.b.app->panelOpen() && !drawsPart(ops, "A desktop.") && !drawsPart(ops, "Half a thought") && !s.b.has("ask_plus") && s.b.has("ask_show_send_file"));
+    TEST_ASSERT(s.ask("How do I send a file?") && s.ai->asked.back().subject == cppdesk::ai::Subject::CppDesk && s.ai->asked.back().turns.size() == 1);
+    ops = s.answer("Open Files. [send_file]");
+    TEST_ASSERT(drawsText(ops, "Open Files. \"Send a file\"") && s.b.has("ask_show_send_file") && !s.b.has("ask_note_0"));
+    s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+    ops = s.b.settle();
+    TEST_ASSERT(drawsPart(ops, "A desktop.") && drawsPart(ops, "Half a thought") && !drawsPart(ops, "Open Files."));
+}
+
+// The keys go where the person clicked last
+void testDeskpalKeys() {
+    UiSession s(5807);
+    FakeAiService* ai = giveAi(s.b);
+    ai->setups[0].saved = true;
+    AskBench::sayAll(s.b);
+    s.b.net->injectViewerFrameForTest(flat(640, 480, 90, 60, 30), 640, 480);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    tourKey(s.b, VK_F8);
+    const auto key = [&](uint16_t vk) {   // how many of them reach the other computer
+        inputAt(s.host, 200);
+        tourKey(s.b, vk);
+        s.b.settle();
+        return inputAt(s.host, 300);
+    };
+    const auto press = [&](float x, float y) {
+        s.b.moveTo(x, y);
+        s.b.app->onMouseButton(MouseButtonId::Left, true, x, y);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+        s.b.settle();
+    };
+    TEST_ASSERT(key('X') == 2);
+    s.b.app->onKey(KeyEvent{ VK_SHIFT, 0, true, false });
+    TEST_ASSERT(s.b.click("sess_deskpal"));   // it has the keyboard at once, and nothing stays pressed over there
+    TEST_ASSERT(s.host.waitFor(PacketType::INPUT_KEY_EVENT, 3000, [](const std::vector<uint8_t>&) { return true; }));
+    s.b.settle();
+    TEST_ASSERT(key('X') == 0);
+    s.b.app->onText("mine");
+    TEST_ASSERT(drawsText(s.b.settle(), "mine"));
+    for (int i = 0; i < 12; ++i) TEST_ASSERT(key(VK_TAB) == 0);   // Tab stays in it
+    press(500.0f, 400.0f);
+    TEST_ASSERT(key('X') == 2 && s.b.app->panelOpen());
+    s.b.app->onText("not mine");
+    TEST_ASSERT(!drawsPart(s.b.settle(), "not mine"));
+    press(1100.0f, 60.0f);   // anywhere in the panel
+    TEST_ASSERT(key('X') == 0);
+    TEST_ASSERT(s.b.click("ask_plus"));
+    s.b.settle();
+    TEST_ASSERT(s.b.has("askm_screen") && key(VK_ESCAPE) == 0 && !s.b.has("askm_screen") && key('X') == 0);
+    TEST_ASSERT(key(VK_ESCAPE) == 0 && s.b.app->panelOpen() && key('X') == 2);   // back to the picture; the session goes on
+    TEST_ASSERT(s.b.net->viewerStats().state == ViewerConnectionState::Connected);
+
+    // Pages that have keys of their own
+    AskBench h(5808, "home_desks");
+    TEST_ASSERT(h.click("side_deskpal"));
+    for (int i = 0; i < 20; ++i) {
+        tourKey(h.b, i % 2 ? VK_TAB : VK_DOWN);
+        if (i % 2) h.b.app->onText("\t");
+        h.b.settle();
+        TEST_ASSERT(h.b.app->askFocusForTest().starts_with("ask_") || h.b.app->isTextInputFocused());
+    }
+    TEST_ASSERT(h.click("field_ask_question"));
+    h.type("Kept");
+    tourKey(h.b, VK_ESCAPE);
+    TEST_ASSERT(h.b.app->panelOpen() && !h.b.app->isTextInputFocused() && drawsText(h.b.settle(), "Kept"));
+    h.type("lost");
+    TEST_ASSERT(!drawsPart(h.b.settle(), "lost"));
+}
+
+void testDeskpalMenus() {
+    AskBench s(5809);
+    s.ai->offered = true;
+    s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
+    const struct { Maker maker; Way way; const char *name, *who; } uses[] = {
+        { Maker::OpenAI, Way::Key, "OpenAI", "Using OpenAI with your API key" }, { Maker::OpenAI, Way::Account, "ChatGPT", "Using your ChatGPT plan" },
+        { Maker::Claude, Way::Key, "Claude", "Using Claude with your API key" } };
+    TEST_ASSERT(s.click("sess_deskpal"));
+    for (const auto& u : uses) {
+        s.ai->chosen.maker = u.maker;
+        s.ai->chosen.way = u.way;
+        TEST_ASSERT(drawsText(s.tick(), u.name) && s.click("ask_menu") && drawsText(s.b.settle(), u.who));
+        for (const char* id : { "askm_new", "askm_change", "askm_disconnect", "askm_settings" }) TEST_ASSERT(s.b.has(id));
+        TEST_ASSERT(s.b.has("askm_usage") == (u.way == Way::Account));
+        tourKey(s.b, VK_ESCAPE);
+        s.b.settle();
+    }
+    TEST_ASSERT(s.ask("Why?"));
+    s.answer("So.");
+    TEST_ASSERT(s.click("ask_menu") && s.click("askm_new"));
+    TEST_ASSERT(!drawsPart(s.tick(), "So.") && s.ask("And?") && s.ai->asked.back().turns.size() == 1);
+
+    // The key counts, the plan does not
+    s.ai->used = { 12, 3000, 400 };
+    TEST_ASSERT(s.click("ask_model") && drawsPart(s.b.settle(), "12 questions, 3400 tokens since CppDesk was started"));
+    TEST_ASSERT(s.click("askm_model_model-b") && s.ai->chosen.claudeModel == "model-b" && drawsText(s.b.settle(), "Model B"));
+
+    // Disconnect asks first
+    TEST_ASSERT(s.click("ask_menu") && s.click("askm_disconnect") && s.ai->setups[1].saved && s.b.has("askm_cancel"));
+    TEST_ASSERT(s.click("askm_cancel") && s.ai->setups[1].saved);
+    TEST_ASSERT(s.click("ask_menu") && s.click("askm_disconnect") && s.click("askm_yes") && !s.ai->setups[1].saved);
+
+    TEST_ASSERT(s.click("ask_menu") || s.b.has("ask_connect"));
+}
+
+// In the middle before the first question, at the bottom after it; at once with Reduce motion
+void testDeskpalBox() {
+    for (const bool reduce : { false, true }) {
+        AskBench s(5810);
+        tourSettings(s.b.id, [&](AppSettings& a) { a.reduceMotion = reduce ? 1 : 2; });
+        TEST_ASSERT(s.click("sess_deskpal"));
+        const float empty = s.b.app->regionRect("ask_send")->bottom;
+        TEST_ASSERT(empty < 600.0f && s.click("field_ask_question"));
+        s.type("Why?");
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.frame();
+        s.b.frame();
+        const float soon = s.b.app->regionRect("ask_stop")->bottom;
+        s.b.settle();
+        const float down = s.b.app->regionRect("ask_stop")->bottom;
+        TEST_ASSERT(down > 760.0f && down < 800.0f && (reduce ? soon == down : soon > empty && soon < down - 20.0f));
+        // A long question gets a third of the panel and no more
+        s.answer("So.");
+        s.type(longText());
+        TEST_ASSERT(s.b.app->regionRect("field_ask_question")->height() > 200.0f && s.b.app->regionRect("field_ask_question")->height() < 290.0f);
+    }
+}
+
+// From Help the words come along; nothing is sent, and a key among them is taken out
+void testDeskpalFromHelp() {
+    AskBench s(5811, "home_desks");
+    helpOpen(s.b, std::string("why is it slow ") + kAskKey);
+    TEST_ASSERT(s.click("help_ask") && s.b.app->panelOpen() && s.ai->asked.empty());
+    std::string ops = s.b.settle();
+    TEST_ASSERT(!s.b.has("help_close") && drawsText(ops, "why is it slow [key removed]") && drawsText(ops, "A key was taken out of the text."));
+    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 1);
+    s.answer("Because.");
+    s.type("My draft");
+    helpOpen(s.b, "and now?");
+    TEST_ASSERT(s.click("help_ask") && drawsPart(s.b.settle(), "My draft") && drawsPart(s.b.settle(), "and now?"));   // added, not in its place
+
+    UiBench b(5811, "home_desks");   // without an AI it leads to the choice of one
+    giveAi(b);
+    helpOpen(b, "send a file");
+    TEST_ASSERT(b.click("help_ask"));
+    b.settle();
+    TEST_ASSERT(b.has("ask_connect") && b.has("ask_show_send_file") && b.click("ask_show_send_file"));
+    ops = b.settle();
+    TEST_ASSERT(placeShown(b) && drawsText(ops, "Choose this") && !overlaps(b.app->tourBoxForTest(), b.app->tourTarget()));
+}
+
+// Somebody is connected to this PC: one line, and nothing to press but the way out
+void testDeskpalVisitor() {
+    for (const char* state : { "home_desks", "session_view" }) {
+        AskBench s(5812, state);
+        TEST_ASSERT(s.click(s.b.has("sess_deskpal") ? "sess_deskpal" : "side_deskpal") && s.ask("Secret?"));
+        s.b.app->showGuestForTest("Someone");
+        const std::string ops = s.tick();
+        TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "Secret?") && !drawsPart(ops, "How can I help"));
+        for (const ClickRegion& c : s.b.app->regionsForTest()) TEST_ASSERT(!c.id.starts_with("field_ask_") && (!c.id.starts_with("ask_") || c.id == "ask_close"));
+    }
+}
+
+void testDeskpal() {
+    testDeskpalPlace();
+    testDeskpalPicture();
+    testDeskpalButtons();
+    testDeskpalGreeting();
+    testDeskpalTalks();
+    testDeskpalKeys();
+    testDeskpalMenus();
+    testDeskpalBox();
+    testDeskpalFromHelp();
+    testDeskpalVisitor();
+}

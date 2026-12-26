@@ -85,8 +85,8 @@ const std::vector<HelpPlace>& helpPlaces() {
           { "recording", "video", "capture", "film" }, session, none, "More", { "sess_record" }, true },
         { "rewind", "Go back a minute", "Shows again what just happened on the screen.",
           { "rewind", "replay", "missed", "earlier" }, session, none, "More", { "sess_rewind" }, true },
-        { "ask_ai", "Ask AI about the other computer", "Show it a part of the screen and ask what it means.",
-          { "ai", "error", "explain", "question", "assistant" }, session, none, "More", { "sess_ask_ai" }, true },
+        { "ask_ai", std::string("Ask ") + ai::kDeskpal + " about the other computer", "Show it a part of the screen and ask what it means.",
+          { "ai", "error", "explain", "question", "assistant" }, session, none, "", { "sess_deskpal" }, true },
 
         // Settings
         { "profile", "Your name and picture", "Others see both when you connect with them.",
@@ -138,8 +138,8 @@ const std::vector<HelpPlace>& helpPlaces() {
           { "internet", "problem", "check", "fail", "trouble", "not", "work", "working" }, sett, P::Network, "", { "sett_ping_btn" }, false },
         { "glide", "Move the mouse to another computer", "Glide: push the pointer past the edge of the screen.",
           { "glide", "pointer", "cursor" }, sett, P::Glide, "", { "sett_page_glide" }, false },
-        { "ai_helper", "AI helper", "Add your OpenAI or Claude key to ask an AI.",
-          { "ai", "openai", "claude", "chatgpt", "gpt", "api", "key", "assistant", "ask", "question" }, sett, P::AiHelper, "", { "sett_page_ai" }, false },
+        { "ai_helper", std::string("Set up ") + ai::kDeskpal, "Add your OpenAI or Claude key, so it can answer.",
+          { "ai", "openai", "claude", "chatgpt", "gpt", "api", "key", "ai helper", "assistant", "ask", "question" }, sett, P::AiHelper, "", { "sett_page_ai" }, false },
 #ifdef _WIN32   // these settings exist only there
         { "lock", "Lock this computer after a session", "Locks the screen when the other person leaves.",
           { "locked", "disconnect" }, sett, P::Access, "Incoming connections", { "sett_lock_disc" }, false },

@@ -9371,6 +9371,9 @@ public:
     bool service = true, elevation = true, shortcut = true, actionCenter = true, tray = true, sessionLock = true;
     bool hostPermsCap = false, ownFrame = false, maximized = false;
     bool windowMaximized() const override { return maximized; }
+    bool widens = false;   // whether the window can get wider or narrower now
+    std::vector<float> widened;
+    bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
     ui::HostPermissionStatus hostPerms;
     std::vector<ui::HostPermission> requestedPerms, openedPerms;
     ui::HostPermissionStatus hostPermissions() const override { return hostPerms; }
@@ -13445,6 +13448,7 @@ void testOsAssignedPorts() {
 #include "ask_ai_panel_tests.inc"
 #include "deskpal_window_tests.inc"
 #include "ask_ai_claude_code_ui_tests.inc"
+#include "deskpal_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14340,6 +14344,7 @@ int main(int argc, char** argv) {
         testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
         testAskAiPanel(); std::cout << "Ask AI panel tests done\n" << std::flush;
         testDeskpalWindow(); std::cout << "Deskpal window and picture tests done\n" << std::flush;
+        testDeskpal(); std::cout << "Deskpal tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
