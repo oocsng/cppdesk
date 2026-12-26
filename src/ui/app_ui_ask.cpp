@@ -79,8 +79,13 @@ template <class F> void eachPlace(const std::string& text, F found) {
 
 // Every state picture of the page needs an AI that is set up; this one asks nobody
 struct SnapshotAi : ai::AiService {
-    bool ready() const override { return true; }
-    ai::AiChoice choice() const override { return {}; }
+    bool usable = true, plan = false;
+    bool ready() const override { return usable; }
+    ai::AiChoice choice() const override {
+        ai::AiChoice c;
+        if (plan) c.way = ai::Way::Account;
+        return c;
+    }
     void choose(const ai::AiChoice&) override {}
     bool testKey(ai::Maker, ai::Secret, bool) override { return false; }
     void stopTest(ai::Maker) override {}
@@ -137,7 +142,7 @@ void AppUi::toggleAsk() {
     if (askOpen()) {
         showFileDrawer_ = false;
         focusedField_ = FocusedField::RemoteCanvas;   // not a box out of sight
-    } else if (!ai_->ready()) {
+    } else if (const AskTalk* t = sessionTalk(); !ai_->ready() && !(t && t->fix == AskFix::SignIn)) {
         openAiSettings();
     } else {
         if (focusedField_ == FocusedField::RemoteCanvas) network_.sendReleaseAllModifiers();   // the key-ups go to the question from here
@@ -179,7 +184,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     }
     t.notes = false;
     t.say.clear();
-    t.toSettings = false;
+    t.fix = AskFix::None;
 
     AskTurn turn;
     if (again) {
@@ -288,8 +293,8 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     if (u.fail == ai::AiFail::None || (u.fail == ai::AiFail::Stopped && !u.unfinished)) return;
     t.say = u.say;
     if (u.fail == ai::AiFail::Stopped) return;   // it was read up to here
-    t.toSettings = u.fail == ai::AiFail::KeyWrong || u.fail == ai::AiFail::KeyNoRight || u.fail == ai::AiFail::SignInAgain ||
-                   u.fail == ai::AiFail::ModelGone || u.fail == ai::AiFail::NotAvailable;
+    t.fix = u.fail == ai::AiFail::SignInAgain ? AskFix::SignIn : u.fail == ai::AiFail::PlanLimit ? AskFix::Usage
+          : u.fail == ai::AiFail::KeyWrong || u.fail == ai::AiFail::KeyNoRight || u.fail == ai::AiFail::ModelGone || u.fail == ai::AiFail::NotAvailable ? AskFix::Settings : AskFix::None;
     t.follow = false;
     t.scroll = 1.0e6f;   // what went wrong stands at the end
 }
@@ -315,7 +320,12 @@ void AppUi::askTick() {
     }
     const uint32_t active = sessionTabs_.activeTabId();
     std::vector<uint32_t> gone;
-    for (const auto& [key, t] : askTalks_) {
+    for (auto& [key, t] : askTalks_) {
+        if (t.fix == AskFix::SignIn && ai_->ready()) {   // signed in again, or another AI was chosen
+            t.fix = AskFix::None;
+            t.say.clear();
+            shell_->invalidate();
+        }
         if (key == kHelpTalk) continue;
         if (!sessionTabs_.getTab(key) || (key == active && ended)) gone.push_back(key);
         else if (key != active) stopAsk(key);
@@ -665,15 +675,32 @@ float AppUi::drawAskNotes(const std::vector<std::string>& lines, const UiRect& a
     return y;
 }
 
+AppUi::MenuEntry AppUi::askFixButton(AskFix fix) {
+    if (fix == AskFix::Usage) return { "usage", "Manage usage", false, [this]() { openPlanUsage(); } };
+    if (fix == AskFix::SignIn) return { "sign_in", "Sign in again", false, [this]() {
+        openAiSettings();   // "Is this you?" is asked there
+        startChatGpt(false);
+    } };
+    return { "settings", "Open Settings", false, [this]() { openAiSettings(); } };
+}
+
+void AppUi::drawAskWho(const std::string& usageId, const UiRect& r) {
+    if (!aiReady()) return;   // nobody gets it
+    const bool openAi = ai_->maker() == ai::Maker::OpenAI, plan = openAi && ai_->way() == ai::Way::Account && ai_->signInOffered();   // not offered: the key is used, whatever the settings say
+    const float w = plan ? std::ceil(canvas_->measureTextWidth("Manage usage", ui::FontRole::Small)) + 20.0f : 0.0f;
+    drawText(plan ? "Using your ChatGPT plan" : openAi ? "Using OpenAI with your API key" : "Using Claude with your API key", { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    if (plan) drawButton(usageId, { r.right - w, r.top, r.right, r.bottom }, "Manage usage", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() { openPlanUsage(); }, ui::FontRole::Small);
+}
+
 // The questions and answers so far, inside view
 void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
     const float w = view.width();
     const auto high = [&](const std::string& s, float width) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, width).y; };
     const auto words = [&](const std::string& s, const UiRect& r, ui::Color c) { drawText(s, { r.left, r.top, r.right, r.bottom + 2.0f }, ui::FontRole::Tooltip, c, ui::HAlign::Leading, ui::VAlign::Top); };
-    const auto button = [&](const std::string& id, float x, float y, const std::string& label, std::function<void()> act) {
+    const auto button = [&](const std::string& id, float x, float y, const std::string& label, std::function<void()> act, bool main = false) {
         const UiRect r = { x, y, x + std::ceil(canvas_->measureTextWidth(label, ui::FontRole::Small)) + 20.0f, y + 26.0f };
         const bool seen = r.top >= view.top && r.bottom <= view.bottom;   // not over what is above or below the talk
-        drawButton(id, r, label, COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, seen ? act : std::function<void()>(), ui::FontRole::Small);
+        drawButton(id, r, label, main ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, main ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV, main ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY, 7.0f, seen ? act : std::function<void()>(), ui::FontRole::Small);
         if (!seen) clickRegions_.push_back({ { -1.0e4f, r.top, -1.0e4f, r.bottom }, id, act, false });   // for Tab, which brings it into view
         return r.right + 6.0f;
     };
@@ -736,8 +763,9 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         words(t.say, { view.left, y, view.right, y + h }, COL_DANGER_TEXT);
         y += h + 8.0f;
     }
-    if (t.toSettings) {
-        button("ask_settings", view.left, y, "Open Settings", [this]() { openAiSettings(); });
+    if (t.fix != AskFix::None) {
+        const MenuEntry fix = askFixButton(t.fix);
+        button("ask_" + fix.id, view.left, y, fix.label, fix.act, t.fix == AskFix::Usage);
         y += 34.0f;
     }
     t.maxScroll = std::max(lastTop - start, y - start - view.height());   // the last question can always stand at the top, so it stays there when the view gets shorter
@@ -749,8 +777,9 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
 }
 
 void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
-    const bool set = ai_ && ai_->ready(), ended = askEnded();
+    const bool ended = askEnded();
     AskTalk* talk = activeTab_ == ActiveTab::RemoteSession && !askLocked() && !ended ? sessionTalk() : nullptr;
+    const bool set = ai_ && (ai_->ready() || (talk && talk->fix == AskFix::SignIn));   // what was written stays to be seen when the sign-in has ended
     if (!talk || !set) {
         releaseImage(askImage_);
         const std::string s = askLocked() ? kGuestLine : !set ? "Set up an AI in Settings first."
@@ -789,7 +818,7 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
         const bool making = askMakingTalk_ == t.number, waiting = t.details && t.detailsText.empty();
         const bool canSend = !t.notes && aiReady() && !blank(t.question) && !making && !waiting;
         drawText(kCheckLine, { x, bottom - 16.0f, rx, bottom + 2.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
-        const UiRect box = { x, bottom - 86.0f, rx - 74.0f, bottom - 24.0f };
+        const UiRect box = { x, bottom - 112.0f, rx - 74.0f, bottom - 50.0f };
 
         std::vector<std::pair<std::string, ui::Color>> hints;
         if (t.running && focusedField_ == FocusedField::AiMessage) focusedField_ = FocusedField::AiQuestion;   // its box is away until the answer is there
@@ -896,6 +925,7 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
         }, ui::FontRole::Small);
         else drawButton("ask_send", go, "Send", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
                    canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED, 8.0f, [this, key]() { sendTyped(key); }, ui::FontRole::Small);
+        drawAskWho("ask_plan_usage", { x, bottom - 44.0f, rx, bottom - 22.0f });
     }
 
     if (!askTab_.empty()) {
@@ -997,7 +1027,7 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
         if (a.unfinished) end = "Unfinished. " + t.say;
     }
     const float qh = question.empty() ? 0.0f : 24.0f, th = high(text), eh = end.empty() ? 0.0f : high(end) + 6.0f, foot = failed ? 6.0f : 24.0f;
-    const float sh = failed && t.toSettings ? 36.0f : 0.0f;
+    const float sh = t.fix != AskFix::None ? 36.0f : 0.0f;
     if (measure) return qh + th + 6.0f + eh + sh + foot;
 
     float y = area.top;
@@ -1026,8 +1056,13 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
         fillRoundRect({ view.right + 7.0f, top, view.right + 10.0f, top + h }, 1.5f, withAlpha(COL_TEXT_MUTED, 0.45f));
     }
     canvas_->popClip();
-    if (sh > 0.0f) drawButton("help_ask_settings", { area.left, view.bottom, area.left + 116.0f, view.bottom + 28.0f }, "Open Settings", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
-                              [this]() { openAiSettings(); }, ui::FontRole::Small);
+    if (sh > 0.0f) {
+        const MenuEntry fix = askFixButton(t.fix);
+        const bool main = t.fix == AskFix::Usage;
+        const float w = std::max(116.0f, std::ceil(canvas_->measureTextWidth(fix.label, ui::FontRole::Small)) + 24.0f);
+        drawButton("help_ask_" + fix.id, { area.left, view.bottom, area.left + w, view.bottom + 28.0f }, fix.label, main ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG,
+                   main ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_HV, main ? COL_TEXT_ON_ACCENT : COL_TEXT_PRIMARY, 7.0f, fix.act, ui::FontRole::Small);
+    }
     if (!failed) drawText(kCheckLine, { area.left, area.bottom - 22.0f, area.right, area.bottom - 4.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     return area.height();
 }
@@ -1036,7 +1071,10 @@ float AppUi::drawHelpAnswer(const UiRect& area, bool measure) {
 
 void AppUi::applyAskSnapshot(const std::string& name) {
     if (!name.starts_with("help_")) applySnapshotState("session_view");   // it takes the last one's AI away
-    ai_ = std::make_unique<SnapshotAi>();
+    auto service = std::make_unique<SnapshotAi>();
+    service->plan = name.find("plan") != std::string::npos || name == "ask_sign_in";
+    service->usable = name != "ask_sign_in";
+    ai_ = std::move(service);
     const std::string question = "The printer does not print. What does this message mean?";
     const std::string answer = "The spooler, the Windows service that passes documents to the printer, has stopped. That is quite sure: the message names it.\n\n"
                                "Check without changing anything: open Services and look for \"Print Spooler\". It should say Running.\n\n"
@@ -1055,14 +1093,21 @@ void AppUi::applyAskSnapshot(const std::string& name) {
     drawerTab_ = DrawerTab::AskAi;
     focusedField_ = FocusedField::AiQuestion;
     AskTalk& t = askTalk(sessionTabs_.activeTabId());
-    if (name == "ask_answer") {
+    if (name == "ask_answer" || name == "ask_plan") {
         t.turns.emplace_back();
         t.turns.back() = { question, "", "", answer, {}, 912, 340, false, 1 };
         t.turns.back().shot.pic.png = { 0 };   // it goes along again
     } else if (name == "ask_error") {
         t.question = question;
         t.say = ai::failText(ai::AiFail::KeyWrong, ai::Maker::OpenAI);
-        t.toSettings = true;
+        t.fix = AskFix::Settings;
+    } else if (name == "ask_plan_limit" || name == "ask_sign_in") {
+        t.question = question;
+        t.say = ai::failText(name == "ask_sign_in" ? ai::AiFail::SignInAgain : ai::AiFail::PlanLimit, ai::Maker::OpenAI);
+        t.fix = name == "ask_sign_in" ? AskFix::SignIn : AskFix::Usage;
+        snapshotPerFrame_ = [](AppUi& a) {
+            if (AskTalk* s = a.sessionTalk(); s && s->shot.no == 0 && a.frameBufferW_ > 0) a.takeAskPicture(AskWhat::Part, { 0.3f, 0.3f, 0.7f, 0.6f });
+        };
     } else if (name == "ask_notes") {
         t.question = question;
         t.notes = true;

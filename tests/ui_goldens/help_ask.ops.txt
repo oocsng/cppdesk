@@ -76,46 +76,47 @@ fillRoundRect 17.75 15.75 23.25 28.25 r2.20 c0.35,0.35,0.36,0.27
 fillRoundRect 0.00 0.00 1280.00 800.00 r0.00 c0.00,0.00,0.00,0.30
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 pushOpacity 1.00
-fillRoundRect 326.00 156.00 954.00 562.00 r34.00 c0.00,0.00,0.00,0.02
-fillRoundRect 330.00 158.00 950.00 556.00 r30.00 c0.00,0.00,0.00,0.02
-fillRoundRect 333.00 159.50 947.00 551.50 r27.00 c0.00,0.00,0.00,0.02
-fillRoundRect 336.00 161.00 944.00 547.00 r24.00 c0.00,0.00,0.00,0.02
-fillRoundRect 338.00 162.00 942.00 544.00 r22.00 c0.00,0.00,0.00,0.02
-fillRoundRect 339.50 162.75 940.50 541.75 r20.50 c0.00,0.00,0.00,0.02
-fillRoundRect 340.00 162.00 940.00 540.00 r20.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 340.00 162.00 940.00 540.00 r20.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 364.00 182.00 876.00 210.00 Heading LC c0.11,0.11,0.12,1.00 |Help
-fillRoundRect 888.00 182.00 916.00 210.00 r14.00 c0.94,0.94,0.95,1.00
-strokePath M898.00,192.00 L906.00,200.00 M906.00,192.00 L898.00,200.00 c0.11,0.11,0.12,1.00 w1.50
-fillRoundRect 361.00 221.00 919.00 265.00 r11.00 c0.77,0.33,0.18,0.22
-fillRoundRect 364.00 224.00 916.00 262.00 r8.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 364.00 224.00 916.00 262.00 r8.00 c0.84,0.84,0.85,0.00 w1.00
-strokeRoundRect 364.00 224.00 916.00 262.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
-drawText 376.00 226.00 904.00 260.00 Body LC c0.39,0.39,0.41,1.00 |Ask something else
-pushClip 375.00 226.00 904.00 260.00
-fillRoundRect 375.00 235.00 376.50 251.00 r0.75 c0.77,0.33,0.18,1.00
+fillRoundRect 326.00 143.00 954.00 575.00 r34.00 c0.00,0.00,0.00,0.02
+fillRoundRect 330.00 145.00 950.00 569.00 r30.00 c0.00,0.00,0.00,0.02
+fillRoundRect 333.00 146.50 947.00 564.50 r27.00 c0.00,0.00,0.00,0.02
+fillRoundRect 336.00 148.00 944.00 560.00 r24.00 c0.00,0.00,0.00,0.02
+fillRoundRect 338.00 149.00 942.00 557.00 r22.00 c0.00,0.00,0.00,0.02
+fillRoundRect 339.50 149.75 940.50 554.75 r20.50 c0.00,0.00,0.00,0.02
+fillRoundRect 340.00 149.00 940.00 553.00 r20.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 340.00 149.00 940.00 553.00 r20.00 c0.91,0.91,0.92,1.00 w1.00
+drawText 364.00 169.00 876.00 197.00 Heading LC c0.11,0.11,0.12,1.00 |Help
+fillRoundRect 888.00 169.00 916.00 197.00 r14.00 c0.94,0.94,0.95,1.00
+strokePath M898.00,179.00 L906.00,187.00 M906.00,179.00 L898.00,187.00 c0.11,0.11,0.12,1.00 w1.50
+fillRoundRect 361.00 208.00 919.00 252.00 r11.00 c0.77,0.33,0.18,0.22
+fillRoundRect 364.00 211.00 916.00 249.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 364.00 211.00 916.00 249.00 r8.00 c0.84,0.84,0.85,0.00 w1.00
+strokeRoundRect 364.00 211.00 916.00 249.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
+drawText 376.00 213.00 904.00 247.00 Body LC c0.39,0.39,0.41,1.00 |Ask something else
+pushClip 375.00 213.00 904.00 247.00
+fillRoundRect 375.00 222.00 376.50 238.00 r0.75 c0.77,0.33,0.18,1.00
 popClip
-pushClip 340.00 278.00 940.00 480.00
-pushClip 364.00 278.00 916.00 298.00
-drawText 364.00 278.00 916.00 298.00 Small LC c0.35,0.35,0.36,1.00 |How do I get a file from the other computer?
+pushClip 340.00 265.00 940.00 467.00
+pushClip 364.00 265.00 916.00 285.00
+drawText 364.00 265.00 916.00 285.00 Small LC c0.35,0.35,0.36,1.00 |How do I get a file from the other computer?
 popClip
-pushClip 364.00 302.00 932.00 356.00
-drawText 364.00 302.00 916.00 352.00 Tooltip LT c0.11,0.11,0.12,1.00 |Connect to it first. Then open Files in the panel and choose Explorer, where both computers stand side by side: "Browse the other computer's files". To send one the other way, drop it on the window. "Send a file"
+pushClip 364.00 289.00 932.00 343.00
+drawText 364.00 289.00 916.00 339.00 Tooltip LT c0.11,0.11,0.12,1.00 |Connect to it first. Then open Files in the panel and choose Explorer, where both computers stand side by side: "Browse the other computer's files". To send one the other way, drop it on the window. "Send a file"
 popClip
-drawText 364.00 358.00 916.00 376.00 Tooltip LC c0.35,0.35,0.36,1.00 |AI answers can be wrong. Check before you act.
-drawText 364.00 385.00 826.00 406.00 BodyBold LC c0.11,0.11,0.12,1.00 |Browse the other computer's files
-drawText 364.00 405.00 826.00 424.00 Small LC c0.35,0.35,0.36,1.00 |Open Explorer to see both computers side by side.
-fillRoundRect 838.00 390.00 916.00 420.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 838.00 390.00 916.00 420.00 Small CC c0.11,0.11,0.12,1.00 |Show me
-drawText 364.00 435.00 826.00 456.00 BodyBold LC c0.11,0.11,0.12,1.00 |Send a file
-drawText 364.00 455.00 826.00 474.00 Small LC c0.35,0.35,0.36,1.00 |Connect first, then choose files or drop them here.
-fillRoundRect 838.00 440.00 916.00 470.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 838.00 440.00 916.00 470.00 Small CC c0.11,0.11,0.12,1.00 |Show me
+drawText 364.00 345.00 916.00 363.00 Tooltip LC c0.35,0.35,0.36,1.00 |AI answers can be wrong. Check before you act.
+drawText 364.00 372.00 826.00 393.00 BodyBold LC c0.11,0.11,0.12,1.00 |Browse the other computer's files
+drawText 364.00 392.00 826.00 411.00 Small LC c0.35,0.35,0.36,1.00 |Open Explorer to see both computers side by side.
+fillRoundRect 838.00 377.00 916.00 407.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 838.00 377.00 916.00 407.00 Small CC c0.11,0.11,0.12,1.00 |Show me
+drawText 364.00 422.00 826.00 443.00 BodyBold LC c0.11,0.11,0.12,1.00 |Send a file
+drawText 364.00 442.00 826.00 461.00 Small LC c0.35,0.35,0.36,1.00 |Connect first, then choose files or drop them here.
+fillRoundRect 838.00 427.00 916.00 457.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 838.00 427.00 916.00 457.00 Small CC c0.11,0.11,0.12,1.00 |Show me
 popClip
-fillRoundRect 364.00 486.00 916.00 487.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 352.00 497.00 460.00 527.00 Small CC c0.66,0.26,0.12,1.00 |Read the guide
-fillRoundRect 842.00 497.00 916.00 527.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 842.00 497.00 916.00 527.00 Small CC c0.39,0.39,0.41,1.00 |Ask AI
+fillRoundRect 364.00 473.00 916.00 474.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 364.00 481.00 916.00 503.00 Tooltip LC c0.35,0.35,0.36,1.00 |Using OpenAI with your API key
+drawText 352.00 510.00 460.00 540.00 Small CC c0.66,0.26,0.12,1.00 |Read the guide
+fillRoundRect 842.00 510.00 916.00 540.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 842.00 510.00 916.00 540.00 Small CC c0.39,0.39,0.41,1.00 |Ask AI
 popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

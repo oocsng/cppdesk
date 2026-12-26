@@ -1008,6 +1008,7 @@ private:
     void drawAiVisitCard(float width, float height);
     SettingRow aiModelRow(std::string ai::AiChoice::* mine);
     void startChatGpt(bool another);                     // app_ui_ai_account.cpp
+    void openPlanUsage();
     void drawChatGptAccount(float x, float rx, float& y);
     bool planWindowOpen() const;                         // "You're using your ChatGPT plan", once
     void closePlanWindow();
@@ -1049,6 +1050,7 @@ private:
         bool        unfinished = false;
         uint32_t    no = 0;                              // in its talk, from 1
     };
+    enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
     struct AskTalk {
         uint64_t             number = 0;                 // for the service; never used twice
         std::vector<AskTurn> turns;
@@ -1063,7 +1065,7 @@ private:
         bool                 cut = false;                // what was pasted was too long
         bool                 noDetails = false;          // the other computer does not tell them
         std::string          say;                        // what went wrong last
-        bool                 toSettings = false;         // and Settings is where to put it right
+        AskFix               fix = AskFix::None;         // and what puts it right
         bool                 noteOpen = false;
         std::map<uint32_t, std::string> drafts;          // the session notes, by the number of their question
         uint32_t             noteOf = 0, asked = 0;
@@ -1118,6 +1120,8 @@ private:
     float drawAskNotes(const std::vector<std::string>& lines, const UiRect& area);   // returns the top of its buttons
     void drawAskBox(const std::string& id, FocusedField field, const UiRect& r, const std::string& value, const std::string& placeholder);
     void drawAskChoosing();
+    MenuEntry askFixButton(AskFix fix);                  // its id without the start
+    void drawAskWho(const std::string& usageId, const UiRect& r);   // who gets the next question
     void applyAskSnapshot(const std::string& name);
     // In Help
     std::string askFacts() const;

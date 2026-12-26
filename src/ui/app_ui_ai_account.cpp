@@ -13,6 +13,8 @@ void AppUi::startChatGpt(bool another) {
     if (!address.empty()) shell_->openUrl(address);
 }
 
+void AppUi::openPlanUsage() { shell_->openUrl("https://chatgpt.com/settings/usage"); }
+
 // The model of the maker and way in use; mine: where its choice is kept
 AppUi::SettingRow AppUi::aiModelRow(std::string ai::AiChoice::* mine) {
     const std::vector<ai::AiModel> models = ai_->models();
@@ -83,7 +85,7 @@ void AppUi::drawChatGptAccount(float x, float rx, float& y) {
             if (inUse) rows.push_back(aiModelRow(&ai::AiChoice::planModel));
             const uint32_t asked = ai_->usage().questions;
             rows.push_back(actionRow(inUse ? "Using your ChatGPT plan" : "Your ChatGPT plan", std::to_string(asked) + (asked == 1 ? " question" : " questions") + " since CppDesk was started", {
-                { "sett_gpt_usage", "Manage usage", false, [this]() { shell_->openUrl("https://chatgpt.com/settings/usage"); } } }));
+                { "sett_gpt_usage", "Manage usage", false, [this]() { openPlanUsage(); } } }));
             if (inUse) lines.push_back({ "Questions count against your ChatGPT plan. You can set a limit for CppDesk in ChatGPT.", COL_TEXT_SECONDARY });
             break;
         }

@@ -1037,6 +1037,217 @@ void testAskInHelp() {
     TEST_ASSERT(s.ai->asked[0].appFacts.starts_with("Open page: Session\nOpen panel: Ask AI\n") && !drawsPart(s.ai->asked[0].appFacts, "MARK") && s.ai->asked[0].turns[0].question == "what is this?");
 }
 
+const char* const kAskUsage = "https://chatgpt.com/settings/usage";
+const char* const kAskCheck = "AI answers can be wrong. Check before you act.";
+const char* const kAskWho[] = { "Using your ChatGPT plan", "Using OpenAI with your API key", "Using Claude with your API key" };
+
+// Which of the three lines is drawn; -1: none, -2: more than one
+int whoAnswers(const std::string& ops) {
+    int who = -1;
+    for (int i = 0; i < 3; ++i) if (drawsText(ops, kAskWho[i])) who = who == -1 ? i : -2;
+    return who;
+}
+
+void usePlan(FakeAiService& ai) {
+    ai.offered = true;
+    ai.chatGpt.state = cppdesk::ai::SignIn::Done;
+    ai.chosen.maker = Maker::OpenAI;
+    ai.chosen.way = Way::Account;
+}
+
+// The one who gets the next question is always named, and nobody else
+void testAskWhoAnswers() {
+    AskBench s(5720);
+    TEST_ASSERT(s.click("sess_ask"));
+    const std::pair<Maker, Way> uses[] = { { Maker::OpenAI, Way::Account }, { Maker::OpenAI, Way::Key }, { Maker::Claude, Way::Key } };
+    for (const bool help : { false, true }) {
+        const std::string usage = help ? "help_plan_usage" : "ask_plan_usage";
+        if (help) s.b.app->openHelp();
+        for (int i : { 1, 0, 2, 0 }) {
+            usePlan(*s.ai);
+            std::tie(s.ai->chosen.maker, s.ai->chosen.way) = uses[i];
+            const std::string ops = s.tick();
+            TEST_ASSERT(whoAnswers(ops) == i && s.b.has(usage) == (i == 0) && (help || drawsText(ops, kAskCheck)));
+        }
+        TEST_ASSERT(s.click(usage) && s.b.shell.openedUrls.back() == kAskUsage);
+
+        // Changed while an answer runs: the line is about the next one
+        if (help) s.type("why?");
+        TEST_ASSERT(help ? s.click("help_ask") : s.ask("Why?"));
+        TEST_ASSERT(s.ai->busy && whoAnswers(s.b.settle()) == 0);
+        s.ai->chosen.maker = Maker::Claude;
+        s.ai->chosen.way = Way::Key;
+        TEST_ASSERT(whoAnswers(s.tick()) == 2);
+        const std::string ops = s.answer("Because.");
+        TEST_ASSERT(whoAnswers(ops) == 2 && drawsText(ops, kAskCheck));
+
+        // The settings still name the plan, but this CppDesk does not offer it, so the key is used
+        usePlan(*s.ai);
+        s.ai->offered = false;
+        TEST_ASSERT(whoAnswers(s.tick()) == 1 && !s.b.has(usage));
+
+        // Not for a visitor, and not when nobody would get it
+        usePlan(*s.ai);
+        s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD);
+        TEST_ASSERT(whoAnswers(s.tick()) == -1 && !s.b.has(usage));
+        s.b.app->showGuestForTest("");
+        TEST_ASSERT(whoAnswers(s.tick()) == 0);
+        s.ai->chatGpt = {};
+        TEST_ASSERT(whoAnswers(s.tick()) == -1 && !s.b.has(usage));
+    }
+}
+
+void testAskPlanLimit() {
+    AskBench s(5721);
+    usePlan(*s.ai);
+    TEST_ASSERT(s.click("sess_ask") && s.click("ask_what_screen") && s.ask("What is this?"));
+    s.ai->say("", true, AiFail::PlanLimit);
+    std::string ops = s.tick();
+    TEST_ASSERT(drawsPart(ops, "A limit of your plan") && drawsText(ops, "What is this?") && drawsText(ops, "This picture will be sent") && !s.b.has("ask_settings"));
+    TEST_ASSERT(s.click("ask_usage") && s.b.shell.openedUrls == std::vector<std::string>{ kAskUsage });
+    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().picture && !s.b.has("ask_usage"));
+    // In the middle of an answer
+    s.ai->say("It is ");
+    s.ai->say("", true, AiFail::PlanLimit, true);
+    TEST_ASSERT(drawsPart(s.tick(), "Unfinished. A limit of your plan") && s.b.has("ask_usage") && s.b.has("ask_again"));
+
+    s.b.app->openHelp();
+    s.type("why?");
+    for (const bool begun : { false, true }) {
+        TEST_ASSERT(s.click("help_ask"));
+        if (begun) s.ai->say("Because ");
+        s.ai->say("", true, AiFail::PlanLimit, begun);
+        ops = s.tick();
+        TEST_ASSERT(drawsPart(ops, "A limit of your plan") && drawsPart(ops, "why?") && !s.b.has("help_ask_settings"));
+        TEST_ASSERT(s.click("help_ask_usage") && s.b.shell.openedUrls.back() == kAskUsage);
+    }
+}
+
+// The login has ended: nothing that was written is lost or hidden, and one press leads to the sign-in
+void testAskSignInAgain() {
+    for (const bool picture : { true, false }) {
+        AskBench s(5722);
+        usePlan(*s.ai);
+        AppSettings set = s.b.id.settings();
+        set.aiPlanSaid = true;
+        s.b.id.updateSettings(set);
+        TEST_ASSERT(s.click("sess_ask") && s.ask("First?"));
+        s.answer("One.");
+        if (picture) {
+            TEST_ASSERT(s.click("ask_what_screen"));
+        } else {
+            TEST_ASSERT(s.click("field_ask_message"));
+            s.type("Error 42");
+        }
+        TEST_ASSERT(s.ask("What is this?"));
+        s.ai->chatGpt = {};
+        s.ai->say("", true, AiFail::SignInAgain);
+        const auto whole = [&](const std::string& ops) {
+            return drawsPart(ops, "Your sign-in has ended.") && drawsText(ops, "What is this?") && drawsText(ops, "One.") && s.b.has("ask_sign_in") && !s.b.has("ask_settings") &&
+                   drawsText(ops, picture ? "This picture will be sent" : "Error 42") && whoAnswers(ops) == -1;
+        };
+        TEST_ASSERT(whole(s.tick()));
+        TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && whole(s.tick()));
+        // The panel closed and opened again
+        TEST_ASSERT(s.click("sess_more") && s.click("sess_ask_ai") && !s.b.has("field_ask_question"));
+        TEST_ASSERT(s.click("sess_more") && s.click("sess_ask_ai") && whole(s.tick()));
+        s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD);
+        const std::string ops = s.tick();
+        TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "What is this?") && !drawsPart(ops, "sign-in") && !drawsPart(ops, "Error 42") && !s.b.has("ask_sign_in") && !s.b.app->askImageForTest());
+        s.b.app->showGuestForTest("");
+        TEST_ASSERT(whole(s.tick()));
+
+        TEST_ASSERT(s.click("ask_sign_in") && s.b.app->activeTabForTest() == ActiveTab::Settings && s.ai->did == std::vector<std::string>{ "start" });
+        TEST_ASSERT(s.b.shell.openedUrls == std::vector<std::string>{ "http://127.0.0.1:1/start/TEST" } && drawsText(s.tick(), "Go on in your browser"));
+        s.ai->chatGpt.state = cppdesk::ai::SignIn::IsThisYou;
+        s.tick();
+        TEST_ASSERT(s.click("sett_gpt_yes"));
+        s.tick();
+        s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+        s.tick();
+        TEST_ASSERT(s.click("sess_ask"));
+        const std::string back = s.tick();   // what is over is not said any more
+        TEST_ASSERT(!drawsPart(back, "sign-in has ended") && !s.b.has("ask_sign_in") && whoAnswers(back) == 0);
+        TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 3 && s.ai->asked.back().turns.size() == 2);
+        const auto& again = s.ai->asked.back().turns.back();
+        TEST_ASSERT(again.question == "What is this?" && again.picture.has_value() == picture && again.untrusted == (picture ? "" : "Error 42"));
+    }
+
+    AskBench s(5723);   // in Help
+    usePlan(*s.ai);
+    s.b.app->openHelp();
+    s.type("why so?");
+    TEST_ASSERT(s.click("help_ask"));
+    s.ai->chatGpt = {};
+    s.ai->say("", true, AiFail::SignInAgain);
+    s.tick();
+    const std::string ops = s.tick();
+    TEST_ASSERT(drawsPart(ops, "Your sign-in has ended.") && drawsText(ops, "why so?") && whoAnswers(ops) == -1 && !s.b.has("help_ask_settings"));
+    s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD);
+    TEST_ASSERT(!drawsPart(s.tick(), "Your sign-in") && !s.b.has("help_ask_sign_in") && !drawsPart(s.tick(), "why so?"));
+    s.b.app->showGuestForTest("");
+    s.tick();
+    TEST_ASSERT(drawsText(s.tick(), "why so?") && s.click("help_ask_sign_in") && s.b.app->activeTabForTest() == ActiveTab::Settings && s.ai->did == std::vector<std::string>{ "start" });
+}
+
+// The smallest window with the largest text, in letters a quarter wider than the test font's
+void testAskPlanFits() {
+    const char* const words[] = { kAskWho[0], kAskWho[1], kAskWho[2], kAskCheck, "Manage usage", "Sign in again" };
+    const auto fits = [&](const std::string& ops) {
+        int seen = 0;
+        std::istringstream in(ops);
+        for (std::string line; std::getline(in, line);) {
+            float l = 0.0f, t = 0.0f, r = 0.0f, b = 0.0f;
+            char font[16] = {};
+            if (std::sscanf(line.c_str(), "drawText %f %f %f %f %15s", &l, &t, &r, &b, font) != 5) continue;
+            const std::string text = line.substr(line.find('|') + 1);
+            if (std::find(std::begin(words), std::end(words), text) == std::end(words)) continue;
+            WideCanvas wide;
+            ++seen;
+            if (l >= 0.0f && t >= 0.0f && r <= 900.0f && b <= 600.0f && wide.measureTextWidth(text, font == std::string("Small") ? ui::FontRole::Small : ui::FontRole::Tooltip) <= r - l + 1.0f) continue;
+            std::cout << "  cut off: " << line << std::endl;
+            return 0;
+        }
+        return seen;
+    };
+    for (const AiFail fail : { AiFail::None, AiFail::PlanLimit, AiFail::SignInAgain }) {
+        for (const bool help : { false, true }) {
+            AskBench s(5724);
+            usePlan(*s.ai);
+            AppSettings set = s.b.id.settings();
+            set.textSize = 3;
+            s.b.id.updateSettings(set);
+            WideCanvas wide;
+            const auto draw = [&] {
+                s.b.app->onTick();
+                for (int f = 0; f < 90; ++f) s.b.app->render(wide, 900.0f, 600.0f, 1.0 / 60.0);
+                return wide.serialize();
+            };
+            if (help) {
+                s.b.app->openHelp();
+                s.type("send file");
+                draw();
+                TEST_ASSERT(s.click("help_ask"));
+            } else {
+                TEST_ASSERT(s.click("sess_ask") && s.click("ask_what_screen") && s.ask("What is this?"));
+            }
+            if (fail == AiFail::SignInAgain) s.ai->chatGpt = {};
+            s.ai->say(fail == AiFail::None ? longText() + "[send_file] [browse] [password]" : "", true, fail);
+            draw();
+            const std::string ops = draw();
+            const int expected = fail == AiFail::None ? 3 : fail == AiFail::PlanLimit ? (help ? 3 : 4) : help ? 1 : 2;
+            TEST_ASSERT(fits(ops) == expected);
+            if (!help) TEST_ASSERT(s.b.app->askViewForTest() > 40.0f);
+            if (fail != AiFail::None) continue;
+            s.ai->chosen.way = Way::Key;
+            for (const Maker m : { Maker::OpenAI, Maker::Claude }) {
+                s.ai->chosen.maker = m;
+                TEST_ASSERT(fits(draw()) == 2);
+            }
+        }
+    }
+}
+
 } // namespace
 
 void testAskAiPanel() {
@@ -1056,4 +1267,8 @@ void testAskAiPanel() {
     testAskNothingReachesThem();
     testAskTwoSessions();
     testAskInHelp();
+    testAskWhoAnswers();
+    testAskPlanLimit();
+    testAskSignInAgain();
+    testAskPlanFits();
 }

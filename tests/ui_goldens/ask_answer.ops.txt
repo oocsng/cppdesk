@@ -66,7 +66,7 @@ drawText 1059.00 114.00 1115.00 144.00 Small CC c0.11,0.11,0.12,1.00 |Ask AI
 fillRoundRect 1067.00 142.00 1107.00 144.00 r1.00 c0.77,0.33,0.18,1.00
 fillRoundRect 891.00 144.00 1246.00 145.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 891.00 756.00 1246.00 774.00 Tooltip LC c0.35,0.35,0.36,1.00 |AI answers can be wrong. Check before you act.
-pushClip 891.00 156.00 1260.00 531.00
+pushClip 891.00 156.00 1260.00 505.00
 fillRoundRect 891.00 156.00 1246.00 222.00 r9.50 c0.98,0.98,0.98,1.00
 drawText 903.00 164.00 1234.00 198.00 Tooltip LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
 drawText 903.00 198.00 1234.00 216.00 Tooltip LC c0.35,0.35,0.36,1.00 |With a picture, 912 x 340
@@ -81,28 +81,29 @@ fillRoundRect 983.00 336.00 1123.00 362.00 r7.00 c0.94,0.94,0.95,1.00
 drawText 983.00 336.00 1123.00 362.00 Small CC c0.11,0.11,0.12,1.00 |Draft a session note
 drawText 891.00 366.00 1246.00 382.00 Tooltip LC c0.35,0.35,0.36,1.00 |Clipboard sync also sends it to the other computer
 popClip
-fillRoundRect 891.00 531.00 1246.00 532.00 r0.00 c0.91,0.91,0.92,1.00
-fillRoundRect 891.00 542.00 1246.00 572.00 r8.00 c0.94,0.94,0.95,1.00
-drawText 893.00 544.00 1010.00 570.00 Small CC c0.35,0.35,0.36,1.00 |Choose part
-drawText 1010.00 544.00 1127.00 570.00 Small CC c0.35,0.35,0.36,1.00 |Whole screen
-drawText 1127.00 544.00 1244.00 570.00 Small CC c0.35,0.35,0.36,1.00 |Text only
-fillRoundRect 891.00 580.00 1246.00 624.00 r8.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 891.00 580.00 1246.00 624.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
-pushClip 902.00 582.00 1236.00 622.00
-drawText 903.00 588.00 1234.00 618.00 Tooltip LT c0.39,0.39,0.41,1.00 |A message from that computer, pasted here (optional)
+fillRoundRect 891.00 505.00 1246.00 506.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 891.00 516.00 1246.00 546.00 r8.00 c0.94,0.94,0.95,1.00
+drawText 893.00 518.00 1010.00 544.00 Small CC c0.35,0.35,0.36,1.00 |Choose part
+drawText 1010.00 518.00 1127.00 544.00 Small CC c0.35,0.35,0.36,1.00 |Whole screen
+drawText 1127.00 518.00 1244.00 544.00 Small CC c0.35,0.35,0.36,1.00 |Text only
+fillRoundRect 891.00 554.00 1246.00 598.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 891.00 554.00 1246.00 598.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
+pushClip 902.00 556.00 1236.00 596.00
+drawText 903.00 562.00 1234.00 592.00 Tooltip LT c0.39,0.39,0.41,1.00 |A message from that computer, pasted here (optional)
 popClip
-drawText 891.00 632.00 1196.00 658.00 Body LC c0.11,0.11,0.12,1.00 |Add its system, memory, disk and uptime
-fillRoundRect 1208.00 634.00 1246.00 656.00 r11.00 c0.85,0.85,0.87,1.00
-fillRoundRect 1210.00 637.00 1228.00 655.00 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1210.00 636.00 1228.00 654.00 r9.00 c1.00,1.00,1.00,1.00
-drawText 891.00 660.00 1246.00 678.00 Tooltip LT c0.35,0.35,0.36,1.00 |The last picture goes along again.
-fillRoundRect 888.00 683.00 1175.00 751.00 r11.00 c0.77,0.33,0.18,0.22
-fillRoundRect 891.00 686.00 1172.00 748.00 r8.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 891.00 686.00 1172.00 748.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
-pushClip 902.00 688.00 1162.00 746.00
-drawText 903.00 694.00 1160.00 742.00 Tooltip LT c0.39,0.39,0.41,1.00 |Ask something else
-fillRoundRect 903.50 694.00 905.00 710.00 r0.75 c0.77,0.33,0.18,1.00
+drawText 891.00 606.00 1196.00 632.00 Body LC c0.11,0.11,0.12,1.00 |Add its system, memory, disk and uptime
+fillRoundRect 1208.00 608.00 1246.00 630.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1210.00 611.00 1228.00 629.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1210.00 610.00 1228.00 628.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 891.00 634.00 1246.00 652.00 Tooltip LT c0.35,0.35,0.36,1.00 |The last picture goes along again.
+fillRoundRect 888.00 657.00 1175.00 725.00 r11.00 c0.77,0.33,0.18,0.22
+fillRoundRect 891.00 660.00 1172.00 722.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 891.00 660.00 1172.00 722.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
+pushClip 902.00 662.00 1162.00 720.00
+drawText 903.00 668.00 1160.00 716.00 Tooltip LT c0.39,0.39,0.41,1.00 |Ask something else
+fillRoundRect 903.50 668.00 905.00 684.00 r0.75 c0.77,0.33,0.18,1.00
 popClip
-fillRoundRect 1182.00 714.00 1246.00 748.00 r8.00 c0.94,0.94,0.95,1.00
-drawText 1182.00 714.00 1246.00 748.00 Small CC c0.39,0.39,0.41,1.00 |Send
+fillRoundRect 1182.00 688.00 1246.00 722.00 r8.00 c0.94,0.94,0.95,1.00
+drawText 1182.00 688.00 1246.00 722.00 Small CC c0.39,0.39,0.41,1.00 |Send
+drawText 891.00 728.00 1246.00 750.00 Tooltip LC c0.35,0.35,0.36,1.00 |Using OpenAI with your API key
 endFrame

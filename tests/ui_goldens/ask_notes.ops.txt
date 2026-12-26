@@ -73,13 +73,14 @@ fillRoundRect 1154.00 272.00 1246.00 304.00 r8.00 c0.77,0.33,0.18,1.00
 drawText 1154.00 272.00 1246.00 304.00 Small CC c1.00,1.00,1.00,1.00 |OK, send
 fillRoundRect 1068.00 272.00 1148.00 304.00 r8.00 c0.94,0.94,0.95,1.00
 drawText 1068.00 272.00 1148.00 304.00 Small CC c0.11,0.11,0.12,1.00 |Not now
-fillRoundRect 888.00 683.00 1175.00 751.00 r11.00 c0.77,0.33,0.18,0.22
-fillRoundRect 891.00 686.00 1172.00 748.00 r8.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 891.00 686.00 1172.00 748.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
-pushClip 902.00 688.00 1162.00 746.00
-drawText 903.00 694.00 1160.00 728.00 Tooltip LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
-fillRoundRect 981.50 710.00 983.00 726.00 r0.75 c0.77,0.33,0.18,1.00
+fillRoundRect 888.00 657.00 1175.00 725.00 r11.00 c0.77,0.33,0.18,0.22
+fillRoundRect 891.00 660.00 1172.00 722.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 891.00 660.00 1172.00 722.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
+pushClip 902.00 662.00 1162.00 720.00
+drawText 903.00 668.00 1160.00 702.00 Tooltip LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
+fillRoundRect 981.50 684.00 983.00 700.00 r0.75 c0.77,0.33,0.18,1.00
 popClip
-fillRoundRect 1182.00 714.00 1246.00 748.00 r8.00 c0.94,0.94,0.95,1.00
-drawText 1182.00 714.00 1246.00 748.00 Small CC c0.39,0.39,0.41,1.00 |Send
+fillRoundRect 1182.00 688.00 1246.00 722.00 r8.00 c0.94,0.94,0.95,1.00
+drawText 1182.00 688.00 1246.00 722.00 Small CC c0.39,0.39,0.41,1.00 |Send
+drawText 891.00 728.00 1246.00 750.00 Tooltip LC c0.35,0.35,0.36,1.00 |Using OpenAI with your API key
 endFrame

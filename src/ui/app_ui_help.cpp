@@ -150,7 +150,7 @@ void AppUi::drawHelp(float width, float height, float progress) {
 
     const std::vector<const HelpPlace*> found = helpRows();
     const bool answer = helpAnswerUp();
-    const float mw = 600.0f, rowH = 50.0f, head = 116.0f, foot = 60.0f;
+    const float mw = 600.0f, rowH = 50.0f, head = 116.0f, who = ai_ && ai_->ready() ? 26.0f : 0.0f, foot = 60.0f + who;
     const float rowsH = rowH * static_cast<float>(found.size());
     const float answerH = answer ? std::min(drawHelpAnswer({ 0.0f, 0.0f, mw - 48.0f, 0.0f }, true), 6.0f * rowH - rowsH) : found.empty() ? 44.0f : 0.0f;
     const float listH = glideTo("help_list", answerH + rowsH);
@@ -201,6 +201,8 @@ void AppUi::drawHelp(float width, float height, float progress) {
     my = card.top + head + listH;
 
     fillRoundRect({ mx, my + 6.0f, mrx, my + 7.0f }, 0.0f, COL_BORDER);
+    if (who > 0.0f) drawAskWho("help_plan_usage", { mx, my + 14.0f, mrx, my + 36.0f });
+    my += who;
     const std::string guide = "Read the guide";
     const float guideW = std::ceil(canvas_->measureTextWidth(guide, ui::FontRole::Small)) + 24.0f;
     const bool on = helpSel_ == static_cast<int>(found.size());
