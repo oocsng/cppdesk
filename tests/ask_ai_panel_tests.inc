@@ -394,10 +394,17 @@ void testAskLongAnswer() {
     TEST_ASSERT(s.click("sess_ask") && s.click("field_ask_question"));
     s.type("Why?");
     const auto send = s.b.app->regionRect("ask_send");
+    TEST_ASSERT(s.click("field_ask_message"));   // it goes away with the question: what is typed next is seen
+    const float viewH = s.b.app->askViewForTest();
     TEST_ASSERT(send && s.click("ask_send"));
+    s.type("Next");
+    TEST_ASSERT(drawsText(s.b.settle(), "Next"));
+    s.type("\x01\b");
     s.ai->say(longText());
     s.tick();
     const auto stop = s.b.app->regionRect("ask_stop");
+    // The answer has the room of what cannot change it any more
+    TEST_ASSERT(!s.b.has("ask_what_part") && !s.b.has("field_ask_message") && !s.b.has("ask_details") && s.b.app->askViewForTest() > viewH + 100.0f);
     TEST_ASSERT(send && stop && stop->left == send->left && stop->top == send->top && stop->right == send->right && stop->bottom == send->bottom && !s.b.has("ask_send"));
     TEST_ASSERT(s.click("ask_stop") && s.ai->stopped.empty());   // the second half of a double click on Send
     s.b.shell.clock += 1000;
@@ -434,8 +441,16 @@ void testAskLongAnswer() {
     s.b.settle();
     TEST_ASSERT(s.b.has("field_ask_note"));
 
+    // The second answer fits while it runs and not after: the view gets shorter, the text stays where it is
+    TEST_ASSERT(s.click("ask_note_back") && s.ask("Short?"));
+    s.ai->say("One.\nTwo.\nThree.\nFour.\nFive.\nSix.\nSeven.\nEight.");
+    const auto was = drawnAt(s.tick(), "Short?");
+    s.ai->say("", true);
+    const auto is = drawnAt(s.tick(), "Short?");
+    TEST_ASSERT(was && is && std::abs(*was - *is) < 0.5f && s.b.has("ask_what_part") && s.b.has("ask_details"));
+
     // What went wrong stands at the end, and no frame before that is empty
-    TEST_ASSERT(s.click("ask_note_back") && s.ask("More?"));
+    TEST_ASSERT(s.ask("More?"));
     s.ai->say("", true, AiFail::KeyWrong);
     s.b.app->onTick();
     const auto top = drawnAt(s.b.frame(), "does not accept this key");
@@ -659,7 +674,7 @@ void testAskNothingReachesThem() {
     s.b.app->onMouseButton(MouseButtonId::Left, false, 600.0f, 400.0f);
     s.b.settle();
     TEST_ASSERT(s.b.has("field_ask_question") && inputAt(s.host, 300) == 0);
-    TEST_ASSERT(s.shows("This picture is sent"));   // made beside the window's own thread
+    TEST_ASSERT(s.shows("This picture will be sent"));   // made beside the window's own thread
     TEST_ASSERT(s.b.click("field_ask_question"));
     s.b.app->onText("\x01What?\r");
     TEST_ASSERT(ai->asked.size() == 1 && ai->asked[0].turns[0].picture);
@@ -772,7 +787,7 @@ void testAskTwoSessions() {
     b.net->injectViewerFrameForTest(flat(3840, 2160, 90, 60, 30), 3840, 2160);
     b.app->onFrameReady();
     b.settle();
-    TEST_ASSERT(click("ask_what_screen") && !drawsPart(b.settle(), "This picture is sent"));
+    TEST_ASSERT(click("ask_what_screen") && !drawsPart(b.settle(), "This picture will be sent"));
 
     // Back again: its own question, nothing of the other
     TEST_ASSERT(click("tab_chip_1") && serve(la, ha, first));
@@ -790,7 +805,7 @@ void testAskTwoSessions() {
     TEST_ASSERT(serve(lb, hb, second) && !ai->busy && ai->stopped.back() == closed);
     if (!b.has("field_ask_question")) click("sess_ask");
     ops = b.settle();
-    TEST_ASSERT(drawsPart(ops, "Answer of B") && !drawsPart(ops, "of A") && !drawsPart(ops, "This picture is sent"));
+    TEST_ASSERT(drawsPart(ops, "Answer of B") && !drawsPart(ops, "of A") && !drawsPart(ops, "This picture will be sent"));
 
     // Started again by the user: another PC may answer there, so the talk does not go along
     b.app->connectTo("127.0.0.1:" + std::to_string(lb.port));   // while it is connected this only goes back to it

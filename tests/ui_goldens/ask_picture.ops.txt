@@ -78,7 +78,7 @@ drawText 1127.00 458.00 1244.00 484.00 Small CC c0.35,0.35,0.36,1.00 |Text only
 fillRoundRect 891.00 494.00 1063.00 606.00 r8.00 c0.96,0.96,0.96,1.00
 drawImage 2 895.00 515.41 1059.00 584.59 o1.00
 strokeRoundRect 891.00 494.00 1063.00 606.00 r8.00 c0.91,0.91,0.92,1.00 w1.00
-drawText 1075.00 496.00 1246.00 514.00 Small LC c0.11,0.11,0.12,1.00 |This picture is sent
+drawText 1075.00 496.00 1246.00 514.00 Small LC c0.11,0.11,0.12,1.00 |This picture will be sent
 drawText 1075.00 514.00 1246.00 532.00 Small LC c0.35,0.35,0.36,1.00 |768 x 324
 fillRoundRect 1075.00 576.00 1246.00 606.00 r8.00 c0.94,0.94,0.95,1.00
 drawText 1075.00 576.00 1246.00 606.00 Small CC c0.11,0.11,0.12,1.00 |Take a new picture

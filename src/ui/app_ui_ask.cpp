@@ -581,7 +581,8 @@ void AppUi::drawAskChoosing() {
     }
     auto px = [&](const ui::Point& p) { return ui::Point{ c.left + p.x * c.width(), c.top + p.y * c.height() }; };
     const ui::Point a = px(askFrom_), b = px(askTo_);
-    const UiRect box = { std::max(area.left, std::min(a.x, b.x)), std::max(area.top, std::min(a.y, b.y)), std::min(area.right, std::max(a.x, b.x)), std::min(area.bottom, std::max(a.y, b.y)) };
+    const UiRect box = { std::max(area.left, std::round(std::min(a.x, b.x))), std::max(area.top, std::round(std::min(a.y, b.y))),   // whole, or the dimmed parts leave a line where they meet
+                         std::min(area.right, std::round(std::max(a.x, b.x))), std::min(area.bottom, std::round(std::max(a.y, b.y))) };
     const ui::Color dim = rgba(0, 0, 0, 0.45f);
     fillRoundRect({ area.left, area.top, area.right, box.top }, 0.0f, dim);
     fillRoundRect({ area.left, box.bottom, area.right, area.bottom }, 0.0f, dim);
@@ -644,8 +645,8 @@ float AppUi::drawAskNotes(const std::vector<std::string>& lines, const UiRect& a
     return y;
 }
 
-// The questions and answers so far, inside view. Returns how high they are.
-float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
+// The questions and answers so far, inside view
+void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
     const float w = view.width();
     const auto high = [&](const std::string& s, float width) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, width).y; };
     const auto words = [&](const std::string& s, const UiRect& r, ui::Color c) { drawText(s, { r.left, r.top, r.right, r.bottom + 2.0f }, ui::FontRole::Tooltip, c, ui::HAlign::Leading, ui::VAlign::Top); };
@@ -719,13 +720,12 @@ float AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         button("ask_settings", view.left, y, "Open Settings", [this]() { openAiSettings(); });
         y += 34.0f;
     }
-    t.maxScroll = std::max(0.0f, y - start - view.height());
+    t.maxScroll = std::max(lastTop - start, y - start - view.height());   // the last question can always stand at the top, so it stays there when the view gets shorter
     if (t.follow) t.scroll = lastTop - start;   // from the question on, so the answer is read from its beginning
     t.scroll = std::clamp(t.scroll, 0.0f, t.maxScroll);
     t.viewTop = view.top;
     t.viewH = view.height();
     if (std::abs(t.scroll - at) > 0.5f) shell_->invalidate();   // this frame did not know the new height yet
-    return y - start;
 }
 
 void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
@@ -772,19 +772,20 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
         const UiRect box = { x, bottom - 86.0f, rx - 74.0f, bottom - 24.0f };
 
         std::vector<std::pair<std::string, ui::Color>> hints;
-        if (t.noDetails) hints.push_back({ "That computer tells its details only to somebody who may control it.", COL_TEXT_PRIMARY });
+        if (t.running && focusedField_ == FocusedField::AiMessage) focusedField_ = FocusedField::AiQuestion;   // its box is away until the answer is there
+        if (t.noDetails && !t.running) hints.push_back({ "That computer tells its details only to somebody who may control it.", COL_TEXT_PRIMARY });
         if (t.keyOut) hints.push_back({ "A key was taken out of the text.", COL_TEXT_PRIMARY });
         if (t.cut) hints.push_back({ "The pasted text was too long. Only its beginning is there.", COL_TEXT_PRIMARY });
-        if (t.shot.black) hints.push_back({ "This picture is black. That screen may be off, locked or hidden.", COL_TEXT_PRIMARY });
-        if (t.shot.changed) hints.push_back({ "The screen has changed since.", COL_TEXT_PRIMARY });
+        if (t.shot.black && !t.running) hints.push_back({ "This picture is black. That screen may be off, locked or hidden.", COL_TEXT_PRIMARY });
+        if (t.shot.changed && !t.running) hints.push_back({ "The screen has changed since.", COL_TEXT_PRIMARY });
         const bool picture = making || !t.shot.pic.png.empty(), old = !picture && goesAgain(t.turns);
-        if (old) hints.push_back({ "The last picture goes along again.", COL_TEXT_SECONDARY });
+        if (old && !t.running) hints.push_back({ "The last picture goes along again.", COL_TEXT_SECONDARY });
         else if (!picture && !t.running && std::any_of(t.turns.begin(), t.turns.end(), [](const AskTurn& a) { return a.picW > 0; }))
             hints.push_back({ "No picture goes along.", COL_TEXT_SECONDARY });
         const auto high = [&](const std::string& s) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y; };
         float hintsH = 0.0f;
         for (const auto& [s, c] : hints) hintsH += high(s) + 4.0f;
-        const std::string details = !t.details ? "" : waiting ? "Waiting for the other computer\xE2\x80\xA6" : t.detailsText;
+        const std::string details = !t.details || t.running ? "" : waiting ? "Waiting for the other computer\xE2\x80\xA6" : t.detailsText;
         const float detailsH = details.empty() ? 0.0f : high(details) + 6.0f;
 
         if (t.notes) {   // in place of everything but the question
@@ -804,7 +805,8 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
         } else {
             const float room = box.top - y - hintsH - detailsH - 26.0f - 30.0f - 30.0f;
             const float midH = picture ? std::clamp(room - 96.0f, 40.0f, 112.0f) : 44.0f;
-            float cy = box.top - 8.0f - hintsH - detailsH - 26.0f - 8.0f - midH - 8.0f - 30.0f;
+            float cy = box.top - 8.0f - hintsH;
+            if (!t.running) cy -= detailsH + 26.0f + 8.0f + midH + 8.0f + 30.0f;   // nothing here changes a running question: the answer gets the room
             const UiRect view = { x, y, rx, cy - 11.0f };
 
             if (t.turns.empty() && t.say.empty()) {
@@ -813,50 +815,52 @@ void AppUi::drawAskPage(float x, float rx, float y, float bottom) {
                 drawText(s, view, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
             } else {
                 canvas_->pushClip({ view.left, view.top, view.right + 14.0f, view.bottom });
-                const float all = drawAskTalk(t, key, view);
+                drawAskTalk(t, key, view);
                 if (t.maxScroll > 0.5f) {
-                    const float h = std::max(24.0f, view.height() * view.height() / all), top = view.top + (view.height() - h) * t.scroll / t.maxScroll;
+                    const float h = std::max(24.0f, view.height() * view.height() / (view.height() + t.maxScroll)), top = view.top + (view.height() - h) * t.scroll / t.maxScroll;
                     fillRoundRect({ rx + 7.0f, top, rx + 10.0f, top + h }, 1.5f, withAlpha(COL_TEXT_MUTED, 0.45f));
                 }
                 canvas_->popClip();
             }
             fillRoundRect({ x, cy - 11.0f, rx, cy - 10.0f }, 0.0f, COL_BORDER);
 
-            drawSegmented({ x, cy, rx, cy + 30.0f }, {
-                { "ask_what_part", "Choose part", false, [this]() { startChoosing(); } },
-                { "ask_what_screen", "Whole screen", false, [this]() { takeAskPicture(AskWhat::Screen, { 0.0f, 0.0f, 1.0f, 1.0f }); } },
-                { "ask_what_text", "Text only", false, [this]() { askTextOnly(); } } }, old ? -1 : static_cast<int>(t.shot.what));
-            cy += 38.0f;
-            if (picture) {
-                const UiRect frame = { x, cy, x + std::min(172.0f, (rx - x) * 0.5f), cy + midH };
-                fillRoundRect(frame, 8.0f, COL_BG_SUBTLE);
-                const float iw = std::max(1.0f, static_cast<float>(t.shot.pic.w)), ih = std::max(1.0f, static_cast<float>(t.shot.pic.h));
-                const float s = std::min({ (frame.width() - 8.0f) / iw, (frame.height() - 8.0f) / ih, 1.0f });
-                const UiRect at = { frame.centerX() - iw * s * 0.5f, frame.centerY() - ih * s * 0.5f, frame.centerX() + iw * s * 0.5f, frame.centerY() + ih * s * 0.5f };
-                if (askImage_.valid()) canvas_->drawImage(askImage_, { at.left, at.top, at.right, at.bottom }, 1.0f);
-                strokeRoundRect(frame, 8.0f, COL_BORDER, 1.0f);
-                const float tx = frame.right + 12.0f;
-                if (midH >= 80.0f) {
-                    drawText(making ? "Taking the picture\xE2\x80\xA6" : "This picture is sent", { tx, cy + 2.0f, rx, cy + 20.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY);
-                    if (!making) drawText(std::to_string(t.shot.pic.w) + " x " + std::to_string(t.shot.pic.h), { tx, cy + 20.0f, rx, cy + 38.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+            if (!t.running) {
+                drawSegmented({ x, cy, rx, cy + 30.0f }, {
+                    { "ask_what_part", "Choose part", false, [this]() { startChoosing(); } },
+                    { "ask_what_screen", "Whole screen", false, [this]() { takeAskPicture(AskWhat::Screen, { 0.0f, 0.0f, 1.0f, 1.0f }); } },
+                    { "ask_what_text", "Text only", false, [this]() { askTextOnly(); } } }, old ? -1 : static_cast<int>(t.shot.what));
+                cy += 38.0f;
+                if (picture) {
+                    const UiRect frame = { x, cy, x + std::min(172.0f, (rx - x) * 0.5f), cy + midH };
+                    fillRoundRect(frame, 8.0f, COL_BG_SUBTLE);
+                    const float iw = std::max(1.0f, static_cast<float>(t.shot.pic.w)), ih = std::max(1.0f, static_cast<float>(t.shot.pic.h));
+                    const float s = std::min({ (frame.width() - 8.0f) / iw, (frame.height() - 8.0f) / ih, 1.0f });
+                    const UiRect at = { frame.centerX() - iw * s * 0.5f, frame.centerY() - ih * s * 0.5f, frame.centerX() + iw * s * 0.5f, frame.centerY() + ih * s * 0.5f };
+                    if (askImage_.valid()) canvas_->drawImage(askImage_, { at.left, at.top, at.right, at.bottom }, 1.0f);
+                    strokeRoundRect(frame, 8.0f, COL_BORDER, 1.0f);
+                    const float tx = frame.right + 12.0f;
+                    if (midH >= 80.0f) {
+                        drawText(making ? "Taking the picture\xE2\x80\xA6" : "This picture will be sent", { tx, cy + 2.0f, rx, cy + 20.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY);
+                        if (!making) drawText(std::to_string(t.shot.pic.w) + " x " + std::to_string(t.shot.pic.h), { tx, cy + 20.0f, rx, cy + 38.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+                    }
+                    drawButton("ask_new_picture", { tx, frame.bottom - 30.0f, rx, frame.bottom }, "Take a new picture", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
+                               [this, what = t.shot.what, part = t.shot.part]() { takeAskPicture(what, part); }, ui::FontRole::Small);
+                } else {
+                    drawAskBox("field_ask_message", FocusedField::AiMessage, { x, cy, rx, cy + midH }, t.message, "A message from that computer, pasted here (optional)");
                 }
-                drawButton("ask_new_picture", { tx, frame.bottom - 30.0f, rx, frame.bottom }, "Take a new picture", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f,
-                           [this, what = t.shot.what, part = t.shot.part]() { takeAskPicture(what, part); }, ui::FontRole::Small);
-            } else {
-                drawAskBox("field_ask_message", FocusedField::AiMessage, { x, cy, rx, cy + midH }, t.message, "A message from that computer, pasted here (optional)");
-            }
-            cy += midH + 8.0f;
-            drawToggleSwitch("ask_details", { x, cy, rx, cy + 26.0f }, t.details, "Add its system, memory, disk and uptime", [this]() {
-                AskTalk* t = sessionTalk();
-                if (!t) return;
-                t->details = !t->details;
-                t->detailsText.clear();
-                t->noDetails = false;
-            });
-            cy += 26.0f;
-            if (!details.empty()) {
-                drawText(details, { x, cy, rx, cy + detailsH }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
-                cy += detailsH;
+                cy += midH + 8.0f;
+                drawToggleSwitch("ask_details", { x, cy, rx, cy + 26.0f }, t.details, "Add its system, memory, disk and uptime", [this]() {
+                    AskTalk* t = sessionTalk();
+                    if (!t) return;
+                    t->details = !t->details;
+                    t->detailsText.clear();
+                    t->noDetails = false;
+                });
+                cy += 26.0f;
+                if (!details.empty()) {
+                    drawText(details, { x, cy, rx, cy + detailsH }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
+                    cy += detailsH;
+                }
             }
             cy += 2.0f;
             for (const auto& [s, c] : hints) {

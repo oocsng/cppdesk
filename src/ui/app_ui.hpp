@@ -238,6 +238,7 @@ public:
     void setAiNoteSeen(ai::Maker maker, ai::Way way);
 
     const std::string& askFocusForTest() const { return askTab_; }
+    float askViewForTest() { return askTalk(sessionTabs_.activeTabId()).viewH; }
     float askScrollForTest() { return askTalk(showHelp_ ? kHelpTalk : sessionTabs_.activeTabId()).scroll; }
     bool askImageForTest() const { return askImage_.valid(); }
     void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
@@ -1072,7 +1073,7 @@ private:
     void askMove(float x, float y);
     std::vector<std::string> askNotes(const AskTalk& t) const;       // what was not said yet
     void drawAskPage(float x, float rx, float y, float bottom);
-    float drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view);
+    void drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view);
     float drawAskNotes(const std::vector<std::string>& lines, const UiRect& area);   // returns the top of its buttons
     void drawAskBox(const std::string& id, FocusedField field, const UiRect& r, const std::string& value, const std::string& placeholder);
     void drawAskChoosing();
