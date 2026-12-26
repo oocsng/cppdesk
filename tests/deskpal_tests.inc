@@ -1341,6 +1341,48 @@ void testDeskpalBoxDeferredWidth() {
     }
 }
 
+// Box 13: new snapshot states (light & dark), 900x600 largest text, keyboard alone, reduced motion
+void testDeskpalBoxSnapshotsAndFits() {
+    const auto names = AppUi::snapshotStateNames();
+    const char* const added[] = { "deskpal_queue", "deskpal_own_pictures", "deskpal_large_view", "deskpal_next_questions", "deskpal_menu_model", "deskpal_one_ai" };
+    for (const char* base : added) {
+        for (const std::string name : { std::string(base), std::string(base) + "_dark" }) {
+            TEST_ASSERT(std::find(names.begin(), names.end(), name) != names.end());
+            UiBench b(5849, name);
+            const std::string ops = b.settle();
+            TEST_ASSERT(b.app->panelOpen());
+            if (std::string(base) == "deskpal_queue") TEST_ASSERT(b.has("queue_now_0") && b.has("queue_now_1") && b.has("ask_stop"));
+            else if (std::string(base) == "deskpal_own_pictures") TEST_ASSERT(b.has("ask_drop_own_0") && drawsText(ops, "Reading"));
+            else if (std::string(base) == "deskpal_large_view") TEST_ASSERT(b.has("ask_pic_hide") && b.has("ask_pic_undo") && b.has("ask_pic_done") && drawsText(ops, "Hidden"));
+            else if (std::string(base) == "deskpal_next_questions") TEST_ASSERT(b.has("ask_next_0") && b.has("ask_next_1"));
+            else if (std::string(base) == "deskpal_menu_model") TEST_ASSERT(b.has("askm_effort_low") && b.has("askm_effort_max"));
+            else if (std::string(base) == "deskpal_one_ai") TEST_ASSERT(b.has("ai_switch_cancel") && b.has("ai_switch_go"));
+
+            // 900x600 with largest text and reduced motion: renders balanced without clipping controls off-screen
+            AppSettings set = b.id.settings();
+            set.textSize = 3;
+            set.reduceMotion = 1;
+            b.id.updateSettings(set);
+            WideCanvas wide;
+            for (int f = 0; f < 4; ++f) b.app->render(wide, 900.0f, 600.0f, 1.0 / 60.0);
+            TEST_ASSERT(wide.frameBalanced());
+            float minMenuTop = 0.0f;
+            for (const ClickRegion& c : b.app->regionsForTest()) {
+                if (c.id == "win_close") minMenuTop = c.rect.bottom;
+            }
+            for (const ClickRegion& c : b.app->regionsForTest()) {
+                if (c.id == "askm_menu_absorb") {
+                    TEST_ASSERT(c.rect.left >= 0.0f && c.rect.top >= minMenuTop && c.rect.right <= 900.0f && c.rect.bottom <= 600.0f);
+                }
+                if (c.id.starts_with("queue_") || c.id.starts_with("ask_pic_") || c.id.starts_with("ask_next_") || c.id.starts_with("ai_switch_")) {
+                    if (c.rect.right < 0.0f) continue;   // scrolled out of view in talk
+                    TEST_ASSERT(c.rect.left >= 0.0f && c.rect.top >= 0.0f && c.rect.right <= 900.0f && c.rect.bottom <= 600.0f);
+                }
+            }
+        }
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -1366,4 +1408,5 @@ void testDeskpal() {
     testDeskpalBoxOneAi();
     testDeskpalBoxSumUp();
     testDeskpalBoxDeferredWidth();
+    testDeskpalBoxSnapshotsAndFits();
 }

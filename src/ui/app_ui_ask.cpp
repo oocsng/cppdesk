@@ -125,8 +125,9 @@ struct SnapshotAi : ai::AiService {
         return { true, false, "your Claude plan (pro), alex@example.com", ai::AiFail::None, "It works. Claude Code answers your questions now." };
     }
     std::vector<ai::AiModel> models() const override {
-        if (moreModels) return { { "model", "GPT" }, { "model-mini", "GPT Mini" } };
-        return { codeOn ? ai::AiModel{ "sonnet", "Claude Sonnet" } : ai::AiModel{ "model", "GPT" } };
+        const std::vector<ai::Effort> all{ ai::Effort::Low, ai::Effort::Medium, ai::Effort::High, ai::Effort::XHigh, ai::Effort::Max };
+        if (moreModels) return { { "sonnet", "Sonnet", all }, { "opus", "Opus", all }, { "legacy", "Legacy", {} } };
+        return { codeOn ? ai::AiModel{ "sonnet", "Claude Sonnet", all } : ai::AiModel{ "model", "GPT" } };
     }
     bool ask(ai::AiAsk) override { return false; }
     void stop(uint64_t) override {}
@@ -1843,7 +1844,8 @@ std::string AppUi::askFacts() const {
 
 void AppUi::applyAskSnapshot(const std::string& name) {
     if (name.starts_with("deskpal_")) {
-        const bool home = name == "deskpal_home" || name == "deskpal_home_ready" || name == "deskpal_hidden_side" || name == "deskpal_locked";
+        const bool home = name == "deskpal_home" || name == "deskpal_home_ready" || name == "deskpal_hidden_side" ||
+                          name == "deskpal_locked" || name == "deskpal_own_pictures";
         applySnapshotState(home ? "home_desks" : name == "deskpal_fullscreen" ? "session_fullscreen" : "session_view");
         if (name == "deskpal_hidden_side") {
             AppSettings s = identity_.settings();
@@ -1862,7 +1864,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
         service->moreModels = name == "deskpal_menu_model";
         ai_ = std::move(service);
         panelOpen_ = true;
-        focusedField_ = name == "deskpal_home" || name == "deskpal_locked" ? FocusedField::None : FocusedField::AiQuestion;
+        focusedField_ = name == "deskpal_home" || name == "deskpal_locked" || name == "deskpal_one_ai" ? FocusedField::None : FocusedField::AiQuestion;
         if (name == "deskpal_menu_maker" || name == "deskpal_menu_plus" || name == "deskpal_menu_model") {
             const AskMenu menu = name == "deskpal_menu_maker" ? AskMenu::Maker : name == "deskpal_menu_plus" ? AskMenu::Plus : AskMenu::Model;
             const std::string btn = menu == AskMenu::Maker ? "ask_menu" : menu == AskMenu::Plus ? "ask_plus" : "ask_model";
@@ -1870,6 +1872,58 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                 if (const auto r = a.regionRect(btn); r && !a.askMenuOpen_) a.openAskMenu(menu, *r);
                 a.askMenuT_ = 1.0f;
                 a.askMenuVel_ = 0.0f;
+            };
+        } else if (name == "deskpal_queue") {
+            AskTalk& t = askTalk(sessionTabs_.activeTabId());
+            t.turns.emplace_back();
+            t.turns.back().question = "Why is this PC so slow?";
+            t.turns.back().picW = 1920;
+            t.turns.back().picH = 1080;
+            t.turns.back().no = 1;
+            t.running = true;
+            t.queue.push_back({ "Is it safe to restart now?", "", "", false, false, true, {}, {} });
+            t.queue.push_back({ "How long will the update take?", "", "", false, false, true, {}, {} });
+        } else if (name == "deskpal_own_pictures") {
+            AskTalk& t = askTalk(kHelpTalk);
+            t.question = "What does the orange light on my router mean?";
+            std::vector<uint8_t> px(160u * 120u * 4u, 255);
+            for (int y = 0; y < 120; ++y) {
+                for (int x = 0; x < 160; ++x) {
+                    uint8_t* p = &px[(static_cast<size_t>(y) * 160 + x) * 4];
+                    const bool led = std::abs(x - 80) < 12 && std::abs(y - 60) < 12;
+                    p[0] = led ? 30 : 72; p[1] = led ? 110 : 68; p[2] = led ? 220 : 64; p[3] = 255;
+                }
+            }
+            AskOwnPic ready;
+            ready.no = ++askShots_;
+            ready.pic = ai::makePicture(px.data(), 160, 120, { 0.0f, 0.0f, 1.0f, 1.0f }, 160);
+            const ai::AiPicture sm = ai::makePicture(px.data(), 160, 120, { 0.0f, 0.0f, 1.0f, 1.0f }, kThumbSide, &ready.small);
+            ready.smallW = sm.w;
+            ready.smallH = sm.h;
+            t.own.push_back(std::move(ready));
+            AskOwnPic reading;
+            reading.no = ++askShots_;
+            reading.reading = true;
+            t.own.push_back(std::move(reading));
+        } else if (name == "deskpal_large_view") {
+            snapshotPerFrame_ = [](AppUi& a) {
+                if (AskTalk* s = a.sessionTalk(); s && !s->picViewOpen && a.frameBufferW_ > 0) {
+                    a.openAskPicture();
+                    s->shot.hidden.push_back({ 0.35f, 0.35f, 0.72f, 0.68f });
+                    a.rebuildAskShot(*s);
+                }
+            };
+        } else if (name == "deskpal_next_questions") {
+            AskTalk& t = askTalk(sessionTabs_.activeTabId());
+            t.turns.emplace_back();
+            t.turns.back() = { "The printer is dead. Is it because of this here?", "", "",
+                               "Yes. The Print Spooler, where your mouse is, is not running. It sends documents to the printer.\n\nChoose Start the service, then print again.",
+                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+            t.next = { "How do I stop it happening again?", "It still does not print" };
+        } else if (name == "deskpal_one_ai") {
+            aiSwitchAsk_ = AiSwitchAsk{
+                "CppDesk uses one AI at a time. When ChatGPT works, your Claude API key is removed from this PC.",
+                []() {}
             };
         }
         return;

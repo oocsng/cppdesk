@@ -2091,10 +2091,11 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     float groupsH = 0.0f;
     for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groupsH += groupHeight(items[i].group);
     const float fixedH = pad * 2.0f + groupsH + (sep ? 9.0f : 0.0f);
-    const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
+    const float minTop = panelTop() > 0.0f ? panelTop() + 4.0f : 8.0f;
+    const float itemH = std::clamp((winH - minTop - 8.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
     const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
-    const float top = (anchorY + h > winH - 8.0f) ? std::max(8.0f, anchorY - h) : anchorY;
+    const float top = (anchorY + h > winH - 8.0f) ? std::max(minTop, anchorY - h) : anchorY;
     const UiRect menu = { left, top, left + w, top + h };
 
     if (open) {
@@ -11099,6 +11100,9 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "settings_claude_code", "settings_claude_code_on", "ask_claude_code", "ask_claude_code_again", "settings_claude_code_dark", "settings_claude_code_on_dark",
              "deskpal_home", "deskpal_home_dark", "deskpal_home_ready", "deskpal_home_ready_dark", "deskpal_session", "deskpal_session_dark",
              "deskpal_menu_maker", "deskpal_menu_maker_dark", "deskpal_menu_plus", "deskpal_menu_plus_dark", "deskpal_menu_model", "deskpal_menu_model_dark",
+             "deskpal_queue", "deskpal_queue_dark", "deskpal_own_pictures", "deskpal_own_pictures_dark",
+             "deskpal_large_view", "deskpal_large_view_dark", "deskpal_next_questions", "deskpal_next_questions_dark",
+             "deskpal_one_ai", "deskpal_one_ai_dark",
              "deskpal_hidden_side", "deskpal_hidden_side_dark", "deskpal_fullscreen", "deskpal_fullscreen_dark", "deskpal_locked", "deskpal_locked_dark",
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
