@@ -741,7 +741,7 @@ void AppUi::setDarkTheme(bool dark, const std::string& control) {
 
 // Light or dark, one click away on every page: the icon is what the click brings
 void AppUi::drawThemeButton(float width) {
-    const float own = windowButtonsWidth(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
+    const float own = panelOpen_ ? 0.0f : windowButtonsWidth(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
     const UiRect r = { right - 32.0f, 6.0f, right, theme::barHeight - 6.0f };
     const bool dark = identity_.settings().darkTheme;
     drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark, "btn_theme"); });
@@ -798,7 +798,7 @@ ui::WindowArea AppUi::windowAreaAt(float x, float y) const {
         if (it->id == "win_max") return ui::WindowArea::Maximize;
         if (it->id == "win_close") return ui::WindowArea::Close;
         // The shade behind a dialog still drags the window; behind a menu it is there to close the menu
-        const bool shade = it->id == "tour_scrim" || (anyModalActive() && it->rect.width() >= frameWidth_ && it->rect.height() >= frameHeight_);
+        const bool shade = it->id == "tour_scrim" || (anyModalActive() && it->rect.width() >= contentWidth() && it->rect.height() >= frameHeight_);
         return shade ? ui::WindowArea::Caption : ui::WindowArea::Client;
     }
     return ui::WindowArea::Caption;
@@ -912,7 +912,8 @@ void AppUi::drawToggleSwitch(
     if (!tooltip.empty()) activeTooltips_.push_back({ r, tooltip, id });
 }
 
-void AppUi::drawFrame(float width, float height) {
+void AppUi::drawFrame(float frameWidth, float height) {
+    const float width = contentWidth();
     clickRegions_.clear();
     const bool placing = tourStep_ >= 0 && helpPlace_;   // a place may be in a session
     if (guiding() && (placing ? answerNeeded() : guideMustWait())) {   // off at once; the card comes back when Home is idle
@@ -947,8 +948,9 @@ void AppUi::drawFrame(float width, float height) {
     const bool guest = someoneOnThisDesk();
     if (guest && !guestSeen_ && identity_.settings().sidebarCollapsed) changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
     guestSeen_ = guest;
+    const bool tight = panelOpen_ && width < theme::sidebarWidth + 460.0f;   // the page needs the room more
     const bool folds = activeTab_ != ActiveTab::Settings;   // the pages of Settings are listed in the sidebar
-    const bool docked = !inSession && ((tourStep_ >= 0 && !helpPlace_) || !(folds && identity_.settings().sidebarCollapsed));   // the tour points at it
+    const bool docked = !inSession && ((tourStep_ >= 0 && !helpPlace_) || !(folds && (identity_.settings().sidebarCollapsed || tight)));   // the tour points at it
     if (!docked && !sideOpen_) {
         if (deskPopover_) closeDeskPopover();
         userMenu_ = false;
@@ -1014,8 +1016,12 @@ void AppUi::drawFrame(float width, float height) {
     }
     if (sideOpen_ || (!inSession && folds)) {   // one place, open or folded, and the same as in the bar over a session
         const UiRect r = { 10.0f, 6.0f, 42.0f, theme::barHeight - 6.0f };
-        drawIconButton("side_toggle", r, UiIcon::Sidebar, sideOpen_ || docked ? "Hide sidebar" : guest ? "Show sidebar: someone is connected to this desk" : "Show sidebar", false, [this]() {
+        drawIconButton("side_toggle", r, UiIcon::Sidebar, sideOpen_ || docked ? "Hide sidebar" : guest ? "Show sidebar: someone is connected to this desk" : "Show sidebar", false, [this, tight, inSession]() {
             if (sideOpen_) sideOpen_ = false;
+            else if (tight && !inSession) {
+                togglePanel();
+                changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
+            }
             else changeSettings([](AppSettings& s) { s.sidebarCollapsed = !s.sidebarCollapsed; });
         });
         if (guest && !sideOpen_ && !docked) drawBadge(r, COL_BG_MAIN);
@@ -1137,6 +1143,13 @@ void AppUi::drawFrame(float width, float height) {
     }
 
     if (ai_) drawAiVisitCard(width, height);
+    if (panelOpen_) {
+        const UiRect panel = { width, 0.0f, frameWidth, height };
+        drawPanel(panel);
+        const float shade = glideTo("deskpal_shade", guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
+        if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
+        if (guiding() || anyModalActive()) clickRegions_.push_back({ panel, "tour_scrim", []() {}, false });
+    }
     // Floating Capsule Toast
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
@@ -1144,7 +1157,7 @@ void AppUi::drawFrame(float width, float height) {
     if (tourAnimT_ > 0.004f) drawTour(width, height);
     if (welcomeAnimT_ > 0.004f) drawWelcomeCard(width, height, welcomeAnimT_);
     if (guiding()) activeTooltips_.clear();   // nothing under it says its name
-    drawWindowButtons(width);
+    drawWindowButtons(frameWidth);
 
     // Live hover detection
     std::string newHoverId;
@@ -1165,7 +1178,7 @@ void AppUi::drawFrame(float width, float height) {
         const ui::Point size = canvas_->measureTextBlock(activeTooltipText_, ui::FontRole::Tooltip, std::min(280.0f, width - 40.0f));
         const float cardW = std::ceil(size.x) + 18.0f, cardH = std::ceil(size.y) + 12.0f;
         const UiRect& at = activeTooltipTargetRect_;
-        const float left = std::clamp(at.centerX() - cardW * 0.5f, 8.0f, std::max(8.0f, width - cardW - 8.0f));
+        const float left = std::clamp(at.centerX() - cardW * 0.5f, 8.0f, std::max(8.0f, (at.left < width ? width : frameWidth) - cardW - 8.0f));
         const bool below = at.top - cardH - 6.0f < 8.0f || at.bottom <= theme::barHeight;
         const float top = below ? std::min(at.bottom + 6.0f, height - cardH - 8.0f) : at.top - cardH - 6.0f;
         const UiRect card = { left, top, left + cardW, top + cardH };
@@ -2502,7 +2515,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const float top = bar.top + 6.0f, bottom = bar.bottom - 6.0f, cy = bar.centerY();
 
     // Right side, from the edge inwards
-    float right = bar.right - windowButtonsWidth() - 46.0f;   // the theme button and the window's own come after it
+    float right = bar.right - (panelOpen_ ? 0.0f : windowButtonsWidth()) - 46.0f;   // the theme button and the window's own come after it
     auto place = [&](float w) {
         const UiRect r = { right - w, top, right, bottom };
         right = r.left - 4.0f;
@@ -7148,7 +7161,7 @@ UiRect AppUi::tourTarget() const {
     }
     if (!lit) return {};
     const UiRect r = lit->inflate(6.0f, 4.0f);
-    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, frameWidth_), std::min(r.bottom, frameHeight_) };
+    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, contentWidth()), std::min(r.bottom, frameHeight_) };
 }
 
 // The real session bar over a drawing of somebody's desktop
@@ -8663,6 +8676,7 @@ void AppUi::onMouseWheel(int delta) {
     if (askChoosing_) return;
     if (showHelp_) askWheel(delta);
     if (anyModalActive()) return;
+    if (panelOpen_ && mouseX_ >= contentWidth()) return;
     // Over the sound button or its open slider: the volume. The cover behind the open slider does not count.
     const auto under = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(),
                                     [this](const ClickRegion& c) { return c.id != "audio_pop_scrim" && c.rect.contains(mouseX_, mouseY_); });
@@ -10375,6 +10389,7 @@ void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
     tickAi();
     askTick();
+    givePanelWidth();
     // Only the window locks, and not during a session. An unattended PC still answers, so it can be updated from afar.
     if (latestUpdateInfo_.mandatory && !updateLockLifted_ && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
         showUpdateRequiredModal_ = true;

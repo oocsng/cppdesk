@@ -99,6 +99,7 @@ public:
     virtual WindowPresence windowPresence() const = 0;
     virtual void setWindowPresence(WindowPresence p) = 0;
     virtual bool windowMaximized() const { return false; }      // only asked for with Capability::OwnFrame
+    virtual bool widenWindow(float dips) { return false; }  // PlatformShell; negative: narrower, never under the least size. false: nothing was changed
 
     // Keep receiving mouse events while a button is held outside the window (scrubber drags).
     virtual void setMouseCapture(bool capture) = 0;

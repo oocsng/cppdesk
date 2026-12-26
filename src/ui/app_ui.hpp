@@ -267,6 +267,11 @@ public:
     const std::string& terminalTextForTest() const { return terminalInputText_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
+    // Deskpal: the panel right of everything else, the same at home and in a session
+    void togglePanel();
+    bool panelOpen() const { return panelOpen_; }
+    float contentWidth() const;   // what is left of the window beside the panel
+
     const std::vector<ClickRegion>& regionsForTest() const { return clickRegions_; }
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
@@ -287,10 +292,10 @@ private:
     // WinShell implements services that need the UI state (update download, service actions).
     friend class WinShell;
 
-    void drawFrame(float width, float height);   // twice while a theme spreads: see render
+    void drawFrame(float frameWidth, float height);   // twice while a theme spreads: see render
     struct DipSize { float width; float height; };
-    // Size of the frame being drawn, in DIPs.
-    DipSize clientSizeDips() const { return { frameWidth_, frameHeight_ }; }
+    // Size of the frame being drawn, in DIPs, without the panel.
+    DipSize clientSizeDips() const { return { contentWidth(), frameHeight_ }; }
     // Physical DPI the shell reports, for converting remote pixels to DIPs.
     unsigned uiDpi() const;
 
@@ -298,6 +303,10 @@ private:
     uint64_t                restDrawnMs_ = 0;          // when onTick last asked for a frame
     float                   frameWidth_ = 1280.0f;      // size of the last rendered frame, in DIPs
     float                   frameHeight_ = 800.0f;
+    bool                    panelOpen_ = false;
+    bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
+    void givePanelWidth();
+    void drawPanel(const UiRect& r);
     bool                    snapshotFrozen_ = false;    // a snapshot state holds animation time still
     std::function<void(AppUi&)> snapshotPerFrame_;      // a snapshot state's per-frame override
 
