@@ -55,8 +55,19 @@ void AppUi::helpKey(uint16_t vk) {
     shell_->invalidate();
 }
 
-// The microphone is there where the system has dictation and Deskpal is set up
-bool AppUi::offered(const HelpPlace& p) const { return p.id != "speak" || (shell_->has(ui::Capability::Dictation) && askSet()); }
+// What is in Deskpal is offered where its control is there to be lit
+bool AppUi::offered(const HelpPlace& p) const {
+    if (p.group != ai::kDeskpal) return true;
+    if (p.id == "panel_width") return ai_ != nullptr;
+    if (!askSet()) return false;
+    if (p.id == "speak") return shell_->has(ui::Capability::Dictation);
+    if (p.id == "change_ai") return ai_->ready();
+    if (!p.inSession) return true;
+    // There is no drawing of a session's panel
+    if (!liveSession() || askEnded()) return false;
+    const auto at = askTalks_.find(sessionTabs_.activeTabId());
+    return p.id != "hide_part" || at == askTalks_.end() || at->second.screenOn;
+}
 
 std::vector<const HelpPlace*> AppUi::placesFor(const std::string& words) const {
     std::vector<const HelpPlace*> found = findPlaces(words);
@@ -65,7 +76,7 @@ std::vector<const HelpPlace*> AppUi::placesFor(const std::string& words) const {
 }
 
 ActiveTab AppUi::tabOf(const HelpPlace& p) const {
-    if (p.group == "Files" || p.group == "Chat" || p.group == "Tools" || p.group == ai::kDeskpal) return activeTab_;   // the panel opens over any page
+    if (p.group == "Files" || p.group == "Chat" || p.group == "Tools" || (p.group == ai::kDeskpal && !p.inSession)) return activeTab_;   // the panel opens over any page
     if (!p.inSession) return p.tab;
     if (liveSession()) return ActiveTab::RemoteSession;
     return activeTab_ == ActiveTab::RemoteSession ? ActiveTab::Dashboard : activeTab_;   // the sample, as in the tour: nothing can be sent
