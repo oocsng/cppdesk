@@ -330,6 +330,12 @@ private:
     bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
     bool                    panelCloseDeferred_ = false; // close happened while maximized/snapped; wait for normal size
     float                   panelWideW_ = 0.0f;         // normal widened width observed after opening the panel
+    float                   panelGivenW_ = 384.0f;      // exact width the window gave on open, returned on close even after dragging
+    bool                    draggingPanelEdge_ = false;
+    float                   panelDragW_ = 384.0f;
+    float desiredPanelWidth() const;
+    float panelWidth() const;
+    void commitPanelDrag();
     void closePanel();
     void givePanelWidth();
     void drawPanel(const UiRect& r);

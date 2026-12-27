@@ -928,9 +928,17 @@ bool AppUi::askKey(uint16_t vk) {
         shell_->invalidate();
         return true;
     }
+    if (!askMenuOpen_ && askTab_ == "deskpal_edge" && (vk == VK_LEFT || vk == VK_RIGHT)) {
+        const float maxW = std::min(560.0f, std::floor(frameWidth_ * 0.48f));
+        const int next = std::clamp(static_cast<int>(std::lround(panelWidth() + (vk == VK_LEFT ? 16.0f : -16.0f))),
+                                    320, std::max(320, static_cast<int>(maxW)));
+        changeSettings([next](AppSettings& s) { s.deskpalPanelWidth = next; });
+        shell_->invalidate();
+        return true;
+    }
     if (askMenuOpen_ ? vk != VK_TAB && vk != VK_UP && vk != VK_DOWN : vk != VK_TAB) return !askMenuOpen_ && !t.noteOpen && !t.notes && !askLocked() && askScroll(t, vk);
     std::vector<const ClickRegion*> stops;
-    for (const ClickRegion& c : clickRegions_) if (askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || c.id.starts_with("queue_")) stops.push_back(&c);
+    for (const ClickRegion& c : clickRegions_) if (askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : c.id == "deskpal_edge" || (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || c.id.starts_with("queue_")) stops.push_back(&c);
     if (stops.empty()) return true;
     const std::string here = !askTab_.empty() ? askTab_ : focusedField_ == FocusedField::AiQuestion ? "field_ask_question"
                            : focusedField_ == FocusedField::AiMessage ? "field_ask_message" : focusedField_ == FocusedField::AiNote ? "field_ask_note"

@@ -214,7 +214,7 @@ void testDeskpalKeys() {
         tourKey(h.b, i % 2 ? VK_TAB : VK_DOWN);
         if (i % 2) h.b.app->onText("\t");
         h.b.settle();
-        TEST_ASSERT(h.b.app->askFocusForTest().starts_with("ask_") || h.b.app->isTextInputFocused());
+        TEST_ASSERT(h.b.app->askFocusForTest().starts_with("ask_") || h.b.app->askFocusForTest() == "deskpal_edge" || h.b.app->isTextInputFocused());
     }
     TEST_ASSERT(h.click("field_ask_question"));
     h.type("Kept");
@@ -2121,6 +2121,135 @@ void testDeskpalMarkSpot() {
     for (const auto& t : s.ai->asked[1].turns) TEST_ASSERT(!t.mark.has_value());
 }
 
+// Box 4: dragging the panel's edge (320..560, <=48% window, settings persistence & validation, keyboard +/-16, window width return)
+void testDeskpalPanelEdgeDrag() {
+    // 1. Settings persistence and broken values (-1, 0, 99999, text, missing) fall back to 384
+    {
+        for (const char* bad : { "-1", "0", "319", "561", "99999", "wide", "400px", "" }) {
+            IdentityManager id(5858);
+            std::error_code ec;
+            std::filesystem::remove(id.configFilePath(), ec);
+            id.loadOrCreate();
+            {
+                std::ofstream out(id.configFilePath(), std::ios::app);
+                out << "deskpal_panel_width=" << bad << "\n";
+            }
+            IdentityManager reload(5858);
+            reload.loadOrCreate();
+            TEST_ASSERT(reload.settings().deskpalPanelWidth == 384);
+            std::filesystem::remove(id.configFilePath(), ec);
+        }
+        // Valid values persist across reload
+        for (const int good : { 320, 448, 560 }) {
+            IdentityManager id(5859);
+            std::error_code ec;
+            std::filesystem::remove(id.configFilePath(), ec);
+            id.loadOrCreate();
+            AppSettings s = id.settings();
+            s.deskpalPanelWidth = good;
+            id.updateSettings(s);
+            IdentityManager reload(5859);
+            reload.loadOrCreate();
+            TEST_ASSERT(reload.settings().deskpalPanelWidth == good);
+            std::filesystem::remove(id.configFilePath(), ec);
+        }
+    }
+
+    // 2. Mouse drag, cursor shape, 320..560 & 48% clamp, keyboard +/-16, and exact window width return after dragging
+    {
+        UiBench b(5860, "dashboard");
+        b.shell.widens = true;
+        b.app->togglePanel();
+        TEST_ASSERT(b.shell.widened == std::vector<float>{ 384.0f });
+        b.settle();
+        TEST_ASSERT(b.app->contentWidth() == 896.0f && b.has("deskpal_edge"));
+
+        // Hover edge -> ResizeH cursor
+        const auto edge = b.app->regionRect("deskpal_edge");
+        TEST_ASSERT(edge.has_value());
+        if (!edge) return;
+        b.moveTo(edge->centerX(), edge->centerY());
+        TEST_ASSERT(b.app->cursorShape() == ui::CursorShape::ResizeH);
+
+        // Drag left to make panel 500 wide (1280 - 780 = 500)
+        b.shell.held.insert(VK_LBUTTON);
+        b.app->onMouseButton(MouseButtonId::Left, true, edge->centerX(), edge->centerY());
+        b.moveTo(780.0f, edge->centerY());
+        b.settle();
+        TEST_ASSERT(std::abs(b.app->contentWidth() - 780.0f) < 1.0f);
+        b.shell.held.erase(VK_LBUTTON);
+        b.app->onMouseButton(MouseButtonId::Left, false, 780.0f, edge->centerY());
+        b.settle();
+        TEST_ASSERT(b.id.settings().deskpalPanelWidth == 500);
+
+        // Drag far left -> clamped to 560 max
+        const auto edge2 = b.app->regionRect("deskpal_edge");
+        TEST_ASSERT(edge2.has_value());
+        if (edge2) {
+            b.shell.held.insert(VK_LBUTTON);
+            b.app->onMouseButton(MouseButtonId::Left, true, edge2->centerX(), edge2->centerY());
+            b.moveTo(200.0f, edge2->centerY());
+            b.settle();
+            TEST_ASSERT(std::abs(b.app->contentWidth() - (1280.0f - 560.0f)) < 1.0f);
+            b.shell.held.erase(VK_LBUTTON);
+            b.app->onMouseButton(MouseButtonId::Left, false, 200.0f, edge2->centerY());
+            b.settle();
+            TEST_ASSERT(b.id.settings().deskpalPanelWidth == 560);
+        }
+
+        // Drag far right -> clamped to 320 min
+        const auto edge3 = b.app->regionRect("deskpal_edge");
+        TEST_ASSERT(edge3.has_value());
+        if (edge3) {
+            b.shell.held.insert(VK_LBUTTON);
+            b.app->onMouseButton(MouseButtonId::Left, true, edge3->centerX(), edge3->centerY());
+            b.moveTo(1200.0f, edge3->centerY());
+            b.settle();
+            TEST_ASSERT(std::abs(b.app->contentWidth() - (1280.0f - 320.0f)) < 1.0f);
+            b.shell.held.erase(VK_LBUTTON);
+            b.app->onMouseButton(MouseButtonId::Left, false, 1200.0f, edge3->centerY());
+            b.settle();
+            TEST_ASSERT(b.id.settings().deskpalPanelWidth == 320);
+        }
+
+        // Keyboard: focus edge (via Tab or click), Left arrow widens by 16, Right arrow narrows by 16
+        b.app->onKey({ VK_LEFT, 0, true, false });
+        b.app->onKey({ VK_LEFT, 0, false, false });
+        b.settle();
+        TEST_ASSERT(b.id.settings().deskpalPanelWidth == 336 && std::abs(b.app->contentWidth() - (1280.0f - 336.0f)) < 1.0f);
+        b.app->onKey({ VK_LEFT, 0, true, false });
+        b.app->onKey({ VK_LEFT, 0, false, false });
+        b.settle();
+        TEST_ASSERT(b.id.settings().deskpalPanelWidth == 352);
+        b.app->onKey({ VK_RIGHT, 0, true, false });
+        b.app->onKey({ VK_RIGHT, 0, false, false });
+        b.settle();
+        TEST_ASSERT(b.id.settings().deskpalPanelWidth == 336);
+
+        // At most 48% of window width (at 900 wide -> max 432 even if setting is 560)
+        {
+            AppSettings s = b.id.settings();
+            s.deskpalPanelWidth = 560;
+            b.id.updateSettings(s);
+        }
+        b.w = 900.0f;
+        b.settle();
+        TEST_ASSERT(std::abs(b.app->contentWidth() - (900.0f - 432.0f)) < 1.0f);
+        b.w = 1280.0f;
+        b.settle();
+
+        // Closing after dragging still gives back the exact width that the window gave on open (384, NOT 560!)
+        b.app->togglePanel();
+        TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
+
+        // Re-opening now asks for the saved width (560) and closing gives back -560
+        b.app->togglePanel();
+        TEST_ASSERT(b.app->panelOpen() && b.shell.widened.back() == 560.0f);
+        b.app->togglePanel();
+        TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -560.0f);
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2151,4 +2280,5 @@ void testDeskpal() {
     testDeskpalSendPackingNeverLost();
     testDeskpalPointOverlay();
     testDeskpalMarkSpot();
+    testDeskpalPanelEdgeDrag();
 }

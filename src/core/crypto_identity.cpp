@@ -697,6 +697,13 @@ bool IdentityManager::loadOrCreate() {
                 settings_.aiPictureNoteSeen = val == "1";
             } else if (key == "ai_plan_said") {
                 settings_.aiPlanSaid = val == "1";
+            } else if (key == "deskpal_panel_width") {
+                int w = 384;
+                if (!val.empty() && val.size() <= 4 && val.find_first_not_of("0123456789") == std::string::npos) {
+                    const int v = std::stoi(val);
+                    if (v >= 320 && v <= 560) w = v;
+                }
+                settings_.deskpalPanelWidth = w;
             } else if (key == "sidebar_collapsed") {
                 settings_.sidebarCollapsed = (val == "1" || val == "true");
             } else if (key == "reduce_motion") {
@@ -970,6 +977,7 @@ bool IdentityManager::save() const {
         out << "ai_notes_seen=" << static_cast<int>(settings_.aiNotesSeen) << "\n";
         out << "ai_picture_note_seen=" << (settings_.aiPictureNoteSeen ? 1 : 0) << "\n";
         out << "ai_plan_said=" << (settings_.aiPlanSaid ? 1 : 0) << "\n";
+        out << "deskpal_panel_width=" << (settings_.deskpalPanelWidth >= 320 && settings_.deskpalPanelWidth <= 560 ? settings_.deskpalPanelWidth : 384) << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";
         out << "text_size=" << static_cast<int>(settings_.textSize) << "\n";
         out << "target_fps=" << static_cast<int>(clampTargetFps(settings_.targetFps)) << "\n";

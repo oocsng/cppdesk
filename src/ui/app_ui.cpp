@@ -8317,6 +8317,18 @@ void AppUi::onMouseMove(float x, float y) {
         return;
     }
     if (askPictureMove(x, y)) return;
+    if (draggingPanelEdge_) {
+        if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
+            commitPanelDrag();
+            shell_->setMouseCapture(false);
+            shell_->invalidate();
+        } else {
+            const float maxW = std::min(560.0f, frameWidth_ * 0.48f);
+            panelDragW_ = std::clamp(frameWidth_ - x, std::min(320.0f, maxW), maxW);
+            shell_->invalidate();
+            return;
+        }
+    }
     if (draggingSettingsScrollbar_) {
         if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
             draggingSettingsScrollbar_ = false;
@@ -8435,6 +8447,26 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     mouseInsideClient_ = true;
 
     if (askMouse(btn, isDown, x, y)) return;
+    if (btn == MouseButtonId::Left && !isDown && draggingPanelEdge_) {
+        mouseLeftDown_ = false;
+        commitPanelDrag();
+        shell_->setMouseCapture(false);
+        shell_->invalidate();
+        return;
+    }
+    if (btn == MouseButtonId::Left && isDown && panelOpen_ && !anyModalActive() && !askChoosing_ && !guiding()) {
+        const auto edge = regionRect("deskpal_edge");
+        if (edge && edge->contains(x, y)) {
+            mouseLeftDown_ = true;
+            draggingPanelEdge_ = true;
+            panelDragW_ = panelWidth();
+            askTab_ = "deskpal_edge";
+            focusedField_ = FocusedField::None;
+            shell_->setMouseCapture(true);
+            shell_->invalidate();
+            return;
+        }
+    }
     askTab_.clear();
     if (btn == MouseButtonId::Left && !isDown && draggingSettingsScrollbar_) {
         mouseLeftDown_ = false;
@@ -8512,7 +8544,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
     if (isDown && panelOpen_ && !anyModalActive()) {   // the keys go where the last click went
         const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
-        if (hit != clickRegions_.rend() && (hit->id == "deskpal_panel" || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_") || hit->id.starts_with("queue_"))) {
+        if (hit != clickRegions_.rend() && (hit->id.starts_with("deskpal_") || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_") || hit->id.starts_with("queue_"))) {
             if (!panelFocus()) focusPanel();
         } else if (panelField()) {
             focusedField_ = FocusedField::None;
@@ -10414,6 +10446,7 @@ void AppUi::onMouseLeave() {
 void AppUi::onCaptureLost() {
     mouseLeftDown_ = false;
     askDrag_ = false;
+    if (draggingPanelEdge_) commitPanelDrag();
     endVolumeDrag();
     draggingRewindScrubber_ = false;
     draggingPlayerScrubber_ = false;
@@ -10433,6 +10466,7 @@ void AppUi::onCaptureLost() {
 }
 
 ui::CursorShape AppUi::cursorShape() const {
+    if (draggingPanelEdge_ || hoveredWidgetId_ == "deskpal_edge") return ui::CursorShape::ResizeH;
     if (hoveredIsTextInput_) return ui::CursorShape::IBeam;
     if (!hoveredWidgetId_.empty() && hoveredWidgetId_ != "tour_scrim") return ui::CursorShape::Hand;
     return ui::CursorShape::Arrow;
@@ -11179,8 +11213,11 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = false;
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = false;
     panelWideW_ = 0.0f;
+    panelGivenW_ = 384.0f;
+    panelDragW_ = 384.0f;
+    changeSettings([](AppSettings& s) { s.deskpalPanelWidth = 384; });
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     askTab_.clear();

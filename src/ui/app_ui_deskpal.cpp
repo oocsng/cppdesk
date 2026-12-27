@@ -12,7 +12,7 @@ namespace cppdesk {
 
 namespace {
 
-constexpr float kPanelW = 384.0f, kPanelBarH = 44.0f;
+constexpr float kPanelWDefault = 384.0f, kPanelWMin = 320.0f, kPanelWMax = 560.0f, kPanelBarH = 44.0f;
 constexpr ui::Color kClear{ 0, 0, 0, 0 };
 
 const HelpPlace* placeOf(const std::string& id) {
@@ -42,10 +42,26 @@ ai::Effort effectiveEffort(const std::vector<ai::Effort>& has, ai::Effort wanted
 
 // ---- Its place
 
-float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - std::min(kPanelW, frameWidth_ * 0.48f) : frameWidth_; }
+float AppUi::desiredPanelWidth() const {
+    if (draggingPanelEdge_) return panelDragW_;
+    const int w = identity_.settings().deskpalPanelWidth;
+    return (w >= 320 && w <= 560) ? static_cast<float>(w) : kPanelWDefault;
+}
+
+float AppUi::panelWidth() const { return std::min(desiredPanelWidth(), frameWidth_ * 0.48f); }
+
+float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - panelWidth() : frameWidth_; }
+
+void AppUi::commitPanelDrag() {
+    if (!draggingPanelEdge_) return;
+    draggingPanelEdge_ = false;
+    const int saved = std::clamp(static_cast<int>(std::lround(panelDragW_)), 320, 560);
+    changeSettings([saved](AppSettings& s) { s.deskpalPanelWidth = saved; });
+}
 
 void AppUi::closePanel() {
     if (!panelOpen_) return;
+    commitPanelDrag();
     clearShownAskPoints();
     const bool had = panelFocus() || focusedField_ == FocusedField::None;
     panelOpen_ = false;
@@ -54,7 +70,7 @@ void AppUi::closePanel() {
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
     if (panelWide_) {
-        if (shell_->widenWindow(-kPanelW)) {
+        if (shell_->widenWindow(-panelGivenW_)) {
             panelWide_ = false;
             panelCloseDeferred_ = false;
         } else if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
@@ -78,10 +94,14 @@ void AppUi::togglePanel() {
     askMenuOpen_ = false;
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;   // the box is simply where it belongs
-    const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(kPanelW));
-    if (grew) panelWideW_ = frameWidth_;
-    const float widthAfter = frameWidth_ + (grew ? kPanelW : 0.0f);
-    if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(kPanelW, widthAfter * 0.48f) < 640.0f) {
+    const float w = desiredPanelWidth();
+    const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(w));
+    if (grew) {
+        panelWideW_ = frameWidth_;
+        panelGivenW_ = w;
+    }
+    const float widthAfter = frameWidth_ + (grew ? w : 0.0f);
+    if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(w, widthAfter * 0.48f) < 640.0f) {
         const ActiveTab back = settingsBack_ == ActiveTab::Settings || (settingsBack_ == ActiveTab::Fleet && fleet_.size() == 0) ? ActiveTab::Dashboard : settingsBack_;
         switchTab(back);
     }
@@ -94,7 +114,7 @@ void AppUi::togglePanel() {
 void AppUi::givePanelWidth() {
     if (!panelWide_ || panelOpen_) return;
     if (panelCloseDeferred_ && frameWidth_ < panelWideW_ - 1.0f) return;
-    if (shell_->widenWindow(-kPanelW)) {
+    if (shell_->widenWindow(-panelGivenW_)) {
         panelWide_ = false;
         panelCloseDeferred_ = false;
     }
@@ -345,6 +365,14 @@ void AppUi::drawPanel(const UiRect& r) {
     fillRoundRect({ r.left, r.top, r.left + 1.0f, r.bottom }, 0.0f, COL_BORDER);
     const float top = panelTop();
     clickRegions_.push_back({ { r.left, top, r.right, r.bottom }, "deskpal_panel", []() {}, false });
+    const UiRect edgeRect = { r.left, top, r.left + 6.0f, r.bottom };
+    clickRegions_.push_back({ edgeRect, "deskpal_edge", [this]() {
+        askTab_ = "deskpal_edge";
+        focusedField_ = FocusedField::None;
+    }, false });
+    if (draggingPanelEdge_ || hoveredWidgetId_ == "deskpal_edge") {
+        fillRoundRect({ r.left, top, r.left + 2.0f, r.bottom }, 0.0f, COL_PRIMARY_ACCENT);
+    }
     for (auto& [no, image] : askImages_) image.second = false;
     askLargeUsed_ = false;
 
