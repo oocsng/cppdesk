@@ -63,6 +63,7 @@
 #endif
 #if defined(_WIN32)
 #include "../src/ui/canvas_d2d.hpp"
+#include "../src/ui/ui_window.hpp"
 #include <wincodec.h>
 #endif
 #include "../src/ui/notification_manager.hpp"

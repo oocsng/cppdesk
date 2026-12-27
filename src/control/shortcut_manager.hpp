@@ -29,6 +29,8 @@ struct StartupOptions {
     unsigned long updateWaitPid = 0;
     std::string   connectTarget;            // a 9-digit desk ID, or whatever else followed --connect
     bool          fromLink = false;         // a cppdesk:// link named it, so the user must confirm
+    // False for the ways the Windows app runs without its main window
+    bool opensWindow() const { return !serviceControl && !serviceRun && !relayServer && uiSnapshotDir.empty() && updateTarget.empty(); }
 };
 
 class ShortcutManager {

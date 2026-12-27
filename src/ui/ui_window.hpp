@@ -60,6 +60,14 @@ inline D2D1_COLOR_F toD2D(const ui::Color& c) {
 
 #if defined(_WIN32)
 
+// Work of the main window that waits for its first focus: the focus starts one timer, the timer runs it once
+struct AfterFirstFocus {
+    void (*run)() = nullptr;
+    bool timing = false;
+    bool startsTimer() { return run && !std::exchange(timing, true); }
+    void timerFired() { if (const auto due = std::exchange(run, nullptr)) due(); }
+};
+
 class CppDeskWindow {
 public:
     CppDeskWindow(IdentityManager& identity, NetworkEngine& network, const std::string& autoConnectTarget = "");
@@ -74,6 +82,8 @@ public:
     int messageLoop();
     void requestConnect(const std::string& deskId) { app_->askToConnect(deskId); }
     bool relaunchRequested() const { return relaunchRequested_; }
+    // Runs once, 1.5 s after the window first has the keyboard focus. Set it before create().
+    void afterFirstFocus(void (*run)()) { afterFocus_.run = run; }
 
 private:
     struct LiveToken {
@@ -119,6 +129,7 @@ private:
     LRESULT                 framePressed_ = 0;         // ... and the one the button went down on
     unsigned                monitorDpi_ = 96;
     unsigned                dpi_ = 96;                 // what everything is drawn at: monitorDpi_ times the user's text size
+    AfterFirstFocus         afterFocus_;
     WINDOWPLACEMENT         savedWindowPlacement_{};
     int64_t                 qpcFreq_ = 0;
     int64_t                 lastQpcCounter_ = 0;

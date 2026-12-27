@@ -771,6 +771,8 @@ LRESULT CALLBACK CppDeskWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+constexpr UINT_PTR kAfterFocusTimer = 2;   // 1 is the frame tick
+
 static int resizeEdgePx(HWND hwnd) {
     const UINT dpi = GetDpiForWindow(hwnd);
     return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -898,6 +900,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_SETFOCUS:
             static_cast<WinShell*>(shell_.get())->placeCaret(true);
             app_->onFocusChanged(true);
+            if (afterFocus_.startsTimer()) SetTimer(hwnd_, kAfterFocusTimer, 1500, nullptr);
             break;
         case WM_SYSCOMMAND: {
             if ((wParam & 0xFFF0) == SC_MINIMIZE && identity_.settings().minimizeToTray) {
@@ -1001,6 +1004,11 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             app_->onCaptureLost();
             return 0;
         case WM_TIMER:
+            if (wParam == kAfterFocusTimer) {
+                KillTimer(hwnd_, kAfterFocusTimer);
+                afterFocus_.timerFired();
+                return 0;
+            }
             app_->onTick();
             return 0;
         case WM_PAINT: {
