@@ -5659,8 +5659,9 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         showShortcutsModal_ = false;
     }, false });
 
-    float mw = 868.0f;   // two columns: the smallest window is 900 x 600
-    float mh = 466.0f;
+    float mw = std::min(868.0f, width - 24.0f);   // two columns: the smallest window is 900 x 600
+    const bool narrow = mw < 868.0f;   // beside the panel: each description under its key
+    float mh = narrow ? 576.0f : 466.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
     clickRegions_.push_back({ modal, "modal_sc_absorb", []() {}, false });
@@ -5671,8 +5672,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
 
     drawCardSurface(modal, 20.0f, 1.0f);
 
-    float mx = modal.left + 28.0f;
-    float mrx = modal.right - 28.0f;
+    float mx = modal.left + (narrow ? 20.0f : 28.0f);
+    float mrx = modal.right - (narrow ? 20.0f : 28.0f);
     float my = modal.top + 24.0f;
 
     drawText("Keyboard shortcuts", { mx, my, mrx - 40.0f, my + 28.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
@@ -5684,8 +5685,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     my += 38.0f;
 
     drawText("While you control a desk, F1, F11 and Ctrl+Shift keys go to that desk.",
-             { mx, my, mrx, my + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    my += 26.0f;
+             { mx, my, mrx, my + (narrow ? 34.0f : 20.0f) }, narrow ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_SECONDARY);
+    my += narrow ? 40.0f : 26.0f;
 
     struct ShortcutRow {
         std::string key;
@@ -5720,26 +5721,26 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         { "Ctrl + Shift + M", "Mute" }
     };
 
-    float rowH = 30.0f;
+    const float rowH = narrow ? 38.0f : 30.0f, between = narrow ? 12.0f : 20.0f, keyH = narrow ? 20.0f : 24.0f;
     const size_t firstCol = 11;
-    const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
+    const float colW = (mrx - mx - between) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
-        const float x = i < firstCol ? mx : mx + colW + 20.0f;
+        const float x = i < firstCol ? mx : mx + colW + between;
         if (i == firstCol) my = top;
-        UiRect badgeRect = { x, my, x + 148.0f, my + 24.0f };
+        UiRect badgeRect = { x, my, x + 148.0f, my + keyH };
         fillRoundRect(badgeRect, 6.0f, COL_BG_SUBTLE);
         drawText(r.key, badgeRect, ui::FontRole::Mono, COL_TEXT_PRIMARY, ui::HAlign::Center);
 
-        UiRect descRect = { x + 160.0f, my, x + colW, my + 24.0f };
-        drawText(r.desc, descRect, ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
+        UiRect descRect = narrow ? UiRect{ x, my + keyH, x + colW, my + keyH + 16.0f } : UiRect{ x + 160.0f, my, x + colW, my + 24.0f };
+        drawText(r.desc, descRect, narrow ? ui::FontRole::Small : ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
 
         my += rowH;
     }
 
     my = top + rowH * static_cast<float>(firstCol) + 8.0f;   // below the longer column
     drawText("In full screen, move the pointer to the top edge to show the session bar.",
-             { mx, my, mrx, my + 20.0f }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
+             { mx, my, mrx, my + (narrow ? 34.0f : 20.0f) }, narrow ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
@@ -5775,7 +5776,7 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
         showPortForwardModal_ = false;
     }, false });
 
-    float mw = 620.0f;
+    float mw = std::min(620.0f, width - 24.0f);
     float mh = 510.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -5940,7 +5941,7 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
         closeDeskEdit();
     }, false });
 
-    float mw = 480.0f;
+    float mw = std::min(480.0f, width - 24.0f);
     float mh = 330.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -6674,8 +6675,8 @@ void AppUi::drawRunTaskModal(float width, float height, float modalProgress) {
         focusedField_ = FocusedField::None;
     }, false });
 
-    float mw = 500.0f;
-    float mh = 290.0f;
+    float mw = std::min(500.0f, width - 24.0f);
+    float mh = 280.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
     clickRegions_.push_back({ modal, "modal_runtask_absorb", []() {}, false });
 
@@ -6742,7 +6743,7 @@ void AppUi::drawFileBrowserActionModal(float width, float height, float modalPro
     const bool isDelete = (kind == 2);
     const bool local = (fileBrowserModalPane_ == 0);
 
-    float mw = 460.0f;
+    float mw = std::min(460.0f, width - 24.0f);
     float mh = isDelete ? 210.0f : 232.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
     clickRegions_.push_back({ modal, "modal_fileaction_absorb", []() {}, false });
@@ -6805,7 +6806,7 @@ void AppUi::drawUpdateRequiredModal(float width, float height, float modalProgre
     float alpha = std::clamp(modalProgress, 0.0f, 1.0f);
     fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(0, 0, 0, 0.45f * alpha));
 
-    float mw = 520.0f;
+    float mw = std::min(520.0f, width - 24.0f);
     float mh = isDownloadingUpdate_ ? 360.0f : 330.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -6936,7 +6937,7 @@ void AppUi::drawRebootConfirmModal(float width, float height, float modalProgres
         showRebootConfirmModal_ = false;
     }, false });
 
-    float mw = 480.0f;
+    float mw = std::min(480.0f, width - 24.0f);
     float mh = 250.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -7020,7 +7021,7 @@ void AppUi::drawHwAccelRestartModal(float width, float height, float modalProgre
         showToast("Setting saved. Restart CppDesk to apply it.");
     }, false });
 
-    float mw = 490.0f;
+    float mw = std::min(490.0f, width - 24.0f);
     float mh = 220.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -10111,7 +10112,7 @@ void AppUi::drawOmnibarModal(float width, float height, float modalProgress) {
         focusedField_ = FocusedField::None;
     }, false });
 
-    float mw = 640.0f;
+    float mw = std::min(640.0f, width - 24.0f);
     float mh = omnibarHasOutput_ ? 460.0f : 288.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -10169,9 +10170,11 @@ void AppUi::drawOmnibarModal(float width, float height, float modalProgress) {
             fillRoundRect(catBadge, 4.0f, isSel ? COL_BG_SUBTLE : COL_BG_CARD);
             drawText(cmd.category, catBadge, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Center, ui::VAlign::Center);
 
-            drawText(cmd.title, { catBadge.right + 10.0f, itemR.top + 6.0f, itemR.right - 170.0f, itemR.bottom - 6.0f },
+            // In the narrower card the command takes only what it needs, so the title stays whole
+            const float cmdW = mw < 640.0f ? std::min(156.0f, std::ceil(canvas_->measureTextWidth(cmd.commandLine, ui::FontRole::Small)) + 4.0f) : 156.0f;
+            drawText(cmd.title, { catBadge.right + 10.0f, itemR.top + 6.0f, itemR.right - 14.0f - cmdW, itemR.bottom - 6.0f },
                      isSel ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Center);
-            drawText(cmd.commandLine, { itemR.right - 166.0f, itemR.top + 6.0f, itemR.right - 10.0f, itemR.bottom - 6.0f },
+            drawText(cmd.commandLine, { itemR.right - 10.0f - cmdW, itemR.top + 6.0f, itemR.right - 10.0f, itemR.bottom - 6.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing, ui::VAlign::Center);
 
             clickRegions_.push_back({ itemR, "omni_item_" + std::to_string(i), [this, i, cmd]() {

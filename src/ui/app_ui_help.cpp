@@ -159,7 +159,7 @@ void AppUi::drawHelp(float width, float height, float progress) {
     clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "help_scrim", [this]() { closeHelp(); }, false });
 
     const std::vector<const HelpPlace*> found = placesFor(helpQuery_);
-    const float mw = 600.0f, rowH = 50.0f, head = 116.0f, foot = 60.0f;
+    const float mw = std::min(600.0f, width - 24.0f), rowH = 50.0f, head = 116.0f, foot = 60.0f;
     const float rowsH = rowH * static_cast<float>(found.size());
     const float listH = glideTo("help_list", found.empty() ? 44.0f : rowsH);
     const float top = std::floor((height - head - 6.0f * rowH - foot) * 0.5f);   // the search box stays put while the list grows
