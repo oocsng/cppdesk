@@ -1042,7 +1042,7 @@ void AppUi::drawFrame(float frameWidth, float height) {
         const float panelTop = inSession && !isFullscreen_ ? theme::barHeight : topOffset;
         fillRoundRect({ contentBounds.left, panelTop, contentBounds.right, contentBounds.bottom }, 0.0f, rgba(0, 0, 0, scrimAlpha));
 
-        float drawerW = std::min(drawerWidth_, width * 0.48f);
+        float drawerW = drawerShown(width);
         UiRect drawerBounds = { width - drawerW - 14.0f, panelTop + 12.0f, width - 14.0f, height - 14.0f };
 
         // Interactive scrim dismiss region outside the drawer
@@ -8220,6 +8220,10 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     canvas_->setTransform(prev);
 }
 
+float AppUi::drawerShown(float width) const {   // 395 beside the panel too, where 48 percent would cut its words
+    return std::min(drawerWidth_, std::max(width * 0.48f, std::min(395.0f, width - 28.0f)));
+}
+
 bool AppUi::anyModalActive(bool besidesPlayer) const {
     return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || showHelp_ || helpAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
            showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
@@ -8260,8 +8264,8 @@ bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float&
     }
 
     if (drawerAnimT_ > 0.004f) {
-        float w = clientSizeDips().width;
-        float drawerW = std::min(drawerWidth_, w * 0.48f);
+        float w = contentWidth();
+        float drawerW = drawerShown(w);
         if (x >= (w - drawerW - 14.0f)) {
             return false;
         }
@@ -8631,8 +8635,8 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
     bool insideDrawer = false;
     if (drawerAnimT_ > 0.004f) {
-        float w = clientSizeDips().width;
-        float drawerW = std::min(drawerWidth_, w * 0.48f);
+        float w = contentWidth();
+        float drawerW = drawerShown(w);
         if (x >= (w - drawerW - 14.0f)) {
             insideDrawer = true;
         }
@@ -8790,8 +8794,8 @@ void AppUi::onMouseWheel(int delta) {
         shell_->invalidate();
     }
     if (drawerAnimT_ > 0.004f) {
-        float w = clientSizeDips().width;
-        float drawerW = std::min(drawerWidth_, w * 0.48f);
+        float w = contentWidth();
+        float drawerW = drawerShown(w);
         if (mouseX_ >= (w - drawerW - 14.0f)) {
             if (drawerTab_ == DrawerTab::FilesAndClip) {   // the upper bound is clamped while drawing
                 transferScroll_ = std::max(0, transferScroll_ + (delta > 0 ? -1 : 1));

@@ -295,6 +295,7 @@ public:
     bool panelOpen() const { return panelOpen_; }
     void openPanelWith(const std::string& words);        // in its box, added to what is there; nothing is sent
     float contentWidth() const;   // what is left of the window beside the panel
+    float drawerShown(float width) const;   // the drawer's width in a content area that wide
     float besideWidth() const;    // the same once the panel has arrived or gone
     void settlePanel();           // before the window is closed, minimized, maximized or dragged: the motion ends now
 
