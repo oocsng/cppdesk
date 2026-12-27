@@ -1335,6 +1335,43 @@ void testDeskpalBoxOneAi() {
     }
 }
 
+// A crossed-off screen stays away for the questions that wait too, also when "+" adds it again for what is typed next
+void testDeskpalCrossedOffQueue() {
+    // Goes by itself; Send now after the cross; the cross while Send now stops the answer; with a hidden part
+    for (int way = 0; way < 4; ++way) {
+        AskBench s(5887);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Running?"));
+        if (way == 3) {
+            TEST_ASSERT(s.click("ask_open_picture"));
+            const UiRect pic = s.b.app->regionRect("ask_pic_canvas").value_or(UiRect{});
+            s.b.app->onMouseButton(MouseButtonId::Left, true, pic.left + 10.0f, pic.top + 10.0f);
+            s.b.moveTo(pic.centerX(), pic.centerY());
+            s.b.app->onMouseButton(MouseButtonId::Left, false, pic.centerX(), pic.centerY());
+            s.b.settle();
+            TEST_ASSERT(s.b.has("ask_pic_undo") && s.click("ask_pic_done"));
+        }
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Waiting one\r");
+        s.type("Waiting two\r");
+        if (way == 2) TEST_ASSERT(s.click("queue_now_0"));
+        const uint32_t packs = s.b.app->askPacksForTest();
+        TEST_ASSERT(s.click("ask_drop_picture") && s.click("ask_plus") && s.click("askm_screen") && s.b.has("ask_drop_picture"));
+        if (way == 1) TEST_ASSERT(s.click("queue_now_0"));
+        if (way == 0 || way == 3) s.ai->say("", true);   // for Send now the service's Stop has said so already
+        for (size_t n = 2; n <= 3; ++n) {   // the first that waited, then the second
+            s.tick();
+            TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() >= n && !s.b.app->askMakingForTest(); }, 3000));
+            if (s.ai->asked.size() != n || s.b.app->askPacksForTest() != packs)
+                std::cout << "  crossed off, way " << way << ": asked " << s.ai->asked.size() << " of " << n << ", packed " << s.b.app->askPacksForTest() - packs << std::endl;
+            TEST_ASSERT(s.ai->asked.size() == n && s.b.app->askPacksForTest() == packs);
+            for (const auto& turn : s.ai->asked.back().turns) TEST_ASSERT(!turn.picture && !turn.mouse && !turn.mark);
+            s.ai->say("Done.", true);
+        }
+        s.tick();
+        TEST_ASSERT(s.ask("Typed now?") && s.ai->asked.back().turns.back().picture.has_value());   // added again: for this one
+    }
+}
+
 // Box 11: Sum up this session in maker menu only when talk has an answer, AiAsk::sumUp, no picture, goes into note editor
 void testDeskpalBoxSumUp() {
     const QolClipboard clip;
@@ -2645,6 +2682,7 @@ void testDeskpal() {
     testDeskpalBoxNextQuestions();
     testDeskpalBoxModelEffort();
     testDeskpalBoxOneAi();
+    testDeskpalCrossedOffQueue();
     testDeskpalBoxSumUp();
     testDeskpalBoxDeferredWidth();
     testDeskpalBoxSnapshotsAndFits();

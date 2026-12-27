@@ -1134,6 +1134,13 @@ void AppUi::askTextOnly() {
     t->shot = {};
     t->lastShot = {};
     for (AskTurn& a : t->turns) a.shot.pic = {};
+    // Nor with what already waits to be sent: it was asked while the screen went along
+    const auto off = [](AskQueued& q) {
+        q.screenOn = false;
+        q.shot = {};
+    };
+    for (AskQueued& q : t->queue) off(q);
+    if (t->sendNow) off(*t->sendNow);
 }
 
 void AppUi::openOwnPictureDialog() {
