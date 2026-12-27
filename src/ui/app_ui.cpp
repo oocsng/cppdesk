@@ -5109,9 +5109,10 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
     float rx = contentRect.right;
     float y = contentRect.top;
 
-    drawText("Keeps a folder on this desk in sync with one on the remote desk.",
-             { x, y, rx, y + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    y += 22.0f;
+    const char* const about = "Keeps a folder on this desk in sync with one on the remote desk.";
+    const float more = std::max(0.0f, std::ceil(canvas_->measureTextBlock(about, ui::FontRole::Small, rx - x).y - canvas_->measureTextBlock("Ag", ui::FontRole::Small, 200.0f).y));
+    drawText(about, { x, y, rx, y + 16.0f + more }, ui::FontRole::Small, COL_TEXT_SECONDARY);   // wraps where the drawer is narrow
+    y += 22.0f + more;
 
     // 1. Local Folder Input
     drawText("Folder on this desk", { x, y, rx, y + 14.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);

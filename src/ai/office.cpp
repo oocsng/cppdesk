@@ -419,6 +419,7 @@ std::string excel(Zip& zip, size_t maxBytes) {
                 next = column + 1;
             }
         }
+        if (!row.empty()) out += row + "\n";   // a row that alone is over the limit: taken, so that it is told as cut
     }
     return out;
 }
