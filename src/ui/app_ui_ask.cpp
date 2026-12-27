@@ -1779,21 +1779,28 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         const float answerTop = y;
         bool grown = true;
         if (!blank(shown)) {
-            const float full = high(shown, w, ui::FontRole::Chat);
+            // While it is written out, the paragraphs that stand are a text of their own: it stays the same from word to
+            // word and keeps its layout, and only what comes after them is laid out new
+            size_t cut = 0;
+            if (const size_t gap = under.rfind("\n\n"); gap != std::string::npos && !blank(answer.substr(0, gap)) && !blank(shown.substr(gap + 2))) cut = gap + 2;
+            const std::string head = answer.substr(0, cut == 0 ? 0 : cut - 1), tail = shown.substr(cut), old = under.substr(std::min(cut, under.size()));
+            const float headH = cut == 0 ? 0.0f : high(head + " ", w, ui::FontRole::Chat);
+            const float full = headH + high(tail, w, ui::FontRole::Chat);
             const float h = writingOut ? askEase("grow" + id, full, 32.0f, theme::motion::scroll.omega, 0.5f) : full;   // not line by line
             grown = h == full;
-            const UiRect r = { view.left, y, view.right, y + full };
+            const UiRect r = { view.left, y + headH, view.right, y + full };
             if (!grown) canvas_->pushClip({ view.left, y, view.right, y + h + 2.0f });
-            if (fade < 1.0f && !blank(under)) words(under, r, COL_TEXT_PRIMARY, ui::FontRole::Chat);
+            if (cut != 0) words(head, { view.left, y, view.right, y + headH }, COL_TEXT_PRIMARY, ui::FontRole::Chat);
+            if (fade < 1.0f && !blank(old)) words(old, r, COL_TEXT_PRIMARY, ui::FontRole::Chat);
             const bool fading = fade < 1.0f;
             if (fading) {   // from the last old line on: painted twice, the lines above would look bold
-                if (!blank(under)) canvas_->pushClip({ r.left, y + std::max(0.0f, high(under, w, ui::FontRole::Chat) - high("Ag", w, ui::FontRole::Chat)), r.right, r.bottom + 2.0f });
+                if (!blank(old)) canvas_->pushClip({ r.left, r.top + std::max(0.0f, high(old, w, ui::FontRole::Chat) - high("Ag", w, ui::FontRole::Chat)), r.right, r.bottom + 2.0f });
                 canvas_->pushOpacity(fade);
             }
-            words(shown, r, COL_TEXT_PRIMARY, ui::FontRole::Chat);
+            words(tail, r, COL_TEXT_PRIMARY, ui::FontRole::Chat);
             if (fading) {
                 canvas_->popOpacity();
-                if (!blank(under)) canvas_->popClip();
+                if (!blank(old)) canvas_->popClip();
             }
             if (!grown) canvas_->popClip();
             y += h + 10.0f;
