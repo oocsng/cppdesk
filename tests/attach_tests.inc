@@ -299,7 +299,7 @@ void testAttachUi() {
         h.b.settle();
         TEST_ASSERT(h.click("field_ask_question"));
         h.type("And this one?\r");
-        TEST_ASSERT(h.b.has("queue_edit_0") && drawsText(h.b.settle(), "Next in queue, 1 attachment"));
+        TEST_ASSERT(h.b.has("queue_edit_0") && drawsText(h.b.settle(), "Next, 1 file"));
         TEST_ASSERT(h.click("queue_edit_0") && h.b.has("ask_drop_own_0"));
         h.answer("Done.");
         // A newer question without files: the older ones go again from the talk; with files of its own, only those

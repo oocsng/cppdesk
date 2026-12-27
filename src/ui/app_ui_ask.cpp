@@ -2160,11 +2160,30 @@ void AppUi::drawAskPage(const UiRect& area) {
             const UiRect remR = { nowR.left - 4.0f - remW, rowTop, nowR.left - 4.0f, rowBot };
             const UiRect editR = { remR.left - 2.0f - editW, rowTop, remR.left - 2.0f, rowBot };
             const std::string idx = std::to_string(i);
-            const size_t with = t.queue[i].own.size();
-            const std::string rank = kRanks[std::min<size_t>(i, 4)] + (with == 0 ? std::string() : ", " + std::to_string(with) + (with == 1 ? " attachment" : " attachments"));
-            canvas_->pushClip({ ix + 13.0f, rowTop, std::max(ix + 14.0f, editR.left - 4.0f), rowBot });
-            drawText(rank, { ix + 13.0f, rowTop, std::max(ix + 14.0f, editR.left - 4.0f), rowBot }, ui::FontRole::Small, rankCol);
+            const AskQueued& q = t.queue[i];
+            // Which picture of the other screen goes with it, as sendQueuedItem will choose
+            std::string goes;
+            if (key != kHelpTalk && q.screenOn) {
+                if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) goes = "The picture with your hidden parts goes along";
+                else if (!q.shot.pic.png.empty()) goes = q.shot.black ? "" : "The picture you chose goes along";
+                else if (askHasFrame()) goes = "A new picture of " + askName() + "'s screen goes along";
+            }
+            const size_t with = q.own.size();
+            std::string rank = kRanks[std::min<size_t>(i, 4)];
+            const std::string shortRank = i == 0 ? "Next" : rank.substr(0, 3);
+            if (with > 0) rank = shortRank + ", " + std::to_string(with) + (with == 1 ? " file" : " files");
+            const float textL = ix + 13.0f, room = std::max(textL + 1.0f, editR.left - 4.0f - (goes.empty() ? 0.0f : 18.0f));
+            if (with == 0 && canvas_->measureTextWidth(rank, ui::FontRole::Small) > room - textL) rank = shortRank;   // whole words, also beside the sign
+            canvas_->pushClip({ textL, rowTop, room, rowBot });
+            drawText(rank, { textL, rowTop, room, rowBot }, ui::FontRole::Small, rankCol);
             canvas_->popClip();
+            if (!goes.empty()) {
+                const float at = std::min(textL + std::ceil(canvas_->measureTextWidth(rank, ui::FontRole::Small)) + 4.0f, room + 2.0f);
+                const UiRect sign = { at, rowTop, at + 16.0f, rowBot };
+                drawIcon(UiIcon::Monitor, sign.centerX(), sign.centerY(), rankCol, 0.72f);
+                clickRegions_.push_back({ sign, "queue_screen_" + idx, []() {}, false });
+                activeTooltips_.push_back({ sign, goes, "queue_screen_" + idx });
+            }
 
             drawButton("queue_edit_" + idx, editR, "Edit", { 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 6.0f,
                        [this, key, i]() { editQueuedItem(key, i); }, ui::FontRole::Small);
@@ -2222,6 +2241,8 @@ void AppUi::drawAskPage(const UiRect& area) {
             askThumb_ = thumb;
             drawButton("ask_open_picture", { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, "", { 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f,
                        [this]() { openAskPicture(); });
+            if (t.shot.hidden.empty() && t.shot.what != AskWhat::Part && !t.shot.mark)
+                activeTooltips_.push_back({ { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, "A new picture of this screen goes with each question", "ask_open_picture" });
         }
         if (small) canvas_->drawImage(*small, thumb, here);
         askSoft("chip_name", [=, this, pictured = small != nullptr]() {
