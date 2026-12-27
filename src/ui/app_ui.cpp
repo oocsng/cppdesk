@@ -746,7 +746,7 @@ void AppUi::setDarkTheme(bool dark, const std::string& control) {
 
 // Light or dark, one click away on every page: the icon is what the click brings
 void AppUi::drawThemeButton(float width) {
-    const float own = std::max(0.0f, windowButtonsWidth() - panelShown()), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
+    const float own = buttonsBeside(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
     const UiRect r = { right - 32.0f, 6.0f, right, theme::barHeight - 6.0f };
     const bool dark = identity_.settings().darkTheme;
     drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark, "btn_theme"); });
@@ -1153,23 +1153,23 @@ void AppUi::drawFrame(float frameWidth, float height) {
     // A place that lights a control of the panel: the tour covers the whole window, not the panel a second time
     const bool placeInPanel = helpPlace_ && helpPlace_->group == ai::kDeskpal && (tourStep_ >= 0 || tourAnimT_ > 0.004f);
     if (panelOpen_ || panelT_ > 0.0f) {
-        // Laid out where it stays and only drawn on its way there, so that nothing is wrapped again while it moves
-        const float off = panelWidth() - (panelT_ >= 1.0f ? panelWidth() : std::round(panelWidth() * panelT_));
-        const UiRect panel = { frameWidth - panelWidth(), 0.0f, frameWidth, height };
+        // At its place from the first frame: the window's edge, or else the content's, uncovers it
+        const float left = panelGlides_ ? width : frameWidth - panelWidth();
+        const UiRect panel = { left, 0.0f, left + panelWidth(), height };
         const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
-        const ui::Transform2D before = canvas_->transform();
-        if (off != 0.0f) canvas_->setTransform(ui::Transform2D::translation(off, 0.0f) * before);
+        const bool covered = !panelGlides_ && width > left;
+        if (covered) canvas_->pushClip({ width, 0.0f, frameWidth, height });
         drawPanel(panel);
         const float shade = glideTo("deskpal_shade", placeInPanel ? 0.0f : guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
         if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
-        if (off != 0.0f) canvas_->setTransform(before);
+        if (covered) canvas_->popClip();
         if (!panelOpen_) {   // on its way out: seen, but nothing in it acts
             clickRegions_.resize(regions);
             activeTooltips_.resize(tips);
             clickRegions_.push_back({ { width, 0.0f, frameWidth, height }, "deskpal_panel", []() {}, false });
-        } else if (off != 0.0f) {   // a click lands on what is seen
-            for (size_t i = regions; i < clickRegions_.size(); ++i) clickRegions_[i].rect.left += off, clickRegions_[i].rect.right += off;
-            for (size_t i = tips; i < activeTooltips_.size(); ++i) activeTooltips_[i].rect.left += off, activeTooltips_[i].rect.right += off;
+        } else if (covered) {   // a click lands on what is seen
+            for (size_t i = regions; i < clickRegions_.size(); ++i) clickRegions_[i].rect.left = std::max(clickRegions_[i].rect.left, width);
+            for (size_t i = tips; i < activeTooltips_.size(); ++i) activeTooltips_[i].rect.left = std::max(activeTooltips_[i].rect.left, width);
         }
         if (panelOpen_ && !placeInPanel && (guiding() || anyModalActive())) clickRegions_.push_back({ { width, 0.0f, frameWidth, height }, "tour_scrim", []() {}, false });
     }
@@ -2540,7 +2540,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const float top = bar.top + 6.0f, bottom = bar.bottom - 6.0f, cy = bar.centerY();
 
     // Right side, from the edge inwards
-    float right = bar.right - std::max(0.0f, windowButtonsWidth() - panelShown()) - 46.0f;   // the theme button and the window's own come after it
+    float right = bar.right - buttonsBeside() - 46.0f;   // the theme button and the window's own come after it
     auto place = [&](float w) {
         const UiRect r = { right - w, top, right, bottom };
         right = r.left - 4.0f;
@@ -10930,6 +10930,7 @@ void AppUi::onGraphicsLost() {
 }
 
 void AppUi::onCloseRequested() {
+    settlePanel();
     if (glide_ && glide_->inside) glideHomeNow(shell_->nowMs());   // leave full screen and restore the window first
     network_.disconnectViewer();
     hardResetViewerUiState();
@@ -11257,8 +11258,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = false;
-    panelT_ = panelVel_ = 0.0f;
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = panelGlides_ = false;
+    panelT_ = panelVel_ = panelStretched_ = 0.0f;
     planRingRect_ = {};
     panelWideW_ = 0.0f;
     panelGivenW_ = 384.0f;

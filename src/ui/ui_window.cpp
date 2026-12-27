@@ -269,6 +269,8 @@ public:
         }
     }
     bool widenWindow(float dips) override { return w_.hwnd_ && w_.widenWindow(dips); }
+    bool planStretch(float dips) override { return w_.hwnd_ && w_.planWidth(dips); }
+    bool stretchWindow(float open, ui::Color behind) override { return w_.hwnd_ && w_.stretchWindow(open, behind); }
     std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     bool windowMaximized() const override { return w_.hwnd_ && IsZoomed(w_.hwnd_); }
     // Voice typing (Win+H). The registry is only read.
@@ -903,6 +905,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (afterFocus_.startsTimer()) SetTimer(hwnd_, kAfterFocusTimer, 1500, nullptr);
             break;
         case WM_SYSCOMMAND: {
+            app_->settlePanel();   // the size that is minimized or maximized from is a whole one
             if ((wParam & 0xFFF0) == SC_MINIMIZE && identity_.settings().minimizeToTray) {
                 ShowWindow(hwnd_, SW_HIDE);
                 return 0;
@@ -910,6 +913,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         }
         case WM_CLOSE: {
+            app_->settlePanel();
             if (identity_.settings().minimizeToTray) {
                 ShowWindow(hwnd_, SW_HIDE);
                 return 0;
@@ -972,10 +976,12 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             if (renderTarget_) renderTarget_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+            app_->settlePanel();   // the window is not where the last step left it: the rest comes at once, in the new size
             shell_->invalidate();
             return 0;
         }
         case WM_SIZE: {
+            fillStrip();   // first: resizing the render target below takes a moment
             if (renderTarget_) {
                 RECT rc{};
                 GetClientRect(hwnd_, &rc);
@@ -993,6 +999,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         // Another monitor may have room for a bigger or only a smaller window, also with the same DPI. Not while the
         // user still drags it.
         case WM_ENTERSIZEMOVE:
+            app_->settlePanel();
             draggingFrame_ = true;
             return 0;
         case WM_EXITSIZEMOVE:
@@ -1231,6 +1238,7 @@ void CppDeskWindow::onDropFiles(HDROP hDrop) {
 }
 
 bool CppDeskWindow::setFullscreenWindow(bool on) {
+    app_->settlePanel();   // the place that is come back to has a whole width
     DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
     if (on) {
         savedWindowPlacement_.length = sizeof(WINDOWPLACEMENT);
@@ -1258,30 +1266,79 @@ bool CppDeskWindow::setFullscreenWindow(bool on) {
 
 
 
-bool CppDeskWindow::widenWindow(float dips) {
-    // Snapped to a side or a corner. Windows 10 1903 and later say so
-    static const auto isArranged = reinterpret_cast<BOOL(WINAPI*)(HWND)>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged")));
-    if (!ownFrame() || IsZoomed(hwnd_) || IsIconic(hwnd_) || (isArranged && isArranged(hwnd_))) return false;
+// Where the window stands without and with that width, into widening_ and widthPlacedAt_. false: it cannot change
+bool CppDeskWindow::planWidth(float dips) {
+    if (!widthCanChange()) return false;
     RECT outer{}, seen{};
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     if (!GetWindowRect(hwnd_, &outer) || !GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return false;
     // The edges that resize are part of the window but not seen: a window at the edge of the screen hangs over it by them
     if (FAILED(DwmGetWindowAttribute(hwnd_, DWMWA_EXTENDED_FRAME_BOUNDS, &seen, sizeof(seen))) || IsRectEmpty(&seen)) seen = outer;
-    const int unseen = (outer.right - outer.left) - (seen.right - seen.left);
-    const auto to = ui::widened(WinShell::toRect(seen), WinShell::toRect(mi.rcWork), static_cast<float>(dipToPx(dips, dpi_)),
-                                static_cast<float>(dipToPx(kMinWidthDips, dpi_) - unseen));
-    if (!to) return false;
-    const int x = outer.left + static_cast<int>(to->left) - seen.left, width = static_cast<int>(to->right - to->left) + unseen;
+    ui::Rect work = WinShell::toRect(mi.rcWork);
+    work.left -= static_cast<float>(seen.left - outer.left);
+    work.right += static_cast<float>(outer.right - seen.right);
+    if (!widening_.plan(WinShell::toRect(outer), work, static_cast<float>(dipToPx(dips, dpi_)), static_cast<float>(dipToPx(kMinWidthDips, dpi_)))) return false;
+    widthPlacedAt_ = outer;
+    return true;
+}
+
+// Full screen, maximized, minimized or snapped to a side or a corner. Windows 10 1903 and later say the last
+bool CppDeskWindow::widthCanChange() const {
+    static const auto isArranged = reinterpret_cast<BOOL(WINAPI*)(HWND)>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged")));
+    return ownFrame() && !IsZoomed(hwnd_) && !IsIconic(hwnd_) && !(isArranged && isArranged(hwnd_));
+}
+
+// false: the system did not do it, and the window is where it was
+bool CppDeskWindow::placeWidth(const ui::Rect& to) {
+    const RECT was = widthPlacedAt_;
     const auto place = [&](int left, int w) {
         RECT now{};
-        return SetWindowPos(hwnd_, nullptr, left, outer.top, w, outer.bottom - outer.top, SWP_NOZORDER | SWP_NOACTIVATE) &&
+        // Moved and sized apart: done in one, the picture stays where it was on the screen and black is uncovered
+        // beside it. SWP_DEFERERASE: else what is new shows black for a moment.
+        return SetWindowPos(hwnd_, nullptr, left, was.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) &&
+               SetWindowPos(hwnd_, nullptr, 0, 0, w, was.bottom - was.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE) &&
                GetWindowRect(hwnd_, &now) && now.left == left && now.right - now.left == w;
     };
-    if (place(x, width)) return true;
-    place(outer.left, outer.right - outer.left);
+    if (place(static_cast<int>(to.left), static_cast<int>(to.right - to.left))) {
+        GetWindowRect(hwnd_, &widthPlacedAt_);
+        return true;
+    }
+    place(was.left, was.right - was.left);
     return false;
+}
+
+bool CppDeskWindow::widenWindow(float dips) {
+    return planWidth(dips) && placeWidth(widening_.at(dips > 0.0f ? 1.0f : 0.0f));
+}
+
+bool CppDeskWindow::stretchWindow(float open, ui::Color behind) {
+    RECT now{}, before{};
+    // Moved or sized by anyone else since the last step: it is no longer ours to place
+    if (!widthCanChange() || !GetWindowRect(hwnd_, &now) || !EqualRect(&now, &widthPlacedAt_)) return false;
+    const auto byte = [](float v) { return static_cast<BYTE>(std::lround(v * 255.0f)); };
+    stripColour_ = RGB(byte(behind.r), byte(behind.g), byte(behind.b));
+    DwmFlush();   // just after the screen has put a picture together: the new edge is painted before it does so again
+    GetClientRect(hwnd_, &before);
+    stripFrom_ = before.right;
+    const bool placed = placeWidth(widening_.at(open));
+    stripFrom_ = -1;
+    return placed;
+}
+
+// Direct2D draws a little later, and until then what is new would be black: it gets the panel's colour at once
+void CppDeskWindow::fillStrip() {
+    RECT strip{};
+    GetClientRect(hwnd_, &strip);
+    if (stripFrom_ < 0 || strip.right <= stripFrom_) return;
+    strip.left = stripFrom_;
+    HDC dc = GetDC(hwnd_);
+    HBRUSH brush = CreateSolidBrush(stripColour_);
+    FillRect(dc, &strip, brush);
+    DeleteObject(brush);
+    ReleaseDC(hwnd_, dc);
+    GdiFlush();
 }
 
 void CppDeskWindow::restoreFromTray(NotificationType contextType) {

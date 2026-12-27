@@ -658,16 +658,19 @@ public:
         [w_->window setFrame:NSMakeRect(work.origin.x, NSMaxY(work) - size.height, size.width, size.height) display:YES];
     }
     bool widenWindow(float dips) override {
-        NSScreen* screen = live() ? w_->window.screen : nil;
-        if (!screen || w_->window.isMiniaturized || w_->window.isZoomed || (w_->window.styleMask & NSWindowStyleMaskFullScreen)) return false;
+        if (!planWidth(dips)) return false;
         const NSRect was = w_->window.frame;
-        const auto to = ui::widened(flipped(was), flipped(screen.visibleFrame), dips * w_->zoom, static_cast<float>(w_->window.contentMinSize.width));
-        if (!to) return false;
-        // Not drawn at once: that would stretch the old picture. The next frame of the loop has the new size.
-        [w_->window setFrame:NSMakeRect(to->left, was.origin.y, to->right - to->left, was.size.height) display:NO];
-        if (std::abs(w_->window.frame.size.width - (to->right - to->left)) < 1.0) return true;
+        if (placeWidth(widening_.at(dips > 0.0f ? 1.0f : 0.0f))) return true;
         [w_->window setFrame:was display:NO];
         return false;
+    }
+    bool planStretch(float dips) override { return planWidth(dips); }
+    bool stretchWindow(float open, ui::Color behind) override {
+        if (!widthCanChange() || std::abs(w_->window.frame.size.width - widthPlaced_) >= 1.0) return false;
+        w_->window.backgroundColor = [NSColor colorWithSRGBRed:behind.r green:behind.g blue:behind.b alpha:1.0];
+        if (!placeWidth(widening_.at(open))) return false;
+        w_->syncBackBuffer();   // this frame is drawn in the new size
+        return true;
     }
     std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     // The action behind Edit > Start Dictation; the view is an NSTextInputClient, so the words arrive as typing.
@@ -742,6 +745,23 @@ public:
 private:
     bool live() const { return w_ && w_->window && !w_->closed; }
 
+    bool widthCanChange() const {
+        return live() && w_->window.screen && !w_->window.isMiniaturized && !w_->window.isZoomed && !(w_->window.styleMask & NSWindowStyleMaskFullScreen);
+    }
+    bool planWidth(float dips) {
+        if (!widthCanChange()) return false;
+        const NSRect was = w_->window.frame;
+        widthPlaced_ = was.size.width;
+        return widening_.plan(flipped(was), flipped(w_->window.screen.visibleFrame), dips * w_->zoom, static_cast<float>(w_->window.contentMinSize.width));
+    }
+    // Not drawn at once: that would stretch the old picture. The next frame of the loop has the new size.
+    bool placeWidth(const ui::Rect& to) {
+        const NSRect was = w_->window.frame;
+        [w_->window setFrame:NSMakeRect(to.left, was.origin.y, to.right - to.left, was.size.height) display:NO];
+        widthPlaced_ = w_->window.frame.size.width;
+        return std::abs(widthPlaced_ - (to.right - to.left)) < 1.0;
+    }
+
     // Cocoa's screen space has its origin at the primary screen's bottom-left, y up; flip it against that screen.
     static CGFloat primaryHeight() {
         NSScreen* primary = NSScreen.screens.firstObject;
@@ -771,6 +791,8 @@ private:
 
     CppDeskWindowMacImpl* w_ = nullptr;
     bool snapshotMode_ = false;
+    ui::Widening widening_;   // the window without and with the panel beside its content
+    CGFloat widthPlaced_ = 0;
 };
 
 void CppDeskWindowMacImpl::wake() {

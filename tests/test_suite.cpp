@@ -8388,6 +8388,20 @@ void testLinuxWindow() {
             XDestroyImage(img);
         }
 
+        // The window's edge moves for the panel, step by step, and comes back to the pixel.
+        {
+            XWindowAttributes was{}, now{};
+            XGetWindowAttributes(peer, win, &was);
+            TEST_ASSERT(w.shell().planStretch(200.0f));
+            const float full = std::round(200.0f * was.width / wDip);   // in the pixels of this screen's scale
+            for (const float part : { 0.5f, 1.0f, 0.0f }) {
+                TEST_ASSERT(w.shell().stretchWindow(part, ui::Color{}));
+                XGetWindowAttributes(peer, win, &now);
+                TEST_ASSERT(now.width == was.width + static_cast<int>(std::lround(full * part)) && now.height == was.height);
+            }
+            pump(w, 100);
+        }
+
         // Click the desk search box and type into it.
         auto field = findDeskField(w.app(), wDip, hDip);
         TEST_ASSERT(field.has_value());
@@ -9382,6 +9396,16 @@ public:
     bool widens = false;   // whether the window can get wider or narrower now
     std::vector<float> widened;
     bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
+    bool stretches = false, follows = true;   // whether the width can change step by step, and whether the window then does
+    std::vector<float> parts;                 // of the width that was asked for, after each step
+    ui::Color behind{};
+    bool planStretch(float) override { return stretches; }
+    bool stretchWindow(float open, ui::Color c) override {
+        if (!follows) return false;
+        parts.push_back(open);
+        behind = c;
+        return true;
+    }
     bool dictate = true, voiceOff = false;                // the system has dictation; switched off for this PC
     ui::Dictation dictation = ui::Dictation::Started;     // what startDictation() gives
     int dictations = 0;                                   // calls of it
