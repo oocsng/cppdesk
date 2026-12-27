@@ -2160,12 +2160,6 @@ void AppUi::drawAskPage(const UiRect& area) {
             canvas_->drawLine(ix, iy, ix + 9.0f, iy, rankCol, 1.4f);
             canvas_->drawLine(ix, iy + 3.5f, ix + 6.0f, iy + 3.5f, rankCol, 1.4f);
 
-            const float nowW = std::ceil(canvas_->measureTextWidth("Send now", ui::FontRole::Small)) + 16.0f;
-            const float remW = std::ceil(canvas_->measureTextWidth("Remove", ui::FontRole::Small)) + 10.0f;
-            const float editW = std::ceil(canvas_->measureTextWidth("Edit", ui::FontRole::Small)) + 10.0f;
-            const UiRect nowR = { card.right - 8.0f - nowW, rowTop, card.right - 8.0f, rowBot };
-            const UiRect remR = { nowR.left - 4.0f - remW, rowTop, nowR.left - 4.0f, rowBot };
-            const UiRect editR = { remR.left - 2.0f - editW, rowTop, remR.left - 2.0f, rowBot };
             const std::string idx = std::to_string(i);
             const AskQueued& q = t.queue[i];
             // Which picture of the other screen goes with it, as sendQueuedItem will choose
@@ -2179,7 +2173,16 @@ void AppUi::drawAskPage(const UiRect& area) {
             std::string rank = kRanks[std::min<size_t>(i, 4)];
             const std::string shortRank = i == 0 ? "Next" : rank.substr(0, 3);
             if (with > 0) rank = shortRank + ", " + std::to_string(with) + (with == 1 ? " file" : " files");
-            const float textL = ix + 13.0f, room = std::max(textL + 1.0f, editR.left - 4.0f - (goes.empty() ? 0.0f : 18.0f));
+            const float textL = ix + 13.0f, signW = goes.empty() ? 0.0f : 18.0f;
+            float nowW = std::ceil(canvas_->measureTextWidth("Send now", ui::FontRole::Small)) + 16.0f;
+            float remW = std::ceil(canvas_->measureTextWidth("Remove", ui::FontRole::Small)) + 10.0f;
+            float editW = std::ceil(canvas_->measureTextWidth("Edit", ui::FontRole::Small)) + 10.0f;
+            // Where the words would be cut beside the sign, the buttons give up some side room
+            if (card.right - 18.0f - nowW - remW - editW - signW - textL < canvas_->measureTextWidth(rank, ui::FontRole::Small)) { nowW -= 4.0f; remW -= 4.0f; editW -= 4.0f; }
+            const UiRect nowR = { card.right - 8.0f - nowW, rowTop, card.right - 8.0f, rowBot };
+            const UiRect remR = { nowR.left - 4.0f - remW, rowTop, nowR.left - 4.0f, rowBot };
+            const UiRect editR = { remR.left - 2.0f - editW, rowTop, remR.left - 2.0f, rowBot };
+            const float room = std::max(textL + 1.0f, editR.left - 4.0f - signW);
             if (with == 0 && canvas_->measureTextWidth(rank, ui::FontRole::Small) > room - textL) rank = shortRank;   // whole words, also beside the sign
             canvas_->pushClip({ textL, rowTop, room, rowBot });
             drawText(rank, { textL, rowTop, room, rowBot }, ui::FontRole::Small, rankCol);

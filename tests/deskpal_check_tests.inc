@@ -151,6 +151,29 @@ void testCheckQueueCard() {
         const Said rank = saidAt(wide.serialize(), "Next");
         TEST_ASSERT(rank.found && wide.measureTextWidth("Next", ui::FontRole::Small) <= rank.r.width());
     }
+    for (const float factor : { 1.1f }) {   // "Next, 1 file" stands whole beside the sign: the buttons give up side room
+        AskBench s(5925);
+        tourSettings(s.b.id, [](AppSettings& a) { a.deskpalPanelWidth = 320; });
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("first"));
+        const std::string note = (std::filesystem::temp_directory_path() / "cppdesk-queue-note.txt").string();
+        std::ofstream(note) << "notes";
+        s.b.app->onFilesDropped({ note }, s.b.app->contentWidth() + 40.0f, 300.0f);
+        for (int i = 0; i < 100; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); s.tick(); }
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("second\r");
+        s.b.settle();
+        struct Wider : ui::RecordingCanvas {
+            float k = 1.0f;
+            float measureTextWidth(std::string_view t, ui::FontRole f) override { return k * ui::RecordingCanvas::measureTextWidth(t, f); }
+        } wide;
+        wide.k = factor;
+        for (int i = 0; i < 90; ++i) s.b.app->render(wide, s.b.w, s.b.h, 1.0 / 60.0);
+        const Said rank = saidAt(wide.serialize(), "Next, 1 file");
+        TEST_ASSERT(rank.found && wide.measureTextWidth("Next, 1 file", ui::FontRole::Small) <= rank.r.width());
+    }
     const std::string fresh = "A new picture of Office's screen goes along", chosen = "The picture you chose goes along", covered = "The picture with your hidden parts goes along";
     const std::string onChip = "A new picture of this screen goes with each question";
     for (int what = 0; what < 4; ++what) {   // the plain screen, a chosen part, a hidden part, no picture
