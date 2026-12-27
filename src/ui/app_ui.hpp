@@ -1212,6 +1212,7 @@ private:
         std::deque<AskQueued> queue;                     // up to 5 questions queued while an answer runs
         std::optional<AskQueued> sendNow;                // waiting for the running answer to stop, then goes at once
         bool                 queueFull = false;          // "The queue is full."
+        bool                 held = false;               // the next question waits for the large picture to close
         std::vector<std::string> next;                   // up to 2 suggested next questions under the newest answer
         std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
         std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
@@ -1246,6 +1247,7 @@ private:
         std::vector<uint8_t> runningFrameBgra;           // whole remote frame while answering; cleared when done
         int                  runningFrameW = 0, runningFrameH = 0;
     };
+    static bool askHeld(const AskTalk& t, const AskQueued& q);
     static constexpr uint32_t kHelpTalk = UINT32_MAX;
     std::map<uint32_t, AskTalk> askTalks_;               // by session tab
     uint64_t                askNumbers_ = 0;

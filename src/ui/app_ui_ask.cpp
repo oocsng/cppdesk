@@ -329,6 +329,11 @@ void AppUi::sumUpAsk(uint32_t key) {
     askTab_.clear();
 }
 
+// The large picture is open, and what would go with this question is not what it shows
+bool AppUi::askHeld(const AskTalk& t, const AskQueued& q) {
+    return t.picViewOpen && q.screenOn && (t.picDrag || t.shot.hidden.empty() || t.shot.pic.png.empty());
+}
+
 void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     AskTalk& t = askTalk(key);
     if (t.running || t.pendingSend || !aiReady() || askLocked()) return;
@@ -533,6 +538,10 @@ void AppUi::sendNowFromBox(uint32_t key) {
     t.queueFull = false;
     t.ownSay.clear();
     shell_->invalidate();
+    if (askHeld(t, q)) {   // it goes first, once the large picture is closed
+        t.queue.push_front(std::move(q));
+        return;
+    }
     if (t.pendingSend) {
         AskPending old = std::move(*t.pendingSend);
         t.pendingSend.reset();
@@ -621,6 +630,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         }
         return;
     }
+    t.held = false;
     AskTurn turn;
     if (p.again) {
         if (t.turns.empty() || !t.turns.back().unfinished) return;
@@ -865,12 +875,18 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
         AskQueued next = std::move(*t.sendNow);
         t.sendNow.reset();
         if (u.fail == ai::AiFail::Stopped) t.say.clear();
-        if (!askLocked() && (at->first == kHelpTalk || !askEnded())) sendQueuedItem(at->first, std::move(next));
+        if (askHeld(t, next)) {
+            t.queue.push_front(std::move(next));
+            t.held = true;
+        } else if (!askLocked() && (at->first == kHelpTalk || !askEnded())) {
+            sendQueuedItem(at->first, std::move(next));
+        }
         return;
     }
     if (u.fail == ai::AiFail::None) {
         // Next queued question goes only after an answer that ended well, while this talk is shown in the open panel
-        if (!t.queue.empty() && panelOpen_ && !askLocked() && at->first == panelKey() && (at->first == kHelpTalk || !askEnded())) {
+        if (t.picViewOpen) t.held = !t.queue.empty();
+        else if (!t.queue.empty() && panelOpen_ && !askLocked() && at->first == panelKey() && (at->first == kHelpTalk || !askEnded())) {
             AskQueued next = std::move(t.queue.front());
             t.queue.pop_front();
             t.queueFull = false;
@@ -919,6 +935,17 @@ void AppUi::askTick() {
     }
     for (uint32_t key : gone) dropTalk(key);
     for (auto& [key, words] : keepWords) askTalk(key).question = std::move(words);
+
+    // What waited for the large picture goes when that is closed
+    if (const auto at = askTalks_.find(panelKey()); at != askTalks_.end()) {
+        AskTalk& shown = at->second;
+        if (shown.held && !shown.picViewOpen && !shown.running && !shown.pendingSend && !shown.queue.empty() && panelOpen_ && aiReady() && !askLocked() && (at->first == kHelpTalk || !ended)) {
+            AskQueued next = std::move(shown.queue.front());
+            shown.queue.pop_front();
+            shown.queueFull = false;
+            sendQueuedItem(at->first, std::move(next));
+        }
+    }
 
     AskTalk* t = panelOpen_ && !askChoosing_ && panelKey() != kHelpTalk && !ended ? sessionTalk() : nullptr;
     const ViewerSessionStats stats = network_.viewerStats();

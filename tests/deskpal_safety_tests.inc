@@ -240,6 +240,99 @@ void testSafetyPictureSize() {
     TEST_ASSERT(!p.png.empty() && p.png.size() <= 7'400'000);
 }
 
+// A3: while the large picture is open, no question leaves by itself, and "Send now" only with exactly the picture shown
+void testSafetyLargeView() {
+    const auto grey = [](const std::optional<ai::AiPicture>& pic) {
+        if (!pic) return false;
+        std::string why;
+        Bytes px;
+        const ai::AiPicture p = ai::readPicture(pic->png, 4096, why, &px);
+        const size_t at = (static_cast<size_t>(p.h / 2) * p.w + p.w / 2) * 4;
+        return px.size() > at + 2 && px[at] == ai::kHiddenBgr[0] && px[at + 1] == ai::kHiddenBgr[1] && px[at + 2] == ai::kHiddenBgr[2];
+    };
+    const auto open = [](AskBench& s) {
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Running?") && s.click("field_ask_question"));
+        s.type("Second\r");
+        TEST_ASSERT(s.b.has("queue_edit_0"));
+    };
+    const auto at = [](AskBench& s, float u, float v) {
+        const UiRect r = s.b.app->regionRect("ask_pic_canvas").value_or(UiRect{});
+        return ui::Point{ r.left + u * r.width(), r.top + v * r.height() };
+    };
+    const auto down = [&](AskBench& s) {
+        const ui::Point from = at(s, 0.25f, 0.25f), to = at(s, 0.75f, 0.75f);
+        s.b.app->onMouseButton(MouseButtonId::Left, true, from.x, from.y);
+        s.b.moveTo(to.x, to.y);
+    };
+    const auto up = [&](AskBench& s) {
+        const ui::Point to = at(s, 0.75f, 0.75f);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, to.x, to.y);
+    };
+    // The four moments: nothing hidden yet; the box being dragged; let go and not drawn; finished
+    for (int moment = 0; moment < 4; ++moment) {
+        AskBench s(5930 + moment);
+        open(s);
+        TEST_ASSERT(s.click("ask_open_picture") && s.b.has("ask_pic_done"));
+        if (moment >= 1) down(s);
+        if (moment >= 1) s.b.settle();
+        if (moment >= 2) up(s);
+        if (moment == 3) s.b.settle();
+        s.ai->say("A.", true);
+        s.b.app->onTick();
+        TEST_ASSERT(s.ai->asked.size() == 1);
+        if (s.ai->asked.size() != 1) continue;
+        if (moment == 1) up(s);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.click("ask_pic_done"));
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Second");
+        TEST_ASSERT(moment == 0 ? s.ai->asked.back().turns.back().picture.has_value() : grey(s.ai->asked.back().turns.back().picture));
+    }
+    {   // "Send now" with nothing hidden: the picture shown is not the one that would go, so it waits
+        AskBench s(5934);
+        open(s);
+        TEST_ASSERT(s.click("ask_open_picture") && s.click("field_ask_question"));
+        s.b.shell.held = { VK_CONTROL };
+        s.type("Third\r");
+        s.b.shell.held.clear();
+        TEST_ASSERT(s.ai->stopped.empty() && s.ai->asked.size() == 1);
+        s.ai->say("A.", true);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.click("ask_pic_done"));
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Third");   // it was to go first
+    }
+    {   // with a part hidden it is exactly the one shown, and goes
+        AskBench s(5935);
+        open(s);
+        TEST_ASSERT(s.click("ask_open_picture"));
+        down(s);
+        up(s);
+        s.b.settle();
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.shell.held = { VK_CONTROL };
+        s.type("Third\r");
+        s.b.shell.held.clear();
+        TEST_ASSERT(s.ai->stopped.size() == 1);
+        s.ai->say("", true, ai::AiFail::Stopped);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Third" && grey(s.ai->asked.back().turns.back().picture));
+    }
+    {   // "Send now" pressed before the picture was opened, the answer stops after
+        AskBench s(5936);
+        open(s);
+        TEST_ASSERT(s.click("queue_now_0") && s.ai->stopped.size() == 1 && s.click("ask_open_picture"));
+        s.ai->say("", true, ai::AiFail::Stopped);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.click("ask_pic_done"));
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Second");
+    }
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -248,4 +341,5 @@ void testDeskpalSafety() {
     testSafetyStopReading();
     testSafetyPdfSize();
     testSafetyPictureSize();
+    testSafetyLargeView();
 }
