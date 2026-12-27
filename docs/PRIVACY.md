@@ -15,7 +15,7 @@ What CppDesk sends without Deskpal is listed in [SECURITY.md](../SECURITY.md#out
 - When you choose **Sum up this session**.
 - **By itself, from the queue.** If you press Enter while an answer is being written, your question waits above the box. Up to 5 can wait. The first one goes by itself when the answer ends well and you have that talk open in the panel.
 
-A waiting question does not go by itself after **Stop** or an error, while the panel is closed, or while you are in another tab. It waits until you press **Send now**, or until a later question of that talk got its answer. While the large picture is open, it waits until you press **Done**. When the session ends, or somebody connects to this PC, nothing that waits is sent. The words go back into the message box.
+A waiting question does not go by itself after **Stop** or an error, while the panel is closed, or while you are in another tab. It waits until you press **Send now**, or until a later question of that talk got its answer. While the large picture is open, it waits until you press **Done**. When the session ends, or somebody connects to this PC, nothing that waits is sent. When somebody connects to this PC, the words go back into the message box. When the session ends, they are gone with the talk.
 
 These send nothing and only put words into the message box: the suggested next questions, the rows under the greeting, speaking, and **Ask Deskpal** in Help.
 
