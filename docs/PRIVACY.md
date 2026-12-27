@@ -72,7 +72,7 @@ Only the maker of the AI you chose:
 
 CppDesk never changes from one maker to the other by itself.
 
-**One AI at a time.** When you connect the other one, CppDesk asks first. The old key is removed from this PC after the new one works. An open chat stays: with your next question it goes to the new AI, with earlier questions, answers and pictures. Choose **New chat** first if you do not want that.
+**One AI at a time.** If you connect the other one while one is set up, CppDesk asks first. The old key is removed from this PC after the new one works. An open chat stays, also after **Disconnect**: with your next question it goes to the new AI, with earlier questions, answers and pictures. Choose **New chat** first if you do not want that.
 
 **The people who make CppDesk get nothing.** There is no CppDesk server for Deskpal. No question, answer, key or count is sent to them.
 
