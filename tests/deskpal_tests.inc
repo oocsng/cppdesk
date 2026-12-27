@@ -142,9 +142,9 @@ void testDeskpalGreeting() {
         return at == std::string::npos ? std::string() : ops.substr(at + 1, end - at - 1);
     };
     TEST_ASSERT(greets("Jane") == "How can I help, Jane?" && greets("") == "How can I help you?");
-    const std::string cut = greets("Maximiliane Wolkenstein-Hohenfels");   // the name gives way, never the sentence
+    const std::string cut = greets("Maximiliane Wolkenstein-Hohenfels");   // a name is never cut
     ui::RecordingCanvas rc;
-    TEST_ASSERT(cut.starts_with("How can I help, Max") && cut.ends_with("\xE2\x80\xA6?") && rc.measureTextWidth(cut, ui::FontRole::Title) <= 336.0f);
+    TEST_ASSERT(cut == "How can I help?" && rc.measureTextWidth(cut, ui::FontRole::Title) <= 336.0f);
 }
 
 // At home the talk is about CppDesk, in a session about the other computer, and neither sees the other

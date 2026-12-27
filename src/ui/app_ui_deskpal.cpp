@@ -264,14 +264,9 @@ void AppUi::drawDeskpalButton(const std::string& id, const UiRect& r, bool words
 // The pointer with its name, and the question under it. Returns where it ends.
 float AppUi::drawGreeting(float x, float rx, float y) {
     drawPointerTag(x, y, ai::kDeskpal, 1.0f);
-    std::string name = identity_.displayName(), end = "?", line;
-    for (;;) {
-        line = name.empty() ? "How can I help you?" : "How can I help, " + name + end;
-        if (name.empty() || canvas_->measureTextWidth(line, ui::FontRole::Title) <= rx - x) break;
-        textinput::popLastCodePoint(name);
-        while (name.ends_with(' ')) name.pop_back();
-        end = "\xE2\x80\xA6?";
-    }
+    const std::string name = identity_.displayName();
+    std::string line = name.empty() ? "How can I help you?" : "How can I help, " + name + "?";
+    if (!name.empty() && canvas_->measureTextWidth(line, ui::FontRole::Title) > rx - x) line = "How can I help?";   // never a cut name
     drawText(line, { x, y + 46.0f, rx, y + 82.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY, ui::HAlign::Leading);
     return y + kGreetingH;
 }
@@ -281,7 +276,12 @@ void AppUi::drawPanelRow(const std::string& id, const UiRect& r, const std::stri
     if (!first) fillRoundRect({ r.left, r.top, r.right, r.top + 1.0f }, 0.0f, COL_BORDER);
     drawButton(id, { r.left - 8.0f, r.top + 3.0f, r.right + 8.0f, r.bottom - 2.0f }, "", kClear, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, std::move(act));
     const float w = does ? std::ceil(canvas_->measureTextWidth(does, ui::FontRole::Small)) + 10.0f : 0.0f;
-    drawText(words, { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+    std::string shown = words;
+    if (canvas_->measureTextWidth(shown, ui::FontRole::Body) > r.width() - w) {
+        while (!shown.empty() && canvas_->measureTextWidth(shown + "\xE2\x80\xA6", ui::FontRole::Body) > r.width() - w) textinput::popLastCodePoint(shown);
+        shown += "\xE2\x80\xA6";
+    }
+    drawText(shown, { r.left, r.top, r.right - w, r.bottom }, ui::FontRole::Body, COL_TEXT_PRIMARY);
     if (does) drawText(does, { r.right - w, r.top, r.right, r.bottom }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing);
 }
 
@@ -289,7 +289,7 @@ void AppUi::drawPanelRow(const std::string& id, const UiRect& r, const std::stri
 float AppUi::drawStartRows(float x, float rx, float y, float bottom, bool measure) {
     const float top = y;
     if (panelKey() == kHelpTalk) {   // these need no AI
-        for (const auto& [id, words] : { std::pair{ "connect", "Connect to another PC" }, { "send_file", "Send a file" }, { "password", "Let someone connect while I am away" } }) {
+        for (const auto& [id, words] : { std::pair{ "connect", "Connect to another PC" }, { "send_file", "Send a file" }, { "password", "Let someone in while I am away" } }) {
             const HelpPlace* p = placeOf(id);
             if (!p || wouldEnd(*p) || y + kPanelRowH > bottom) continue;
             if (!measure) drawPanelRow(std::string("ask_show_") + id, { x, y, rx, y + kPanelRowH }, words, y == top, "Show me", [this, id = std::string(id)]() { showPlace(id); });
