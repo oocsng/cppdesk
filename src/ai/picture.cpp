@@ -471,6 +471,14 @@ AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int lo
     }
 }
 
+std::vector<uint8_t> smaller(const std::vector<uint8_t>& shown, int w, int h, int longSide, int& outW, int& outH) {
+    Pixels px;
+    if (!shown.empty()) px = shrink(shown.data(), w, 0, 0, w, h, longSide);
+    outW = px.w;
+    outH = px.h;
+    return std::move(px.bgra);
+}
+
 bool looksLikePicture(const std::vector<uint8_t>& file) { return kindOf(file) != Kind::None; }
 
 AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown) {

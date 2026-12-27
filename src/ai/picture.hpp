@@ -33,6 +33,9 @@ AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::strin
 // then the other screen's picture, never under 640 pixels. Returns true when they fit.
 bool fitPictures(std::optional<AiPicture>& screen, std::vector<AiPicture>& own, size_t maxBytes);
 
+// A smaller copy of shown, for the previews: it is painted already, and nothing is packed
+std::vector<uint8_t> smaller(const std::vector<uint8_t>& shown, int w, int h, int longSide, int& outW, int& outH);
+
 // Nothing to see on it: the screen is off, locked or hidden
 bool isBlack(const std::vector<uint8_t>& bgra);
 

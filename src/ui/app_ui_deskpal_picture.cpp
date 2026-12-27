@@ -22,12 +22,9 @@ void AppUi::rebuildAskShot(AskTalk& t) {
     if (t.shot.sourceBgra.empty() || t.shot.sourceW <= 0 || t.shot.sourceH <= 0) return;
     std::vector<uint8_t> shown;
     t.shot.pic = ai::makePicture(t.shot.sourceBgra.data(), t.shot.sourceW, t.shot.sourceH, t.shot.part, ai::kPictureLongSide, &shown, t.shot.hidden);
-    const ai::AiPicture lg = ai::makePicture(t.shot.sourceBgra.data(), t.shot.sourceW, t.shot.sourceH, t.shot.part, kLargeSide, &t.shot.large, t.shot.hidden);
-    t.shot.largeW = lg.w;
-    t.shot.largeH = lg.h;
-    const ai::AiPicture sm = ai::makePicture(t.shot.sourceBgra.data(), t.shot.sourceW, t.shot.sourceH, t.shot.part, kThumbSide, &t.shot.small, t.shot.hidden);
-    t.shot.smallW = sm.w;
-    t.shot.smallH = sm.h;
+    // The two previews come from the painted picture and are not packed: only the first one is sent
+    t.shot.large = ai::smaller(shown, t.shot.pic.w, t.shot.pic.h, kLargeSide, t.shot.largeW, t.shot.largeH);
+    t.shot.small = ai::smaller(shown, t.shot.pic.w, t.shot.pic.h, kThumbSide, t.shot.smallW, t.shot.smallH);
     t.shot.black = ai::isBlack(shown);
     t.shot.changed = false;
     t.shot.no = ++askShots_;
