@@ -3222,7 +3222,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
 
         // Voice Intercom Live In-Canvas Pill (Feature 4)
-        if (isFullscreen_ && network_.isVoiceIntercomActive()) {
+        if (isFullscreen_ && (snapshotSessionBusy_ || network_.isVoiceIntercomActive())) {   // as in the bar
             float topY = sessionRecorder_.isRecording()
                 ? (renderedCanvasRect_.top + 16.0f + 32.0f + 8.0f)
                 : (renderedCanvasRect_.top + 16.0f);
@@ -3247,6 +3247,14 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
             std::string icomText = isMuted ? "Microphone off" : "Microphone on";
             UiRect icomTextRect = { icomPill.left + 28.0f, icomPill.top, icomPill.right - 30.0f, icomPill.bottom };
             drawText(icomText, icomTextRect, ui::FontRole::Small, rgba(255, 255, 255, 0.95f), ui::HAlign::Leading);
+            if (isMuted) {   // only dictation mutes it, and there is no bar here to unmute it
+                const UiRect words = { icomPill.left, icomPill.top, icomPill.right - 30.0f, icomPill.bottom };
+                clickRegions_.push_back({ words, "icom_pill_mic", [this]() {
+                    network_.setVoiceIntercomMicMuted(false);
+                    shell_->invalidate();
+                } });
+                activeTooltips_.push_back({ words, "Turn the microphone on", "icom_pill_mic" });
+            }
 
             // Interactive stop / dismiss button on pill
             UiRect icomStopBtn = { icomPill.right - 26.0f, icomPill.top + 4.0f, icomPill.right - 6.0f, icomPill.bottom - 4.0f };

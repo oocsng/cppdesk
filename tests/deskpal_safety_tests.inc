@@ -441,6 +441,19 @@ void testSafetyDictation() {
     lineBreaks(PacketType::TERMINAL_DATA);
 }
 
+// Full screen: the pill that says the microphone is off turns it on
+void testSafetyFullScreenMic() {
+    AskBench s(5948, "session_busy");   // the intercom is on
+    TEST_ASSERT(s.click("sess_fullscreen"));
+    s.b.net->setVoiceIntercomMicMuted(true);
+    s.b.settle();
+    const UiRect r = s.b.app->regionRect("icom_pill_mic").value_or(UiRect{});
+    s.b.moveTo(r.centerX(), r.centerY());
+    TEST_ASSERT(drawsPart(s.b.settle(), "Turn the microphone on"));
+    TEST_ASSERT(s.click("icom_pill_mic") && !s.b.net->isVoiceIntercomMicMuted() && !s.b.has("icom_pill_mic"));
+    s.b.net->stopVoiceIntercom();
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -454,4 +467,5 @@ void testDeskpalSafety() {
     testSafetyDrop();
     testSafetyOtherAi();
     testSafetyDictation();
+    testSafetyFullScreenMic();
 }
