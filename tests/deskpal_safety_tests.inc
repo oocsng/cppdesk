@@ -415,6 +415,32 @@ void testSafetyOtherAi() {
     }
 }
 
+// A dictated line break never sends a chat message or runs a command
+void testSafetyDictation() {
+    UiSession s(5947);
+    const auto any = [](const std::vector<uint8_t>&) { return true; };
+    const auto lineBreaks = [&](PacketType type) {
+        s.b.app->onText("dir");
+        s.b.app->onText("\n");
+        s.b.app->onText("\r");
+        TEST_ASSERT(!s.host.waitFor(type, 500, any));
+        s.b.shell.held = { VK_RETURN };
+        s.b.app->onText("\r");
+        s.b.shell.held.clear();
+        TEST_ASSERT(s.host.waitFor(type, 3000, any));
+    };
+    TEST_ASSERT(s.b.click("sess_chat"));
+    s.b.settle();
+    TEST_ASSERT(s.b.click("field_chat_input"));
+    lineBreaks(PacketType::CHAT_MESSAGE);
+    TEST_ASSERT(s.b.click("drawer_group_tools"));
+    s.b.settle();
+    TEST_ASSERT(s.b.click("drawer_tab_term"));
+    s.b.settle();
+    TEST_ASSERT(s.b.click("field_term_input"));
+    lineBreaks(PacketType::TERMINAL_DATA);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -427,4 +453,5 @@ void testDeskpalSafety() {
     testSafetyQueuedFiles();
     testSafetyDrop();
     testSafetyOtherAi();
+    testSafetyDictation();
 }

@@ -8919,8 +8919,9 @@ void AppUi::onCharInput(char16_t ch) {
             copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {
-        // Dictation brings line breaks with no Enter key held: a new line in the question, never a send
-        const bool dictated = focusedField_ == FocusedField::AiQuestion && shell_->has(ui::Capability::Dictation) && !shell_->isKeyDown(VK_RETURN);
+        // Dictation brings line breaks with no Enter key held: a new line in the question, never a send or a command that runs
+        const bool dictated = (focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::ChatInput || focusedField_ == FocusedField::TerminalInput)
+                              && shell_->has(ui::Capability::Dictation) && !shell_->isKeyDown(VK_RETURN);
         if (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword) {
             if (activeTab_ == ActiveTab::Dashboard) connectFromHomeBar();
             else initiateConnection();
@@ -8935,9 +8936,9 @@ void AppUi::onCharInput(char16_t ch) {
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {
-            sendChatFromInput();
+            if (!dictated) sendChatFromInput();
         } else if (focusedField_ == FocusedField::TerminalInput) {
-            sendTerminalFromInput();
+            if (!dictated) sendTerminalFromInput();
         } else if (focusedField_ == FocusedField::AiMark) {
             focusedField_ = FocusedField::None;
             askTab_ = "ask_pic_done";
