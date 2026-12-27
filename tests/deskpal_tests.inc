@@ -2442,6 +2442,65 @@ void testDeskpalDictatedLines() {
     TEST_ASSERT(fixHWait([&] { linux_.b.app->onTick(); return linux_.ai->asked.size() == 1; }, 3000));
 }
 
+// What is said about it, before the first time and when it does not work
+void testDeskpalSpeechNotes() {
+    const char* const off = "Voice typing is switched off in the Windows settings of this PC.";
+    const auto unsee = [](AskBench& s) {
+        AppSettings a = s.b.id.settings();
+        a.aiSpeechNoteSeen = false;
+        s.b.id.updateSettings(a);
+    };
+    {
+        AskBench s(5877);
+        unsee(s);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_mic"));
+        std::string ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "Before you speak") && drawsPart(ops, "may send the sound") && drawsText(ops, "Go on") && drawsText(ops, "Not now"));
+        TEST_ASSERT(s.b.shell.dictations == 0 && !s.b.has("ask_mic"));
+        TEST_ASSERT(s.click("ask_speech_later") && s.b.shell.dictations == 0 && !drawsPart(s.b.settle(), "may send the sound") && !s.b.id.settings().aiSpeechNoteSeen);
+        TEST_ASSERT(s.click("ask_mic") && s.b.has("ask_speech_go"));   // asked again
+        tourKey(s.b, VK_ESCAPE);
+        s.b.settle();
+        TEST_ASSERT(!s.b.has("ask_speech_go") && s.b.has("ask_mic") && s.b.shell.dictations == 0);
+        TEST_ASSERT(s.click("ask_mic") && s.click("ask_speech_go"));
+        TEST_ASSERT(s.b.shell.dictations == 1 && !s.b.has("ask_speech_go"));
+        s.type("go");
+        TEST_ASSERT(drawsText(s.b.settle(), "go"));   // into the question box
+        TEST_ASSERT(s.click("ask_mic") && s.b.shell.dictations == 2 && !s.b.has("ask_speech_go"));
+        IdentityManager again(5877);
+        again.loadOrCreate();
+        TEST_ASSERT(again.settings().aiSpeechNoteSeen);
+    }
+    {
+        AskBench s(5878);
+        s.b.shell.service = false;   // not the Windows shell: the Mac asks by itself
+        unsee(s);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_mic") && s.b.shell.dictations == 1 && !s.b.has("ask_speech_go"));
+        s.b.shell.dictation = ui::Dictation::Failed;
+        TEST_ASSERT(s.click("ask_mic") && drawsPart(s.b.settle(), "Couldn't start dictation. Switch it on in System Settings, Keyboard."));
+    }
+    {
+        AskBench s(5879);
+        unsee(s);
+        s.b.shell.voiceOff = true;   // no note before it, and no key is sent
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_mic"));
+        std::string ops = s.b.settle();
+        TEST_ASSERT(drawsPart(ops, off) && !drawsPart(ops, "may send the sound") && s.b.shell.dictations == 0);
+        tourKey(s.b, VK_SHIFT);   // the next key takes it away
+        TEST_ASSERT(!drawsPart(s.b.settle(), off));
+        TEST_ASSERT(s.click("ask_mic") && drawsPart(s.b.settle(), off));
+        TEST_ASSERT(s.click("field_ask_question") && !drawsPart(s.b.settle(), off));   // or the next click
+        s.b.shell.voiceOff = false;
+        AppSettings a = s.b.id.settings();
+        a.aiSpeechNoteSeen = true;
+        s.b.id.updateSettings(a);
+        s.b.shell.dictation = ui::Dictation::Failed;
+        TEST_ASSERT(s.click("ask_mic") && drawsPart(s.b.settle(), "Couldn't start voice typing."));
+        s.b.shell.dictation = ui::Dictation::OffOnThisPc;
+        TEST_ASSERT(s.click("ask_mic") && drawsPart(s.b.settle(), off));
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2477,4 +2536,5 @@ void testDeskpal() {
     testDeskpalDictationGate();
     testDeskpalMicButton();
     testDeskpalDictatedLines();
+    testDeskpalSpeechNotes();
 }

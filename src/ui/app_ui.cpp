@@ -8552,6 +8552,7 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     if (isDown && panelOpen_ && !anyModalActive()) {   // the keys go where the last click went
         const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
         if (hit != clickRegions_.rend() && (hit->id.starts_with("deskpal_") || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_") || hit->id.starts_with("queue_"))) {
+            panelTalk().speechSay.clear();
             if (!panelFocus()) focusPanel();
         } else if (panelField()) {
             focusedField_ = FocusedField::None;
@@ -9249,6 +9250,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             guideKeyHeld_ = VK_RETURN;
             return;
         }
+        if (panelFocus()) panelTalk().speechSay.clear();
         if (!ctrlAlt && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && askKey(vk)) return;
         if (vk == VK_F1 && !ctrlAlt) {
             if (!anyModalActive()) openHelp();

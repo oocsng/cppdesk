@@ -1213,6 +1213,8 @@ private:
         std::string          say;                        // what went wrong last
         AskFix               fix = AskFix::None;         // and what puts it right
         bool                 noteOpen = false;
+        bool                 speechNote = false;         // where the sound of dictation goes is being said
+        std::string          speechSay;                  // why it did not start; gone with the next key or click
         std::map<uint32_t, std::string> drafts;          // the session notes, by the number of their question
         uint32_t             noteOf = 0, asked = 0;
         uint64_t             sentMs = 0, sendFromMs = 0;  // when it was sent; before sendFromMs a press was meant for Stop
@@ -1284,6 +1286,7 @@ private:
     bool askHasFrame() const;
     void sendTyped(uint32_t key);                        // Send, or Enter in the box
     void speakIntoBox();                                 // the microphone beside Send
+    void startSpeaking();
     void stopAsk(uint32_t key);
     void dropTalk(uint32_t key);
     void takeBack(AskTalk& t);

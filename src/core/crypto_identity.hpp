@@ -100,6 +100,7 @@ struct AppSettings {
     ai::AiChoice  ai;
     uint8_t       aiNotesSeen = 0;                       // who gets a question was said, one bit for each maker and way
     bool          aiPictureNoteSeen = false;             // "Ask before you send it" was said
+    bool          aiSpeechNoteSeen = false;              // where the sound of dictation goes was said (Windows)
     bool          aiPlanSaid = false;                    // "You're using your ChatGPT plan" was, after the first sign-in
     int           deskpalPanelWidth = 384;               // 320..560 DIPs; default 384
 };

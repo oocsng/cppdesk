@@ -25,6 +25,7 @@ constexpr size_t kMaxAskTurns = 10, kMaxQuestion = 4000, kMaxQueue = 5;
 constexpr int kThumbSide = 264;
 const char* const kCheckLine = "AI answers can be wrong. Check before you act.";
 const char* const kPictureLine = "Ask the person before you send it. Do not send health data or anything about children.";
+const char* const kSpeechOff = "Voice typing is switched off in the Windows settings of this PC.";
 
 const char* noteFor(ai::Maker maker, ai::Way way) {
     if (way == ai::Way::Key) {
@@ -226,6 +227,7 @@ void AppUi::cancelPendingSend(AskTalk& t) {
 void AppUi::sendAsk(uint32_t key, bool again) {
     AskTalk& t = askTalk(key);
     shell_->invalidate();
+    t.speechNote = false;
     if (t.running || t.pendingSend || !aiReady()) return;
     const bool a = takeKeysOut(t.question), b = takeKeysOut(t.message);
     if (a || b) t.keyOut = true;
@@ -701,8 +703,18 @@ void AppUi::speakIntoBox() {
     focusPanel();
     askMenuOpen_ = false;
     planCardOpen_ = false;
-    shell_->startDictation();
+    AskTalk& t = panelTalk();
+    if (shell_->dictationOff()) t.speechSay = kSpeechOff;
+    else if (onWindowsShell() && !identity_.settings().aiSpeechNoteSeen) t.speechNote = true;   // the Mac asks by itself
+    else startSpeaking();
     shell_->invalidate();
+}
+
+void AppUi::startSpeaking() {
+    const ui::Dictation d = shell_->startDictation();
+    if (d == ui::Dictation::Started) return;
+    panelTalk().speechSay = d == ui::Dictation::OffOnThisPc ? kSpeechOff : onWindowsShell() ? "Couldn't start voice typing."
+                          : "Couldn't start dictation. Switch it on in System Settings, Keyboard.";
 }
 
 // The question that got no answer goes back into its box. When something was written there since, it stays in the talk with "Try again".
@@ -924,8 +936,8 @@ bool AppUi::askKey(uint16_t vk) {
         } else if (!askLocked() && t.picViewOpen) {
             t.picViewOpen = false;
             t.picDrag = false;
-        } else if (!askLocked() && (t.notes || t.noteOpen)) {
-            t.notes = t.noteOpen = false;
+        } else if (!askLocked() && (t.notes || t.speechNote || t.noteOpen)) {
+            t.notes = t.speechNote = t.noteOpen = false;
         } else if (dismissAskPointOnEsc()) {
             return true;
         } else {
@@ -1667,6 +1679,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (t.keyOut) hints.push_back({ "A key was taken out of the text.", COL_TEXT_PRIMARY });
     if (t.cut) hints.push_back({ "The pasted text was too long. Only its beginning is there.", COL_TEXT_PRIMARY });
     if (t.queueFull) hints.push_back({ "The queue is full.", COL_DANGER_TEXT });
+    if (!t.speechSay.empty()) hints.push_back({ t.speechSay, COL_DANGER_TEXT });
     if (!t.ownSay.empty()) hints.push_back({ t.ownSay, COL_DANGER_TEXT });
     if (open) {
         if (t.noDetails) hints.push_back({ "That computer tells its details only to somebody who may control it.", COL_TEXT_PRIMARY });
@@ -1677,7 +1690,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const auto high = [&](const std::string& s) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y; };
     const bool renew = open && !making && (t.shot.black || t.shot.changed);
     const float qCardH = 58.0f, qGap = 6.0f;
-    const float queueH = (!t.notes && !t.picViewOpen && !t.queue.empty()) ? static_cast<float>(t.queue.size()) * (qCardH + qGap) + 4.0f : 0.0f;
+    const float queueH = (!t.notes && !t.speechNote && !t.picViewOpen && !t.queue.empty()) ? static_cast<float>(t.queue.size()) * (qCardH + qGap) + 4.0f : 0.0f;
     float aboveH = (renew ? 34.0f : 0.0f) + queueH;
     for (const auto& [s, c] : hints) aboveH += high(s) + 5.0f;
 
@@ -1692,7 +1705,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float boxH = 4.0f + chipH + ownH + messageH + questionH + rowH;
 
     // In the middle until there is a talk (or the large view is open), then at the bottom
-    const bool talking = !t.turns.empty() || !t.say.empty() || t.notes || t.picViewOpen || !t.queue.empty();
+    const bool talking = !t.turns.empty() || !t.say.empty() || t.notes || t.speechNote || t.picViewOpen || !t.queue.empty();
     const float rowsH = talking ? 0.0f : drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - aboveH - boxH - 24.0f, true);
     const bool greets = kGreetingH + aboveH + boxH + 8.0f <= area.height();
     const float groupH = (greets ? kGreetingH : 0.0f) + aboveH + boxH + rowsH + 12.0f;
@@ -1710,23 +1723,32 @@ void AppUi::drawAskPage(const UiRect& area) {
     const UiRect box = { across.left, askDownT_ >= 1.0f ? lowTop : top, across.right, (askDownT_ >= 1.0f ? lowTop : top) + boxH };
 
     float cy = box.top - aboveH - 2.0f;
-    if (t.notes) {   // in place of everything but the question
-        const std::vector<std::string> lines = askNotes(key, t);
+    if (t.notes || t.speechNote) {   // in place of everything but the question
+        const bool speech = !t.notes;
+        const std::vector<std::string> lines = speech ? std::vector<std::string>{ "Windows turns your speech into text. For that it may send the sound to Microsoft." } : askNotes(key, t);
         float need = 28.0f + 40.0f;
         for (const std::string& s : lines) need += high(s) + 10.0f;
         const float y = std::max(area.top, cy - need);
-        drawText("Before you send", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+        drawText(speech ? "Before you speak" : "Before you send", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
         const float by = std::min(drawAskNotes(lines, { x, y + 28.0f, rx, cy - 40.0f }), cy - 38.0f);
         const UiRect ok = { rx - 92.0f, by, rx, by + 32.0f };
-        drawButton("ask_ok", ok, "OK, send", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f, [this, key, picture = std::find(lines.begin(), lines.end(), kPictureLine) != lines.end()]() {
+        const std::string okId = speech ? "ask_speech_go" : "ask_ok";
+        std::function<void()> goOn = [this, key, picture = std::find(lines.begin(), lines.end(), kPictureLine) != lines.end()]() {
             setAiNoteSeen(ai_->maker(), ai_->way());
             if (picture) changeSettings([](AppSettings& s) { s.aiPictureNoteSeen = true; });
             sendAsk(key, askTalk(key).again);
             focusPanel();
-        }, ui::FontRole::Small);
-        strokeRoundRect(getWidgetAnimRect("ask_ok", ok), 8.0f, COL_PRIMARY_ACCENT, 1.0f);
-        drawButton("ask_later", { rx - 178.0f, by, rx - 98.0f, by + 32.0f }, "Not now", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-            panelTalk().notes = false;
+        };
+        if (speech) goOn = [this]() {
+            changeSettings([](AppSettings& s) { s.aiSpeechNoteSeen = true; });
+            panelTalk().speechNote = false;
+            focusPanel();
+            startSpeaking();
+        };
+        drawButton(okId, ok, speech ? "Go on" : "OK, send", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f, goOn, ui::FontRole::Small);
+        strokeRoundRect(getWidgetAnimRect(okId, ok), 8.0f, COL_PRIMARY_ACCENT, 1.0f);
+        drawButton(speech ? "ask_speech_later" : "ask_later", { rx - 178.0f, by, rx - 98.0f, by + 32.0f }, "Not now", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+            panelTalk().notes = panelTalk().speechNote = false;
             focusPanel();
         }, ui::FontRole::Small);
     } else if (t.picViewOpen) {
@@ -1894,6 +1916,8 @@ void AppUi::drawAskPage(const UiRect& area) {
         }
     }
     if (model.empty()) model = "Model";
+    const bool mic = open && !t.speechNote && shell_->has(ui::Capability::Dictation);
+    const UiRect micR = { go.left - 34.0f, go.top, go.left - 4.0f, go.bottom };
     const auto planUsage = ai_ ? ai_->planUsage() : std::optional<ai::AiPlanUsage>{};
     const bool hasPlan = planUsage && !planUsage->limits.empty();
     planRingRect_ = {};
@@ -1901,7 +1925,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (hasPlan) {
         const ai::AiPlanUsage::Limit* worst = &planUsage->limits.front();
         for (const auto& lim : planUsage->limits) if (lim.percent > worst->percent) worst = &lim;
-        const float ringRight = go.left - (shell_->has(ui::Capability::Dictation) ? 34.0f : 4.0f);
+        const float ringRight = mic ? micR.left : go.left - 4.0f;
         const UiRect ringR = { ringRight - 30.0f, go.top, ringRight, go.bottom };
         planRingRect_ = ringR;
         const float pct = std::clamp(worst->percent, 0.0f, 100.0f);
@@ -1921,8 +1945,6 @@ void AppUi::drawAskPage(const UiRect& area) {
         const std::string tip = "Claude plan: " + std::to_string(static_cast<int>(std::lround(pct))) + "% used (" + worst->name + ")";
         activeTooltips_.push_back({ ringR, tip, "ask_plan_ring" });
     }
-    const bool mic = open && shell_->has(ui::Capability::Dictation);
-    const UiRect micR = { go.left - 34.0f, go.top, go.left - 4.0f, go.bottom };
     const float modelRight = hasPlan ? planRingRect_.left - 2.0f : mic ? micR.left - 2.0f : go.left - 6.0f;
     const float modelW = std::min(std::ceil(canvas_->measureTextWidth(model, ui::FontRole::Small)) + 20.0f, std::max(24.0f, modelRight - plus.right - 6.0f));
     const UiRect mr = { modelRight - modelW, go.top, modelRight, go.bottom };

@@ -111,6 +111,7 @@ struct AskBench {
         AppSettings s = b.id.settings();
         s.aiNotesSeen = 15;
         s.aiPictureNoteSeen = true;
+        s.aiSpeechNoteSeen = true;
         b.id.updateSettings(s);
     }
     bool click(const std::string& id) {
