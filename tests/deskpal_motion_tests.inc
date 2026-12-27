@@ -45,53 +45,40 @@ void testPanelSlides() {   // the window cannot grow frame by frame: the panel c
     TEST_ASSERT(b.app->contentWidth() == 896.0f);
 }
 
-void testPanelMovesTheWindow() {   // the window's right edge moves with the panel
+void testPanelInAWiderWindow() {   // the window takes its new width at once, the panel slides into the room
     UiBench b(5902, "dashboard");
-    b.shell.stretches = true;
-    b.shell.onStretch = [&](float by) { b.w += by; };
-    const auto sum = [&] { float s = 0.0f; for (float by : b.shell.stretched) s += by; return s; };
+    b.shell.widens = true;
     b.app->togglePanel();
-    const std::string first = b.frame();
-    TEST_ASSERT(sum() > 0.0f && sum() < 100.0f && b.app->contentWidth() == 1280.0f && b.shell.widened.empty());
-    const size_t at = first.find("How can I help");
-    TEST_ASSERT(at != std::string::npos);
-    const std::string line = first.substr(first.rfind("drawText", at), first.find('\n', at) - first.rfind("drawText", at));
-    for (int i = 0; i < 16; ++i) {
+    b.w = 1664.0f;   // the window did get wider
+    b.frame();
+    const float out = b.app->regionRect("ask_close").value_or(UiRect{}).right;
+    TEST_ASSERT(b.shell.widened == std::vector<float>{ 384.0f } && b.app->contentWidth() == 1280.0f && out > 1700.0f);
+    for (int i = 0; i < 8; ++i) {
         b.frame();
-        TEST_ASSERT(b.app->contentWidth() == 1280.0f);
+        TEST_ASSERT(b.app->contentWidth() == 1280.0f);   // it does not jump
     }
+    TEST_ASSERT(b.app->regionRect("ask_close").value_or(UiRect{}).right < out - 100.0f);
     motionFrames(b);
-    TEST_ASSERT(sum() == 384.0f && b.w == 1664.0f);
-    TEST_ASSERT(b.settle().find(line) != std::string::npos);   // laid out as it stays, from the first frame on
-    TEST_ASSERT(!b.app->wantsAnimationFrame());
 
     b.app->togglePanel();
     b.frame();
-    TEST_ASSERT(sum() < 384.0f && b.app->contentWidth() == 1280.0f);
-    b.app->onTick();   // gives nothing back a second time
-    TEST_ASSERT(b.shell.widened.empty());
+    b.app->onTick();   // not given back while the panel is still seen
+    TEST_ASSERT(b.shell.widened.size() == 1 && b.app->contentWidth() == 1280.0f && b.has("deskpal_panel"));
+    int n = 1;
+    while (b.shell.widened.size() < 2 && n < 60) b.frame(), ++n;
+    TEST_ASSERT(n <= 20 && b.shell.widened.back() == -384.0f && b.app->contentWidth() == 1280.0f);
+    b.w = 1280.0f;
     motionFrames(b);
-    b.app->onTick();
-    TEST_ASSERT(sum() == 0.0f && b.w == 1280.0f && b.shell.widened.empty() && !b.has("deskpal_panel"));
+    TEST_ASSERT(!b.has("deskpal_panel") && b.app->contentWidth() == 1280.0f && b.shell.widened.size() == 2 && !b.app->wantsAnimationFrame());
 
-    b.app->togglePanel();   // turned around half way, and the width comes out exactly
+    b.app->togglePanel();   // turned around half way: the window is widened and given back once
+    b.w = 1664.0f;
     for (int i = 0; i < 5; ++i) b.frame();
     b.app->togglePanel();
     for (int i = 0; i < 3; ++i) b.frame();
-    TEST_ASSERT(sum() > 0.0f && sum() < 384.0f);
     b.app->togglePanel();
     motionFrames(b);
-    TEST_ASSERT(sum() == 384.0f);
-
-    b.shell.stretches = false;   // maximized meanwhile: what was added is given back the old way, later
-    b.app->togglePanel();
-    b.shell.maximized = true;
-    motionFrames(b);
-    TEST_ASSERT(!b.app->panelOpen() && b.shell.widened == std::vector<float>{ -384.0f } && b.app->contentWidth() == b.w);
-    b.shell.widens = true;
-    b.shell.maximized = false;
-    b.app->onTick();
-    TEST_ASSERT((b.shell.widened == std::vector<float>{ -384.0f, -384.0f }));
+    TEST_ASSERT(b.shell.widened.size() == 3 && b.app->contentWidth() == 1280.0f);
 }
 
 void testPanelReducedMotion() {
@@ -480,7 +467,7 @@ void testNewPageFades() {
 
 void testDeskpalMotion() {
     testPanelSlides();
-    testPanelMovesTheWindow();
+    testPanelInAWiderWindow();
     testPanelReducedMotion();
     testQuestionFloatsUp();
     testQueueCardBecomesBubble();

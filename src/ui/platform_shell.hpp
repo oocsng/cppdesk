@@ -112,10 +112,6 @@ public:
     // negative: narrower again, never under the least size. false: nothing was changed (maximized, full screen, snapped, no room,
     // or the system did not do it). The first frame in the new size is drawn after the call, so show or hide the panel with it.
     virtual bool widenWindow(float /*dips*/) { return false; }
-    // The right edge alone, step by step with a panel that glides. false: it cannot now (maximized, snapped, no room
-    // to the right), and nothing has changed
-    virtual bool canStretchWindow(float /*dips*/) const { return false; }
-    virtual bool stretchWindow(float /*dips*/) { return false; }
     // A copied picture as the bytes of a PNG or JPEG; empty: there is none. Text may be on the clipboard as well.
     virtual std::vector<uint8_t> clipboardPicture() { return {}; }
 

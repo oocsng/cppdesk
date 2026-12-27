@@ -1154,8 +1154,8 @@ void AppUi::drawFrame(float frameWidth, float height) {
     const bool placeInPanel = helpPlace_ && helpPlace_->group == ai::kDeskpal && (tourStep_ >= 0 || tourAnimT_ > 0.004f);
     if (panelOpen_ || panelT_ > 0.0f) {
         // Laid out where it stays and only drawn on its way there, so that nothing is wrapped again while it moves
-        const float off = panelGlides_ ? 0.0f : panelWidth() - panelShown();
-        const UiRect panel = { width - off, 0.0f, width - off + panelWidth(), height };
+        const float off = panelWidth() - (panelT_ >= 1.0f ? panelWidth() : std::round(panelWidth() * panelT_));
+        const UiRect panel = { frameWidth - panelWidth(), 0.0f, frameWidth, height };
         const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
         const ui::Transform2D before = canvas_->transform();
         if (off != 0.0f) canvas_->setTransform(ui::Transform2D::translation(off, 0.0f) * before);
@@ -11257,8 +11257,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = panelGlides_ = false;
-    panelT_ = panelVel_ = panelStretched_ = 0.0f;
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = false;
+    panelT_ = panelVel_ = 0.0f;
     planRingRect_ = {};
     panelWideW_ = 0.0f;
     panelGivenW_ = 384.0f;

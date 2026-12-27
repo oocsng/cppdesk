@@ -9381,16 +9381,6 @@ public:
     bool widens = false;   // whether the window can get wider or narrower now
     std::vector<float> widened;
     bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
-    bool stretches = false;   // whether the right edge can be moved step by step now
-    std::vector<float> stretched;
-    std::function<void(float)> onStretch;
-    bool canStretchWindow(float) const override { return stretches; }
-    bool stretchWindow(float dips) override {
-        if (!stretches) return false;
-        stretched.push_back(dips);
-        if (onStretch) onStretch(dips);
-        return true;
-    }
     bool dictate = true, voiceOff = false;                // the system has dictation; switched off for this PC
     ui::Dictation dictation = ui::Dictation::Started;     // what startDictation() gives
     int dictations = 0;                                   // calls of it

@@ -332,8 +332,6 @@ private:
     bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
     bool                    panelCloseDeferred_ = false; // close happened while maximized/snapped; wait for normal size
     float                   panelT_ = 0.0f, panelVel_ = 0.0f;   // how far the panel has come out, 0 to 1
-    bool                    panelGlides_ = false;        // the window's right edge moves with it
-    float                   panelStretched_ = 0.0f;      // what that edge has added so far
     float panelShown() const;                            // how much of the panel is in view
     bool stepPanel(float dt);                            // true while it moves
     float                   panelWideW_ = 0.0f;         // normal widened width observed after opening the panel
@@ -344,7 +342,7 @@ private:
     float panelWidth() const;
     void commitPanelDrag();
     void closePanel();
-    void giveBackPanelWidth();                           // at once, or later from a maximized window
+    bool giveBackPanelWidth();                           // at once, or later from a maximized window
     void givePanelWidth();
     void drawPanel(const UiRect& r);
     float panelTop() const;                             // under the window's own buttons, where the app draws them
