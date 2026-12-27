@@ -67,6 +67,7 @@ extern "C" {
 #include <jpeglib.h>
 #include <jerror.h>
 #include <csetjmp>
+#include "ai/ai_types.hpp"
 
 namespace {
 struct SafeJpegErrorManager {
@@ -297,11 +298,17 @@ bool decodeJpegLibjpeg(
             if (level < 0 && (c->err->msg_code == JWRN_JPEG_EOF || c->err->msg_code == JWRN_HIT_MARKER)) c->err->error_exit(c);
         };
     }
+    // Each scan is a walk over the whole picture and a prepared file holds thousands; a normal one has about 10
+    jpeg_progress_mgr progress{};
+    progress.progress_monitor = [](j_common_ptr c) {
+        if (ai::detail::readStopped() || reinterpret_cast<j_decompress_ptr>(c)->input_scan_number > 100) c->err->error_exit(c);
+    };
     if (setjmp(jerr.setjmp_buffer)) {
         jpeg_destroy_decompress(&cinfo);
         return false;
     }
     jpeg_create_decompress(&cinfo);
+    cinfo.progress = &progress;
     jpeg_mem_src(&cinfo, jpegData, static_cast<unsigned long>(jpegLen));
 
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
