@@ -22,7 +22,10 @@ constexpr uint8_t kHiddenBgr[3] = { 0x7E, 0x86, 0x8C };   // the warm grey of a 
 AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int longSide, std::vector<uint8_t>* shown = nullptr,
                       const std::vector<UiRect>& hidden = {});
 
-// A picture of the person's own. file: the bytes of a PNG or JPEG; nothing of it but the pixels, turned upright, gets into the
+// Whether the bytes begin as a PNG, JPEG, GIF, BMP or WebP file does
+bool looksLikePicture(const std::vector<uint8_t>& file);
+
+// A picture of the person's own. file: the bytes of a PNG, JPEG, GIF (its first picture), BMP or WebP, as far as this system reads them; nothing of it but the pixels, turned upright, gets into the
 // result. why: for people, set when the result is empty.
 AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown = nullptr);
 

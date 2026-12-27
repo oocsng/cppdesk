@@ -231,6 +231,12 @@ std::string jsonText(std::string_view utf8) {
     return out + '"';
 }
 
+bool validUtf8(std::string_view text) {
+    uint32_t c = 0;
+    for (size_t at = 0; at < text.size();) if (!nextChar(text, at, c)) return false;
+    return true;
+}
+
 std::string cleanText(std::string_view text, size_t maxBytes) {
     std::string out;
     for (size_t at = 0; at < text.size();) {

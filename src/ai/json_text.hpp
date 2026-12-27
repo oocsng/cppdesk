@@ -31,6 +31,8 @@ void wipeJson(Json& json);   // for an answer that holds a login
 
 std::string jsonText(std::string_view utf8);   // with its quotes
 
+bool validUtf8(std::string_view text);
+
 // Valid UTF-8 without control, hidden and direction-changing characters, at most maxBytes long. Line breaks and tabs stay.
 std::string cleanText(std::string_view text, size_t maxBytes);
 

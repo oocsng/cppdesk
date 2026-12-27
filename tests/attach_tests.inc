@@ -1,0 +1,193 @@
+// Deskpal: files of the person. What they are is decided by their bytes, and the readers take hostile files.
+
+#include "../src/ai/attach.hpp"
+#include "../src/ai/office.hpp"
+#include "attach_fixtures.inc"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+Bytes bytesOf(std::string_view s) { return { s.begin(), s.end() }; }
+
+ai::Attachment attach(const Bytes& file, const std::string& name = "file", size_t maxPdf = ai::kMaxPdf) { return ai::readAttachment(file, name, maxPdf); }
+
+bool has(const std::string& all, std::string_view part) { return all.find(part) != std::string::npos; }
+
+// A zip that can lie
+struct ZipPart {
+    std::string name, data;
+    uint16_t method = 0, flags = 0;
+    int64_t saysSize = -1, saysPacked = -1, at = -1;   // -1: the truth
+};
+
+Bytes zipOf(const std::vector<ZipPart>& parts) {
+    Bytes out, central;
+    const auto put = [](Bytes& to, uint64_t v, int n) { for (int i = 0; i < n; ++i) to.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    for (const ZipPart& p : parts) {
+        const size_t at = out.size();
+        const uint64_t packed = p.saysPacked < 0 ? p.data.size() : static_cast<uint64_t>(p.saysPacked), size = p.saysSize < 0 ? p.data.size() : static_cast<uint64_t>(p.saysSize);
+        put(out, 0x04034B50, 4); put(out, 20, 2); put(out, p.flags, 2); put(out, p.method, 2); put(out, 0, 8); put(out, packed, 4); put(out, size, 4);
+        put(out, p.name.size(), 2); put(out, 0, 2);
+        out.insert(out.end(), p.name.begin(), p.name.end());
+        out.insert(out.end(), p.data.begin(), p.data.end());
+        put(central, 0x02014B50, 4); put(central, 20, 2); put(central, 20, 2); put(central, p.flags, 2); put(central, p.method, 2); put(central, 0, 8); put(central, packed, 4); put(central, size, 4);
+        put(central, p.name.size(), 2); put(central, 0, 12); put(central, p.at < 0 ? at : static_cast<uint64_t>(p.at), 4);
+        central.insert(central.end(), p.name.begin(), p.name.end());
+    }
+    const size_t start = out.size();
+    out.insert(out.end(), central.begin(), central.end());
+    put(out, 0x06054B50, 4); put(out, 0, 4); put(out, parts.size(), 2); put(out, parts.size(), 2); put(out, central.size(), 4); put(out, start, 4); put(out, 0, 2);
+    return out;
+}
+
+std::string wordDoc(const std::string& text) { return "<w:document><w:body><w:p><w:r><w:t>" + text + "</w:t></w:r></w:p></w:body></w:document>"; }
+
+void testAttachInflate() {
+    std::string text;
+    for (int i = 0; i < 60; ++i) text += "row " + std::to_string(i) + " of the report, value " + std::to_string(i * 7919 % 1000) + "\n";
+    const Bytes want = bytesOf(text);
+    for (const Bytes* packed : { &kDynamic, &kFixed, &kStored }) {
+        Bytes out;
+        TEST_ASSERT(ai::detail::inflateRaw(packed->data(), packed->size(), out, want.size()) && out == want);
+        TEST_ASSERT(!ai::detail::inflateRaw(packed->data(), packed->size(), out, want.size() - 1) && out.size() < want.size());   // never past the limit
+        TEST_ASSERT(!ai::detail::inflateRaw(packed->data(), packed->size() / 2, out, want.size()));
+    }
+    for (const Bytes& bad : { Bytes{}, Bytes{ 0x07 }, Bytes{ 0x01, 0x05, 0x00, 0x00, 0x00 }, Bytes{ 0x03, 0x02, 0x00, 0x00 } }) {   // no such block; a length that does not match; a copy from before the start
+        Bytes out;
+        TEST_ASSERT(!ai::detail::inflateRaw(bad.data(), bad.size(), out, 1000));
+    }
+}
+
+void testAttachOffice() {
+    const ai::Attachment word = attach(kDocx, "Printer report.docx");
+    TEST_ASSERT(word.why.empty() && word.file.kind == ai::FileKind::Word && word.file.name == "Printer report.docx" && !word.file.pdf && !word.cut);
+    TEST_ASSERT(word.file.text == "Printer report\na\tb\nc & <d> \"e\" 'f' AB &boom; &#0; \nName\tState\nSpooler\tstopped since 9\nonce\n");
+
+    const ai::Attachment excel = attach(kXlsx, "costs.xlsx");
+    TEST_ASSERT(excel.why.empty() && excel.file.kind == ai::FileKind::Excel);
+    TEST_ASSERT(excel.file.text == "Sheet: Costs & more\nItem\tPrice\nToner\t49.9\t\tTRUE\n\tinline\tmade\nSheet: Empty\n");
+
+    const ai::Attachment slides = attach(kPptx, "talk.pptx");
+    TEST_ASSERT(slides.why.empty() && slides.file.kind == ai::FileKind::PowerPoint);
+    TEST_ASSERT(slides.file.text == "Slide 1:\nFirst\nSlide 2:\nSecond\nPoint two\n");
+
+    TEST_ASSERT(attach(kDocx, "no name says it.zip").file.kind == ai::FileKind::Word);   // the bytes decide
+    TEST_ASSERT(attach(zipOf({ { "word/document.xml", wordDoc("stored") } }), "a.docx").file.text == "stored\n");
+}
+
+void testAttachBadZips() {
+    const auto refused = [](const Bytes& file, const std::string& name, std::string_view words) {
+        const ai::Attachment a = attach(file, name);
+        if (a.why.empty() || !has(a.why, words) || !has(a.why, name) || !a.file.text.empty()) std::cerr << "  " << name << ": " << a.why << "\n";
+        return !a.why.empty() && has(a.why, words) && has(a.why, name) && a.file.text.empty();
+    };
+    TEST_ASSERT(refused(zipOf({ { "a.txt", "hello" } }), "files.zip", "cannot be added"));
+    TEST_ASSERT(refused(zipOf({}), "empty.zip", "cannot be added"));
+    for (const size_t keep : { kDocx.size() - 1, kDocx.size() / 2, size_t(40), size_t(4) }) TEST_ASSERT(refused(Bytes(kDocx.begin(), kDocx.begin() + static_cast<std::ptrdiff_t>(keep)), "cut.docx", "cannot be"));
+
+    const std::string doc = wordDoc("x");
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 0, 0, int64_t(doc.size()) + 1 } }), "size.docx", "cannot be read"));
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 0, 0, int64_t(doc.size()) - 1 } }), "size.docx", "cannot be read"));
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 0, 0, 5000, 5000 } }), "past.docx", "cannot be read"));
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 0, 0, -1, -1, 100000 } }), "where.docx", "cannot be read"));
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 12 } }), "bzip.docx", "cannot be read"));
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc }, { "word/other.xml", doc, 0, 0, -1, -1, 0 } }), "over.docx", "cannot be read"));   // two names for one place
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 0, 0, 21 * 1024 * 1024 } }), "big.docx", "too large"));
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", std::string(kBomb.begin(), kBomb.end()), 8, 0, (4 << 20) + 11 } }), "bomb.docx", "too large"));
+    std::vector<ZipPart> many{ { "word/document.xml", doc } };
+    for (int i = 0; i < 2000; ++i) many.push_back({ "n" + std::to_string(i), "" });
+    TEST_ASSERT(refused(zipOf(many), "many.docx", "too large"));
+
+    TEST_ASSERT(refused(zipOf({ { "word/document.xml", doc, 0, 1 } }), "locked.docx", "password"));
+    const Bytes ole{ 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0, 0, 0, 0, 0 };   // Office's own way of a password, and the old formats
+    for (const char* name : { "locked.docx", "locked.XLSX", "locked.pptx" }) TEST_ASSERT(refused(ole, name, "password"));
+    for (const char* name : { "old.doc", "old.xls" }) TEST_ASSERT(refused(ole, name, "cannot be added"));
+    TEST_ASSERT(refused(zipOf({ { "xl/workbook.xml", "<workbook><sheets><sheet name=\"a\" r:id=\"x\"/></sheets></workbook>" }, { "xl/_rels/workbook.xml.rels", "<Relationships><Relationship Id=\"x\" Target=\"../../secret\"/></Relationships>" } }), "out.xlsx", "cannot be read"));
+}
+
+void testAttachText() {
+    const ai::Attachment plain = attach(bytesOf("\xEF\xBB\xBFline one\r\nZ\xC3\xBCrich\tok\n"), "a.log");
+    TEST_ASSERT(plain.why.empty() && plain.file.kind == ai::FileKind::Text && plain.file.text == "line one\nZ\xC3\xBCrich\tok\n");
+    TEST_ASSERT(attach({ 0xFF, 0xFE, 'h', 0, 0xFC, 0, 0x3D, 0xD8, 0x00, 0xDE }, "u.txt").file.text == "h\xC3\xBC\xF0\x9F\x98\x80");
+    TEST_ASSERT(attach({ 0xFE, 0xFF, 0, 'h', 0, 0xFC }, "u.txt").file.text == "h\xC3\xBC");
+    TEST_ASSERT(attach(bytesOf("BMW and GIF8 are words"), "a.bin").file.kind == ai::FileKind::Text);
+    for (const Bytes& no : { Bytes{ 'M', 'Z', 0, 1, 2 }, Bytes{ 'a', 0xC0, 0x80 }, Bytes{ 'a', 0xED, 0xA0, 0x80 }, Bytes{ 0xFF, 0xFE, 'h' }, Bytes{ 0xFF, 0xFE, 0x00, 0xD8 }, Bytes{ 'x', 0, 'y' } }) {
+        const ai::Attachment a = attach(no, "program.txt");
+        TEST_ASSERT(a.why == "program.txt cannot be added. Pictures, PDF, Word, Excel, PowerPoint and text files work." && a.file.text.empty());
+    }
+    TEST_ASSERT(attach({}, "nothing.txt").why == "nothing.txt is empty.");
+
+    // Keys are taken out, of the name as well
+    const std::string key = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx";
+    const ai::Attachment keyed = attach(bytesOf("key = " + key + "\n"), "of " + key + " .env");
+    TEST_ASSERT(keyed.keyOut && keyed.file.text == "key = [key removed]\n" && !has(keyed.file.name, "sk-ant-") && !plain.keyOut);
+
+    // At most 100 000 characters of a file, and the beginning stays
+    std::string longText;
+    for (int i = 0; i < 100001; ++i) longText += "\xC3\xA9";
+    const ai::Attachment cut = attach(bytesOf(longText), "long.txt");
+    TEST_ASSERT(cut.cut && cut.file.text == longText.substr(0, 200000));
+    TEST_ASSERT(!attach(bytesOf(longText.substr(0, 200000)), "long.txt").cut);
+
+    // Of a question's 200 000 each file gets its beginning: nobody is left out
+    TEST_ASSERT(ai::textShares({ 10, 20 }, 100) == (std::vector<size_t>{ 10, 20 }));
+    TEST_ASSERT(ai::textShares({ 100, 10, 100 }, 90) == (std::vector<size_t>{ 40, 10, 40 }));
+    TEST_ASSERT(ai::textShares({ 100000, 100000, 100000 }) == (std::vector<size_t>{ 66666, 66667, 66667 }));
+    TEST_ASSERT(ai::textShares({}).empty());
+    TEST_ASSERT(ai::textChars("h\xC3\xBC\xF0\x9F\x98\x80") == 3 && ai::firstChars("h\xC3\xBC\xF0\x9F\x98\x80", 2) == "h\xC3\xBC" && ai::firstChars("ab", 9) == "ab");
+}
+
+void testAttachNamesAndLimits() {
+    TEST_ASSERT(ai::cleanName("C:\\Users\\sam\\Documents\\tax.pdf") == "tax.pdf" && ai::cleanName("/home/sam/a.txt") == "a.txt");
+    TEST_ASSERT(ai::cleanName("a\nb\x01\x7F\xE2\x80\xAE" "c.txt") == "abc.txt");
+    TEST_ASSERT(ai::cleanName("") == "file" && ai::cleanName("dir/") == "file");
+    const std::string longName = ai::cleanName(std::string(300, 'n') + ".docx");
+    TEST_ASSERT(ai::textChars(longName) == 120 && longName.ends_with(".docx"));
+
+    Bytes pdf = bytesOf("%PDF-1.7\n...");
+    const ai::Attachment a = attach(pdf, "a.bin");
+    TEST_ASSERT(a.why.empty() && a.file.kind == ai::FileKind::Pdf && a.file.pdf && *a.file.pdf == pdf && a.file.text.empty());
+    pdf.resize(ai::kMaxPdf + 1, ' ');
+    TEST_ASSERT(attach(pdf, "big.pdf").why == "big.pdf is too large. A PDF can be at most 20 MB.");
+    TEST_ASSERT(attach(Bytes(pdf.begin(), pdf.begin() + 7'000'001), "code.pdf", ai::kMaxPictureBytesOfClaudeCode).why == "code.pdf is too large. Claude Code takes a PDF of at most 7 MB.");
+    TEST_ASSERT(attach(Bytes(ai::kMaxFile + 1, 'a'), "huge.txt").why == "huge.txt is too large. A file can be at most 30 MB.");
+}
+
+void testAttachPictures() {
+    std::vector<const Bytes*> read;
+#if defined(_WIN32) || defined(__APPLE__)
+    read = { &kGif, &kBmp, &kWebp };
+#else
+    for (const Bytes* no : { &kGif, &kBmp, &kWebp }) TEST_ASSERT(attach(*no, "p").why == "This kind of picture cannot be read on this system. PNG and JPEG work.");
+#endif
+    for (const Bytes* file : read) {
+        std::vector<uint8_t> shown;
+        const ai::Attachment a = ai::readAttachment(*file, "p.png", ai::kMaxPdf, &shown);
+#if defined(_WIN32)
+        if (file == &kWebp && !a.why.empty()) continue;   // a Windows without the WebP codec
+#endif
+        TEST_ASSERT(a.why.empty() && a.file.kind == ai::FileKind::Picture && a.picture.w == 48 && a.picture.h == 32 && a.picture.png.size() > 8 && a.picture.png[1] == 'P');
+        TEST_ASSERT(shown.size() == 48u * 32u * 4u && shown[2] > 180 && shown[1] < 70 && shown[0] < 40);   // BGRA: the red it was
+        TEST_ASSERT(!attach(Bytes(file->begin(), file->begin() + 20), "cut").why.empty());
+    }
+}
+
+} // namespace
+
+// The fuzzer's wrapper has to reach the readers, or it fuzzes nothing
+void testAttachFuzzWrapper() {
+    const std::string body = "<w:p><w:t>reached</w:t></w:p>";
+    const auto got = ai::readOffice(officeAround(reinterpret_cast<const uint8_t*>(body.data()), body.size(), 0), 100);
+    TEST_ASSERT(got.fail == ai::OfficeFail::None && got.text == "reached\n");
+}
+
+void testDeskpalFiles() {
+    testAttachFuzzWrapper();
+    testAttachInflate();
+    testAttachOffice();
+    testAttachBadZips();
+    testAttachText();
+    testAttachNamesAndLimits();
+    testAttachPictures();
+}

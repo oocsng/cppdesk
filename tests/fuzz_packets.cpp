@@ -1,5 +1,5 @@
 // libFuzzer entry point for the parsers of peer packets, of the update JSON, of the AI makers' answers and of a person's own
-// pictures (CMake option CPPDESK_FUZZ).
+// pictures and files (CMake option CPPDESK_FUZZ).
 // The first byte picks the parser and the rest is its input, so a saved crash file replays as it is.
 
 #include "packet_targets.hpp"

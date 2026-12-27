@@ -13,6 +13,7 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <shlwapi.h>
+#include <wincodec.h>
 #elif defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
@@ -314,6 +315,78 @@ bool decodePng(const std::vector<uint8_t>& png, int w, int h, std::vector<uint8_
     return ok;
 }
 
+enum class Kind : uint8_t { None, Png, Jpeg, Gif, Bmp, Webp };
+
+Kind kindOf(const std::vector<uint8_t>& file) {
+    const auto at = [&](size_t from, std::string_view mark) {
+        return file.size() >= from + mark.size() && std::memcmp(file.data() + from, mark.data(), mark.size()) == 0;
+    };
+    if (at(0, "\x89PNG\r\n\x1A\n")) return Kind::Png;
+    if (at(0, "\xFF\xD8\xFF")) return Kind::Jpeg;
+    if (at(0, "GIF87a") || at(0, "GIF89a")) return Kind::Gif;
+    if (at(0, "RIFF") && at(8, "WEBP")) return Kind::Webp;
+    // "BM" alone could begin a text: the two reserved fields are zero, and the header after them has one of the known lengths
+    if (at(0, "BM") && at(6, std::string_view("\0\0\0\0", 4)) && file.size() >= 18 && (file[14] == 12 || file[14] == 40 || file[14] == 52 || file[14] == 56 || file[14] == 108 || file[14] == 124)) return Kind::Bmp;
+    return Kind::None;
+}
+
+// The first picture of a GIF, BMP or WebP file, with what the system has. Its size is looked at before memory is taken for it.
+// Null when it worked, else the words for people.
+const char* decodeOther(const std::vector<uint8_t>& file, Pixels& out) {
+    constexpr const char* kBroken = "This picture cannot be read.";
+    constexpr const char* kNoReader = "This kind of picture cannot be read on this system. PNG and JPEG work.";
+    const auto tooLarge = [](uint64_t w, uint64_t h) { return w > kMaxSide || h > kMaxSide || w * h > kMaxPixels; };
+#if defined(_WIN32)
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const char* why = kBroken;
+    IWICImagingFactory* factory = nullptr;
+    IStream* stream = SHCreateMemStream(file.data(), static_cast<UINT>(file.size()));
+    IWICBitmapDecoder* decoder = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* bgra = nullptr;
+    if (stream && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
+        const HRESULT made = factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder);
+        UINT w = 0, h = 0;
+        if (made == WINCODEC_ERR_COMPONENTNOTFOUND && kindOf(file) == Kind::Webp) why = kNoReader;   // a Windows without the codec
+        else if (SUCCEEDED(made) && SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0) {
+            if (tooLarge(w, h)) why = "This picture is too large.";
+            else if (SUCCEEDED(factory->CreateFormatConverter(&bgra)) &&
+                     SUCCEEDED(bgra->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                out.w = static_cast<int>(w);
+                out.h = static_cast<int>(h);
+                out.bgra.resize(static_cast<size_t>(w) * h * 4);
+                if (SUCCEEDED(bgra->CopyPixels(nullptr, w * 4, static_cast<UINT>(out.bgra.size()), out.bgra.data()))) {
+                    ontoWhite(out.bgra);
+                    why = nullptr;
+                }
+            }
+        }
+    } else {
+        why = kNoReader;
+    }
+    for (IUnknown* part : { static_cast<IUnknown*>(bgra), static_cast<IUnknown*>(frame), static_cast<IUnknown*>(decoder), static_cast<IUnknown*>(factory) }) if (part) part->Release();
+    if (stream) stream->Release();
+    if (SUCCEEDED(com)) CoUninitialize();
+    return why;
+#elif defined(__APPLE__)
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, file.data(), static_cast<CFIndex>(file.size()));
+    CGImageSourceRef source = CGImageSourceCreateWithData(data, nullptr);
+    CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, nullptr) : nullptr;
+    const size_t w = image ? CGImageGetWidth(image) : 0, h = image ? CGImageGetHeight(image) : 0;
+    if (image) CGImageRelease(image);
+    if (source) CFRelease(source);
+    CFRelease(data);
+    if (w == 0 || h == 0) return kindOf(file) == Kind::Webp ? kNoReader : kBroken;
+    if (tooLarge(w, h)) return "This picture is too large.";
+    out.w = static_cast<int>(w);
+    out.h = static_cast<int>(h);
+    return decodePng(file, out.w, out.h, out.bgra) ? nullptr : kBroken;   // ImageIO takes each of them
+#else
+    (void)file, (void)out, (void)tooLarge, (void)kBroken;
+    return kNoReader;
+#endif
+}
+
 // The orientation in an EXIF block (a small TIFF file), 1 to 8; 1 when it does not say
 int orientationIn(const uint8_t* tiff, size_t size) {
     if (size < 8 || (tiff[0] != 'I' && tiff[0] != 'M')) return 1;
@@ -398,14 +471,28 @@ AiPicture makePicture(const uint8_t* bgra, int w, int h, UiRect partNorm, int lo
     }
 }
 
+bool looksLikePicture(const std::vector<uint8_t>& file) { return kindOf(file) != Kind::None; }
+
 AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown) {
-    constexpr uint8_t kPng[] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }, kJpeg[] = { 0xFF, 0xD8, 0xFF };
-    const auto starts = [&](const auto& mark) { return file.size() >= std::size(mark) && std::equal(std::begin(mark), std::end(mark), file.begin()); };
-    const bool png = starts(kPng);
+    const Kind kind = kindOf(file);
+    const bool png = kind == Kind::Png;
     const auto refuse = [&](const char* words) { why = words; return AiPicture{}; };
-    if (!png && !starts(kJpeg)) return refuse("This is not a PNG or JPEG picture.");
+    if (kind == Kind::None) return refuse("This is not a PNG or JPEG picture.");
     if (file.size() > kMaxFile) return refuse("This picture is too large.");
     constexpr const char* kBroken = "This picture cannot be read.";
+    const auto made = [&](Pixels px) {
+        AiPicture out = makePicture(px.bgra.data(), px.w, px.h, { 0.0f, 0.0f, 1.0f, 1.0f }, longSide, shown);
+        return out.png.empty() ? refuse(kBroken) : out;
+    };
+    if (!png && kind != Kind::Jpeg) {
+        try {
+            Pixels all;
+            if (const char* bad = decodeOther(file, all)) return refuse(bad);
+            return made(shrink(all.bgra.data(), all.w, 0, 0, all.w, all.h, longSide));
+        } catch (const std::bad_alloc&) {
+            return refuse("This picture is too large.");
+        }
+    }
 
     // The size it says it has, before any memory is taken for it
     uint32_t w = 0, h = 0;
@@ -434,9 +521,7 @@ AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::strin
         }
         Pixels px = shrink(all.data(), iw, 0, 0, iw, ih, longSide);
         all = {};
-        px = upright(std::move(px), orientation);
-        AiPicture out = makePicture(px.bgra.data(), px.w, px.h, { 0.0f, 0.0f, 1.0f, 1.0f }, longSide, shown);
-        return out.png.empty() ? refuse(kBroken) : out;
+        return made(upright(std::move(px), orientation));
     } catch (const std::bad_alloc&) {   // up to 200 MB for the pixels: a PC that is short of memory may not have them
         return refuse("This picture is too large.");
     }

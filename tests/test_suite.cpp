@@ -7257,7 +7257,7 @@ void testDeserializersSurviveHostileInput() {
     }
 
     std::cout << "  (" << targets.size() << " deserializers, " << inputs << " hostile inputs)" << std::endl;
-    TEST_ASSERT(targets.size() == 31);
+    TEST_ASSERT(targets.size() == 36);
     TEST_ASSERT(inputs > 20000);
     TEST_ASSERT(g_oversizedAllocs == 0);
 }
@@ -13471,6 +13471,7 @@ void testOsAssignedPorts() {
 #include "ask_ai_panel_tests.inc"
 #include "deskpal_window_tests.inc"
 #include "ask_ai_claude_code_ui_tests.inc"
+#include "attach_tests.inc"
 #include "deskpal_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.

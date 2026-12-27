@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,9 +63,19 @@ struct AiPicture {
 };
 
 constexpr size_t kMaxOwnPictures = 4;
+constexpr size_t kMaxAttachments = 10;   // pictures and files of a question together
 constexpr size_t kMaxPictureBytes = 16'000'000;   // PNG, of all pictures that go with a question
 constexpr size_t kMaxPictureBytesOfClaudeCode = 7'000'000;   // it reads 10 MB in all, and base64 makes a third more of them
 constexpr size_t maxPictureBytes(Maker maker, Way way) { return maker == Maker::Claude && way == Way::Account ? kMaxPictureBytesOfClaudeCode : kMaxPictureBytes; }
+
+enum class FileKind : uint8_t { Picture, Pdf, Word, Excel, PowerPoint, Text };
+
+struct AiFile {   // a file of the person; see attach.hpp
+    FileKind kind = FileKind::Text;
+    std::string name;   // cleaned: no path, no control characters
+    std::string text;   // what was taken out of it on this PC; empty for a PDF and a picture
+    std::shared_ptr<const std::vector<uint8_t>> pdf{};   // the file itself
+};
 
 struct AiTurn {
     std::string question;
@@ -74,6 +85,7 @@ struct AiTurn {
     std::vector<AiPicture> own{};                        // pictures of the person, at most kMaxOwnPictures
     std::optional<std::pair<int, int>> mouse{};          // in pixels of picture: where the person's mouse was last
     std::optional<AiPoint> mark{};                       // in pixels of picture: a spot the person marked, with their words
+    std::vector<AiFile> files{};                         // other files of the person; with own at most kMaxAttachments
 };
 
 // NotAccepted: the maker refuses this request, whatever is in it. TooLong: not sent, the question or its text is over the limit.
