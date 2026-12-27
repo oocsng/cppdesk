@@ -2702,7 +2702,10 @@ void testDeskpalCaret() {
     TEST_ASSERT(h.click("field_remote_pw") && !h.b.shell.caret);
 }
 
+void testDeskpalCheck();   // deskpal_check_tests.inc
+
 void testDeskpal() {
+    testDeskpalCheck();
     testDeskpalPlace();
     testDeskpalPicture();
     testDeskpalButtons();

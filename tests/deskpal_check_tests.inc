@@ -1,0 +1,505 @@
+// Deskpal, the findings of the big check (B5 ... C17): one function each.
+
+// The first drawText of exactly these words: where it was asked to stand, and its colour
+struct Said { bool found = false; UiRect r{}; float c[4]{}; };
+Said saidAt(const std::string& ops, const std::string& words) {
+    Said d;
+    const size_t at = ops.find("|" + words + "\n");
+    if (at == std::string::npos) return d;
+    const size_t bol = ops.rfind('\n', at);
+    const std::string line = ops.substr(bol == std::string::npos ? 0 : bol + 1, at - (bol == std::string::npos ? 0 : bol + 1));
+    char font[16]{}, align[8]{};
+    d.found = std::sscanf(line.c_str(), "drawText %f %f %f %f %15s %7s c%f,%f,%f,%f", &d.r.left, &d.r.top, &d.r.right, &d.r.bottom, font, align, &d.c[0], &d.c[1], &d.c[2], &d.c[3]) == 10;
+    return d;
+}
+
+// What a tooltip says when the pointer rests in the middle of r
+std::string tipOver(UiBench& b, const UiRect& r) {
+    b.moveTo(r.centerX(), r.centerY());
+    return b.settle();
+}
+
+// B5: Settings keeps the panel only where 800 are left beside it, whichever way one comes
+void testCheckSettingsRoom() {
+    for (int way = 0; way < 4; ++way) {
+        AskBench s(5901, "home_desks");
+        s.b.w = 1100.0f;   // 716 beside the panel
+        if (way == 2) s.ai->setups[0].saved = s.ai->setups[1].saved = false;
+        s.b.settle();
+        TEST_ASSERT(s.click("side_deskpal") && s.b.app->panelOpen() && s.b.app->contentWidth() == 716.0f);
+        if (way == 0) {
+            s.b.app->switchTabForTest(ActiveTab::Settings);
+        } else if (way == 1) {
+            s.b.app->showPlace("theme");
+        } else if (way == 2) {
+            TEST_ASSERT(s.click("ask_connect"));
+        } else {
+            TEST_ASSERT(s.click("ask_menu") && s.click("askm_settings"));
+        }
+        s.b.settle();
+        TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::Settings && !s.b.app->panelOpen());
+    }
+    UiBench b(5902, "home_desks");
+    b.w = 1100.0f;
+    b.settle();
+    TEST_ASSERT(b.openSettings());
+    b.settle();
+    TEST_ASSERT(b.click("side_deskpal") && b.app->panelOpen() && b.app->activeTabForTest() == ActiveTab::Dashboard);
+}
+
+// B6: no card beside the panel is wider than what is left beside it
+void testCheckCardWidths() {
+    for (const auto& [state, id] : { std::pair{ "modal_omnibar", "modal_omni_absorb" }, { "modal_run_task", "modal_runtask_absorb" }, { "help", "help_absorb" }, { "modal_address_book", "modal_ab_absorb" },
+                                     { "", "modal_sc_absorb" } }) {
+        UiBench b(5903, state);
+        tourSettings(b.id, [](AppSettings& a) { a.deskpalPanelWidth = 560; });
+        b.w = 900.0f;
+        b.h = 600.0f;
+        b.settle();
+        if (!*state) {
+            TEST_ASSERT(b.click("user_panel"));
+            b.settle();
+            TEST_ASSERT(b.click("user_shortcuts"));
+        }
+        b.app->togglePanel();
+        const std::string ops = b.settle();
+        if (std::string(state) == "modal_omnibar") {   // its titles are whole in the narrower card too
+            const Said title = saidAt(ops, "Ping public DNS (8.8.8.8)");
+            TEST_ASSERT(title.found && b.rc.measureTextWidth("Ping public DNS (8.8.8.8)", ui::FontRole::Body) <= title.r.width());
+        }
+        std::optional<UiRect> card;   // regionRect hides what lies under a shade
+        for (const auto& c : b.app->regionsForTest()) if (c.id == id) card = c.rect;
+        TEST_ASSERT(b.app->panelOpen() && b.app->contentWidth() == 468.0f && card);
+        if (card) TEST_ASSERT(card->left >= 12.0f && card->right <= 456.0f && card->top >= 0.0f && card->bottom <= 600.0f);
+        if (!*state && card) {   // the two columns do not lie on each other: each description is under its key
+            for (const auto& [key, words] : { std::pair{ "Ctrl + F", "Search" }, { "Esc", "Close a menu or leave full screen" }, { "Ctrl + Alt + Del", "Task manager or lock screen" }, { "Ctrl + Shift + M", "Mute" } }) {
+                const Said k = saidAt(ops, key), w = saidAt(ops, words);
+                TEST_ASSERT(k.found && w.found && w.r.top >= k.r.bottom - 0.5f && w.r.left == k.r.left && w.r.right <= card->right - 12.0f && w.r.bottom <= card->bottom);
+            }
+        }
+    }
+    UiBench full(5904, "");   // where it fits, the shortcuts stay as they were
+    TEST_ASSERT(full.click("user_panel"));
+    full.settle();
+    TEST_ASSERT(full.click("user_shortcuts"));
+    const std::string ops = full.settle();
+    const Said k = saidAt(ops, "Ctrl + F"), w = saidAt(ops, "Search");
+    TEST_ASSERT(full.app->regionRect("modal_sc_absorb")->width() == 868.0f && k.found && w.found && w.r.top == k.r.top && w.r.left > k.r.right);
+}
+
+// B7: the drawer beside the panel is wide enough for its words, and a click lands where it is seen
+void testCheckDrawerWidth() {
+    UiSession s(5905);
+    s.b.net->injectViewerFrameForTest(flat(640, 480, 90, 60, 30), 640, 480);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    tourKey(s.b, VK_F8);
+    s.b.w = 960.0f;
+    s.b.app->togglePanel();
+    s.b.settle();
+    TEST_ASSERT(s.b.app->contentWidth() == 576.0f && s.b.click("sess_chat"));
+    s.b.settle();
+    const auto scrim = s.b.app->regionRect("drawer_scrim_dismiss");
+    TEST_ASSERT(scrim && scrim->right == 576.0f - 395.0f - 14.0f);
+    s.b.w = 1280.0f;   // 896 beside the panel
+    s.b.settle();
+    const auto at = s.b.app->regionRect("drawer_scrim_dismiss");
+    TEST_ASSERT(at.has_value());
+    if (!at) return;
+    inputAt(s.host, 300);
+    s.b.moveTo(at->right + 20.0f, 400.0f);   // in the drawer: the other PC does not get it
+    s.b.app->onWheel(0.0f, 120.0f, at->right + 20.0f, 400.0f);
+    TEST_ASSERT(!s.host.waitFor(PacketType::INPUT_MOUSE_WHEEL, 500, [](const std::vector<uint8_t>&) { return true; }));
+}
+
+// B8, B9: a name that does not fit is left out whole, and a row that does not fit says so with three dots
+void testCheckNarrowWords() {
+    UiBench b(5906, "home_desks");
+    tourSettings(b.id, [](AppSettings& a) { a.deskpalPanelWidth = 320; a.displayName = "Jane"; });
+    TEST_ASSERT(b.click("side_deskpal"));
+    std::string ops = b.settle();
+    TEST_ASSERT(drawsText(ops, "How can I help?") && !drawsPart(ops, "How can I help, J"));
+    TEST_ASSERT(drawsText(ops, "Let someone in while I am away") && !drawsPart(ops, "Let someone connect"));
+    struct Wider : ui::RecordingCanvas {
+        float measureTextWidth(std::string_view t, ui::FontRole f) override { return 1.3f * ui::RecordingCanvas::measureTextWidth(t, f); }
+    } wide;
+    for (int i = 0; i < 90; ++i) b.app->render(wide, b.w, b.h, 1.0 / 60.0);
+    ops = wide.serialize();
+    const size_t at = ops.find("|Let someone in"), end = ops.find('\n', at);
+    TEST_ASSERT(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const std::string row = ops.substr(at + 1, end - at - 1);
+    const Said d = saidAt(ops, row), show = saidAt(ops, "Show me");
+    TEST_ASSERT(row.ends_with("\xE2\x80\xA6") && d.found && show.found && wide.measureTextWidth(row, ui::FontRole::Body) <= d.r.width() + 0.5f);
+}
+
+// B12: the card of a waiting question keeps its words short and shows that a picture of the screen goes along
+void testCheckQueueCard() {
+    {   // where the long words do not fit beside the sign, the short ones stand, whole
+        AskBench s(5924);
+        tourSettings(s.b.id, [](AppSettings& a) { a.deskpalPanelWidth = 320; });
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("first") && s.click("field_ask_question"));
+        s.type("second\r");
+        s.b.settle();
+        struct Wider : ui::RecordingCanvas {
+            float measureTextWidth(std::string_view t, ui::FontRole f) override { return 1.3f * ui::RecordingCanvas::measureTextWidth(t, f); }
+        } wide;
+        for (int i = 0; i < 90; ++i) s.b.app->render(wide, s.b.w, s.b.h, 1.0 / 60.0);
+        const Said rank = saidAt(wide.serialize(), "Next");
+        TEST_ASSERT(rank.found && wide.measureTextWidth("Next", ui::FontRole::Small) <= rank.r.width());
+    }
+    const std::string fresh = "A new picture of Office's screen goes along", chosen = "The picture you chose goes along", covered = "The picture with your hidden parts goes along";
+    const std::string onChip = "A new picture of this screen goes with each question";
+    for (int what = 0; what < 4; ++what) {   // the plain screen, a chosen part, a hidden part, no picture
+        AskBench s(5907);
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("first"));
+        if (what == 1) {
+            TEST_ASSERT(addToAsk(s.b, "part"));
+            const UiRect stage = s.b.app->renderedCanvasRectForTest();
+            s.b.app->onMouseButton(MouseButtonId::Left, true, stage.left + 40.0f, stage.top + 40.0f);
+            s.b.moveTo(stage.left + 200.0f, stage.top + 160.0f);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, stage.left + 200.0f, stage.top + 160.0f);
+            for (int i = 0; i < 100 && s.b.app->askMakingForTest(); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); s.tick(); }
+        } else if (what == 2) {
+            TEST_ASSERT(s.click("ask_open_picture"));
+            const auto pic = s.b.app->regionRect("ask_pic_canvas");
+            TEST_ASSERT(pic.has_value());
+            if (!pic) return;
+            s.b.app->onMouseButton(MouseButtonId::Left, true, pic->left + 20.0f, pic->top + 20.0f);
+            s.b.moveTo(pic->left + 80.0f, pic->top + 60.0f);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, pic->left + 80.0f, pic->top + 60.0f);
+            s.b.settle();
+            TEST_ASSERT(s.click("ask_pic_done"));
+        } else if (what == 3) {
+            TEST_ASSERT(s.click("ask_drop_picture"));
+        }
+        const auto chip = s.b.app->regionRect("ask_open_picture");
+        if (chip) TEST_ASSERT(drawsPart(tipOver(s.b, *chip), onChip) == (what == 0));
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("second\r");
+        std::string ops = s.b.settle();
+        TEST_ASSERT(s.b.has("queue_now_0") && drawsText(ops, "Next in queue"));
+        const Said rank = saidAt(ops, "Next in queue");
+        const auto edit = s.b.app->regionRect("queue_edit_0");
+        TEST_ASSERT(rank.found && edit);
+        if (!rank.found || !edit) return;
+        std::string tips;
+        for (float x = rank.r.left; x < edit->left; x += 6.0f) tips += tipOver(s.b, { x, rank.r.top, x, rank.r.bottom });
+        TEST_ASSERT(drawsPart(tips, fresh) == (what == 0) && drawsPart(tips, chosen) == (what == 1) && drawsPart(tips, covered) == (what == 2));
+    }
+}
+
+// C1: 92 percent in the dark theme is in the red that is made for words there
+void testCheckPlanRed() {
+    UiBench b(5908, "deskpal_plan_92_dark");
+    const std::string ops = b.settle();
+    const Said d = saidAt(ops, "92%");
+    TEST_ASSERT(d.found && std::abs(d.c[1] - 123.0f / 255.0f) < 0.01f);
+    size_t red = 0, dim = 0;   // both rings: the card's and the small one in the box
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.starts_with("strokePath")) continue;
+        red += line.find(" c1.00,0.48,0.45,1.00 ") != std::string::npos;
+        dim += line.find(" c0.78,0.24,0.23,1.00 ") != std::string::npos;
+    }
+    TEST_ASSERT(red == 2 && dim == 0);
+    updateActivePalette(0.0f);
+}
+
+// C2: "Hidden" can be read on the grey of a covered part. C3: red and brown words on the light greys
+void testCheckContrast() {
+    UiBench b(5909, "deskpal_mark_spot");
+    const Said d = saidAt(b.settle(), "Hidden");
+    TEST_ASSERT(d.found && contrastRatio(ui::Color{ d.c[0], d.c[1], d.c[2], 1.0f }, rgba(ai::kHiddenBgr[2], ai::kHiddenBgr[1], ai::kHiddenBgr[0])) >= 4.5);
+    updateActivePalette(0.0f);   // the finding is about the light theme
+    for (const ui::Color bg : { COL_SEC_BTN_BG, COL_BG_SELECTED }) TEST_ASSERT(contrastRatio(COL_DANGER_TEXT, bg) >= 4.5 && contrastRatio(COL_WARNING, bg) >= 4.5);
+}
+
+// C5: Done stands at the right edge of its row, in the accent's text colour
+void testCheckDone() {
+    for (const float width : { 1280.0f, 900.0f }) {
+        UiBench b(5910, "deskpal_large_view");
+        b.w = width;
+        const std::string ops = b.settle();
+        const auto done = b.app->regionRect("ask_pic_done");
+        const Said d = saidAt(ops, "Done");
+        TEST_ASSERT(done && done->right == width - 24.0f && d.found && std::abs(d.c[0] - COL_TEXT_ACCENT.r) < 0.01f && std::abs(d.c[1] - COL_TEXT_ACCENT.g) < 0.01f);
+    }
+}
+
+// C6: a file's name stops before the cross, and the chips start where the words do. C7: a grey arrow says why
+void testCheckChips() {
+    UiBench b(5911, "deskpal_files");
+    std::string ops = b.settle();
+    const Said question = saidAt(ops, "What does the orange light on my router mean?");
+    const size_t at = ops.find(".docx\n");
+    TEST_ASSERT(question.found && at != std::string::npos);
+    if (!question.found || at == std::string::npos) return;
+    const size_t bar = ops.rfind('|', at);
+    const std::string name = ops.substr(bar + 1, at + 5 - bar - 1);
+    const Said file = saidAt(ops, name);
+    const auto cross = b.app->regionRect("ask_drop_own_2");
+    TEST_ASSERT(file.found && cross && cross->top < file.r.bottom && b.rc.measureTextWidth(name, ui::FontRole::Small) <= cross->left - 8.0f - file.r.left);
+    const auto first = b.app->regionRect("ask_drop_own_0");
+    TEST_ASSERT(first && first->right - 2.0f - 64.0f == question.r.left);
+    const auto send = b.app->regionRect("ask_send");
+    TEST_ASSERT(send && drawsPart(tipOver(b, *send), "Still reading a file"));
+    AskBench s(5912);
+    s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+    s.type("Why?");
+    const auto chip = s.b.app->regionRect("ask_open_picture");
+    const Said words = saidAt(s.b.settle(), "Why?");
+    TEST_ASSERT(chip && words.found && chip->left == words.r.left);
+    const auto go = s.b.app->regionRect("ask_send");
+    TEST_ASSERT(go && !drawsPart(tipOver(s.b, *go), "Still reading a file"));
+}
+
+// C8: in the narrowest session bar the one tab is as wide as the room, its title ends in three dots, and "+" stays beside it
+void testCheckNarrowTab() {
+    UiBench b(5913, "deskpal_width_560");
+    b.w = 900.0f;
+    b.h = 600.0f;
+    const std::string ops = b.settle();
+    const auto plus = b.app->regionRect("tab_plus_btn"), button = b.app->regionRect("sess_deskpal"), tab = b.app->regionRect("sess_sidebar");
+    TEST_ASSERT(b.app->contentWidth() == 468.0f && plus && button && tab);
+    if (!plus || !button || !tab) return;
+    TEST_ASSERT(plus->right <= button->left);
+    bool whole = false;
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {   // the tab's own fill ends before "+"
+        UiRect r{};
+        if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f r7.00", &r.left, &r.top, &r.right, &r.bottom) == 4 && r.left == tab->right + 6.0f && r.top == tab->top) whole = r.right <= plus->left;
+    }
+    TEST_ASSERT(whole && !drawsText(ops, "Office"));
+    const size_t at = ops.find("\xE2\x80\xA6\n");
+    TEST_ASSERT(at != std::string::npos && ops.rfind("|O", at) != std::string::npos);
+    UiBench full(5914, "session_view");
+    TEST_ASSERT(drawsText(full.settle(), "Office"));
+}
+
+// C9: what was used, in words a beginner can read, and what a token is
+void testCheckTokens() {
+    const std::string what = "Tokens are pieces of words. The maker counts them for the bill.";
+    for (const float height : { 800.0f, 830.0f }) {   // the longer head must not push the menu over its own button
+        AskBench m(5923, "deskpal_session");
+        m.b.h = height;
+        m.ai->used = { 12, 46000, 200 };
+        m.b.settle();
+        TEST_ASSERT(m.click("ask_model"));
+        m.b.settle();
+        std::optional<UiRect> menu, button;   // both lie under other regions
+        for (const auto& c : m.b.app->regionsForTest()) {
+            if (c.id == "askm_menu_absorb") menu = c.rect;
+            if (c.id == "ask_model") button = c.rect;
+        }
+        TEST_ASSERT(menu && button && (menu->bottom <= button->top || menu->top >= button->bottom));
+    }
+    AskBench s(5915);
+    s.ai->used = { 12, 46000, 200 };
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_model"));
+    std::string ops = s.b.settle();
+    const std::string head = "12 questions, about 46,000 tokens used since CppDesk was started";
+    const Said d = saidAt(ops, head);
+    TEST_ASSERT(d.found);
+    if (d.found) TEST_ASSERT(drawsPart(tipOver(s.b, d.r), what));
+    for (const auto& [in, out, words] : { std::tuple{ 900, 50, "950" }, { 1234, 567, "1,800" }, { 3000000, 4600, "3,005,000" } }) {
+        AskBench t(5916, "home_desks");
+        t.ai->used = { 1, static_cast<uint64_t>(in), static_cast<uint64_t>(out) };
+        TEST_ASSERT(t.click("side_deskpal") && t.click("ask_menu") && t.click("askm_settings"));
+        const std::string row = std::string("About ") + words + " tokens used since CppDesk was started";
+        const Said at = saidAt(t.b.settle(), row);
+        TEST_ASSERT(at.found && drawsText(t.b.settle(), "1 question"));
+        if (at.found) TEST_ASSERT(drawsPart(tipOver(t.b, at.r), what));
+    }
+}
+
+// C10: 34 under the buttons of "Run program", and 2 between the caret and the grey words
+void testCheckSmallThings() {
+    UiBench b(5917, "modal_run_task");
+    std::string ops = b.settle();
+    const auto card = b.app->regionRect("modal_runtask_absorb"), run = b.app->regionRect("modal_runtask_run");
+    TEST_ASSERT(card && run && card->bottom - run->bottom == 34.0f);
+    const auto caretRight = [](const std::string& o, float top, float bottom) {
+        std::istringstream in(o);
+        float right = -1.0f;
+        for (std::string line; std::getline(in, line);) {
+            UiRect r{};
+            if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f r0.75", &r.left, &r.top, &r.right, &r.bottom) == 4 && r.top >= top - 2.0f && r.bottom <= bottom + 2.0f) right = r.right;
+        }
+        return right;
+    };
+    TEST_ASSERT(b.click("field_runtask_cmd"));
+    ops = b.settle();
+    const Said grey = saidAt(ops, "e.g. notepad.exe C:\\notes.txt");
+    TEST_ASSERT(grey.found && caretRight(ops, grey.r.top, grey.r.bottom) > 0.0f && grey.r.left - caretRight(ops, grey.r.top, grey.r.bottom) >= 2.0f);
+    AskBench s(5918);
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+    ops = s.b.settle();
+    const Said ask = saidAt(ops, "Ask anything");
+    TEST_ASSERT(ask.found && caretRight(ops, ask.r.top, ask.r.top + 30.0f) > 0.0f && ask.r.left - caretRight(ops, ask.r.top, ask.r.top + 30.0f) >= 2.0f);
+}
+
+// C11: Group control keeps its title beside the panel; where it is narrow, the switch stands without its words
+void testCheckGroupControl() {
+    for (const float width : { 960.0f, 1066.0f }) {
+        UiBench b(5919, "fleet_grid");
+        b.w = width;
+        b.h = 600.0f;
+        b.settle();
+        b.app->togglePanel();
+        const std::string ops = b.settle();
+        const Said title = saidAt(ops, "Group control");
+        TEST_ASSERT(b.app->panelOpen() && title.found && b.rc.measureTextWidth("Group control", ui::FontRole::Heading) <= title.r.width());
+        const auto toggle = b.app->regionRect("fleet_type_all");
+        TEST_ASSERT(toggle && !drawsText(ops, "Type on all"));
+        if (toggle && title.found) TEST_ASSERT(title.r.right <= toggle->left && drawsPart(tipOver(b, *toggle), "Type on all"));
+    }
+    UiBench wide(5920, "fleet_grid");
+    TEST_ASSERT(drawsText(wide.settle(), "Type on all"));
+}
+
+// C12: a hidden part is covered in every size of the picture: the one that goes, the large one and the small one
+void testCheckHiddenSizes() {
+    struct Keeps : ui::RecordingCanvas {
+        std::map<uint32_t, std::pair<std::pair<int, int>, std::vector<uint8_t>>> pictures;
+        std::pair<int, int> next{};
+        ui::ImageId createImage(int w, int h, bool opaque) override {
+            next = { w, h };
+            return ui::RecordingCanvas::createImage(w, h, opaque);
+        }
+        void updateImage(ui::ImageId id, const uint8_t* bgra, int pitch, ui::Rect dirty) override {
+            if (pitch == next.first * 4) pictures[id.value] = { next, std::vector<uint8_t>(bgra, bgra + static_cast<size_t>(pitch) * next.second) };
+            ui::RecordingCanvas::updateImage(id, bgra, pitch, dirty);
+        }
+    } kept;
+    AskBench s(5921);
+    constexpr int W = 2560, H = 1440;
+    std::vector<uint8_t> frame = flat(W, H, 200, 100, 40);
+    const auto draw = [&](int n) { for (int i = 0; i < n; ++i) s.b.app->render(kept, s.b.w, s.b.h, 1.0 / 60.0); };
+    s.b.net->injectViewerFrameForTest(frame, W, H);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_open_picture"));
+    const auto pic = s.b.app->regionRect("ask_pic_canvas");
+    TEST_ASSERT(pic.has_value());
+    if (!pic) return;
+    // What will be hidden is painted a colour of its own, and the picture is taken again
+    const float u0 = 0.30f, v0 = 0.30f, u1 = 0.60f, v1 = 0.55f;
+    for (int y = static_cast<int>(v0 * H) + 4; y < static_cast<int>(v1 * H) - 4; ++y) {
+        for (int x = static_cast<int>(u0 * W) + 4; x < static_cast<int>(u1 * W) - 4; ++x) {
+            uint8_t* p = &frame[(static_cast<size_t>(y) * W + x) * 4];
+            p[0] = 0; p[1] = 0; p[2] = 255;
+        }
+    }
+    s.b.net->injectViewerFrameForTest(frame, W, H);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("ask_pic_new"));
+    const auto now = s.b.app->regionRect("ask_pic_canvas");
+    TEST_ASSERT(now.has_value());
+    if (!now) return;
+    const auto at = [&](float u, float v) { return std::pair{ now->left + u * now->width(), now->top + v * now->height() }; };
+    const auto [x0, y0] = at(u0, v0);
+    const auto [x1, y1] = at(u1, v1);
+    s.b.app->onMouseButton(MouseButtonId::Left, true, x0, y0);
+    s.b.moveTo(x1, y1);
+    s.b.app->onMouseButton(MouseButtonId::Left, false, x1, y1);
+    draw(60);
+    TEST_ASSERT(s.click("ask_pic_done"));
+    draw(90);
+    int sizes = 0;
+    for (const auto& [id, picture] : kept.pictures) {
+        const auto& [size, px] = picture;
+        const auto& [w, h] = size;
+        if (std::max(w, h) != 800 && std::max(w, h) != 264) continue;
+        const uint8_t* mid = &px[(static_cast<size_t>(h * 0.425f) * w + static_cast<size_t>(w * 0.45f)) * 4];
+        const bool hidden = mid[0] == ai::kHiddenBgr[0] && mid[1] == ai::kHiddenBgr[1] && mid[2] == ai::kHiddenBgr[2];
+        if (!hidden) continue;   // the one from before the box
+        bool leaks = false;
+        for (size_t i = 0; i < px.size(); i += 4) leaks = leaks || (px[i + 2] > 160 && px[i] < 100);
+        TEST_ASSERT(!leaks);
+        sizes |= std::max(w, h) == 800 ? 1 : 2;
+    }
+    TEST_ASSERT(sizes == 3);
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("What is this?");
+    TEST_ASSERT(s.click("ask_send"));
+    for (int i = 0; i < 100 && s.ai->asked.empty(); ++i) s.tick();
+    TEST_ASSERT(!s.ai->asked.empty() && s.ai->asked.back().turns.back().picture);
+}
+
+// C17: while an answer is written out, the paragraphs that stand are not laid out with the growing last one
+void testCheckLongAnswer() {
+    struct Lines : ui::RecordingCanvas {   // as tall as its lines, as the real ones
+        ui::Point measureTextBlock(std::string_view t, ui::FontRole f, float w) override {
+            ui::Point all{};
+            for (size_t from = 0; from <= t.size();) {
+                const size_t end = std::min(t.find('\n', from), t.size());
+                const ui::Point one = ui::RecordingCanvas::measureTextBlock(end == from ? std::string_view(" ") : t.substr(from, end - from), f, w);
+                all = { std::max(all.x, one.x), all.y + one.y };
+                from = end + 1;
+            }
+            return all;
+        }
+        std::vector<std::pair<std::string, UiRect>> chat;
+        void drawText(std::string_view t, ui::Rect r, ui::FontRole f, ui::Color c, ui::HAlign h, ui::VAlign v) override {
+            if (f == ui::FontRole::Chat) chat.push_back({ std::string(t), { r.left, r.top, r.right, r.bottom } });
+            ui::RecordingCanvas::drawText(t, r, f, c, h, v);
+        }
+    } lines;
+    AskBench s(5922);
+    TEST_ASSERT(s.click("sess_deskpal") && s.ask("Tell me"));
+    const std::string first = "Alpha one two three four five.\n\nBravo one two three four.";
+    std::string whole = first + "\n\n";
+    for (int i = 0; i < 60; ++i) whole += "charlie ";
+    const auto run = [&](int frames) { for (int i = 0; i < frames; ++i) { s.b.app->onTick(); lines.chat.clear(); s.b.app->render(lines, s.b.w, s.b.h, 1.0 / 60.0); } };
+    s.ai->say(whole, false);
+    bool split = false, together = false;
+    for (int i = 0; i < 200; ++i) {
+        run(1);
+        const UiRect* above = nullptr;
+        const UiRect* below = nullptr;
+        for (const auto& [t, r] : lines.chat) {
+            if (t == first + "\n\n" || t == first + "\n") above = &r;
+            if (t.starts_with("charlie")) below = &r;
+            if (split && t.starts_with("Alpha") && t.find("charlie") != std::string::npos) together = true;   // the first step may show all at once
+        }
+        if (above && below) {
+            split = true;
+            TEST_ASSERT(std::abs(below->top - above->top - lines.measureTextBlock(first + "\n ", ui::FontRole::Chat, below->width()).y) < 0.01f);
+        }
+    }
+    TEST_ASSERT(split && !together);
+    s.ai->say("", true);
+    run(200);
+    bool one = false;
+    for (const auto& [t, r] : lines.chat) one = one || (t.starts_with("Alpha") && t.find("charlie") != std::string::npos);
+    TEST_ASSERT(one);   // when it is complete it stands as one text again
+}
+
+void testDeskpalCheck() {
+    testCheckSettingsRoom();
+    testCheckCardWidths();
+    testCheckDrawerWidth();
+    testCheckNarrowWords();
+    testCheckQueueCard();
+    testCheckPlanRed();
+    testCheckContrast();
+    testCheckDone();
+    testCheckChips();
+    testCheckNarrowTab();
+    testCheckTokens();
+    testCheckSmallThings();
+    testCheckGroupControl();
+    testCheckHiddenSizes();
+    testCheckLongAnswer();
+}
