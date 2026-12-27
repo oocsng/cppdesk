@@ -182,7 +182,7 @@ void AppUi::drawPlanWindow(float width, float height) {
     drawCardSurface(card, 18.0f, 1.0f);
     const float x = card.left + 26.0f, rx = card.right - 26.0f, top = card.top + 22.0f;
     drawText("You're using your ChatGPT plan", { x, top, rx, top + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
-    drawText("What you ask the AI helper now uses your ChatGPT plan.", { x, top + 36.0f, rx, top + 56.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText("What you ask Deskpal now uses your ChatGPT plan.", { x, top + 36.0f, rx, top + 56.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     drawText("You can manage your usage in ChatGPT settings.", { x, top + 58.0f, rx, top + 78.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     drawButton("gpt_plan_ok", { rx - 100.0f, card.bottom - 56.0f, rx, card.bottom - 22.0f }, "Got it", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 8.0f,
                [this]() { closePlanWindow(); }, ui::FontRole::Small);

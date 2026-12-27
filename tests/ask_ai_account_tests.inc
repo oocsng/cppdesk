@@ -116,7 +116,7 @@ void testAccountPlanSaid() {
         t.ai->chatGpt.state = SignIn::IsThisYou;
         TEST_ASSERT(!drawsText(t.tick(), title) && b.click("sett_gpt_yes"));
         std::string ops = t.tick();
-        TEST_ASSERT(drawsText(ops, title) && b.has("gpt_plan_ok") && ops.find("ChatGPT settings") != std::string::npos && wordsFit(ops) && !b.id.settings().aiPlanSaid);
+        TEST_ASSERT(drawsText(ops, title) && drawsText(ops, "What you ask Deskpal now uses your ChatGPT plan.") && b.has("gpt_plan_ok") && ops.find("ChatGPT settings") != std::string::npos && wordsFit(ops) && !b.id.settings().aiPlanSaid);
         // Not for a visitor, who cannot take it away either
         b.app->showGuestForTest("Someone");
         TEST_ASSERT(!drawsText(b.frame(), title) && !b.has("gpt_plan_ok"));

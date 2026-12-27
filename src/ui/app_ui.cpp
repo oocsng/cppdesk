@@ -162,7 +162,7 @@ void AppUi::switchTab(ActiveTab newTab) {
     settingsAsk_.clear();
     if (newTab == ActiveTab::Settings) {
         settingsBack_ = activeTab_;
-        if (panelOpen_ && contentWidth() < 640.0f) closePanel();
+        if (panelOpen_ && besideWidth() < 640.0f) closePanel();
     }
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab
@@ -746,7 +746,7 @@ void AppUi::setDarkTheme(bool dark, const std::string& control) {
 
 // Light or dark, one click away on every page: the icon is what the click brings
 void AppUi::drawThemeButton(float width) {
-    const float own = panelOpen_ ? 0.0f : windowButtonsWidth(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
+    const float own = buttonsBeside(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
     const UiRect r = { right - 32.0f, 6.0f, right, theme::barHeight - 6.0f };
     const bool dark = identity_.settings().darkTheme;
     drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark, "btn_theme"); });
@@ -954,7 +954,7 @@ void AppUi::drawFrame(float frameWidth, float height) {
     const bool guest = someoneOnThisDesk();
     if (guest && !guestSeen_ && identity_.settings().sidebarCollapsed) changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
     guestSeen_ = guest;
-    const bool tight = panelOpen_ && tourStep_ < 0 && width < theme::sidebarWidth + 460.0f;   // the page needs the room more
+    const bool tight = panelOpen_ && tourStep_ < 0 && besideWidth() < theme::sidebarWidth + 460.0f;   // the page needs the room more
     const bool folds = activeTab_ != ActiveTab::Settings;   // the pages of Settings are listed in the sidebar
     const bool docked = !inSession && ((tourStep_ >= 0 && !helpPlace_) || !(folds && (identity_.settings().sidebarCollapsed || tight)));   // the tour points at it
     if (!docked && !sideOpen_) {
@@ -1152,12 +1152,26 @@ void AppUi::drawFrame(float frameWidth, float height) {
     if (ai_) drawAiVisitCard(width, height);
     // A place that lights a control of the panel: the tour covers the whole window, not the panel a second time
     const bool placeInPanel = helpPlace_ && helpPlace_->group == ai::kDeskpal && (tourStep_ >= 0 || tourAnimT_ > 0.004f);
-    if (panelOpen_) {
-        const UiRect panel = { width, 0.0f, frameWidth, height };
+    if (panelOpen_ || panelT_ > 0.0f) {
+        // At its place from the first frame: the window's edge, or else the content's, uncovers it
+        const float left = panelGlides_ ? width : frameWidth - panelWidth();
+        const UiRect panel = { left, 0.0f, left + panelWidth(), height };
+        const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
+        const bool covered = !panelGlides_ && width > left;
+        if (covered) canvas_->pushClip({ width, 0.0f, frameWidth, height });
         drawPanel(panel);
         const float shade = glideTo("deskpal_shade", placeInPanel ? 0.0f : guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
         if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
-        if (!placeInPanel && (guiding() || anyModalActive())) clickRegions_.push_back({ panel, "tour_scrim", []() {}, false });
+        if (covered) canvas_->popClip();
+        if (!panelOpen_) {   // on its way out: seen, but nothing in it acts
+            clickRegions_.resize(regions);
+            activeTooltips_.resize(tips);
+            clickRegions_.push_back({ { width, 0.0f, frameWidth, height }, "deskpal_panel", []() {}, false });
+        } else if (covered) {   // a click lands on what is seen
+            for (size_t i = regions; i < clickRegions_.size(); ++i) clickRegions_[i].rect.left = std::max(clickRegions_[i].rect.left, width);
+            for (size_t i = tips; i < activeTooltips_.size(); ++i) activeTooltips_[i].rect.left = std::max(activeTooltips_[i].rect.left, width);
+        }
+        if (panelOpen_ && !placeInPanel && (guiding() || anyModalActive())) clickRegions_.push_back({ { width, 0.0f, frameWidth, height }, "tour_scrim", []() {}, false });
     }
     if (aiSwitchAsk_) drawAiSwitchModal(frameWidth, height);
     // Floating Capsule Toast
@@ -2526,7 +2540,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const float top = bar.top + 6.0f, bottom = bar.bottom - 6.0f, cy = bar.centerY();
 
     // Right side, from the edge inwards
-    float right = bar.right - (panelOpen_ ? 0.0f : windowButtonsWidth()) - 46.0f;   // the theme button and the window's own come after it
+    float right = bar.right - buttonsBeside() - 46.0f;   // the theme button and the window's own come after it
     auto place = [&](float w) {
         const UiRect r = { right - w, top, right, bottom };
         right = r.left - 4.0f;
@@ -10925,6 +10939,7 @@ void AppUi::onGraphicsLost() {
 }
 
 void AppUi::onCloseRequested() {
+    settlePanel();
     if (glide_ && glide_->inside) glideHomeNow(shell_->nowMs());   // leave full screen and restore the window first
     network_.disconnectViewer();
     hardResetViewerUiState();
@@ -11143,6 +11158,8 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
         lastDt_ = std::clamp(static_cast<float>(dtSec), 0.001f, wantsAnimationFrame() ? 0.04f : 1.0f / 60.0f);
         inlineAnimActive_ = false;
         lastAnimMoving_ = stepAnimations(lastDt_);
+        if (stepPanel(lastDt_)) lastAnimMoving_ = true;
+        widthDip = frameWidth_;   // the window's edge may have moved
         // Idle frames are sparse (the step above is capped): keep the caret and pulse on wall-clock time
         animTimeSec_ += std::min(0.5f, std::max(0.0f, static_cast<float>(dtSec) - lastDt_));
     }
@@ -11251,7 +11268,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = false;
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = panelGlides_ = false;
+    panelT_ = panelVel_ = panelStretched_ = 0.0f;
     planRingRect_ = {};
     panelWideW_ = 0.0f;
     panelGivenW_ = 384.0f;

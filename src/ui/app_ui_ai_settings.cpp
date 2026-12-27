@@ -62,7 +62,7 @@ void AppUi::openAiSettings() {
     if (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
     showFileDrawer_ = false;   // it would lie over the page
     switchTab(ActiveTab::Settings);
-    if (panelOpen_ && contentWidth() < 640.0f) closePanel();
+    if (panelOpen_ && besideWidth() < 640.0f) closePanel();
     focusedField_ = FocusedField::None;
     openSettingsPage(SettingsPage::AiHelper);
     shell_->invalidate();
@@ -267,8 +267,11 @@ bool AppUi::askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> tar
     const char* newName = targetMaker == ai::Maker::OpenAI
         ? (targetWay == ai::Way::Key ? "OpenAI" : "ChatGPT")
         : (targetWay == ai::Way::Account ? "Claude Code" : "Claude");
-    const std::string words = std::string("CppDesk uses one AI at a time. When ") + newName + " works, " + oldList +
-                              (removed.size() > 1 ? " are" : " is") + " removed from this PC.";
+    std::string words = std::string("CppDesk uses one AI at a time. When ") + newName + " works, " + oldList +
+                        (removed.size() > 1 ? " are" : " is") + " removed from this PC.";
+    // A talk is not tied to who answered it
+    if (std::any_of(askTalks_.begin(), askTalks_.end(), [](const auto& k) { return !k.second.turns.empty(); }))
+        words += " Your open chat goes to the new AI with your next question. Choose New chat first if you do not want that.";
     focusedField_ = FocusedField::None;
     aiSwitchAsk_ = AiSwitchAsk{ words, [this, targetMaker, targetWay, act = std::move(go)]() {
         aiReplaceOk_ = { targetMaker, targetWay };

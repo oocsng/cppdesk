@@ -680,34 +680,21 @@ public:
         XFlush(w_->dpy);
     }
     bool widenWindow(float dips) override {
-        if (!live() || w_->iconified()) return false;
-        // Tiled to a side is maximized from top to bottom
-        const Atom tall = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False), wide = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
-        for (const unsigned long s : longs(w_->win, w_->netWmState, XA_ATOM)) {
-            if (s == w_->netWmStateFullscreen || s == tall || s == wide) return false;
-        }
-        const ui::Rect was = clientRect();
-        const std::vector<unsigned long> frame = longs(w_->win, XInternAtom(w_->dpy, "_NET_FRAME_EXTENTS", False), XA_CARDINAL);
-        const float left = frame.size() == 4 ? static_cast<float>(frame[0]) : 0.0f, right = frame.size() == 4 ? static_cast<float>(frame[1]) : 0.0f;
-        const int top = frame.size() == 4 ? static_cast<int>(frame[2]) : 0;
-        const ui::Rect framed{ was.left - left, was.top, was.right + right, was.bottom };
-        const auto to = ui::widened(framed, workArea({ (was.left + was.right) / 2, (was.top + was.bottom) / 2 }), std::round(dips * w_->scale),
-                                    static_cast<float>(w_->minWidthPx()) + left + right);
-        if (!to) return false;
-        const int width = static_cast<int>(to->right - to->left - left - right), height = static_cast<int>(was.bottom - was.top);
-        // A window manager takes the place as the one of its frame. Without a move it is not asked for one.
-        if (to->left == framed.left) XResizeWindow(w_->dpy, w_->win, static_cast<unsigned>(width), static_cast<unsigned>(height));
-        else XMoveResizeWindow(w_->dpy, w_->win, static_cast<int>(to->left), static_cast<int>(was.top) - top, static_cast<unsigned>(width), static_cast<unsigned>(height));
-        // The window manager decides and does not say no: look for a moment whether it was done
-        for (int i = 0; i < 50; ++i) {
-            const ui::Rect now = clientRect();
-            if (now.right - now.left == static_cast<float>(width) && std::abs(now.left - left - to->left) <= 2.0f) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        XMoveResizeWindow(w_->dpy, w_->win, static_cast<int>(framed.left), static_cast<int>(was.top) - top,
-                          static_cast<unsigned>(was.right - was.left), static_cast<unsigned>(height));
-        XFlush(w_->dpy);
+        if (!planWidth(dips)) return false;
+        if (placeWidth(widening_.at(dips > 0.0f ? 1.0f : 0.0f))) return true;
+        placeWidth(widthFrom_);
         return false;
+    }
+    bool planStretch(float dips) override { return planWidth(dips); }
+    bool stretchWindow(float open, ui::Color behind) override {
+        // Sized by anyone else since the last step: it is no longer ours to size
+        if (!widthCanChange() || clientRect().width() != widthPlaced_) return false;
+        const auto byte = [](float v) { return static_cast<unsigned long>(std::lround(v * 255.0f)); };
+        XSetWindowBackground(w_->dpy, w_->win, byte(behind.r) << 16 | byte(behind.g) << 8 | byte(behind.b));   // what the server uncovers, not black
+        if (!placeWidth(widening_.at(open))) return false;
+        const ui::Rect now = clientRect();
+        w_->allocateBackBuffer(static_cast<int>(now.width()), static_cast<int>(now.height()));   // this frame is drawn in the new size
+        return true;
     }
     std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     ui::WindowPresence windowPresence() const override {
@@ -817,6 +804,47 @@ public:
 private:
     bool live() const { return w_ && w_->dpy && w_->win && !w_->closed; }
 
+    bool widthCanChange() const {
+        if (!live() || w_->iconified()) return false;
+        // Tiled to a side is maximized from top to bottom
+        const Atom tall = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False), wide = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        for (const unsigned long s : longs(w_->win, w_->netWmState, XA_ATOM)) {
+            if (s == w_->netWmStateFullscreen || s == tall || s == wide) return false;
+        }
+        return true;
+    }
+    // Where the window and its frame stand without and with that width. false: it cannot change
+    bool planWidth(float dips) {
+        if (!widthCanChange()) return false;
+        const ui::Rect was = clientRect();
+        const std::vector<unsigned long> frame = longs(w_->win, XInternAtom(w_->dpy, "_NET_FRAME_EXTENTS", False), XA_CARDINAL);
+        frameLeft_ = frame.size() == 4 ? static_cast<float>(frame[0]) : 0.0f;
+        frameRight_ = frame.size() == 4 ? static_cast<float>(frame[1]) : 0.0f;
+        frameTop_ = frame.size() == 4 ? static_cast<int>(frame[2]) : 0;
+        widthFrom_ = { was.left - frameLeft_, was.top, was.right + frameRight_, was.bottom };
+        widthPlaced_ = was.width();
+        return widening_.plan(widthFrom_, workArea({ (was.left + was.right) / 2, (was.top + was.bottom) / 2 }), std::round(dips * w_->scale),
+                              static_cast<float>(w_->minWidthPx()) + frameLeft_ + frameRight_);
+    }
+    // The window manager decides and does not say no: look for a moment whether it was done
+    bool placeWidth(const ui::Rect& to) {
+        const ui::Rect was = clientRect();
+        const int width = static_cast<int>(to.right - to.left - frameLeft_ - frameRight_), height = static_cast<int>(was.height());
+        // A window manager takes the place as the one of its frame. Without a move it is not asked for one.
+        if (to.left == was.left - frameLeft_) XResizeWindow(w_->dpy, w_->win, static_cast<unsigned>(width), static_cast<unsigned>(height));
+        else XMoveResizeWindow(w_->dpy, w_->win, static_cast<int>(to.left), static_cast<int>(was.top) - frameTop_, static_cast<unsigned>(width), static_cast<unsigned>(height));
+        for (int i = 0; i < 50; ++i) {
+            const ui::Rect now = clientRect();
+            if (now.width() == static_cast<float>(width) && std::abs(now.left - frameLeft_ - to.left) <= 2.0f) {
+                widthPlaced_ = now.width();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        XFlush(w_->dpy);
+        return false;
+    }
+
     // A window property of 32-bit values; empty when there is none
     std::vector<unsigned long> longs(Window of, Atom name, Atom wanted) const {
         Atom type = 0;
@@ -880,6 +908,10 @@ private:
 
     CppDeskWindowLinuxImpl* w_ = nullptr;
     bool snapshotMode_ = false;
+    ui::Widening widening_;   // the window without and with the panel beside its content, frame included
+    ui::Rect widthFrom_{};
+    float widthPlaced_ = 0.0f, frameLeft_ = 0.0f, frameRight_ = 0.0f;
+    int frameTop_ = 0;
 #if defined(__linux__)
     // Shared with the download thread, which can outlive the shell.
     std::shared_ptr<std::atomic<bool>> updateFailed_ = std::make_shared<std::atomic<bool>>(false);

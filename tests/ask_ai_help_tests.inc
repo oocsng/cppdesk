@@ -133,9 +133,9 @@ void testHelpKeys() {
 
 // The words of a result are on one line and end before its button; the panel is inside the smallest window
 void testHelpPanelFits() {
-    UiBench b(5503, "dashboard_light");
+    UiBench b(5503, "session_view");   // the places of a session's panel are offered only there
     auto ai = std::make_unique<FakeAiService>();
-    ai->setups[0].saved = ai->setups[1].saved = true;   // the microphone is offered only where somebody answers
+    ai->setups[0].saved = ai->setups[1].saved = true;   // the panel's controls are offered only where somebody answers
     b.app->setAiService(std::move(ai));
     WideCanvas wide;
     b.w = 900.0f;
@@ -162,30 +162,87 @@ void testHelpPlacesFound() {
     for (const auto& [w, h] : { std::pair{ 900.0f, 600.0f }, { 1280.0f, 800.0f }, { 2560.0f, 1400.0f } }) {
         for (uint8_t text : { uint8_t(1), uint8_t(3) }) {
             for (const HelpPlace& p : helpPlaces()) {
-                UiBench b(5504, "dashboard_light");
+                const bool live = p.inSession && p.group == "Deskpal";   // a control of the panel in a session: there is no drawing of it
+                UiBench b(5504, live ? "session_view" : "dashboard_light");
                 tourSettings(b.id, [&](AppSettings& s) { s.textSize = text; });
                 auto ai = std::make_unique<FakeAiService>();
-                ai->setups[0].saved = ai->setups[1].saved = true;   // the microphone is in the panel only where somebody answers
+                ai->setups[0].saved = ai->setups[1].saved = true;   // the panel's controls are there only where somebody answers
                 b.app->setAiService(std::move(ai));
                 b.app->showPlace(p.id);
                 ui::RecordingCanvas& canvas = text == 3 ? wide : b.rc;
                 for (int f = 0; f < 90; ++f) b.app->render(canvas, w, h, 1.0 / 60.0);
                 const std::string ops = canvas.serialize();
-                bool ok = drawsText(ops, p.title) && drawsText(ops, (p.inSession ? "Connect first. " : "") + p.how) && drawsText(ops, "Done") && !b.has("tour_back") && !b.has("tour_skip") && !tourShown(ops);
+                bool ok = drawsText(ops, p.title) && drawsText(ops, (p.inSession && !live ? "Connect first. " : "") + p.how) && drawsText(ops, "Done") && !b.has("tour_back") && !b.has("tour_skip") && !tourShown(ops);
                 for (const std::string& id : p.regions) {
                     if (id == "home_list") continue;
+                    if (id == "deskpal_edge") continue;   // a thin line: the lit box below is what is seen
                     const auto& all = b.app->regionsForTest();
                     ok = ok && std::any_of(all.begin(), all.end(), [&](const ClickRegion& c) {
                         return c.id == id && c.rect.width() > 10.0f && c.rect.height() > 10.0f && c.rect.left >= 0.0f && c.rect.top >= 0.0f && c.rect.right <= w && c.rect.bottom <= h;
                     });
                 }
                 const UiRect lit = b.app->tourTarget(), box = b.app->tourBoxForTest();
-                ok = ok && lit.width() > 20.0f && lit.height() > 10.0f && lit.left >= 0.0f && lit.top >= 0.0f && lit.right <= w && lit.bottom <= h;
+                ok = ok && lit.width() > (p.id == "panel_width" ? 15.0f : 20.0f) && lit.height() > 10.0f && lit.left >= 0.0f && lit.top >= 0.0f && lit.right <= w && lit.bottom <= h;
                 ok = ok && box.left >= 8.0f && box.top >= 8.0f && box.right <= w - 8.0f && box.bottom <= h - 8.0f && !overlaps(box, lit);
                 if (!ok) std::cout << "  place not found: " << p.id << " at " << w << "x" << h << std::endl;
                 TEST_ASSERT(ok);
             }
         }
+    }
+}
+
+// What is new in Deskpal is found, is offered only where its control is, and the old words still find Deskpal
+void testHelpDeskpalPlaces() {
+    const auto finds = [](const char* typed, const char* id) {
+        const auto found = findPlaces(typed);
+        return std::any_of(found.begin(), found.end(), [&](const HelpPlace* p) { return p->id == id; });
+    };
+    const struct { const char* typed; const char* id; } cases[] = {
+        { "paste a picture", "own_picture" }, { "picture from my pc", "own_picture" }, { "hide a part", "hide_part" }, { "mark a spot", "hide_part" },
+        { "queue", "queue" }, { "send now", "queue" }, { "change ai", "change_ai" }, { "sum up", "change_ai" }, { "new chat", "change_ai" },
+        { "point", "point" }, { "wider", "panel_width" }, { "speak", "speak" } };
+    for (const auto& c : cases) {
+        const bool right = finds(c.typed, c.id);
+        if (!right) std::cout << "  \"" << c.typed << "\" does not find " << c.id << std::endl;
+        TEST_ASSERT(right);
+    }
+    for (const char* word : { "ask", "ai", "assistant", "chatgpt", "claude" }) TEST_ASSERT(finds(word, "ai_helper") || finds(word, "ask_ai"));
+
+    const auto offers = [](UiBench& b, const char* typed, const char* id) {
+        helpOpen(b, typed);
+        const bool has = b.has(std::string("help_show_") + id);
+        tourKey(b, VK_ESCAPE);
+        b.settle();
+        return has;
+    };
+    for (const bool set : { false, true }) {
+        for (const char* state : { "dashboard_light", "session_view" }) {
+            UiBench b(5520, state);
+            auto ai = std::make_unique<FakeAiService>();
+            ai->setups[0].saved = ai->setups[1].saved = set;
+            b.app->setAiService(std::move(ai));
+            b.settle();
+            const bool live = state == std::string("session_view");
+            TEST_ASSERT(offers(b, "paste a picture", "own_picture") == set && offers(b, "queue", "queue") == set && offers(b, "change ai", "change_ai") == set);
+            TEST_ASSERT(offers(b, "hide a part", "hide_part") == (set && live) && offers(b, "point", "point") == (set && live));
+            TEST_ASSERT(offers(b, "wider", "panel_width"));   // the panel is there without an AI
+        }
+    }
+    {   // without a service there is no panel
+        UiBench b(5521, "dashboard_light");
+        TEST_ASSERT(!offers(b, "wider", "panel_width") && !offers(b, "queue", "queue"));
+    }
+    {   // crossed off, the small picture is gone, and nothing is there to light
+        UiBench b(5522, "session_view");
+        auto ai = std::make_unique<FakeAiService>();
+        ai->setups[0].saved = true;
+        b.app->setAiService(std::move(ai));
+        b.settle();
+        TEST_ASSERT(b.click("sess_deskpal"));
+        b.settle();
+        TEST_ASSERT(b.click("ask_drop_picture"));
+        b.settle();
+        TEST_ASSERT(!offers(b, "hide a part", "hide_part"));
     }
 }
 
@@ -332,7 +389,9 @@ void testHelpEndsNothing() {
 // In a real session, whose other computer has one screen and cannot be covered: every place is lit, or says why not
 void testHelpInRealSession() {
     UiSession s(5512, false);
-    s.b.app->setAiService(std::make_unique<FakeAiService>());
+    auto ai = std::make_unique<FakeAiService>();
+    ai->setups[0].saved = true;
+    s.b.app->setAiService(std::move(ai));
     for (const HelpPlace& p : helpPlaces()) {
         if (!p.inSession && p.id != "tutorial") continue;
         s.b.app->showPlace(p.id);
@@ -385,6 +444,7 @@ void testAskAiHelp() {
     testHelpKeys();
     testHelpPanelFits();
     testHelpPlacesFound();
+    testHelpDeskpalPlaces();
     testHelpStaysThere();
     testHelpClickThrough();
     testHelpWaits();

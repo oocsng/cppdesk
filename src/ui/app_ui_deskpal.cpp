@@ -48,9 +48,64 @@ float AppUi::desiredPanelWidth() const {
     return (w >= 320 && w <= 560) ? static_cast<float>(w) : kPanelWDefault;
 }
 
-float AppUi::panelWidth() const { return std::min(desiredPanelWidth(), frameWidth_ * 0.48f); }
+// While the window's edge moves, the panel is as wide as it will be once the window is
+float AppUi::panelWidth() const { return std::min(desiredPanelWidth(), (frameWidth_ + (panelGlides_ ? panelGivenW_ - panelStretched_ : 0.0f)) * 0.48f); }
 
-float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - panelWidth() : frameWidth_; }
+// The room the panel takes from the frame
+float AppUi::panelShown() const {
+    if (panelGlides_) return panelStretched_ + std::round((panelWidth() - panelGivenW_) * panelT_);   // the second part: its edge was dragged
+    return panelT_ >= 1.0f ? panelWidth() : std::round(panelWidth() * panelT_);
+}
+
+float AppUi::contentWidth() const { return frameWidth_ - panelShown(); }
+
+float AppUi::besideWidth() const { return !panelOpen_ ? frameWidth_ : panelGlides_ ? contentWidth() : frameWidth_ - panelWidth(); }
+
+// A window that has got wider keeps the theme button where it was; in one that has not, it gives way with the content
+float AppUi::buttonsBeside() const { return panelWide_ ? windowButtonsWidth() : std::max(0.0f, windowButtonsWidth() - panelShown()); }
+
+// Where the window can, its edge moves with the panel; else the content gives way and uncovers it
+bool AppUi::stepPanel(float dt) {
+    if (!UiPlatform::stepMotion(panelT_, panelVel_, panelOpen_ ? 1.0f : 0.0f, theme::motion::panel.omega, theme::motion::panel.zeta, dt, 0.002f, reduceMotionActive())) return false;
+    if (panelGlides_) placeStretch();
+    return true;
+}
+
+// The window's edge to where the panel is, in whole pixels; at either end the motion is over
+void AppUi::placeStretch() {
+    const float scale = shell_->dpiScale();
+    const float want = panelT_ >= 1.0f ? panelGivenW_ : std::round(panelGivenW_ * panelT_ * scale) / scale;
+    if (const float by = want - panelStretched_; by != 0.0f) {
+        if (!shell_->stretchWindow(want / panelGivenW_, COL_BG_MAIN)) {   // it cannot follow: the rest at once, or the content gives way
+            panelGlides_ = false;
+            if (panelOpen_ && shell_->widenWindow(panelGivenW_ - panelStretched_)) {
+                frameWidth_ += panelGivenW_ - panelStretched_;
+                panelT_ = 1.0f;
+                panelVel_ = 0.0f;
+                return;
+            }
+            panelGivenW_ = panelStretched_;   // what was added is what is given back
+            panelWide_ = panelStretched_ > 0.0f;
+            if (!panelOpen_ && giveBackPanelWidth()) {
+                frameWidth_ -= panelStretched_;
+                panelT_ = panelVel_ = 0.0f;
+            }
+            return;
+        }
+        panelStretched_ = want;
+        frameWidth_ += by;
+    }
+    if (panelT_ >= 1.0f) panelGlides_ = false;
+    else if (panelT_ <= 0.0f) panelGlides_ = panelWide_ = false;
+}
+
+void AppUi::settlePanel() {
+    if (!panelGlides_) return;
+    panelT_ = panelOpen_ ? 1.0f : 0.0f;
+    panelVel_ = 0.0f;
+    placeStretch();
+    shell_->invalidate();
+}
 
 void AppUi::commitPanelDrag() {
     if (!draggingPanelEdge_) return;
@@ -70,18 +125,31 @@ void AppUi::closePanel() {
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
-    if (panelWide_) {
-        if (shell_->widenWindow(-panelGivenW_)) {
-            panelWide_ = false;
-            panelCloseDeferred_ = false;
-        } else if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
-            panelWide_ = false;   // already at minimum normal width
-            panelCloseDeferred_ = false;
-        } else {
-            panelCloseDeferred_ = true;
+    if (!panelGlides_ && panelWide_) {   // while it glides, it simply turns around
+        if (panelT_ >= 1.0f && !reduceMotionActive() && shell_->planStretch(-panelGivenW_)) {
+            panelGlides_ = true;
+            panelStretched_ = panelGivenW_;
+        } else if (giveBackPanelWidth()) {
+            panelT_ = panelVel_ = 0.0f;   // the window is narrow at once, and the panel gone with it
         }
     }
     shell_->invalidate();
+}
+
+bool AppUi::giveBackPanelWidth() {
+    if (!panelWide_) return false;
+    if (shell_->widenWindow(-panelGivenW_)) {
+        panelWide_ = false;
+        panelCloseDeferred_ = false;
+        return true;
+    }
+    if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
+        panelWide_ = false;   // already at minimum normal width
+        panelCloseDeferred_ = false;
+    } else {
+        panelCloseDeferred_ = true;
+    }
+    return false;
 }
 
 // The window gets wider by the panel where it can, so the content keeps its size; else the content gives way
@@ -98,10 +166,19 @@ void AppUi::togglePanel() {
     if (ai_) ai_->readPlanUsage();
     askDownOf_ = 0;   // the box is simply where it belongs
     const float w = desiredPanelWidth();
-    const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(w));
-    if (grew) {
+    const float whole = std::round(w * shell_->dpiScale()) / shell_->dpiScale();   // whole pixels, so that exactly this comes back
+    bool grew = false;
+    if (!panelWide_ && panelT_ == 0.0f && !reduceMotionActive() && shell_->planStretch(whole)) {
+        grew = panelWide_ = panelGlides_ = true;
+        panelGivenW_ = whole;
+        panelStretched_ = 0.0f;
+        panelWideW_ = frameWidth_ + whole;
+    } else if (!panelWide_ && (panelWide_ = shell_->widenWindow(w))) {
+        grew = true;
         panelWideW_ = frameWidth_;
         panelGivenW_ = w;
+        panelT_ = 1.0f;   // the room is there at once, and the panel in it
+        panelVel_ = 0.0f;
     }
     const float widthAfter = frameWidth_ + (grew ? w : 0.0f);
     if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(w, widthAfter * 0.48f) < 640.0f) {
@@ -115,7 +192,7 @@ void AppUi::togglePanel() {
 
 // Also from onTick: a maximized or snapped window gives the width back once it is normal again, not when resized narrower
 void AppUi::givePanelWidth() {
-    if (!panelWide_ || panelOpen_) return;
+    if (!panelWide_ || panelOpen_ || panelT_ > 0.0f) return;
     if (panelCloseDeferred_ && frameWidth_ < panelWideW_ - 1.0f) return;
     if (shell_->widenWindow(-panelGivenW_)) {
         panelWide_ = false;
@@ -397,7 +474,20 @@ void AppUi::drawPanel(const UiRect& r) {
     } else if (!set) {
         drawAskChoice(area);
     } else {
-        drawAskPage(area);
+        // Another talk, the note editor or another AI: the new page fades in, the old one has gone
+        AskTalk& shown = askTalk(panelKey());
+        const std::string sig = std::to_string(shown.number) + (shown.noteOpen ? "n" : "") + std::to_string(static_cast<int>(ai_->maker())) + std::to_string(static_cast<int>(ai_->way()));
+        if (panelT_ < 1.0f) {   // coming with the panel, nothing of its own
+            askPageSig_.clear();
+            askDownOf_ = 0;
+        }
+        if (sig != askPageSig_) askPageT_ = askPageSig_.empty() ? 1.0f : 0.0f;
+        askPageSig_ = sig;
+        if (askPageT_ < 1.0f) {
+            askPageT_ = std::min(1.0f, askPageT_ + lastDt_ / (reduceMotionActive() ? 0.1f : 0.15f));
+            inlineAnimActive_ = true;
+        }
+        drawFaded(askPageT_, askPageT_ >= 0.5f, [&]() { drawAskPage(area); });
     }
     for (auto it = askImages_.begin(); it != askImages_.end();) {   // what is not on the page any more
         if (!it->second.second) releaseImage(it->second.first);

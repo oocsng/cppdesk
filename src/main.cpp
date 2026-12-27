@@ -64,18 +64,28 @@ extern "C" const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used = {
 static void hardenProcess() {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
 
-    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extensions{};   // no AppInit DLLs or other programs' hook DLLs in here
-    extensions.DisableExtensionPoints = 1;
-    SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &extensions, sizeof(extensions));
-
     PROCESS_MITIGATION_IMAGE_LOAD_POLICY images{};   // no DLLs from a network share or from a sandboxed program's folder
     images.NoRemoteImages = 1;
     images.NoLowMandatoryLabelImages = 1;
     SetProcessMitigationPolicy(ProcessImageLoadPolicy, &images, sizeof(images));
 }
 
+// No AppInit DLLs or other programs' hook DLLs from here on. The main window gets this only after its first focus:
+// switched on before that, Windows voice typing (Win+H) finds no text box in it.
+static void blockHookDlls() {
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extensions{};
+    extensions.DisableExtensionPoints = 1;
+    SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &extensions, sizeof(extensions));
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpCmdLine*/, int nCmdShow) {
     hardenProcess();
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    const cppdesk::StartupOptions options = cppdesk::ShortcutManager::parseStartupOptions(
+        argv && argc > 1 ? std::vector<std::wstring>(argv + 1, argv + argc) : std::vector<std::wstring>());
+    LocalFree(argv);
+    if (!options.opensWindow()) blockHookDlls();
     // Request 1ms scheduler timer resolution for precise 60 FPS frame pacing and jitter-free sleep
     struct MultimediaTimerScope {
         MultimediaTimerScope() { timeBeginPeriod(1); }
@@ -88,11 +98,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(nullptr);
 
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    const cppdesk::StartupOptions options = cppdesk::ShortcutManager::parseStartupOptions(
-        argv && argc > 1 ? std::vector<std::wstring>(argv + 1, argv + argc) : std::vector<std::wstring>());
-    LocalFree(argv);
     const int instanceId = options.instanceId;
 
     if (options.serviceControl || options.serviceRun) {
@@ -147,6 +152,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, mutexName.c_str());
     const DWORD mutexError = GetLastError();
     if (mutexError == ERROR_ALREADY_EXISTS || mutexError == ERROR_ACCESS_DENIED) {   // denied: the running copy is elevated
+        blockHookDlls();   // this copy only hands over and leaves
         HWND existingHwnd = FindWindowW(L"CppDeskMainWindowClass", nullptr);
         if (existingHwnd) {
             if (IsIconic(existingHwnd)) {
@@ -173,6 +179,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR /*lpC
     bool fromLink = false;
     const std::string connectTarget = cppdesk::ShortcutManager::parseStartupConnectTarget(GetCommandLineW(), &fromLink);
     cppdesk::CppDeskWindow window(identity, network, fromLink ? "" : connectTarget);
+    window.afterFirstFocus(blockHookDlls);
     if (!window.create(hInstance, nCmdShow)) {
         network.stop();
         if (hMutex) CloseHandle(hMutex);

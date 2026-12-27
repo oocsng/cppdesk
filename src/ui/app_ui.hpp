@@ -295,6 +295,8 @@ public:
     bool panelOpen() const { return panelOpen_; }
     void openPanelWith(const std::string& words);        // in its box, added to what is there; nothing is sent
     float contentWidth() const;   // what is left of the window beside the panel
+    float besideWidth() const;    // the same once the panel has arrived or gone
+    void settlePanel();           // before the window is closed, minimized, maximized or dragged: the motion ends now
 
     const std::vector<ClickRegion>& regionsForTest() const { return clickRegions_; }
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
@@ -330,6 +332,13 @@ private:
     bool                    panelOpen_ = false;
     bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
     bool                    panelCloseDeferred_ = false; // close happened while maximized/snapped; wait for normal size
+    float                   panelT_ = 0.0f, panelVel_ = 0.0f;   // how far the panel has come out, 0 to 1
+    bool                    panelGlides_ = false;        // the window's edge moves with it
+    float                   panelStretched_ = 0.0f;      // what that edge has added so far
+    void placeStretch();
+    float buttonsBeside() const;                         // room the window's own buttons take from the content's top right
+    float panelShown() const;                            // how much of the panel is in view
+    bool stepPanel(float dt);                            // true while it moves
     float                   panelWideW_ = 0.0f;         // normal widened width observed after opening the panel
     float                   panelGivenW_ = 384.0f;      // exact width the window gave on open, returned on close even after dragging
     bool                    draggingPanelEdge_ = false;
@@ -338,6 +347,7 @@ private:
     float panelWidth() const;
     void commitPanelDrag();
     void closePanel();
+    bool giveBackPanelWidth();                           // at once, or later from a maximized window
     void givePanelWidth();
     void drawPanel(const UiRect& r);
     float panelTop() const;                             // under the window's own buttons, where the app draws them
@@ -1174,6 +1184,7 @@ private:
         std::vector<AskOwnPic> own;
         std::vector<uint8_t> frameBgra;                  // whole remote frame at send time, for point change check
         int         frameW = 0, frameH = 0;
+        std::optional<ui::Point> from;                   // where its words stood: the bubble comes from there
     };
     struct AskQueued {                                   // a question waiting in the queue above the box
         std::string question, message, detailsText;
@@ -1181,6 +1192,8 @@ private:
         AskShot     shot;                                // chosen part if any; whole screen is taken when it goes
         std::optional<AskMark> mark;
         std::vector<AskOwnPic> own;
+        uint32_t    no = 0;                              // of its card, once it was drawn
+        std::optional<ui::Point> from;                   // where the card's words stood
     };
     enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
     struct AskTalk {
@@ -1227,6 +1240,7 @@ private:
         uint64_t             sentMs = 0, sendFromMs = 0;  // when it was sent; before sendFromMs a press was meant for Stop
         float                scroll = 0.0f, maxScroll = 0.0f, viewTop = 0.0f, viewH = 0.0f;
         bool                 follow = true;              // keep the newest question at the top
+        bool                 toEnd = false;              // the person went to the end: it stays in view while the answer grows
         uint32_t             shownPointTurn = 0;         // turn.no whose point is drawn over the remote screen; 0 = none
         std::vector<uint8_t> runningFrameBgra;           // whole remote frame while answering; cleared when done
         int                  runningFrameW = 0, runningFrameH = 0;
@@ -1261,6 +1275,36 @@ private:
     uint64_t                askDownOf_ = 0;              // the talk the box is placed for; 0: none yet
     float                   askDownT_ = 0.0f, askDownVel_ = 0.0f, askMidTop_ = 0.0f;   // 0 in the middle, 1 at the bottom
     std::string             askTab_;                     // the control of the page that Tab has reached, when it is not a text box
+    // Its motion is that of the talk on screen; another talk is simply there
+    struct AskEase { float pos = 0.0f, vel = 0.0f; uint32_t frame = 0; };
+    std::map<std::string, AskEase> askEases_;            // by what moves; dropped with the first frame that no longer asks for it
+    uint32_t                askEaseFrame_ = 0;
+    bool                    askFresh_ = true;            // this frame shows another talk than the last one
+    // Steps the value towards to. One that was not there last frame comes from from, or is at to when the talk is fresh
+    float askEase(const std::string& key, float to, float from, float omega, float eps = 0.004f);
+    uint64_t                askMoving_ = 0;              // the talk whose newest question and answer are on their way
+    uint32_t                askFlyNo_ = 0, askRevealNo_ = 0, askAfterNo_ = 0;   // turns: rising, being written out, getting its buttons
+    ui::Point               askFlyFrom_{}, askWordsAt_{};   // where the rising words come from; where those in the box stand
+    size_t                  askRevealOld_ = 0, askRevealNew_ = 0;   // bytes of the answer: there in full, fading in
+    float                   askRevealT_ = 1.0f, askRevealRate_ = 0.0f;   // of the fade; bytes a second
+    float                   askAfter_ = 0.0f;            // seconds since the answer was all there
+    float                   askShift_ = 0.0f, askShiftVel_ = 0.0f;   // how far the talk is still drawn from where it belongs
+    float                   askGreetTop_ = 0.0f, askRowsTop_ = 0.0f, askRowsH_ = 0.0f;   // the greeting, for while it fades
+    // What comes and goes softly. fn draws at a fixed place and keeps what it needs, so that it can fade out when it is no more.
+    // Never a picture: what was taken away is not drawn any more
+    struct AskSoft { std::function<void()> draw; float a = 0.0f, vel = 0.0f; uint32_t frame = 0; };
+    std::map<std::string, AskSoft> askSoft_;
+    float askSoft(const std::string& key, std::function<void()> fn);   // how far it has come
+    void  drawSoftGone();
+    void  drawFaded(float a, bool pressable, const std::function<void()>& fn);
+    uint32_t                askCards_ = 0;
+    UiRect                  askThumb_{}, askPicArea_{};  // the small picture in the chip, and where the large view was
+    std::string             askPageSig_;                 // which page is shown: another one fades in
+    float                   askPageT_ = 1.0f;
+    std::function<void()>   askOnTop_;                   // what is on its way over the box
+    float drawAskQuestion(const AskTurn& a, const UiRect& view, float y, bool draw, ui::Point* words = nullptr);
+    // fn draws; at p < 1 it is faded in and risen so far, and below half of it nothing in it acts
+    void drawRising(float p, const std::function<void()>& fn);
     bool                    askDiag_ = false;            // the other computer was asked for its details
     bool                    askManager_ = false;         // the task manager was open at the last look
     uint64_t                askLookMs_ = 0;
@@ -1311,7 +1355,7 @@ private:
     void openAskPicture();
     void rebuildAskShot(AskTalk& t);
     void refreshAskPicture(AskTalk& t);
-    void drawAskPictureView(AskTalk& t, const UiRect& area);
+    void drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool leaving = false);
     bool askPictureMouse(MouseButtonId btn, bool down, float x, float y);
     bool askPictureMove(float x, float y);
     void askPictureMade();

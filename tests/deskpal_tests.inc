@@ -30,7 +30,10 @@ void testDeskpalPlace() {
     // Closing gives the width back. Where the window cannot do it now (it was maximized), it is done when it can.
     b.shell.widens = false;
     b.app->togglePanel();
-    TEST_ASSERT(!b.app->panelOpen() && b.app->contentWidth() == 1280.0f && b.shell.widened.back() == -384.0f);
+    b.settle();
+    TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
+    b.settle();
+    TEST_ASSERT(b.app->contentWidth() == 1280.0f);
     b.shell.widens = true;
     b.app->onTick();
     const size_t calls = b.shell.widened.size();
@@ -1337,6 +1340,72 @@ void testDeskpalBoxOneAi() {
     }
 }
 
+// A crossed-off screen stays away for the questions that wait too, also when "+" adds it again for what is typed next
+void testDeskpalCrossedOffQueue() {
+    // Goes by itself; Send now after the cross; the cross while Send now stops the answer; with a hidden part
+    for (int way = 0; way < 4; ++way) {
+        AskBench s(5887);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Running?"));
+        if (way == 3) {
+            TEST_ASSERT(s.click("ask_open_picture"));
+            const UiRect pic = s.b.app->regionRect("ask_pic_canvas").value_or(UiRect{});
+            s.b.app->onMouseButton(MouseButtonId::Left, true, pic.left + 10.0f, pic.top + 10.0f);
+            s.b.moveTo(pic.centerX(), pic.centerY());
+            s.b.app->onMouseButton(MouseButtonId::Left, false, pic.centerX(), pic.centerY());
+            s.b.settle();
+            TEST_ASSERT(s.b.has("ask_pic_undo") && s.click("ask_pic_done"));
+        }
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("Waiting one\r");
+        s.type("Waiting two\r");
+        if (way == 2) TEST_ASSERT(s.click("queue_now_0"));
+        const uint32_t packs = s.b.app->askPacksForTest();
+        TEST_ASSERT(s.click("ask_drop_picture") && s.click("ask_plus") && s.click("askm_screen") && s.b.has("ask_drop_picture"));
+        if (way == 1) TEST_ASSERT(s.click("queue_now_0"));
+        if (way == 0 || way == 3) s.ai->say("", true);   // for Send now the service's Stop has said so already
+        for (size_t n = 2; n <= 3; ++n) {   // the first that waited, then the second
+            s.tick();
+            TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() >= n && !s.b.app->askMakingForTest(); }, 3000));
+            if (s.ai->asked.size() != n || s.b.app->askPacksForTest() != packs)
+                std::cout << "  crossed off, way " << way << ": asked " << s.ai->asked.size() << " of " << n << ", packed " << s.b.app->askPacksForTest() - packs << std::endl;
+            TEST_ASSERT(s.ai->asked.size() == n && s.b.app->askPacksForTest() == packs);
+            for (const auto& turn : s.ai->asked.back().turns) TEST_ASSERT(!turn.picture && !turn.mouse && !turn.mark);
+            s.ai->say("Done.", true);
+        }
+        s.tick();
+        TEST_ASSERT(s.ask("Typed now?") && s.ai->asked.back().turns.back().picture.has_value());   // added again: for this one
+    }
+}
+
+// The one-AI question says where an open chat goes, when there is one
+void testDeskpalChangeAiSaysChat() {
+    const std::string more = "Your open chat goes to the new AI with your next question. Choose New chat first if you do not want that.";
+    for (const int chat : { 0, 1, 2 }) {   // none; in this session; at home while it is changed from the session
+        AskBench s(5888);
+        s.ai->setups[0] = {};
+        s.ai->setups[1].saved = true;
+        s.ai->chosen.maker = Maker::Claude;
+        s.ai->chosen.way = Way::Key;
+        if (chat == 2) {
+            s.b.app->switchTabForTest(ActiveTab::Dashboard);
+            s.tick();
+            TEST_ASSERT(s.click("side_deskpal") && s.ask("At home?"));
+            s.answer("Yes.");
+            s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+            s.tick();
+        } else {
+            TEST_ASSERT(s.click("sess_deskpal"));
+            if (chat == 1) {
+                TEST_ASSERT(s.ask("Why?"));
+                s.answer("Because.");
+            }
+        }
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_change"));
+        const std::string ops = s.b.settle();
+        TEST_ASSERT(s.b.has("ai_switch_go") && drawsPart(ops, "is removed from this PC.") && drawsPart(ops, more) == (chat != 0));
+    }
+}
+
 // Box 11: Sum up this session in maker menu only when talk has an answer, AiAsk::sumUp, no picture, goes into note editor
 void testDeskpalBoxSumUp() {
     const QolClipboard clip;
@@ -1389,6 +1458,7 @@ void testDeskpalBoxDeferredWidth() {
         b.shell.widens = false;
         b.settle();
         b.app->togglePanel();
+        b.settle();
         const size_t atClose = b.shell.widened.size();
         TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
         // User resizes normal window narrower than the widened size (1100)
@@ -1414,6 +1484,7 @@ void testDeskpalBoxDeferredWidth() {
         b.shell.widens = false;
         b.settle();
         b.app->togglePanel();
+        b.settle();
         const size_t atClose = b.shell.widened.size();
         TEST_ASSERT(b.shell.widened.back() == -384.0f);
         b.app->onTick();
@@ -1450,7 +1521,7 @@ void testDeskpalBoxSnapshotsAndFits() {
             else if (std::string(base) == "deskpal_large_view") TEST_ASSERT(b.has("ask_pic_hide") && b.has("ask_pic_undo") && b.has("ask_pic_done") && drawsText(ops, "Hidden"));
             else if (std::string(base) == "deskpal_next_questions") TEST_ASSERT(b.has("ask_next_0") && b.has("ask_next_1"));
             else if (std::string(base) == "deskpal_menu_model") TEST_ASSERT(b.has("askm_effort_low") && b.has("askm_effort_max"));
-            else if (std::string(base) == "deskpal_one_ai") TEST_ASSERT(b.has("ai_switch_cancel") && b.has("ai_switch_go"));
+            else if (std::string(base) == "deskpal_one_ai") TEST_ASSERT(b.has("ai_switch_cancel") && b.has("ai_switch_go") && drawsPart(ops, "Choose New chat first"));
 
             // 900x600 with largest text and reduced motion: renders balanced without clipping controls off-screen
             AppSettings set = b.id.settings();
@@ -2264,12 +2335,15 @@ void testDeskpalPanelEdgeDrag() {
 
         // Closing after dragging still gives back the exact width that the window gave on open (384, NOT 560!)
         b.app->togglePanel();
+        b.settle();
         TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
 
         // Re-opening now asks for the saved width (560) and closing gives back -560
         b.app->togglePanel();
+        b.settle();
         TEST_ASSERT(b.app->panelOpen() && b.shell.widened.back() == 560.0f);
         b.app->togglePanel();
+        b.settle();
         TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -560.0f);
     }
 }
@@ -2651,6 +2725,8 @@ void testDeskpal() {
     testDeskpalBoxNextQuestions();
     testDeskpalBoxModelEffort();
     testDeskpalBoxOneAi();
+    testDeskpalCrossedOffQueue();
+    testDeskpalChangeAiSaysChat();
     testDeskpalBoxSumUp();
     testDeskpalBoxDeferredWidth();
     testDeskpalBoxSnapshotsAndFits();

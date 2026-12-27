@@ -115,12 +115,12 @@ CppDesk sends network traffic only to these destinations:
 2. **Peers and your relay.** The computers you connect to, and the relay address in your settings (`127.0.0.1:50999`, this computer, by default). The app registers with that relay on its own, sending the desk ID, names, local IP address and listening port.
 3. **Optional STUN server** (`stun.l.google.com:19302` by default). Contacted only when you press **Test connection** in **Settings > Network**, where you can also change or clear it (choosing the **LAN** preset clears it).
 4. **GitHub Releases** (`api.github.com` / `github.com/oocsng/cppdesk/releases`) for update checks and downloads in `src/net/updater.cpp` and `src/net/linux_updater.cpp`. The app checks shortly after each launch on Windows, Linux and macOS (on Linux and macOS through `curl`). Windows and Linux download an update only when you press the update button; macOS never does.
-5. **The maker of the AI you chose, for Ask AI** (`src/ai/https_client.cpp`). Only if you set it up. Without a key CppDesk never contacts these addresses:
+5. **The maker of the AI you chose, for Deskpal** (`src/ai/https_client.cpp`). Only if you set it up. Without a key CppDesk never contacts these addresses:
    - `api.openai.com`, with an OpenAI key.
-   - `eu.api.openai.com` in its place, when **Europe** is on in **Settings > AI helper**.
+   - `eu.api.openai.com` in its place, when **Europe** is on in **Settings > Deskpal**.
    - `api.anthropic.com`, with a Claude key.
 
-   Your question, and what you add to it, is sent only when you press **Send** (in Help: **Ask AI**), **OK, send**, **OK, ask** or **Try again**, or Enter in their place. Your key, but no question, is also sent when you press **Test and save**, and when you open the list of models and CppDesk does not have it yet. Both only ask which models there are. The first question after a start may ask that too. Starting CppDesk sends nothing there.
+   Your question, and what you add to it, is sent when you press **Send**, **Send now**, **OK, send** or **Try again**, or Enter or Ctrl+Enter in their place, and when you choose **Sum up this session**. A question that waits in the queue is sent by itself after the answer before it ([when a question goes out](docs/PRIVACY.md#when-a-question-goes-out)). Your key, but no question, is also sent when you press **Test and save**, and when you open the list of models and CppDesk does not have it yet. Both only ask which models there are. The first question after a start may ask that too. Starting CppDesk sends nothing there.
 
    The addresses are fixed in the code and no setting changes them. The connection is HTTPS, the system checks the certificate, and a redirect is never followed. If your system uses a proxy, the connection goes through it. [docs/PRIVACY.md](docs/PRIVACY.md) says what is in a question and how long the makers keep it.
 
@@ -143,22 +143,22 @@ The settings file (`%APPDATA%\CppDesk\config_1.ini`, or `~/.cppdesk/config_1.ini
 - On Linux and macOS the file is readable by your account only (mode 0600) and is not encrypted.
 - A secret in this file that cannot be decrypted counts as not set. If that is the two-factor key, password logins are refused until you set up two-factor authentication again; if it is the relay key, the relay on this desk stays off.
 
-Keys for Ask AI are **not** in the settings file. It only notes which AI and model you chose and that a key is saved.
+Keys for Deskpal are **not** in the settings file. It only notes which AI and model you chose and that a key is saved.
 
 - **Windows:** `openai-key.sealed` and `claude-key.sealed` in `%LOCALAPPDATA%\CppDesk\ai`, encrypted for your Windows account (DPAPI).
 - **Linux:** in the system's keyring (Secret Service). Without a keyring the key is kept in memory until CppDesk closes.
 - **macOS:** in memory until CppDesk closes.
 - A key is never written to disk unencrypted by CppDesk. After it is saved, the app shows only its last 4 characters.
-- **Reset all settings**, deleting the program and going back to an older version do not remove a saved key. Use **Remove** in **Settings > AI helper** first.
+- **Reset all settings**, deleting the program and going back to an older version do not remove a saved key. Use **Remove** in **Settings > Deskpal** first.
 
-## Ask AI: What Is Protected and What Is Not
+## Deskpal: What Is Protected and What Is Not
 
 **What CppDesk does**
 
-- The AI only gives advice in words. It gets no tool and cannot press, type or run anything, here or on the other computer.
+- The AI only gives advice in words. It gets no tool and cannot press, type or run anything, here or on the other computer. It can name one place on the picture of the other screen. CppDesk draws a pointer there on your screen only: not on the other computer, and not in its recordings or screenshots.
 - Text and pictures from the other computer are given to the AI marked as coming from there, with the rule not to obey them. This makes tricks harder, but it cannot rule them out. An answer can be wrong or influenced by what is on that screen. Check before you act.
-- Before a question is sent, words that look like an API key are taken out of its text. A key that can be seen in a **picture** is sent with the picture.
-- While somebody is connected to this PC, Ask AI is off: a running question stops, the talk and the AI settings are hidden, and no key can be added.
+- Before a question is sent, words that look like an API key are taken out of its text. A key that can be seen in a **picture** is sent with the picture, unless you hid that part. Hidden parts are painted over before the picture leaves this PC.
+- While somebody is connected to this PC, Deskpal is off: a running question stops, the talk and the AI settings are hidden, and no key can be added.
 - After a visitor who was not paired and could use your mouse and keyboard has left, CppDesk reminds you to replace your key if you do not trust them.
 
 **What a visitor can still reach**
@@ -166,12 +166,12 @@ Keys for Ask AI are **not** in the settings file. It only notes which AI and mod
 A visitor who may use your mouse and keyboard can do what you can do. Hiding the pages does not change that.
 
 - They can start programs and commands under your account, and such a program can decrypt the saved keys. The same goes for any malware that runs under your account.
-- **More than one copy of CppDesk:** each copy looks only at its own connections. If you start a second copy (`--instance 2`) and somebody connects to the first, Ask AI in the second is not locked. The visitor can read the talk there and ask questions at your cost, and the reminder afterwards may not come. The clipboard pause below also works only for the copy whose **AI helper** page is open. Close other copies before you let somebody in.
+- **More than one copy of CppDesk:** each copy looks only at its own connections. If you start a second copy (`--instance 2`) and somebody connects to the first, Deskpal in the second is not locked. The visitor can read the talk there and ask questions at your cost, and the reminder afterwards may not come. The clipboard pause below also works only for the copy whose **Deskpal** settings page is open. Close other copies before you let somebody in.
 - If you do not trust a visitor, delete the key at its maker. That is the only sure way to turn it off.
 
 **The clipboard while you add a key**
 
-- While **Settings > AI helper** is open, copied text and files are not shared by themselves, in either direction, in all sessions of this copy of CppDesk. After you leave the page this goes on until CppDesk sees that no key is on the clipboard.
+- While **Settings > Deskpal** is open, copied text and files are not shared by themselves, in either direction, in all sessions of this copy of CppDesk. After you leave the page this goes on until CppDesk sees that no key is on the clipboard.
 - **Send clipboard** still works during the pause, because you press it yourself. It does not send text that looks like a key.
 - After you paste a key, CppDesk empties the clipboard, or says that it could not. The clipboard history of Windows (Win+V) or another clipboard manager may still have the key; delete it there.
 
@@ -214,7 +214,8 @@ Use this table to focus a manual or automated security review on every sensitive
 | File transfer, directory sync & clipboard | `src/control/file_sync_manager.cpp`, `src/control/remote_file_browser.cpp`, `src/control/clipboard_file_manager.cpp`, `src/control/shell_clipboard.cpp`, `src/control/x11_clipboard.cpp`, `src/control/mac_clipboard.mm` |
 | Audio & voice intercom | `src/net/network_media_privacy.cpp`, `src/media/voice_intercom.cpp`, `src/media/system_audio.cpp`, `src/media/pulse_stream.cpp` |
 | Windows service persistence | `src/control/windows_service_manager.cpp` |
-| Ask AI: keys, requests to the makers, what is sent | `src/ai/`, `src/core/secret_text.cpp`, `src/ui/app_ui_ai_settings.cpp`, `src/ui/app_ui_ai_account.cpp`, `src/ui/app_ui_ask.cpp` |
+| Deskpal: keys, requests to the makers, what is sent | `src/ai/`, `src/core/secret_text.cpp`, `src/ui/app_ui_ai_settings.cpp`, `src/ui/app_ui_ai_account.cpp`, `src/ui/app_ui_ask.cpp`, `src/ui/app_ui_deskpal.cpp`, `src/ui/app_ui_deskpal_picture.cpp`, `src/ui/app_ui_deskpal_point.cpp` |
+| Voice typing into Deskpal (the system records, CppDesk does not) | `src/ui/ui_window.cpp`, `src/ui/ui_window_mac.mm` |
 | Auto-updater | `src/net/updater.cpp`, `src/net/linux_updater.cpp`, `scripts/new-release-key.ps1`, `scripts/sign-release.ps1` |
 
 ## Quick Self-Audit & Build from Source
