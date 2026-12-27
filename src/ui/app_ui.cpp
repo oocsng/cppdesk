@@ -2645,6 +2645,17 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     }
     const UiRect strip = { sideBtn.right + 6.0f, bar.top, right - 40.0f, bar.bottom - 1.0f };
     const float gap = 4.0f, avail = std::max(90.0f, strip.width());
+    // In the narrowest bar the one tab gives way, with its title ending in three dots, so "+" stays beside it
+    if (tabs.size() == 1 && strip.width() < 90.0f) {
+        Tab& s = tabs.front();
+        s.w = std::max(0.0f, strip.width());
+        const float room = s.w - 26.0f;
+        if (canvas_->measureTextWidth(s.title, ui::FontRole::BodyBold) > room) {
+            while (!s.title.empty() && canvas_->measureTextWidth(s.title + "\xE2\x80\xA6", ui::FontRole::BodyBold) > room) textinput::popLastCodePoint(s.title);
+            s.title += "\xE2\x80\xA6";
+        }
+        s.note.clear();
+    }
     float total = -gap, activeLeft = 0.0f, activeRight = 0.0f;
     for (const Tab& s : tabs) total += s.w + gap;
     if (total > avail) {
@@ -6174,15 +6185,17 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
     if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
 
     // Toolbar
-    drawText("Group control", { lx, y, rx - 460.0f, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+    const bool narrow = bounds.width() < 620.0f;   // the switch stands without its words
+    const float headR = narrow ? rx - 270.0f : rx - 460.0f;
+    drawText("Group control", { lx, y, headR, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
     const char* typing = fleetTypeAll_ ? "Typing goes to every desk." : "Typing goes to the highlighted desk. Click a desk to select it.";
-    if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > rx - 460.0f - lx) typing = "Click a desk to type in it.";
+    if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > headR - lx) typing = "Click a desk to type in it.";
     const auto live = std::count_if(tiles.begin(), tiles.end(), [](const FleetTileStatus& t) { return t.state == ViewerConnectionState::Connected; });
     const std::string count = std::to_string(live) + " of " + std::to_string(tiles.size()) + " live";
     const float countX = lx + canvas_->measureTextWidth("Group control", ui::FontRole::Heading) + 12.0f;
-    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= rx - 376.0f;   // up to "Type on all"
-    if (beside) drawText(count, { countX, y + 2.0f, rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= (narrow ? headR - 6.0f : rx - 376.0f);   // up to "Type on all"
+    if (beside) drawText(count, { countX, y + 2.0f, narrow ? headR : rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, headR, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     UiRect closeBtn = { rx - 80.0f, y + 4.0f, rx, y + 36.0f };
     drawButton("fleet_close", closeBtn, "Close",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.5f, [this]() {
@@ -6198,11 +6211,11 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
                        else showToast("No desk in the grid is live yet", true);
                    });
                }, ui::FontRole::Small);
-    drawToggleSwitch("fleet_type_all", { sendBtn.left - 170.0f, y + 8.0f, sendBtn.left - 20.0f, y + 32.0f },
-                     fleetTypeAll_, "Type on all", [this]() {
+    drawToggleSwitch("fleet_type_all", { sendBtn.left - (narrow ? 58.0f : 170.0f), y + 8.0f, sendBtn.left - 20.0f, y + 32.0f },
+                     fleetTypeAll_, narrow ? "" : "Type on all", [this]() {
                          fleetTypeAll_ = !fleetTypeAll_;
                          if (!fleetTypeAll_) fleet_.releaseModifiers(0);   // no PC keeps a held Ctrl or Shift
-                     });
+                     }, narrow ? "Type on all" : "");
 
     // Grid
     const UiRect area = { lx, y + 58.0f, rx, bounds.bottom - pad };
