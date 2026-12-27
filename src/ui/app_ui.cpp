@@ -2588,8 +2588,12 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
             const float level = std::clamp(network_.voiceIntercomInputLevel() * 2.0f, 0.0f, 1.0f);
             fillRoundRect(r, 7.0f, withAlpha(COL_PRIMARY_ACCENT, 0.12f + 0.25f * level));
         }
-        drawIconButton("sess_mic_live", r, UiIcon::Mic, micMuted ? "Intercom on, microphone muted. Click to stop." : "Your microphone is on. Click to stop.",
-                       !micMuted, [this]() {
+        drawIconButton("sess_mic_live", r, UiIcon::Mic, micMuted ? "Your microphone is muted. Click to unmute." : "Your microphone is on. Click to stop.",
+                       !micMuted, [this, micMuted]() {
+                           if (micMuted) {   // only dictation mutes it, and nothing else would unmute
+                               network_.setVoiceIntercomMicMuted(false);
+                               return;
+                           }
                            network_.stopVoiceIntercom();
                            showToast("Intercom off");
                        });

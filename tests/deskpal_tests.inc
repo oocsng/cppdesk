@@ -2501,6 +2501,35 @@ void testDeskpalSpeechNotes() {
     }
 }
 
+// In a voice call our microphone is muted first; a click on it in the bar unmutes, as nothing else would
+void testDeskpalSpeakInCall() {
+    AskBench s(5880, "session_busy");   // the intercom is on, without starting it
+    s.b.app->showGuestForTest("");
+    s.b.settle();
+    TEST_ASSERT(!s.b.net->isVoiceIntercomMicMuted() && s.b.has("sess_mic_live"));
+    bool mutedFirst = false;
+    s.b.shell.onDictate = [&] { mutedFirst = s.b.net->isVoiceIntercomMicMuted(); };
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_mic"));
+    TEST_ASSERT(s.b.shell.dictations == 1 && mutedFirst && s.b.net->isVoiceIntercomMicMuted());
+    TEST_ASSERT(drawsPart(s.b.settle(), "Your microphone in the call is muted."));
+    const auto over = [&] {
+        const UiRect r = s.b.app->regionRect("sess_mic_live").value_or(UiRect{});
+        s.b.moveTo(r.centerX(), r.centerY());
+        return s.b.settle();
+    };
+    TEST_ASSERT(drawsPart(over(), "Your microphone is muted. Click to unmute."));
+    TEST_ASSERT(s.click("sess_mic_live") && !s.b.net->isVoiceIntercomMicMuted() && s.b.has("sess_mic_live"));
+    TEST_ASSERT(drawsPart(over(), "Your microphone is on. Click to stop."));
+
+    s.b.net->setVoiceIntercomMicMuted(true);
+    s.b.net->stopVoiceIntercom();   // the next call does not start muted
+    TEST_ASSERT(!s.b.net->isVoiceIntercomMicMuted());
+
+    AskBench quiet(5881);   // no call: nothing to mute
+    TEST_ASSERT(quiet.click("sess_deskpal") && quiet.click("ask_mic") && !quiet.b.net->isVoiceIntercomMicMuted());
+    TEST_ASSERT(!drawsPart(quiet.b.settle(), "microphone in the call"));
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2537,4 +2566,5 @@ void testDeskpal() {
     testDeskpalMicButton();
     testDeskpalDictatedLines();
     testDeskpalSpeechNotes();
+    testDeskpalSpeakInCall();
 }

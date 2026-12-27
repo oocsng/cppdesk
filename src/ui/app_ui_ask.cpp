@@ -711,6 +711,11 @@ void AppUi::speakIntoBox() {
 }
 
 void AppUi::startSpeaking() {
+    // Our microphone in a call would send what is dictated too. When the dictation ends is not told: no unmute here
+    if ((snapshotSessionBusy_ || network_.isVoiceIntercomActive()) && !network_.isVoiceIntercomMicMuted()) {
+        network_.setVoiceIntercomMicMuted(true);
+        showToast("Your microphone in the call is muted.");
+    }
     const ui::Dictation d = shell_->startDictation();
     if (d == ui::Dictation::Started) return;
     panelTalk().speechSay = d == ui::Dictation::OffOnThisPc ? kSpeechOff : onWindowsShell() ? "Couldn't start voice typing."
