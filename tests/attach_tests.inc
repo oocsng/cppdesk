@@ -12,7 +12,7 @@ Bytes bytesOf(std::string_view s) { return { s.begin(), s.end() }; }
 
 ai::Attachment attach(const Bytes& file, const std::string& name = "file", size_t maxPdf = ai::kMaxPdf) { return ai::readAttachment(file, name, maxPdf); }
 
-bool has(const std::string& all, std::string_view part) { return all.find(part) != std::string::npos; }
+bool attachHas(const std::string& all, std::string_view part) { return all.find(part) != std::string::npos; }
 
 // A zip that can lie
 struct ZipPart {
@@ -79,8 +79,8 @@ void testAttachOffice() {
 void testAttachBadZips() {
     const auto refused = [](const Bytes& file, const std::string& name, std::string_view words) {
         const ai::Attachment a = attach(file, name);
-        if (a.why.empty() || !has(a.why, words) || !has(a.why, name) || !a.file.text.empty()) std::cerr << "  " << name << ": " << a.why << "\n";
-        return !a.why.empty() && has(a.why, words) && has(a.why, name) && a.file.text.empty();
+        if (a.why.empty() || !attachHas(a.why, words) || !attachHas(a.why, name) || !a.file.text.empty()) std::cerr << "  " << name << ": " << a.why << "\n";
+        return !a.why.empty() && attachHas(a.why, words) && attachHas(a.why, name) && a.file.text.empty();
     };
     TEST_ASSERT(refused(zipOf({ { "a.txt", "hello" } }), "files.zip", "cannot be added"));
     TEST_ASSERT(refused(zipOf({}), "empty.zip", "cannot be added"));
@@ -121,7 +121,7 @@ void testAttachText() {
     // Keys are taken out, of the name as well
     const std::string key = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx";
     const ai::Attachment keyed = attach(bytesOf("key = " + key + "\n"), "of " + key + " .env");
-    TEST_ASSERT(keyed.keyOut && keyed.file.text == "key = [key removed]\n" && !has(keyed.file.name, "sk-ant-") && !plain.keyOut);
+    TEST_ASSERT(keyed.keyOut && keyed.file.text == "key = [key removed]\n" && !attachHas(keyed.file.name, "sk-ant-") && !plain.keyOut);
 
     // At most 100 000 characters of a file, and the beginning stays
     std::string longText;
@@ -194,7 +194,7 @@ void testAttachSending() {
         if (m == AiMaker::Claude && way == ai::Way::Account) continue;
         const std::string text = makerApi(m, way).askRequest(a, "m", false, Effort::Low).body;
         const auto b = ai::readJson(text);
-        TEST_ASSERT(b.has_value() && !has(text, key) && b->at(m == AiMaker::OpenAI ? "instructions" : "system").text.find("file that the person added") != std::string::npos);
+        TEST_ASSERT(b.has_value() && !attachHas(text, key) && b->at(m == AiMaker::OpenAI ? "instructions" : "system").text.find("file that the person added") != std::string::npos);
         const auto& blocks = ownMessage(*b, m).items;
         TEST_ASSERT(blocks.size() == 4);
         if (blocks.size() != 4) continue;
@@ -203,7 +203,7 @@ void testAttachSending() {
                         blocks[0].at("source").at("media_type").text == "application/pdf" && blocks[0].at("source").at("data").text == "JVBERi0xLjQ=");
         else
             TEST_ASSERT(blocks[0].at("type").text == "input_file" && blocks[0].at("filename").text == "a.pdf" && blocks[0].at("file_data").text == "data:application/pdf;base64,JVBERi0xLjQ=");
-        TEST_ASSERT(blocks[1].at("text").text == fileJson && blocks[3].at("text").text == "What is in them?" && has(blocks[2].at("type").text, "image"));
+        TEST_ASSERT(blocks[1].at("text").text == fileJson && blocks[3].at("text").text == "What is in them?" && attachHas(blocks[2].at("type").text, "image"));
     }
     // Only the newest question with files or pictures sends them again, and a note of the talk sends none
     ai::AiAsk talk = a;
@@ -214,7 +214,7 @@ void testAttachSending() {
     talk.turns.back().own.clear();
     talk.turns.back().files.clear();
     sent = sentTurns(talk);
-    TEST_ASSERT(sent.size() == 2 && sent[0].files.size() == 1 && has(sent[0].files[0], "old words"));
+    TEST_ASSERT(sent.size() == 2 && sent[0].files.size() == 1 && attachHas(sent[0].files[0], "old words"));
     talk.sumUp = true;
     talk.turns.back().answer = "Yes.";
     sent = sentTurns(talk);
@@ -304,7 +304,7 @@ void testAttachUi() {
         h.answer("Done.");
         // A newer question without files: the older ones go again from the talk; with files of its own, only those
         TEST_ASSERT(h.ask("Again?") && h.ai->asked.back().turns.back().files.size() == 1);
-        TEST_ASSERT(h.ai->asked.back().turns.front().files.empty() && has(h.ai->asked.back().turns.front().question, "[earlier file]"));
+        TEST_ASSERT(h.ai->asked.back().turns.front().files.empty() && attachHas(h.ai->asked.back().turns.front().question, "[earlier file]"));
     }
     {   // Refused ones say what works; a renamed text file is a text file; keys are taken out
         AskBench h(5862, "home_desks");
@@ -314,9 +314,9 @@ void testAttachUi() {
             return h.b.settle();
         };
         std::string ops = drop({ zip });
-        TEST_ASSERT(!h.b.has("ask_drop_own_0") && has(ops, "files.zip cannot be added."));
+        TEST_ASSERT(!h.b.has("ask_drop_own_0") && attachHas(ops, "files.zip cannot be added."));
         ops = drop({ (dir / "folder").string() });
-        TEST_ASSERT(!h.b.has("ask_drop_own_0") && has(ops, "folder cannot be added."));
+        TEST_ASSERT(!h.b.has("ask_drop_own_0") && attachHas(ops, "folder cannot be added."));
         ops = drop({ keyed });
         TEST_ASSERT(h.b.has("ask_drop_own_0") && drawsText(ops, "A key was taken out of the text."));
         TEST_ASSERT(h.click("ask_drop_own_0") && !h.b.has("ask_drop_own_0"));
@@ -327,9 +327,9 @@ void testAttachUi() {
         TEST_ASSERT(h.b.has("ask_drop_own_1") && !h.b.has("ask_drop_own_2"));
         // At most 10, of them at most 4 pictures
         ops = drop({ photo, photo, photo, photo, photo });
-        TEST_ASSERT(h.b.has("ask_drop_own_5") && !h.b.has("ask_drop_own_6") && has(ops, "At most 4 pictures."));
+        TEST_ASSERT(h.b.has("ask_drop_own_5") && !h.b.has("ask_drop_own_6") && attachHas(ops, "At most 4 pictures."));
         ops = drop({ notes, notes, notes, notes, notes });
-        TEST_ASSERT(has(ops, "At most 10 attachments."));
+        TEST_ASSERT(attachHas(ops, "At most 10 attachments."));
     }
     {   // Narrow panel: the chips wrap into rows that scroll, and Tab reaches every cross
         AskBench h(5863, "home_desks");

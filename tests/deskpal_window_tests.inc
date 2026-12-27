@@ -192,7 +192,12 @@ void testReadPicture() {
 
     // Only by its first bytes
     TEST_ASSERT(refused({}, kNot) && refused(Bytes(5000, 'x'), kNot));
-    TEST_ASSERT(refused({ 'G', 'I', 'F', '8', '9', 'a' }, kBroken) && refused({ 0xFF, 0xD8, 0xFF }, kBroken) && refused({ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }, kBroken));
+#if defined(__linux__)   // cairo and libjpeg read no GIF
+    TEST_ASSERT(refused({ 'G', 'I', 'F', '8', '9', 'a' }, "This kind of picture cannot be read on this system. PNG and JPEG work."));
+#else
+    TEST_ASSERT(refused({ 'G', 'I', 'F', '8', '9', 'a' }, kBroken));
+#endif
+    TEST_ASSERT(refused({ 0xFF, 0xD8, 0xFF }, kBroken) && refused({ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }, kBroken));
 
     // Looked at in the header, before anything is made for it
     const int before = g_oversizedAllocs.load();
