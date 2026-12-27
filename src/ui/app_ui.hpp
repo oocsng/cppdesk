@@ -1175,6 +1175,7 @@ private:
         uint32_t    no = 0;                              // in its talk, from 1
         std::optional<AskPoint> point;                   // one place named by the AI, on this side only
         std::optional<ai::AiPoint> mark;                 // in pixels of shot.pic; next question only
+        ai::Maker   maker{};                             // who it was sent to
     };
     struct AskPending {                                  // a question waiting for its screen picture to be packed
         std::string question, message, details;

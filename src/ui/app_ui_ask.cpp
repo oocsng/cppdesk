@@ -709,6 +709,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         o.file.text = {};
         o.file.pdf.reset();
     }
+    turn.maker = ai_->maker();
     t.turns.push_back(std::move(turn));
     if (t.turns.size() > kMaxAskTurns) t.turns.erase(t.turns.begin());
 

@@ -400,6 +400,21 @@ void testSafetyDrop() {
     fs::remove(path, ec);
 }
 
+// B4: a talk of one AI does not go to another without a word, also after Disconnect
+void testSafetyOtherAi() {
+    for (const bool other : { false, true }) {
+        AskBench s(5945 + other);
+        s.ai->setups[1] = {};
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Secret?"));
+        s.answer("A.");
+        s.ai->disconnect();
+        s.tick();
+        TEST_ASSERT(s.click(other ? "ask_pick_claude" : "ask_pick_openai") && s.click("ask_connect"));
+        TEST_ASSERT(s.b.has("ai_switch_go") == other);
+        if (other) TEST_ASSERT(drawsPart(s.b.settle(), "Your open chat goes to the new AI") && !drawsPart(s.b.settle(), "removed from this PC"));
+    }
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -411,4 +426,5 @@ void testDeskpalSafety() {
     testSafetyLargeView();
     testSafetyQueuedFiles();
     testSafetyDrop();
+    testSafetyOtherAi();
 }
