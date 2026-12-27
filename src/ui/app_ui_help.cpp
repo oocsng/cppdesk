@@ -36,7 +36,7 @@ void AppUi::openGuide() {
 
 // Every key press while the panel is open; letters arrive as text
 void AppUi::helpKey(uint16_t vk) {
-    const std::vector<const HelpPlace*> found = findPlaces(helpQuery_);
+    const std::vector<const HelpPlace*> found = placesFor(helpQuery_);
     const int guide = static_cast<int>(found.size()), ask = guide + 1;   // they come after the last result
     if (vk == VK_ESCAPE || vk == VK_F1) {
         closeHelp();
@@ -55,8 +55,17 @@ void AppUi::helpKey(uint16_t vk) {
     shell_->invalidate();
 }
 
+// The microphone is there where the system has dictation and Deskpal is set up
+bool AppUi::offered(const HelpPlace& p) const { return p.id != "speak" || (shell_->has(ui::Capability::Dictation) && askSet()); }
+
+std::vector<const HelpPlace*> AppUi::placesFor(const std::string& words) const {
+    std::vector<const HelpPlace*> found = findPlaces(words);
+    std::erase_if(found, [this](const HelpPlace* p) { return !offered(*p); });
+    return found;
+}
+
 ActiveTab AppUi::tabOf(const HelpPlace& p) const {
-    if (p.group == "Files" || p.group == "Chat" || p.group == "Tools") return activeTab_;   // the panel opens over any page
+    if (p.group == "Files" || p.group == "Chat" || p.group == "Tools" || p.group == ai::kDeskpal) return activeTab_;   // the panel opens over any page
     if (!p.inSession) return p.tab;
     if (liveSession()) return ActiveTab::RemoteSession;
     return activeTab_ == ActiveTab::RemoteSession ? ActiveTab::Dashboard : activeTab_;   // the sample, as in the tour: nothing can be sent
@@ -80,7 +89,7 @@ void AppUi::leavePlace() {
 void AppUi::showPlace(const std::string& id) {
     const auto& places = helpPlaces();
     const auto at = std::find_if(places.begin(), places.end(), [&](const HelpPlace& p) { return p.id == id; });
-    if (at == places.end() || answerNeeded() || wouldEnd(*at)) return;
+    if (at == places.end() || !offered(*at) || answerNeeded() || wouldEnd(*at)) return;
     const HelpPlace& p = *at;
     endTour();
     closeHelp();
@@ -88,10 +97,11 @@ void AppUi::showPlace(const std::string& id) {
     homeGridSelect_ = homeMenu_ = homeMore_ = userMenu_ = sideOpen_ = false;
 
     const bool panel = p.group == "Files" || p.group == "Chat" || p.group == "Tools";
+    const bool deskpal = p.group == ai::kDeskpal;
     const bool live = liveSession();
     if (p.inSession && live && isFullscreen_) toggleFullscreen();   // the bar is not there in full screen
     switchTab(tabOf(p));
-    if (activeTab_ == ActiveTab::Settings && panelOpen_ && contentWidth() < 640.0f) closePanel();
+    if (activeTab_ == ActiveTab::Settings && !deskpal && panelOpen_ && contentWidth() < 640.0f) closePanel();
     tourSample_ = p.inSession && !live;
     const bool inSession = tourSample_ || (live && activeTab_ == ActiveTab::RemoteSession);
 
@@ -107,6 +117,7 @@ void AppUi::showPlace(const std::string& id) {
     deskPopover_ = p.group == "This desk";
     sessMore_ = p.group == "More";
     focusedField_ = live && inSession ? FocusedField::RemoteCanvas : FocusedField::None;
+    if (deskpal && !panelOpen_) togglePanel();
 
     const std::string& first = p.regions.front();
     if (deskPopover_ || first == "user_panel" || first.starts_with("side_")) {
@@ -136,7 +147,7 @@ void AppUi::drawHelp(float width, float height, float progress) {
     const size_t regions = clickRegions_.size();
     clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "help_scrim", [this]() { closeHelp(); }, false });
 
-    const std::vector<const HelpPlace*> found = findPlaces(helpQuery_);
+    const std::vector<const HelpPlace*> found = placesFor(helpQuery_);
     const float mw = 600.0f, rowH = 50.0f, head = 116.0f, foot = 60.0f;
     const float rowsH = rowH * static_cast<float>(found.size());
     const float listH = glideTo("help_list", found.empty() ? 44.0f : rowsH);

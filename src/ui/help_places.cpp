@@ -87,6 +87,8 @@ const std::vector<HelpPlace>& helpPlaces() {
           { "rewind", "replay", "missed", "earlier" }, session, none, "More", { "sess_rewind" }, true },
         { "ask_ai", std::string("Ask ") + ai::kDeskpal + " about the other computer", "Show it a part of the screen and ask what it means.",
           { "ai", "error", "explain", "question", "assistant" }, session, none, "", { "sess_deskpal" }, true },
+        { "speak", std::string("Speak to ") + ai::kDeskpal, "Press the microphone beside Send, then talk.",
+          { "speak", "dictate", "dictation", "voice typing", "microphone" }, home, none, ai::kDeskpal, { "ask_mic" }, false },
 
         // Settings
         { "profile", "Your name and picture", "Others see both when you connect with them.",

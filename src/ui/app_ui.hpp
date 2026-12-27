@@ -536,6 +536,8 @@ private:
     void helpKey(uint16_t vk);
     void drawHelp(float width, float height, float progress);
     bool liveSession() const { return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0; }
+    bool offered(const HelpPlace& p) const;              // false: what it shows is not there on this system
+    std::vector<const HelpPlace*> placesFor(const std::string& words) const;
     ActiveTab tabOf(const HelpPlace& p) const;            // the page "Show me" goes to
     const char* wouldEnd(const HelpPlace& p) const;       // what going there would cost, or null
     bool placeOpen() const { return tourStep_ >= 0 && helpPlace_ && !tourSample_; }   // a place whose control can be used

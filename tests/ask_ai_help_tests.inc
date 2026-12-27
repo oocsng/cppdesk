@@ -134,6 +134,9 @@ void testHelpKeys() {
 // The words of a result are on one line and end before its button; the panel is inside the smallest window
 void testHelpPanelFits() {
     UiBench b(5503, "dashboard_light");
+    auto ai = std::make_unique<FakeAiService>();
+    ai->setups[0].saved = ai->setups[1].saved = true;   // the microphone is offered only where somebody answers
+    b.app->setAiService(std::move(ai));
     WideCanvas wide;
     b.w = 900.0f;
     b.h = 600.0f;
@@ -161,7 +164,9 @@ void testHelpPlacesFound() {
             for (const HelpPlace& p : helpPlaces()) {
                 UiBench b(5504, "dashboard_light");
                 tourSettings(b.id, [&](AppSettings& s) { s.textSize = text; });
-                b.app->setAiService(std::make_unique<FakeAiService>());
+                auto ai = std::make_unique<FakeAiService>();
+                ai->setups[0].saved = ai->setups[1].saved = true;   // the microphone is in the panel only where somebody answers
+                b.app->setAiService(std::move(ai));
                 b.app->showPlace(p.id);
                 ui::RecordingCanvas& canvas = text == 3 ? wide : b.rc;
                 for (int f = 0; f < 90; ++f) b.app->render(canvas, w, h, 1.0 / 60.0);

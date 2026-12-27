@@ -2530,6 +2530,48 @@ void testDeskpalSpeakInCall() {
     TEST_ASSERT(!drawsPart(quiet.b.settle(), "microphone in the call"));
 }
 
+// The place in Help, the pictures of the states, and a long model name in the narrowest panel
+void testDeskpalSpeakHelp() {
+    for (const char* word : { "speak", "dictate", "dictation", "voice typing", "microphone" }) {
+        const auto found = findPlaces(word);
+        TEST_ASSERT(std::any_of(found.begin(), found.end(), [](const HelpPlace* p) { return p->id == "speak"; }));
+    }
+    for (const bool has : { true, false }) {
+        AskBench s(5882);
+        s.b.shell.dictate = has;
+        s.b.app->openHelp();
+        s.b.app->onText("dictate");
+        s.b.settle();
+        TEST_ASSERT(s.b.has("help_show_speak") == has);
+        tourKey(s.b, VK_ESCAPE);
+        s.b.settle();
+        s.b.app->showPlace("speak");
+        const std::string ops = s.b.settle();
+        TEST_ASSERT(s.b.app->activeTabForTest() == ActiveTab::RemoteSession);   // where it was asked for
+        TEST_ASSERT(s.b.app->panelOpen() == has && s.b.has("ask_mic") == has && drawsText(ops, "Speak to Deskpal") == has);
+        if (has) TEST_ASSERT(!drawsPart(ops, "Not available") && s.click("ask_mic") && s.b.shell.dictations == 1);
+    }
+    const auto names = AppUi::snapshotStateNames();
+    for (const char* state : { "deskpal_speak_note", "deskpal_speak_note_dark", "deskpal_speak_off", "deskpal_speak_off_dark" }) {
+        TEST_ASSERT(std::find(names.begin(), names.end(), state) != names.end());
+        UiBench b(5883, state);
+        TEST_ASSERT(drawsPart(b.settle(), std::string(state).find("note") != std::string::npos ? "may send the sound" : "switched off in the Windows settings"));
+    }
+    AskBench s(5884);
+    const std::string name = "A very long model name that no row of this width can hold at all";
+    s.ai->list = { { "long", name } };
+    s.ai->plan = ai::AiPlanUsage{ { { "5 hours", 45.0f, 0 } } };
+    AppSettings a = s.b.id.settings();
+    a.deskpalPanelWidth = 320;
+    s.b.id.updateSettings(a);
+    TEST_ASSERT(s.click("sess_deskpal"));
+    const std::string ops = s.b.settle();
+    TEST_ASSERT(drawsPart(ops, "|A very long") && drawsPart(ops, "\xE2\x80\xA6\n") && !drawsPart(ops, name));
+    const UiRect model = s.b.app->regionRect("ask_model").value_or(UiRect{}), ring = s.b.app->regionRect("ask_plan_ring").value_or(UiRect{}),
+                 plus = s.b.app->regionRect("ask_plus").value_or(UiRect{});
+    TEST_ASSERT(plus.right <= model.left && model.right <= ring.left);
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2567,4 +2609,5 @@ void testDeskpal() {
     testDeskpalDictatedLines();
     testDeskpalSpeechNotes();
     testDeskpalSpeakInCall();
+    testDeskpalSpeakHelp();
 }

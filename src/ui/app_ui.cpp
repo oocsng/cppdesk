@@ -1150,19 +1150,21 @@ void AppUi::drawFrame(float frameWidth, float height) {
     }
 
     if (ai_) drawAiVisitCard(width, height);
+    // A place that lights a control of the panel: the tour covers the whole window, not the panel a second time
+    const bool placeInPanel = helpPlace_ && helpPlace_->group == ai::kDeskpal && (tourStep_ >= 0 || tourAnimT_ > 0.004f);
     if (panelOpen_) {
         const UiRect panel = { width, 0.0f, frameWidth, height };
         drawPanel(panel);
-        const float shade = glideTo("deskpal_shade", guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
+        const float shade = glideTo("deskpal_shade", placeInPanel ? 0.0f : guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
         if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
-        if (guiding() || anyModalActive()) clickRegions_.push_back({ panel, "tour_scrim", []() {}, false });
+        if (!placeInPanel && (guiding() || anyModalActive())) clickRegions_.push_back({ panel, "tour_scrim", []() {}, false });
     }
     if (aiSwitchAsk_) drawAiSwitchModal(frameWidth, height);
     // Floating Capsule Toast
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
     }
-    if (tourAnimT_ > 0.004f) drawTour(width, height);
+    if (tourAnimT_ > 0.004f) drawTour(placeInPanel ? frameWidth : width, height);
     if (welcomeAnimT_ > 0.004f) drawWelcomeCard(width, height, welcomeAnimT_);
     if (guiding()) activeTooltips_.clear();   // nothing under it says its name
     drawWindowButtons(frameWidth);
@@ -7174,7 +7176,8 @@ UiRect AppUi::tourTarget() const {
     }
     if (!lit) return {};
     const UiRect r = lit->inflate(6.0f, 4.0f);
-    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, contentWidth()), std::min(r.bottom, frameHeight_) };
+    const float right = helpPlace_ && helpPlace_->group == ai::kDeskpal ? frameWidth_ : contentWidth();
+    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, right), std::min(r.bottom, frameHeight_) };
 }
 
 // The real session bar over a drawing of somebody's desktop
@@ -9042,7 +9045,7 @@ void AppUi::onCharInput(char16_t ch) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
     } else if (focusedField_ == FocusedField::HelpSearch && bufferModified) {
-        helpSel_ = !findPlaces(helpQuery_).empty() ? 0 : helpQuery_.find_first_not_of(' ') != std::string::npos ? 1 : -1;   // 1: "Ask Deskpal"
+        helpSel_ = !placesFor(helpQuery_).empty() ? 0 : helpQuery_.find_first_not_of(' ') != std::string::npos ? 1 : -1;   // 1: "Ask Deskpal"
     } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
         submitTotpCode();
     }
@@ -11190,6 +11193,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "deskpal_plan_45", "deskpal_plan_45_dark", "deskpal_plan_92", "deskpal_plan_92_dark",
              "deskpal_width_320", "deskpal_width_320_dark", "deskpal_width_560", "deskpal_width_560_dark",
              "deskpal_hidden_side", "deskpal_hidden_side_dark", "deskpal_fullscreen", "deskpal_fullscreen_dark", "deskpal_locked", "deskpal_locked_dark",
+             "deskpal_speak_note", "deskpal_speak_note_dark", "deskpal_speak_off", "deskpal_speak_off_dark",
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
              "dashboard_mic_on" };

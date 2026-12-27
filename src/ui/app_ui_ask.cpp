@@ -1530,7 +1530,7 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             eachPlace(a.answer, [&](size_t begin, size_t stop, const HelpPlace& p) {
                 answer += a.answer.substr(from, begin - from) + "\"" + p.title + "\"";
                 from = stop;
-                if (last && places.size() < 3 && std::find(places.begin(), places.end(), &p) == places.end()) places.push_back(&p);
+                if (last && offered(p) && places.size() < 3 && std::find(places.begin(), places.end(), &p) == places.end()) places.push_back(&p);
             });
             answer += a.answer.substr(from);
             if (writing) {   // a name that is still being written
@@ -1954,6 +1954,10 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float modelW = std::min(std::ceil(canvas_->measureTextWidth(model, ui::FontRole::Small)) + 20.0f, std::max(24.0f, modelRight - plus.right - 6.0f));
     const UiRect mr = { modelRight - modelW, go.top, modelRight, go.bottom };
     drawButton("ask_model", mr, "", none, COL_SEC_BTN_HV, COL_TEXT_MUTED, 8.0f, [this, mr]() { openAskMenu(AskMenu::Model, mr); });
+    if (canvas_->measureTextWidth(model, ui::FontRole::Small) > mr.width() - 16.0f) {
+        while (!model.empty() && canvas_->measureTextWidth(model + "\xE2\x80\xA6", ui::FontRole::Small) > mr.width() - 16.0f) textinput::popLastCodePoint(model);
+        model += "\xE2\x80\xA6";
+    }
     canvas_->pushClip({ mr.left + 8.0f, mr.top, mr.right - 6.0f, mr.bottom });
     drawText(model, { mr.left + 10.0f, mr.top, mr.right, mr.bottom }, ui::FontRole::Small, COL_TEXT_MUTED);
     canvas_->popClip();
@@ -1989,6 +1993,7 @@ std::string AppUi::askFacts() const {
     if (showFileDrawer_) out += std::string("\nOpen panel: ") + panels[static_cast<size_t>(drawerTab_)];
     std::string here, all;
     for (const HelpPlace& p : helpPlaces()) {
+        if (!offered(p)) continue;
         const bool seen = std::any_of(clickRegions_.begin(), clickRegions_.end(), [&](const ClickRegion& c) { return std::find(p.regions.begin(), p.regions.end(), c.id) != p.regions.end(); });
         if (seen) here += (here.empty() ? "" : "; ") + p.title;
         all += "\n[" + p.id + "] " + p.title + ". " + p.how;
@@ -2090,6 +2095,10 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                 a.askMenuT_ = 1.0f;
                 a.askMenuVel_ = 0.0f;
             };
+        } else if (name == "deskpal_speak_note") {
+            askTalk(sessionTabs_.activeTabId()).speechNote = true;
+        } else if (name == "deskpal_speak_off") {
+            askTalk(sessionTabs_.activeTabId()).speechSay = kSpeechOff;
         } else if (name == "deskpal_queue") {
             AskTalk& t = askTalk(sessionTabs_.activeTabId());
             t.turns.emplace_back();
