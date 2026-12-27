@@ -275,12 +275,9 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool 
         }
     });
     const float doneW = std::ceil(canvas_->measureTextWidth("Done", ui::FontRole::Small)) + 20.0f;
-    if (bx > x && bx + doneW > rx) {
-        bx = x;
-        by += btnH + 6.0f;
-    }
-    const float doneX = (by == y && rx - doneW >= bx) ? rx - doneW : bx;
-    drawButton("ask_pic_done", { doneX, by, doneX + doneW, by + btnH }, "Done", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
+    if (bx > x && bx + doneW > rx) by += btnH + 6.0f;
+    const float doneX = rx - doneW;
+    drawButton("ask_pic_done", { doneX, by, doneX + doneW, by + btnH }, "Done", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_ACCENT, 7.0f, [this]() {
         if (AskTalk* talk = sessionTalk()) {
             talk->picViewOpen = false;
             talk->picNewConfirm = false;

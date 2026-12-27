@@ -1367,7 +1367,7 @@ private:
     static std::pair<AskOwnPic, std::string> readOwnFile(const std::string& path, uint32_t no, size_t maxPdf);
     void startOwnRead(AskTalk& t, AskOwnPic slot, bool fromClipboard, std::function<std::pair<AskOwnPic, std::string>()> read);
     void askOwnPictureRead();
-    void drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip);
+    void drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip, bool crossed = false);
     const ui::ImageId* askSmallOwn(const AskOwnPic& o);
     void askTextOnly();
     std::vector<uint8_t> askSample(const UiRect& part) const;

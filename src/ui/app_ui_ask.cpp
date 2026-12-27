@@ -1332,16 +1332,16 @@ void AppUi::askOwnPictureRead() {
 }
 
 // A file as a chip: a page, its name with the ending kept, and under it what it is
-void AppUi::drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip) {
+void AppUi::drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip, bool crossed) {
     fillRoundRect(r, 8.0f, COL_BG_SUBTLE);
     strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f);
     const float px = r.left + 10.0f, py = r.centerY() - 9.0f;
     const std::pair<float, float> page[] = { { 9, 0 }, { 0, 0 }, { 0, 18 }, { 14, 18 }, { 14, 5 }, { 9, 0 }, { 9, 5 }, { 14, 5 } };
     for (size_t i = 1; i < std::size(page); ++i) canvas_->drawLine(px + page[i - 1].first, py + page[i - 1].second, px + page[i].first, py + page[i].second, COL_TEXT_SECONDARY, 1.2f);
-    const float tx = px + 22.0f, right = r.right - 10.0f;
+    const float tx = px + 22.0f, right = r.right - 10.0f, nameEnd = crossed ? r.right - 26.0f : right;   // the cross stands on the first line
     std::string name = o.file.name;
     const size_t n = ai::textChars(name);
-    for (size_t keep = n; keep > 4 && canvas_->measureTextWidth(name, ui::FontRole::Small) > right - tx;) {
+    for (size_t keep = n; keep > 4 && canvas_->measureTextWidth(name, ui::FontRole::Small) > nameEnd - tx;) {
         --keep;
         const size_t tail = std::min<size_t>(keep / 2, 10);
         name = ai::firstChars(o.file.name, keep - tail) + "\xE2\x80\xA6" + o.file.name.substr(ai::firstChars(o.file.name, n - tail).size());
@@ -2009,7 +2009,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const UiRect across = { area.left + 14.0f, 0.0f, area.right - 14.0f, 0.0f };
     const float chipH = (open && hasScreenChip) || (t.pendingSend && making) ? 40.0f : 0.0f;
     // Pictures as small pictures, files as chips, in rows; more than two rows scroll
-    const float inner = across.width() - 16.0f, fileW = inner >= 308.0f ? std::floor((inner - 8.0f) * 0.5f) : inner;
+    const float inner = across.width() - 22.0f, fileW = inner >= 308.0f ? std::floor((inner - 8.0f) * 0.5f) : inner;
     struct Spot { int row; float x, w; };
     std::vector<Spot> spots;
     int row = 0;
@@ -2227,7 +2227,7 @@ void AppUi::drawAskPage(const UiRect& area) {
         const float iconW = 28.0f, iconH = 18.0f;
         const float s = small ? std::min(44.0f / static_cast<float>(shot->smallW), 26.0f / static_cast<float>(shot->smallH)) : 0.0f;
         const float iw = small ? static_cast<float>(shot->smallW) * s : iconW, ih = small ? static_cast<float>(shot->smallH) * s : iconH;
-        const float left = box.left + 8.0f, tx = left + (making ? 10.0f : iw + 12.0f), full = box.right - 8.0f - (making ? 10.0f : 30.0f) - tx;
+        const float left = box.left + 14.0f, tx = left + (making ? 10.0f : iw + 12.0f), full = box.right - 8.0f - (making ? 10.0f : 30.0f) - tx;
         const std::string name = making ? "Taking the picture\xE2\x80\xA6" : (t.shot.what == AskWhat::Part ? "Part of " : "") + askName() + "'s screen";
         const float tw = std::min(full, std::ceil(canvas_->measureTextWidth(name, ui::FontRole::Small)) + 4.0f);
         const UiRect chip = { left, y + 4.0f, tx + tw + (making ? 10.0f : 30.0f), y + 38.0f };
@@ -2276,7 +2276,7 @@ void AppUi::drawAskPage(const UiRect& area) {
                 clickRegions_.push_back({ { -1.0e4f, y, -1.0e4f, y + 1.0f }, id, drop, false });   // for Tab, which brings it into view
                 continue;
             }
-            const float left = box.left + 8.0f + spots[i].x, top = y + 6.0f + 56.0f * static_cast<float>(line);
+            const float left = box.left + 14.0f + spots[i].x, top = y + 6.0f + 56.0f * static_cast<float>(line);
             const float at = box.left + askEase(soft + "x", left - box.left, left - box.left, theme::motion::scroll.omega, 0.5f);   // closes the gap
             const UiRect r = { at, top, at + spots[i].w, top + 48.0f };
             const float here = askSoft(soft, [this, r]() { fillRoundRect(r, 8.0f, COL_BG_SUBTLE); });
@@ -2288,7 +2288,7 @@ void AppUi::drawAskPage(const UiRect& area) {
             }
             drawFaded(here, true, [&]() {
                 if (!o.picture()) {
-                    drawAskFile(o, r, cut[i], true);
+                    drawAskFile(o, r, cut[i], true, true);
                 } else {
                     if (o.reading) drawText("Reading", r, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Center, ui::VAlign::Center);
                     strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f);
@@ -2397,7 +2397,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     } else {
         drawButton("ask_send", go, "", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, COL_TEXT_ON_ACCENT, 9.0f, [this, key]() { sendTyped(key); });
         arrow(canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED);
-        activeTooltips_.push_back({ go, "Send", "ask_send" });
+        activeTooltips_.push_back({ go, ownReading ? "Still reading a file" : "Send", "ask_send" });
     }
     if (const float other = showStop ? 1.0f - stops : stops; other > 0.004f) {   // the one that goes, over the one that comes
         canvas_->pushOpacity(other);
