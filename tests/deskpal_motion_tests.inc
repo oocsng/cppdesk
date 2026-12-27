@@ -107,8 +107,223 @@ void testPanelReducedMotion() {
     TEST_ASSERT(b.app->contentWidth() == 1280.0f && !b.has("deskpal_panel"));
 }
 
+// Where a text is seen: moved by the transform, faded by what is pushed. x, y: the top left of its rect
+struct Drawn {
+    bool found = false;
+    float x = 0.0f, y = 0.0f, a = 0.0f;
+    std::string text;
+};
+
+Drawn seenAt(const std::string& ops, const std::string& starts) {   // the last one drawn, as it lies on top
+    Drawn out;
+    float dx = 0.0f, dy = 0.0f;
+    std::vector<float> fade{ 1.0f };
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {
+        float m[6];
+        if (std::sscanf(line.c_str(), "setTransform %f %f %f %f %f %f", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6) dx = m[4], dy = m[5];
+        else if (float o = 0.0f; std::sscanf(line.c_str(), "pushOpacity %f", &o) == 1) fade.push_back(fade.back() * o);
+        else if (line == "popOpacity" && fade.size() > 1) fade.pop_back();
+        else if (line.starts_with("drawText ")) {
+            const size_t bar = line.find('|'), col = line.find(" c");
+            if (bar == std::string::npos || line.compare(bar + 1, starts.size(), starts) != 0) continue;
+            float l = 0, t = 0, r = 0, b = 0, cr = 0, cg = 0, cb = 0, ca = 0;
+            std::sscanf(line.c_str(), "drawText %f %f %f %f", &l, &t, &r, &b);
+            std::sscanf(line.c_str() + col, " c%f,%f,%f,%f", &cr, &cg, &cb, &ca);
+            out = { true, l + dx, t + dy, ca * fade.back(), line.substr(bar + 1) };
+        }
+    }
+    return out;
+}
+
+// A session with the panel open and the keyboard in its box
+void openAsking(AskBench& s) {
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+}
+
+void testQuestionFloatsUp() {
+    AskBench s(5911);
+    openAsking(s);
+    const std::string q = "Why is the printer stuck?";
+    s.type(q);
+    const Drawn typed = seenAt(s.b.settle(), q);
+    const Drawn hello = seenAt(s.b.settle(), "How can I help");
+    TEST_ASSERT(s.b.click("ask_send"));
+    std::string ops = s.b.frame();
+    Drawn at = seenAt(ops, q);
+    TEST_ASSERT(at.found && std::abs(at.y - typed.y) < 60.0f && at.a < 0.6f);   // it starts where the words stood
+    const Drawn leaving = seenAt(ops, "How can I help");
+    TEST_ASSERT(leaving.found && leaving.a > 0.0f && leaving.a < 1.0f && leaving.y == hello.y);   // the greeting fades meanwhile
+    for (int i = 0; i < 30; ++i) {
+        const Drawn now = seenAt(s.b.frame(), q);
+        TEST_ASSERT(now.found && now.y <= at.y + 0.5f && now.a >= at.a);
+        at = now;
+    }
+    TEST_ASSERT(at.a == 1.0f && at.y < typed.y - 200.0f);
+    motionFrames(s.b);
+    TEST_ASSERT(!s.b.app->wantsAnimationFrame());   // waiting for the answer draws nothing
+    TEST_ASSERT(!seenAt(s.b.frame(), "How can I help").found);
+
+    // What is above moves up in the same motion, and does not jump
+    s.answer("The print service has stopped.");
+    s.b.settle();
+    const std::string second = "And how do I start it again?";
+    s.type(second);
+    const float was = seenAt(s.b.settle(), q).y;
+    TEST_ASSERT(s.b.click("ask_send"));
+    ops = s.b.frame();
+    TEST_ASSERT(std::abs(seenAt(ops, q).y - was) < 30.0f);
+    for (int i = 0; i < 40; ++i) ops = s.b.frame();
+    TEST_ASSERT(seenAt(ops, q).y < was - 40.0f);
+}
+
+void testQueueCardBecomesBubble() {
+    AskBench s(5912);
+    openAsking(s);
+    TEST_ASSERT(s.ask("First question"));
+    const std::string second = "Is it safe to restart?";
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type(second + "\r");
+    const Drawn card = seenAt(s.b.settle(), second);
+    TEST_ASSERT(card.found && s.b.has("queue_now_0"));
+    s.ai->say("Done.", true);
+    s.b.app->onTick();
+    std::string ops = s.b.frame();
+    const Drawn at = seenAt(ops, second);
+    TEST_ASSERT(at.found && std::abs(at.y - card.y) < 60.0f && at.a < 1.0f && !s.b.has("queue_now_0"));
+    motionFrames(s.b);
+    TEST_ASSERT(seenAt(s.b.frame(), second).y < card.y - 100.0f);
+}
+
+// 60 words "w00 " ... : what of them is drawn
+std::string wordsOf(int from, int to) {
+    std::string out;
+    for (int i = from; i < to; ++i) out += "w" + std::to_string(100 + i) + " ";
+    return out;
+}
+
+void testAnswerGrows() {
+    AskBench s(5913);
+    openAsking(s);
+    TEST_ASSERT(s.ask("Tell me much"));
+    TEST_ASSERT(seenAt(s.b.settle(), "Looking at").a == 1.0f);
+    const std::string all = wordsOf(0, 90);
+    s.ai->say(all);
+    s.b.app->onTick();
+    std::string ops = s.b.frame();
+    Drawn at = seenAt(ops, "w100");
+    TEST_ASSERT(at.found && at.text.size() < all.size() / 2 && at.a < 1.0f);   // at an even pace, fading in
+    const Drawn tag = seenAt(ops, "Looking at");
+    TEST_ASSERT(tag.found && tag.a > 0.0f && tag.a < 1.0f);   // one gives way to the other
+    int frames = 1;
+    size_t shown = at.text.size();
+    while (shown < all.size() && frames < 60) {
+        at = seenAt(s.b.frame(), "w100");
+        TEST_ASSERT(at.text.size() >= shown);
+        shown = at.text.size();
+        ++frames;
+    }
+    TEST_ASSERT(shown >= all.size() && frames >= 8 && frames <= 19);   // never more than 300 ms behind
+    motionFrames(s.b);
+    TEST_ASSERT(!s.b.app->wantsAnimationFrame() && !s.b.has("ask_copy_0"));
+    TEST_ASSERT(!seenAt(s.b.frame(), "Looking at").found);
+
+    s.ai->say(wordsOf(90, 130), true);
+    s.b.app->onTick();
+    frames = 0;
+    while (seenAt(s.b.frame(), "w100").text.size() < all.size() + wordsOf(90, 130).size() && frames < 60) ++frames;
+    TEST_ASSERT(frames <= 19);
+
+    // What comes after the answer fades in and rises, one after the other, and acts only once it is seen
+    Drawn copy, last;
+    int i = 0;
+    for (; i < 40 && !copy.found; ++i) ops = s.b.frame(), copy = seenAt(ops, "Copy");
+    TEST_ASSERT(copy.found && copy.a < 0.5f && !s.b.has("ask_copy_0"));
+    const float first = copy.y;
+    for (i = 0; i < 40; ++i) {
+        ops = s.b.frame();
+        copy = seenAt(ops, "Copy");
+        last = seenAt(ops, "AI answers can be wrong");
+        TEST_ASSERT(last.a <= copy.a + 0.001f);
+    }
+    TEST_ASSERT(copy.a == 1.0f && last.a == 1.0f && copy.y < first - 3.0f && s.b.has("ask_copy_0"));
+    motionFrames(s.b);
+    TEST_ASSERT(!s.b.app->wantsAnimationFrame());
+}
+
+void testViewFollowsTheEnd() {
+    AskBench s(5914);
+    openAsking(s);
+    TEST_ASSERT(s.ask("A long one"));
+    s.ai->say(wordsOf(0, 400));
+    s.b.app->onTick();
+    motionFrames(s.b);
+    const float top = seenAt(s.b.frame(), "A long one").y;   // the question stays at the top
+    s.b.moveTo(1100.0f, 300.0f);
+    s.ai->say(wordsOf(400, 500));
+    s.b.app->onTick();
+    motionFrames(s.b);
+    TEST_ASSERT(seenAt(s.b.frame(), "A long one").y == top);
+
+    s.b.app->onWheel(0.0f, static_cast<float>(-120 * 100), 1100.0f, 300.0f);   // to the end, by the person
+    const float end = seenAt(s.b.settle(), "A long one").y;
+    s.ai->say(wordsOf(500, 700));
+    s.b.app->onTick();
+    float was = end;
+    for (int i = 0; i < 60; ++i) {
+        const float now = seenAt(s.b.frame(), "A long one").y;
+        TEST_ASSERT(now <= was && was - now < 60.0f);   // smoothly
+        was = now;
+    }
+    TEST_ASSERT(was < end - 100.0f);
+
+    s.b.app->onWheel(0.0f, static_cast<float>(120), 1100.0f, 300.0f);   // scrolled up: never moved
+    const float kept = seenAt(s.b.settle(), "A long one").y;
+    s.ai->say(wordsOf(700, 900), true);
+    s.b.app->onTick();
+    motionFrames(s.b);
+    TEST_ASSERT(seenAt(s.b.frame(), "A long one").y == kept);
+}
+
+void testNamesDoNotFlash() {
+    AskBench s(5915, "home_desks");
+    TEST_ASSERT(s.click("side_deskpal") && s.click("field_ask_question"));
+    TEST_ASSERT(s.ask("How do I get a file?"));
+    bool bracket = false;
+    for (const std::string& piece : { std::string("Open Files and choose [bro"), std::string("wse] there, then ") + wordsOf(0, 30) }) {
+        s.ai->say(piece);
+        s.b.app->onTick();
+        for (int i = 0; i < 30; ++i) bracket = bracket || seenAt(s.b.frame(), "Open Files").text.find('[') != std::string::npos;
+    }
+    TEST_ASSERT(!bracket && seenAt(s.b.frame(), "Open Files").found);
+}
+
+void testTalkReducedMotion() {
+    AskBench s(5916);
+    AppSettings set = s.b.id.settings();
+    set.reduceMotion = 1;
+    s.b.id.updateSettings(set);
+    openAsking(s);
+    s.type("Short");
+    TEST_ASSERT(s.b.click("ask_send"));
+    s.b.frame();
+    const Drawn at = seenAt(s.b.frame(), "Short");
+    TEST_ASSERT(at.a == 1.0f && at.y == seenAt(s.b.settle(), "Short").y && !seenAt(s.b.frame(), "How can I help").found);
+    s.ai->say(wordsOf(0, 90), true);
+    s.b.app->onTick();
+    s.b.frame();
+    const std::string ops = s.b.frame();
+    TEST_ASSERT(seenAt(ops, "w100").text.size() >= wordsOf(0, 90).size() && seenAt(ops, "Copy").a == 1.0f && s.b.has("ask_copy_0"));
+}
+
 void testDeskpalMotion() {
     testPanelSlides();
     testPanelMovesTheWindow();
     testPanelReducedMotion();
+    testQuestionFloatsUp();
+    testQueueCardBecomesBubble();
+    testAnswerGrows();
+    testViewFollowsTheEnd();
+    testNamesDoNotFlash();
+    testTalkReducedMotion();
 }

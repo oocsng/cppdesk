@@ -1178,6 +1178,7 @@ private:
         std::vector<AskOwnPic> own;
         std::vector<uint8_t> frameBgra;                  // whole remote frame at send time, for point change check
         int         frameW = 0, frameH = 0;
+        std::optional<ui::Point> from;                   // where its words stood: the bubble comes from there
     };
     struct AskQueued {                                   // a question waiting in the queue above the box
         std::string question, message, detailsText;
@@ -1185,6 +1186,8 @@ private:
         AskShot     shot;                                // chosen part if any; whole screen is taken when it goes
         std::optional<AskMark> mark;
         std::vector<AskOwnPic> own;
+        uint32_t    no = 0;                              // of its card, once it was drawn
+        std::optional<ui::Point> from;                   // where the card's words stood
     };
     enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
     struct AskTalk {
@@ -1229,6 +1232,7 @@ private:
         uint64_t             sentMs = 0, sendFromMs = 0;  // when it was sent; before sendFromMs a press was meant for Stop
         float                scroll = 0.0f, maxScroll = 0.0f, viewTop = 0.0f, viewH = 0.0f;
         bool                 follow = true;              // keep the newest question at the top
+        bool                 toEnd = false;              // the person went to the end: it stays in view while the answer grows
         uint32_t             shownPointTurn = 0;         // turn.no whose point is drawn over the remote screen; 0 = none
         std::vector<uint8_t> runningFrameBgra;           // whole remote frame while answering; cleared when done
         int                  runningFrameW = 0, runningFrameH = 0;
@@ -1263,6 +1267,25 @@ private:
     uint64_t                askDownOf_ = 0;              // the talk the box is placed for; 0: none yet
     float                   askDownT_ = 0.0f, askDownVel_ = 0.0f, askMidTop_ = 0.0f;   // 0 in the middle, 1 at the bottom
     std::string             askTab_;                     // the control of the page that Tab has reached, when it is not a text box
+    // Its motion is that of the talk on screen; another talk is simply there
+    struct AskEase { float pos = 0.0f, vel = 0.0f; uint32_t frame = 0; };
+    std::map<std::string, AskEase> askEases_;            // by what moves; dropped with the first frame that no longer asks for it
+    uint32_t                askEaseFrame_ = 0;
+    bool                    askFresh_ = true;            // this frame shows another talk than the last one
+    // Steps the value towards to. One that was not there last frame comes from from, or is at to when the talk is fresh
+    float askEase(const std::string& key, float to, float from, float omega, float eps = 0.004f);
+    uint64_t                askMoving_ = 0;              // the talk whose newest question and answer are on their way
+    uint32_t                askFlyNo_ = 0, askRevealNo_ = 0, askAfterNo_ = 0;   // turns: rising, being written out, getting its buttons
+    ui::Point               askFlyFrom_{}, askWordsAt_{};   // where the rising words come from; where those in the box stand
+    size_t                  askRevealOld_ = 0, askRevealNew_ = 0;   // bytes of the answer: there in full, fading in
+    float                   askRevealT_ = 1.0f, askRevealRate_ = 0.0f;   // of the fade; bytes a second
+    float                   askAfter_ = 0.0f;            // seconds since the answer was all there
+    float                   askShift_ = 0.0f, askShiftVel_ = 0.0f;   // how far the talk is still drawn from where it belongs
+    float                   askGreetTop_ = 0.0f, askRowsTop_ = 0.0f, askRowsH_ = 0.0f;   // the greeting, for while it fades
+    std::function<void()>   askOnTop_;                   // what is on its way over the box
+    float drawAskQuestion(const AskTurn& a, const UiRect& view, float y, bool draw, ui::Point* words = nullptr);
+    // fn draws; at p < 1 it is faded in and risen so far, and below half of it nothing in it acts
+    void drawRising(float p, const std::function<void()>& fn);
     bool                    askDiag_ = false;            // the other computer was asked for its details
     bool                    askManager_ = false;         // the task manager was open at the last look
     uint64_t                askLookMs_ = 0;
