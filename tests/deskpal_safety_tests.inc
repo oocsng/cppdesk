@@ -93,6 +93,10 @@ void testSafetyOfficeTime() {
     const Bytes longRows = zipOf({ { "xl/workbook.xml", "<workbook><sheets>" + one + "</sheets></workbook>" }, { "xl/_rels/workbook.xml.rels", "<Relationships>" + toSheet + "</Relationships>" },
                                    packedRepeat("xl/sharedStrings.xml", "<sst><si><t>", "y", 400'000, "</t></si></sst>"),
                                    packedRepeat("xl/worksheets/s.xml", "<worksheet>", "<row>" + cell, 1'000'000, "</worksheet>") });
+    // C4: one very long row is taken up to the limit and told as cut, not left out without a word
+    const Bytes wide = excel(one, toSheet, "<si><t>before</t></si><si><t>" + std::string(600'000, 'y') + "</t></si>", "<row>" + cell + "</row><row><c t=\"s\"><v>1</v></c></row>");
+    const ai::Attachment row = attach(wide, "wide.xlsx");
+    TEST_ASSERT(row.why.empty() && row.cut && row.file.text.find("yyyy") != std::string::npos);
     Bytes empties = emptyBlocks(10'000);
     std::vector<ZipPart> again = { { "xl/workbook.xml", "<workbook><sheets>" + times(one, 2000) + "</sheets></workbook>" },
                                    { "xl/_rels/workbook.xml.rels", "<Relationships>" + toSheet + "</Relationships>" },
@@ -113,6 +117,50 @@ void testSafetyOfficeTime() {
         if (ms >= 200) std::cerr << "  got: " << what << " took " << ms << " ms\n";
         TEST_ASSERT(ms < 200);
     }
+}
+
+// A grey progressive JPEG of side x side pixels in `scans` scans: the first gives every block its value, each other one
+// says in a few bytes "nothing more for the whole picture", and costs the reader a walk over all of it
+Bytes scanJpeg(int side, int scans) {
+    Bytes j = { 0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x43, 0x00 };
+    j.insert(j.end(), 64, 1);
+    const uint8_t hi = static_cast<uint8_t>(side >> 8), lo = static_cast<uint8_t>(side);
+    j.insert(j.end(), { 0xFF, 0xC2, 0x00, 0x0B, 8, hi, lo, hi, lo, 1, 1, 0x11, 0 });
+    for (const auto& [kind, symbol] : { std::pair<uint8_t, uint8_t>{ 0x00, 0x00 }, { 0x10, 0xE0 } }) {   // one code, "0"
+        j.insert(j.end(), { 0xFF, 0xC4, 0x00, 0x14, kind, 1 });
+        j.insert(j.end(), 15, 0);
+        j.push_back(symbol);
+    }
+    const size_t blocks = static_cast<size_t>((side + 7) / 8) * static_cast<size_t>((side + 7) / 8);
+    j.insert(j.end(), { 0xFF, 0xDA, 0x00, 0x08, 1, 1, 0x00, 0, 0, 0 });
+    j.insert(j.end(), (blocks + 7) / 8, 0);
+    for (int i = 1; i < scans; ++i) {
+        j.insert(j.end(), { 0xFF, 0xDA, 0x00, 0x08, 1, 1, 0x00, 1, 63, 0 });
+        j.insert(j.end(), ((blocks / 16384 + 1) * 15 + 7) / 8, 0);
+    }
+    j.insert(j.end(), { 0xFF, 0xD9 });
+    return j;
+}
+
+// A1: a JPEG of thousands of scans is not read to its end; a normal one (about 10) is
+void testSafetyJpegScans() {
+#if !defined(__APPLE__)   // ImageIO reads them there
+    const auto reads = [](const Bytes& f, bool whole) {
+        Bytes px;
+        int w = 0, h = 0;
+        return TileCodec::decodeJpeg(f.data(), f.size(), px, w, h, whole) && w > 0;
+    };
+    TEST_ASSERT(reads(scanJpeg(512, 10), true) && reads(scanJpeg(512, 100), true) && reads(scanJpeg(512, 100), false));
+    TEST_ASSERT(!reads(scanJpeg(512, 101), true) && !reads(scanJpeg(512, 101), false));
+    const Bytes many = scanJpeg(7000, 1600);
+    std::string why;
+    bool refused = false;
+    const long long ms = safetyMs([&] { refused = ai::readPicture(many, ai::kOwnPictureLongSide, why).png.empty(); });
+    if (ms >= 1000) std::cerr << "  got: " << ms << " ms\n";
+    TEST_ASSERT(refused && why == "This picture cannot be read." && ms < 1000);
+    const Bytes px = flat(96, 64, 200, 100, 40);
+    TEST_ASSERT(reads(TileCodec::encodeJpeg(px.data(), 96, 64, 90), true));
+#endif
 }
 
 // C13: a chip taken away and CppDesk closing end a long reading
@@ -139,7 +187,12 @@ void testSafetyStopReading() {
     };
     const std::string picture = put("slow.png", png), word = put("slow.docx", zipOf({ { "word/document.xml", std::string(empties.begin(), empties.end()), 8, 0, 1 } }));
     uint64_t instance = 5920;
-    for (const std::string& path : { picture, word }) {
+    std::vector<std::string> slow{ picture, word };
+#if !defined(__APPLE__)
+    slow.push_back(put("slow.jpg", scanJpeg(7000, 1600)));
+    instance = 6100;
+#endif
+    for (const std::string& path : slow) {
         for (const bool close : { false, true }) {
             AskBench h(instance++, "");   // not a still picture: it reads beside the window, as it does for people
             TEST_ASSERT(h.click("side_deskpal"));
@@ -154,7 +207,7 @@ void testSafetyStopReading() {
                     fixHWait([&] { h.b.app->onTick(); return !h.b.app->askOwnReadingForTest(); }, 30'000);
                 }
             });
-            const long long most = close ? 300 : 1000;
+            const long long most = close || path.ends_with(".jpg") ? 300 : 1000;
             if (ms >= most) std::cerr << "  got: " << (close ? "closing" : "taking the chip away") << " took " << ms << " ms\n";
             TEST_ASSERT(ms < most);
         }
@@ -291,19 +344,17 @@ void testSafetyLargeView() {
         TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Second");
         TEST_ASSERT(moment == 0 ? s.ai->asked.back().turns.back().picture.has_value() : grey(s.ai->asked.back().turns.back().picture));
     }
-    {   // "Send now" with nothing hidden: the picture shown is not the one that would go, so it waits
+    {   // "Send now" from the box closes the picture and goes, also with nothing hidden
         AskBench s(5934);
         open(s);
         TEST_ASSERT(s.click("ask_open_picture") && s.click("field_ask_question"));
         s.b.shell.held = { VK_CONTROL };
         s.type("Third\r");
         s.b.shell.held.clear();
-        TEST_ASSERT(s.ai->stopped.empty() && s.ai->asked.size() == 1);
-        s.ai->say("A.", true);
+        TEST_ASSERT(s.ai->stopped.size() == 1 && !s.b.has("ask_pic_done"));
+        s.ai->say("", true, ai::AiFail::Stopped);
         s.tick();
-        TEST_ASSERT(s.ai->asked.size() == 1 && s.click("ask_pic_done"));
-        s.tick();
-        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Third");   // it was to go first
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "Third" && s.ai->asked.back().turns.back().picture.has_value());
     }
     {   // with a part hidden it is exactly the one shown, and goes
         AskBench s(5935);
@@ -454,11 +505,33 @@ void testSafetyFullScreenMic() {
     s.b.net->stopVoiceIntercom();
 }
 
+// C7: "Got it, send" while a dropped file is still being read says so
+void testSafetyCardWhileReading() {
+    const auto path = std::filesystem::temp_directory_path() / "cppdesk_test_card.docx";
+    const Bytes empties = emptyBlocks(6'000'000);
+    const Bytes word = zipOf({ { "word/document.xml", std::string(empties.begin(), empties.end()), 8, 0, 1 } });
+    std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(word.data()), static_cast<std::streamsize>(word.size()));
+    {
+        AskBench s(6047, "", false);   // nothing agreed yet; it reads beside the window
+        TEST_ASSERT(s.click("side_deskpal") && s.click("field_ask_question"));
+        checkEnter(s.b, "What is in it?");
+        TEST_ASSERT(s.b.has("ask_ok"));
+        s.b.app->onFilesDropped({ path.string() }, s.b.app->contentWidth() + 40.0f, 300.0f);
+        s.b.settle();
+        s.b.shell.clock += 1000;
+        TEST_ASSERT(s.b.app->askOwnReadingForTest() && s.click("ask_ok"));
+        TEST_ASSERT(s.ai->asked.empty() && drawsText(s.b.settle(), "Still reading a file"));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
     testSafetyBuildList();
     testSafetyOfficeTime();
+    testSafetyJpegScans();
     testSafetyStopReading();
     testSafetyPdfSize();
     testSafetyPictureSize();
@@ -468,4 +541,5 @@ void testDeskpalSafety() {
     testSafetyOtherAi();
     testSafetyDictation();
     testSafetyFullScreenMic();
+    testSafetyCardWhileReading();
 }

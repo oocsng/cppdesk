@@ -725,6 +725,283 @@ void testCheckTileState() {
     TEST_ASSERT(drawsText(draw(), whole));
 }
 
+// The panel on a session with its picture, for the tests of the large view
+void checkFrame(AskBench& s) {
+    s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal"));
+}
+
+ui::Point checkAt(AskBench& s, float u, float v) {
+    const UiRect r = s.b.app->regionRect("ask_pic_canvas").value_or(UiRect{});
+    return { r.left + u * r.width(), r.top + v * r.height() };
+}
+
+void checkDrag(AskBench& s, bool release = true) {
+    const ui::Point from = checkAt(s, 0.25f, 0.25f), to = checkAt(s, 0.75f, 0.75f);
+    s.b.app->onMouseButton(MouseButtonId::Left, true, from.x, from.y);
+    s.b.moveTo(to.x, to.y);
+    if (release) s.b.app->onMouseButton(MouseButtonId::Left, false, to.x, to.y);
+    s.b.settle();
+}
+
+bool checkGrey(const std::optional<ai::AiPicture>& pic) {
+    if (!pic) return false;
+    std::string why;
+    std::vector<uint8_t> px;
+    const ai::AiPicture p = ai::readPicture(pic->png, 4096, why, &px);
+    const size_t at = (static_cast<size_t>(p.h / 2) * p.w + p.w / 2) * 4;
+    return px.size() > at + 2 && px[at] == ai::kHiddenBgr[0] && px[at + 1] == ai::kHiddenBgr[1] && px[at + 2] == ai::kHiddenBgr[2];
+}
+
+void checkCtrlEnter(AskBench& s) {
+    s.b.shell.held = { VK_CONTROL };
+    s.type("\r");
+    s.b.shell.held.clear();
+}
+
+// A2: what the person sends closes the large picture, and takes what it showed
+void testCheckSendClosesPicture() {
+    for (int kind = 0; kind < 4; ++kind) {   // nothing marked, a spot, a part, a hidden part
+        for (int way = 0; way < 5; ++way) {   // Send, Enter, Ctrl+Enter; Enter and Ctrl+Enter while an answer is written
+            AskBench s(6000 + kind * 5 + way);
+            checkFrame(s);
+            if (way >= 3) TEST_ASSERT(s.ask("first"));
+            if (kind == 2) {
+                TEST_ASSERT(s.click("ask_plus") && s.click("askm_part"));
+                s.b.app->onMouseButton(MouseButtonId::Left, true, 200.0f, 250.0f);
+                s.b.moveTo(500.0f, 450.0f);
+                s.b.app->onMouseButton(MouseButtonId::Left, false, 500.0f, 450.0f);
+                s.b.settle();
+            }
+            TEST_ASSERT(s.click("field_ask_question"));
+            s.type("and this");
+            TEST_ASSERT(s.click("ask_open_picture") && s.b.has("ask_pic_done"));
+            if (kind == 1) TEST_ASSERT(s.click("ask_pic_mark"));
+            if (kind == 1 || kind == 3) checkDrag(s);
+            TEST_ASSERT(s.click("field_ask_question") && s.b.has("ask_pic_done"));
+            if (way == 0) TEST_ASSERT(s.click("ask_send"));
+            else if (way == 1 || way == 3) s.type("\r");
+            else checkCtrlEnter(s);
+            const bool closed = !s.b.has("ask_pic_done");
+            if (!closed) std::cerr << "  got: still open, kind " << kind << " way " << way << "\n";
+            TEST_ASSERT(closed);
+            if (way == 3) s.ai->say("A.", true);
+            if (way == 4) {
+                TEST_ASSERT(s.ai->stopped.size() == 1);
+                s.ai->say("", true, ai::AiFail::Stopped);
+            }
+            s.tick();
+            const size_t want = way >= 3 ? 2 : 1;
+            TEST_ASSERT(s.ai->asked.size() == want);
+            if (s.ai->asked.size() != want) continue;
+            const auto& sent = s.ai->asked.back().turns.back();
+            const bool right = sent.question == "and this" && sent.picture && sent.mark.has_value() == (kind == 1) &&
+                               (kind == 2) == (sent.picture->w < 700) && (kind == 3) == checkGrey(sent.picture);
+            if (!right) std::cerr << "  got: kind " << kind << " way " << way << "\n";
+            TEST_ASSERT(right);
+        }
+    }
+    for (int way = 0; way < 2; ++way) {   // Enter, Ctrl+Enter with a part still being dragged: it goes when that is let go, hidden
+        AskBench s(6030 + way);
+        checkFrame(s);
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("and this");
+        TEST_ASSERT(s.click("ask_open_picture") && s.click("field_ask_question"));
+        checkDrag(s, false);
+        if (way == 0) s.type("\r");
+        else checkCtrlEnter(s);
+        TEST_ASSERT(s.ai->asked.empty() && s.b.has("ask_pic_done"));
+        const ui::Point to = checkAt(s, 0.75f, 0.75f);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, to.x, to.y);
+        s.tick();
+        TEST_ASSERT(!s.b.has("ask_pic_done") && s.ai->asked.size() == 1);
+        if (s.ai->asked.size() == 1) TEST_ASSERT(checkGrey(s.ai->asked.back().turns.back().picture));
+    }
+    {   // it goes away as with Done: still there, on its way back, in the frame after
+        AskBench s(6032);
+        checkFrame(s);
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("and this");
+        TEST_ASSERT(s.click("ask_open_picture") && s.click("field_ask_question"));
+        const float wide = s.b.app->regionRect("ask_pic_canvas").value_or(UiRect{}).width();
+        s.b.shell.held = { VK_RETURN };
+        s.b.app->onText("\r");
+        s.b.shell.held.clear();
+        s.b.app->onKey({ VK_RETURN, 0, false, false });
+        const std::string ops = s.b.frame();
+        bool there = false;
+        for (size_t at = ops.find("drawImage "); at != std::string::npos; at = ops.find("drawImage ", at + 1)) {
+            std::istringstream line(ops.substr(at + 10, 80));
+            float id = 0, l = 0, t = 0, r = 0, b = 0;
+            line >> id >> l >> t >> r >> b;
+            there = there || (l > 800.0f && r - l > wide * 0.5f && r - l < wide + 1.0f);
+        }
+        TEST_ASSERT(wide > 100.0f && there);
+    }
+}
+
+// Waits until the picture of a question has been made
+void checkMade(UiSession& s) {
+    for (int i = 0; i < 300 && s.b.app->askMakingForTest(); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); s.b.app->onTick(); }
+    s.b.app->onTick();
+    s.b.settle();
+}
+
+void checkEnter(UiBench& b, const std::string& text) {
+    b.shell.held = { VK_RETURN };
+    b.app->onText(text + "\r");
+    b.shell.held.clear();
+    b.app->onKey({ VK_RETURN, 0, false, false });
+    b.settle();
+}
+
+void checkMessage(UiBench& b, const std::string& text) {   // the message from that PC
+    TEST_ASSERT(addToAsk(b, "message") && b.click("field_ask_message"));
+    b.app->onText(text);
+    TEST_ASSERT(b.click("field_ask_question"));
+    b.settle();
+}
+
+// A session, so that the picture is made beside the window; hold keeps it from being done
+struct CheckSession : UiSession {
+    FakeAiService* ai;
+    std::atomic<bool> hold{ false };
+    explicit CheckSession(uint64_t instance) : UiSession(instance), ai(giveAi(b)) {
+        ai->setups[0].saved = true;
+        AskBench::sayAll(b);
+        b.net->injectViewerFrameForTest(flat(640, 360, 80, 110, 140), 640, 360);
+        b.app->onFrameReady();
+        b.settle();
+        TEST_ASSERT(b.click("sess_deskpal"));
+        b.settle();
+        TEST_ASSERT(b.click("field_ask_question"));
+        b.app->setAskMakingHookForTest([this] { while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
+    }
+};
+
+// B1: Stop holds the second waiting question, also after the large picture was open
+void testCheckStopHoldsAfterPicture() {
+    CheckSession s(6040);
+    checkEnter(s.b, "first");
+    checkMade(s);
+    checkEnter(s.b, "second");
+    checkEnter(s.b, "third");
+    TEST_ASSERT(s.ai->asked.size() == 1 && s.b.has("queue_edit_1") && s.b.click("ask_open_picture"));
+    s.b.settle();
+    s.ai->say("A.", true);
+    s.b.app->onTick();
+    s.b.settle();
+    TEST_ASSERT(s.ai->asked.size() == 1 && s.b.has("ask_pic_done"));   // nothing that goes by itself closes it
+    s.hold = true;
+    TEST_ASSERT(s.b.click("ask_pic_done"));
+    s.b.app->onTick();
+    s.b.settle();
+    TEST_ASSERT(s.b.app->askMakingForTest() && s.b.click("ask_stop"));
+    s.hold = false;
+    for (int i = 0; i < 20; ++i) { s.b.shell.clock += 1000; std::this_thread::sleep_for(std::chrono::milliseconds(5)); checkMade(s); }
+    TEST_ASSERT(s.ai->asked.size() == 1 && s.b.has("queue_edit_0"));
+}
+
+// B3: a long pasted message comes back whole, after Stop and when somebody connects
+void testCheckLongMessage() {
+    const std::string message(10'000, 'm');
+    for (const bool visitor : { false, true }) {
+        CheckSession s(6041 + visitor);
+        checkMessage(s.b, message);
+        s.hold = true;
+        checkEnter(s.b, "Why?");
+        TEST_ASSERT(s.b.app->askMakingForTest());
+        if (visitor) s.b.app->showGuestForTest("Visitor");
+        else TEST_ASSERT(s.b.click("ask_stop"));
+        s.b.app->onTick();
+        s.b.settle();
+        if (visitor) s.b.app->showGuestForTest("");
+        s.hold = false;
+        checkMade(s);
+        s.b.shell.clock += 1000;
+        TEST_ASSERT(s.ai->asked.empty() && s.b.click("field_ask_question"));
+        checkEnter(s.b, "");
+        checkMade(s);
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.ai->asked.back().turns.back().untrusted.find(message) != std::string::npos);
+    }
+    {   // Edit on a waiting one while something else is typed: its message comes along
+        AskBench s(6049);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("first"));
+        checkMessage(s.b, message);
+        checkEnter(s.b, "second");
+        s.type("typed since");
+        TEST_ASSERT(s.click("queue_edit_0"));
+        s.ai->say("", true, ai::AiFail::Stopped);
+        s.tick();
+        TEST_ASSERT(s.click("field_ask_question"));
+        checkEnter(s.b, "");
+        const bool there = s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().untrusted.find(message) != std::string::npos;
+        TEST_ASSERT(there);
+    }
+    {   // one that waits its turn
+        AskBench s(6043);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("first"));
+        checkMessage(s.b, message);
+        checkEnter(s.b, "second");
+        TEST_ASSERT(s.b.has("queue_edit_0"));
+        s.b.app->showGuestForTest("Visitor");
+        s.tick();
+        s.b.app->showGuestForTest("");
+        s.ai->say("", true, ai::AiFail::Stopped);
+        s.tick();
+        TEST_ASSERT(s.click("field_ask_question"));
+        checkEnter(s.b, "");
+        TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().untrusted.find(message) != std::string::npos);
+    }
+}
+
+// C5: words joined in the box that do not fit are said so
+void testCheckJoinedCut() {
+    const std::string said = "The text was too long. Only its beginning is there.";
+    for (const bool much : { false, true }) {
+        AskBench s(6044 + much, "home_desks");
+        TEST_ASSERT(s.click("side_deskpal") && s.ask("first") && s.click("field_ask_question"));
+        checkEnter(s.b, std::string(much ? 3000 : 1000, 'a'));
+        s.type(std::string(much ? 3000 : 1000, 'b'));
+        s.b.app->showGuestForTest("Visitor");
+        s.tick();
+        s.b.app->showGuestForTest("");
+        TEST_ASSERT(drawsPart(s.tick(), said) == much);
+    }
+}
+
+// C1: "Send now" with five waiting is refused as Enter is. C2: the first line of a waiting card ends in three dots
+void testCheckFullQueue() {
+    AskBench s(6046, "home_desks");
+    TEST_ASSERT(s.click("side_deskpal") && s.ask("first") && s.click("field_ask_question"));
+    std::string words;
+    for (int i = 0; i < 40; ++i) words += "and so on ";
+    checkEnter(s.b, words);
+    const std::string ops = s.b.settle();
+    const size_t at = ops.find("|and so on and so on");
+    TEST_ASSERT(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const std::string line = ops.substr(at + 1, ops.find('\n', at) - at - 1);
+    TEST_ASSERT(line.ends_with("\xE2\x80\xA6") && line.size() < 200);
+    for (int i = 0; i < 4; ++i) checkEnter(s.b, "more " + std::to_string(i));
+    s.type("one too many");
+    checkCtrlEnter(s);
+    TEST_ASSERT(s.ai->stopped.empty() && !s.b.has("queue_edit_5") && drawsText(s.b.settle(), "The queue is full.") && drawsText(s.b.settle(), "one too many"));
+}
+
+// C3: the first line of the Sync drawer wraps where the drawer is narrow
+void testCheckSyncLine() {
+    AskBench s(6048, "session_view");
+    s.b.w = 420.0f;
+    s.b.settle();
+    s.b.app->applySnapshotState("drawer_sync");
+    const std::string ops = s.b.settle();
+    const Said line = saidAt(ops, "Keeps a folder on this desk in sync with one on the remote desk.");
+    TEST_ASSERT(line.found && line.r.height() > 24.0f);
+}
+
 void testDeskpalCheck() {
         testCheckSettingsRoom();
         testCheckCardWidths();
@@ -748,4 +1025,10 @@ void testDeskpalCheck() {
         testCheckTileState();
     testCheckWaitingNotLost();
     testCheckSignNoTabStop();
+    testCheckSendClosesPicture();
+    testCheckStopHoldsAfterPicture();
+    testCheckLongMessage();
+    testCheckJoinedCut();
+    testCheckFullQueue();
+    testCheckSyncLine();
 }
