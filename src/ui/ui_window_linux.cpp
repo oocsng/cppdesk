@@ -7,6 +7,7 @@
 #include "../capture/wayland_helpers.hpp"
 #include "../capture/xlib_threads.hpp"
 #include "../control/input_injector.hpp"
+#include "../control/shell_clipboard.hpp"
 #include "../core/spawn.hpp"
 #include "../net/network_engine.hpp"
 #include "../core/crypto_identity.hpp"
@@ -526,6 +527,35 @@ public:
             runDialog({ "kdialog", "--title", title, "--getopenfilename", ".", filterPattern + "|" + filterName },
                       std::move(chosen));
         }
+    }
+    void chooseOpenFiles(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+                         ChosenPaths chosen) override {
+        std::string patterns = filterPattern;   // both tools want spaces between them
+        std::replace(patterns.begin(), patterns.end(), ';', ' ');
+        const auto split = [chosen = std::move(chosen)](std::optional<std::string> lines) {   // one path on each line
+            std::vector<std::string> paths;
+            for (size_t from = 0; lines && from < lines->size();) {
+                const size_t end = std::min(lines->find('\n', from), lines->size());
+                if (end > from) paths.push_back(lines->substr(from, end - from));
+                from = end + 1;
+            }
+            chosen(std::move(paths));
+        };
+        if (spawn::onPath("zenity")) {
+            runDialog({ "zenity", "--file-selection", "--multiple", "--separator=\n", "--title=" + title,
+                        "--file-filter=" + filterName + " | " + patterns, "--file-filter=All files | *" }, split);
+        } else {
+            runDialog({ "kdialog", "--title", title, "--multiple", "--separate-output", "--getopenfilename", ".",
+                        patterns + "|" + filterName + "\n*|All files" }, split);
+        }
+    }
+    std::vector<std::string> clipboardFiles() override {   // not what CppDesk itself offers from the other computer
+        std::vector<VirtualFileEntry> entries;
+        std::vector<std::wstring> paths;
+        std::vector<std::string> out;
+        if (ShellClipboard::getLocalClipboardFiles(entries, paths))
+            for (const std::wstring& path : paths) out.push_back(std::filesystem::path(path).string());
+        return out;
     }
     void chooseFolder(const std::string& title, ChosenPath chosen) override {
         if (spawn::onPath("zenity")) {

@@ -191,8 +191,8 @@ void testReadPicture() {
     TEST_ASSERT(!ai::readPicture(tail, 1568, why).png.empty());
 
     // Only by its first bytes
-    TEST_ASSERT(refused({}, kNot) && refused({ 'G', 'I', 'F', '8', '9', 'a' }, kNot) && refused(Bytes(5000, 'x'), kNot));
-    TEST_ASSERT(refused({ 0xFF, 0xD8, 0xFF }, kBroken) && refused({ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }, kBroken));
+    TEST_ASSERT(refused({}, kNot) && refused(Bytes(5000, 'x'), kNot));
+    TEST_ASSERT(refused({ 'G', 'I', 'F', '8', '9', 'a' }, kBroken) && refused({ 0xFF, 0xD8, 0xFF }, kBroken) && refused({ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' }, kBroken));
 
     // Looked at in the header, before anything is made for it
     const int before = g_oversizedAllocs.load();

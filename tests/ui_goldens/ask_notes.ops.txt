@@ -48,7 +48,7 @@ fillRoundRect 896.00 0.00 897.00 800.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 910.00 7.00 972.00 37.00 Body CC c0.35,0.35,0.36,1.00 |OpenAI
 strokePath M1247.00,18.00 L1255.00,26.00 M1255.00,18.00 L1247.00,26.00 c0.35,0.35,0.36,1.00 w1.50
 drawText 920.00 516.85 1256.00 536.85 BodyBold LC c0.11,0.11,0.12,1.00 |Before you send
-drawText 920.00 544.85 1256.00 594.85 Tooltip LT c0.11,0.11,0.12,1.00 |Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse.
+drawText 920.00 544.85 1256.00 594.85 Tooltip LT c0.11,0.11,0.12,1.00 |Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse. The files you add go to OpenAI.
 drawText 920.00 602.85 1256.00 636.85 Tooltip LT c0.11,0.11,0.12,1.00 |Ask the person before you send it. Do not send health data or anything about children.
 fillRoundRect 1164.00 644.85 1256.00 676.85 r8.00 c0.77,0.33,0.18,0.12
 drawText 1164.00 644.85 1256.00 676.85 Small CC c0.66,0.26,0.12,1.00 |OK, send

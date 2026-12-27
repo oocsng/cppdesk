@@ -9016,6 +9016,15 @@ void AppUi::onCharInput(char16_t ch) {
                 return;
             }
         }
+        if (focusedField_ == FocusedField::AiQuestion && askTyping()) {   // files copied in the file manager go in as files
+            const std::vector<std::string> files = shell_->clipboardFiles();
+            if (!files.empty()) {
+                const uint32_t key = panelKey();
+                askTalk(key).ownSay.clear();
+                for (const std::string& file : files) addOwnPictureFile(key, file);
+                return;
+            }
+        }
         std::string clip = ClipboardManager::getClipboardUtf8();
         if (isTotp) {
             for (char c : clip) {
@@ -11193,6 +11202,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "deskpal_home", "deskpal_home_dark", "deskpal_home_ready", "deskpal_home_ready_dark", "deskpal_session", "deskpal_session_dark",
              "deskpal_menu_maker", "deskpal_menu_maker_dark", "deskpal_menu_plus", "deskpal_menu_plus_dark", "deskpal_menu_model", "deskpal_menu_model_dark",
              "deskpal_queue", "deskpal_queue_dark", "deskpal_own_pictures", "deskpal_own_pictures_dark",
+             "deskpal_files", "deskpal_files_dark", "deskpal_files_sent", "deskpal_files_sent_dark", "deskpal_files_narrow", "deskpal_files_narrow_dark",
              "deskpal_large_view", "deskpal_large_view_dark", "deskpal_next_questions", "deskpal_next_questions_dark",
              "deskpal_one_ai", "deskpal_one_ai_dark",
              "deskpal_point", "deskpal_point_dark", "deskpal_mark_spot", "deskpal_mark_spot_dark",

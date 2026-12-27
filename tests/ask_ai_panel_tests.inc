@@ -189,10 +189,10 @@ void testAskButton() {
 
 void testAskFirstTime() {
     const struct { Maker maker; Way way; const char* line; } ways[] = {
-        { Maker::OpenAI, Way::Key, "Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse." },
-        { Maker::Claude, Way::Key, "Sent to Anthropic with your key. Not used for training by default. Usually deleted within 30 days, longer if flagged." },
-        { Maker::OpenAI, Way::Account, "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan." },
-        { Maker::Claude, Way::Account, "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years." } };
+        { Maker::OpenAI, Way::Key, "Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse. The files you add go to OpenAI." },
+        { Maker::Claude, Way::Key, "Sent to Anthropic with your key. Not used for training by default. Usually deleted within 30 days, longer if flagged. The files you add go to Anthropic." },
+        { Maker::OpenAI, Way::Account, "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan. The files you add go to OpenAI." },
+        { Maker::Claude, Way::Account, "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years. The files you add go to Anthropic." } };
     AskBench s(5703, "session_view", false);
     s.ai->offered = true;
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;

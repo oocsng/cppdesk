@@ -881,7 +881,7 @@ void testDeskpalBoxOwnPictures() {
         AskBench h(5832, "home_desks");
         TEST_ASSERT(h.click("side_deskpal") && h.b.has("ask_plus"));
         h.b.shell.pickPath = good1;
-        TEST_ASSERT(h.click("ask_plus") && drawsText(h.b.settle(), "A picture from this PC") && h.click("askm_own"));
+        TEST_ASSERT(h.click("ask_plus") && drawsText(h.b.settle(), "Files or pictures") && h.click("askm_own"));
         TEST_ASSERT(h.b.has("ask_drop_own_0"));
         TEST_ASSERT(h.click("ask_drop_own_0") && !h.b.has("ask_drop_own_0"));
 
@@ -893,12 +893,14 @@ void testDeskpalBoxOwnPictures() {
         TEST_ASSERT(h.ask("Four pics") && h.ai->asked.size() == 1 && h.ai->asked[0].turns[0].own.size() == 4);
         h.answer("Got four.");
 
-        // Bad drops: folder, 0-byte file, renamed text file -> readPicture error in panel, no preview added
-        for (const std::string& bad : { subDir.string(), emptyFile, renamedTxt }) {
+        // Bad drops: folder and 0-byte file are refused in words; what reads as text is text, whatever its name says
+        for (const auto& [bad, words] : { std::pair{ subDir.string(), "subdir cannot be added." }, std::pair{ emptyFile, "empty.png is empty." } }) {
             h.b.app->onFilesDropped({ bad }, h.b.app->contentWidth() + 40.0f, 300.0f);
             const std::string badOps = h.b.settle();
-            TEST_ASSERT(!h.b.has("ask_drop_own_0") && drawsText(badOps, "This is not a PNG or JPEG picture."));
+            TEST_ASSERT(!h.b.has("ask_drop_own_0") && badOps.find(words) != std::string::npos);
         }
+        h.b.app->onFilesDropped({ renamedTxt }, h.b.app->contentWidth() + 40.0f, 300.0f);
+        TEST_ASSERT(drawsText(h.b.settle(), "fake.png") && h.click("ask_drop_own_0") && !h.b.has("ask_drop_own_0"));
     }
 
     // 2. Paste: text on clipboard wins over a picture; empty text pastes the picture
@@ -1432,7 +1434,8 @@ void testDeskpalBoxDeferredWidth() {
 // Box 13: new snapshot states (light & dark), 900x600 largest text, keyboard alone, reduced motion
 void testDeskpalBoxSnapshotsAndFits() {
     const auto names = AppUi::snapshotStateNames();
-    const char* const added[] = { "deskpal_queue", "deskpal_own_pictures", "deskpal_large_view", "deskpal_next_questions", "deskpal_menu_model", "deskpal_one_ai" };
+    const char* const added[] = { "deskpal_queue", "deskpal_own_pictures", "deskpal_large_view", "deskpal_next_questions", "deskpal_menu_model", "deskpal_one_ai",
+                                  "deskpal_files", "deskpal_files_sent", "deskpal_files_narrow" };
     for (const char* base : added) {
         for (const std::string name : { std::string(base), std::string(base) + "_dark" }) {
             TEST_ASSERT(std::find(names.begin(), names.end(), name) != names.end());
@@ -1441,6 +1444,9 @@ void testDeskpalBoxSnapshotsAndFits() {
             TEST_ASSERT(b.app->panelOpen());
             if (std::string(base) == "deskpal_queue") TEST_ASSERT(b.has("queue_now_0") && b.has("queue_now_1") && b.has("ask_stop"));
             else if (std::string(base) == "deskpal_own_pictures") TEST_ASSERT(b.has("ask_drop_own_0") && drawsText(ops, "Reading"));
+            else if (std::string(base) == "deskpal_files") TEST_ASSERT(b.has("ask_drop_own_6") && drawsText(ops, "router-manual.pdf"));
+            else if (std::string(base) == "deskpal_files_sent") TEST_ASSERT(!b.has("ask_drop_own_0") && drawsText(ops, "Only the beginning"));
+            else if (std::string(base) == "deskpal_files_narrow") TEST_ASSERT(b.has("ask_drop_own_0") && b.has("ask_drop_own_6"));
             else if (std::string(base) == "deskpal_large_view") TEST_ASSERT(b.has("ask_pic_hide") && b.has("ask_pic_undo") && b.has("ask_pic_done") && drawsText(ops, "Hidden"));
             else if (std::string(base) == "deskpal_next_questions") TEST_ASSERT(b.has("ask_next_0") && b.has("ask_next_1"));
             else if (std::string(base) == "deskpal_menu_model") TEST_ASSERT(b.has("askm_effort_low") && b.has("askm_effort_max"));
@@ -1462,7 +1468,7 @@ void testDeskpalBoxSnapshotsAndFits() {
                 if (c.id == "askm_menu_absorb") {
                     TEST_ASSERT(c.rect.left >= 0.0f && c.rect.top >= minMenuTop && c.rect.right <= 900.0f && c.rect.bottom <= 600.0f);
                 }
-                if (c.id.starts_with("queue_") || c.id.starts_with("ask_pic_") || c.id.starts_with("ask_next_") || c.id.starts_with("ai_switch_")) {
+                if (c.id.starts_with("queue_") || c.id.starts_with("ask_pic_") || c.id.starts_with("ask_next_") || c.id.starts_with("ai_switch_") || c.id.starts_with("ask_drop_own_") || c.id == "ask_send") {
                     if (c.rect.right < 0.0f) continue;   // scrolled out of view in talk
                     TEST_ASSERT(c.rect.left >= 0.0f && c.rect.top >= 0.0f && c.rect.right <= 900.0f && c.rect.bottom <= 600.0f);
                 }

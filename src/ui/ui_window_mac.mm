@@ -11,6 +11,7 @@
 #include "../control/input_injector.hpp"
 #include "../control/mac_permissions.hpp"
 #include "../control/shortcut_manager.hpp"
+#include "../control/shell_clipboard.hpp"
 #include "../core/crypto_identity.hpp"
 #include "../net/network_engine.hpp"
 
@@ -544,6 +545,42 @@ public:
 #pragma clang diagnostic pop
             runPanel(panel, std::move(chosen));
         }
+    }
+    void chooseOpenFiles(const std::string& title, const std::string& /*filterName*/, const std::string& /*filterPattern*/,
+                         ChosenPaths chosen) override {   // no types are set: every kind can be seen, and what is not taken says so
+        @autoreleasepool {
+            if (!live()) {
+                chosen({});
+                return;
+            }
+            NSOpenPanel* panel = [NSOpenPanel openPanel];
+            panel.title = toNs(title);
+            panel.canChooseFiles = YES;
+            panel.canChooseDirectories = NO;
+            panel.allowsMultipleSelection = YES;
+            std::shared_ptr<CppDeskWindowMacImpl::LiveToken> token = w_->liveToken;
+            [panel beginSheetModalForWindow:w_->window
+                          completionHandler:^(NSModalResponse result) {
+                              std::vector<std::string> paths;
+                              if (result == NSModalResponseOK) for (NSURL* url in panel.URLs) paths.push_back(fromNs(url.path));
+                              CppDeskWindowMacImpl* w = nullptr;
+                              {
+                                  std::lock_guard<std::mutex> alive(token->m);
+                                  w = token->w;
+                                  if (!w || w->closed || !w->app) return;
+                              }
+                              chosen(paths);
+                              w->invalidate();
+                          }];
+        }
+    }
+    std::vector<std::string> clipboardFiles() override {   // not what CppDesk itself offers from the other computer
+        std::vector<VirtualFileEntry> entries;
+        std::vector<std::wstring> paths;
+        std::vector<std::string> out;
+        if (ShellClipboard::getLocalClipboardFiles(entries, paths))
+            for (const std::wstring& path : paths) out.push_back(std::filesystem::path(path).string());
+        return out;
     }
     void chooseFolder(const std::string& title, ChosenPath chosen) override {
         @autoreleasepool {

@@ -3,6 +3,7 @@
 #include "recording_canvas.hpp"
 #include "widen.hpp"
 #include "../capture/screen_capture.hpp"
+#include "../control/shell_clipboard.hpp"
 #include <gdiplus.h>
 
 #include <windowsx.h>
@@ -124,14 +125,27 @@ public:
     // The Windows dialogs are modal but keep painting the window, so they answer before returning.
     void chooseOpenFile(const std::string& title, const std::string& filterName, const std::string& filterPattern,
                         ChosenPath chosen) override {
-        chosen(openFileDialog(title, filterName, filterPattern));
+        const std::vector<std::string> paths = openFileDialog(title, filterName + " (" + filterPattern + ")", filterPattern, false);
+        chosen(paths.empty() ? std::nullopt : std::optional<std::string>(paths.front()));
+    }
+    void chooseOpenFiles(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+                         ChosenPaths chosen) override {
+        chosen(openFileDialog(title, filterName, filterPattern, true));   // too many patterns to show in the name
+    }
+    std::vector<std::string> clipboardFiles() override {   // CF_HDROP only: what CppDesk offers from the other computer is not that
+        std::vector<VirtualFileEntry> entries;
+        std::vector<std::wstring> paths;
+        std::vector<std::string> out;
+        if (ShellClipboard::getLocalClipboardFiles(entries, paths))
+            for (const std::wstring& path : paths) out.push_back(wideToUtf8(path.c_str()));
+        return out;
     }
     void chooseFolder(const std::string& title, ChosenPath chosen) override { chosen(folderDialog(title)); }
 
-    std::optional<std::string> openFileDialog(const std::string& title, const std::string& filterName,
-                                              const std::string& filterPattern) {
+    std::vector<std::string> openFileDialog(const std::string& title, const std::string& filterLabel,
+                                            const std::string& filterPattern, bool many) {
         std::wstring wTitle = utf8ToWide(title);
-        std::wstring filter = utf8ToWide(filterName + " (" + filterPattern + ")");
+        std::wstring filter = utf8ToWide(filterLabel);
         filter.push_back(L'\0');
         filter += utf8ToWide(filterPattern);
         filter.push_back(L'\0');
@@ -139,18 +153,24 @@ public:
         filter.push_back(L'\0');
         filter += L"*.*";
         filter.push_back(L'\0');
-        wchar_t file[MAX_PATH] = L"";
+        std::vector<wchar_t> file(many ? 32768 : MAX_PATH, L'\0');
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = w_.hwnd_;
-        ofn.lpstrFile = file;
-        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrFile = file.data();
+        ofn.nMaxFile = static_cast<DWORD>(file.size());
         ofn.lpstrFilter = filter.c_str();
         ofn.nFilterIndex = 1;
         ofn.lpstrTitle = wTitle.c_str();
-        ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-        if (!GetOpenFileNameW(&ofn)) return std::nullopt;
-        return wideToUtf8(file);
+        ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | (many ? OFN_ALLOWMULTISELECT | OFN_EXPLORER : 0);
+        std::vector<std::string> out;
+        if (!GetOpenFileNameW(&ofn)) return out;
+        // Several: the folder, then each name, each ended by a zero; one: its whole path
+        const std::wstring first = file.data();
+        const wchar_t* name = many ? file.data() + first.size() + 1 : L"";
+        if (*name == L'\0') out.push_back(wideToUtf8(first.c_str()));
+        for (; *name; name += wcslen(name) + 1) out.push_back(wideToUtf8((first + L"\\" + name).c_str()));
+        return out;
     }
 
     std::optional<std::string> folderDialog(const std::string& title) {

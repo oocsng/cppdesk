@@ -264,9 +264,102 @@ void testAttachFuzzWrapper() {
     TEST_ASSERT(got.fail == ai::OfficeFail::None && got.text == "reached\n");
 }
 
+// The panel: every kind goes in, a refused one says what works, and the chips stay usable
+void testAttachUi() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "cppdesk_test_attach";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "folder", ec);
+    const auto put = [&](const std::string& name, const Bytes& bytes) {
+        std::ofstream(dir / name, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return (dir / name).string();
+    };
+    const auto png = ai::makePicture(Bytes(120 * 80 * 4, 200).data(), 120, 80, { 0, 0, 1, 1 }, 120).png;
+    Bytes pdfBytes = bytesOf("%PDF-1.4\n");
+    pdfBytes.resize(1'200'000, ' ');
+    const std::string notes = put("notes.txt", bytesOf("twelve bytes")), report = put("report.pdf", pdfBytes), photo = put("photo.png", png),
+                      zip = put("files.zip", zipOf({ { "a.txt", "x" } })), keyed = put("env.txt", bytesOf("sk-ant-" "api03-abcdefghijklmnopqrstuvwxyz0123456789"));
+
+    {   // "+": several at once; chips; what is sent; the talk; the queue and Edit
+        AskBench h(5861, "home_desks");
+        TEST_ASSERT(h.click("side_deskpal") && h.b.has("ask_plus"));
+        h.b.shell.pickPaths = { notes, report, photo };
+        TEST_ASSERT(h.click("ask_plus") && drawsText(h.b.settle(), "Files or pictures") && h.click("askm_own"));
+        std::string ops = h.b.settle();
+        TEST_ASSERT(h.b.has("ask_drop_own_0") && h.b.has("ask_drop_own_1") && h.b.has("ask_drop_own_2") && !h.b.has("ask_drop_own_3"));
+        TEST_ASSERT(drawsText(ops, "notes.txt") && drawsText(ops, "Text, 12 bytes") && drawsText(ops, "report.pdf") && drawsText(ops, "PDF, 1.2 MB"));
+        TEST_ASSERT(h.ask("What is in them?") && h.ai->asked.size() == 1);
+        const ai::AiTurn& sent = h.ai->asked.back().turns.back();
+        TEST_ASSERT(sent.own.size() == 1 && sent.files.size() == 2 && sent.files[0].name == "notes.txt" && sent.files[0].text == "twelve bytes" && sent.files[1].pdf && sent.files[1].pdf->size() == pdfBytes.size());
+        ops = h.b.settle();
+        TEST_ASSERT(drawsText(ops, "notes.txt") && drawsText(ops, "PDF, 1.2 MB") && !h.b.has("ask_drop_own_0"));
+        // While it is answered, the next question waits with its file
+        h.b.app->onFilesDropped({ notes }, h.b.app->contentWidth() + 40.0f, 300.0f);
+        h.b.settle();
+        TEST_ASSERT(h.click("field_ask_question"));
+        h.type("And this one?\r");
+        TEST_ASSERT(h.b.has("queue_edit_0") && drawsText(h.b.settle(), "Next in queue, 1 attachment"));
+        TEST_ASSERT(h.click("queue_edit_0") && h.b.has("ask_drop_own_0"));
+        h.answer("Done.");
+        // A newer question without files: the older ones go again from the talk; with files of its own, only those
+        TEST_ASSERT(h.ask("Again?") && h.ai->asked.back().turns.back().files.size() == 1);
+        TEST_ASSERT(h.ai->asked.back().turns.front().files.empty() && has(h.ai->asked.back().turns.front().question, "[earlier file]"));
+    }
+    {   // Refused ones say what works; a renamed text file is a text file; keys are taken out
+        AskBench h(5862, "home_desks");
+        TEST_ASSERT(h.click("side_deskpal"));
+        const auto drop = [&](const std::vector<std::string>& paths) {
+            h.b.app->onFilesDropped(paths, h.b.app->contentWidth() + 40.0f, 300.0f);
+            return h.b.settle();
+        };
+        std::string ops = drop({ zip });
+        TEST_ASSERT(!h.b.has("ask_drop_own_0") && has(ops, "files.zip cannot be added."));
+        ops = drop({ (dir / "folder").string() });
+        TEST_ASSERT(!h.b.has("ask_drop_own_0") && has(ops, "folder cannot be added."));
+        ops = drop({ keyed });
+        TEST_ASSERT(h.b.has("ask_drop_own_0") && drawsText(ops, "A key was taken out of the text."));
+        TEST_ASSERT(h.click("ask_drop_own_0") && !h.b.has("ask_drop_own_0"));
+        // Copied files are pasted as files, and the clipboard itself is not touched
+        TEST_ASSERT(h.click("field_ask_question"));
+        h.b.shell.clipFiles = { notes, report };
+        h.type("\x16");
+        TEST_ASSERT(h.b.has("ask_drop_own_1") && !h.b.has("ask_drop_own_2"));
+        // At most 10, of them at most 4 pictures
+        ops = drop({ photo, photo, photo, photo, photo });
+        TEST_ASSERT(h.b.has("ask_drop_own_5") && !h.b.has("ask_drop_own_6") && has(ops, "At most 4 pictures."));
+        ops = drop({ notes, notes, notes, notes, notes });
+        TEST_ASSERT(has(ops, "At most 10 attachments."));
+    }
+    {   // Narrow panel: the chips wrap into rows that scroll, and Tab reaches every cross
+        AskBench h(5863, "home_desks");
+        AppSettings s = h.b.id.settings();
+        s.deskpalPanelWidth = 320;
+        h.b.id.updateSettings(s);
+        TEST_ASSERT(h.click("side_deskpal"));
+        h.b.app->onFilesDropped(std::vector<std::string>(10, notes), h.b.app->contentWidth() + 40.0f, 300.0f);
+        h.b.settle();
+        TEST_ASSERT(h.click("field_ask_question"));
+        std::set<std::string> reached;
+        for (int i = 0; i < 40; ++i) {
+            h.b.app->onKey({ VK_TAB, 0, true, false });
+            h.b.app->onKey({ VK_TAB, 0, false, false });
+            const std::string ops = h.b.settle();
+            for (int n = 0; n < 10; ++n) {   // drawn in view, not only known to Tab
+                const auto r = h.b.app->regionRect("ask_drop_own_" + std::to_string(n));
+                if (r && r->left >= 0.0f) reached.insert(std::to_string(n));
+            }
+        }
+        if (reached.size() != 10) for (const std::string& n : reached) std::cerr << "  got: reached " << n << "\n";
+        TEST_ASSERT(reached.size() == 10);
+    }
+    fs::remove_all(dir, ec);
+}
+
 void testDeskpalFiles() {
     testAttachFuzzWrapper();
     testAttachSending();
+    testAttachUi();
     testAttachInflate();
     testAttachOffice();
     testAttachBadZips();

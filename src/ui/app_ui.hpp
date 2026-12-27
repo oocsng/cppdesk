@@ -1137,6 +1137,10 @@ private:
         ai::AiPicture        pic;
         std::vector<uint8_t> small;
         int                  smallW = 0, smallH = 0;
+        ai::AiFile           file{ ai::FileKind::Picture };   // not a picture: its name and what goes to the AI
+        size_t               size = 0, chars = 0;             // of the file; of its text
+        bool                 cut = false, keyOut = false;     // only the beginning of its text goes; a key was taken out
+        bool picture() const { return file.kind == ai::FileKind::Picture; }
     };
     struct AskOwnRead {
         uint64_t talk = 0;
@@ -1156,7 +1160,6 @@ private:
         int         picW = 0, picH = 0;
         std::optional<std::pair<int, int>> mouse;        // in pixels of shot.pic
         std::vector<AskOwnPic> own;
-        size_t      ownCount = 0;
         bool        unfinished = false;
         uint32_t    no = 0;                              // in its talk, from 1
         std::optional<AskPoint> point;                   // one place named by the AI, on this side only
@@ -1189,7 +1192,9 @@ private:
         AskShot              shot;                       // a chosen part or prepared picture
         AskShot              lastShot;                   // the last packed whole screen, for the small preview
         std::vector<AskOwnPic> own;                      // pictures from this PC attached to the draft
-        std::string          ownSay;                     // why an own picture was refused, or "At most 4 pictures."
+        std::string          ownSay;                     // why a picture or file was refused, or "At most 4 pictures."
+        int                  ownTop = 0, ownRows = 0, ownShown = 0;   // the rows of attachments in the box, when they scroll
+        UiRect               ownArea{};
         std::deque<AskQueued> queue;                     // up to 5 questions queued while an answer runs
         std::optional<AskQueued> sendNow;                // waiting for the running answer to stop, then goes at once
         bool                 queueFull = false;          // "The queue is full."
@@ -1313,7 +1318,10 @@ private:
     void openOwnPictureDialog();
     void addOwnPictureFile(uint32_t key, const std::string& path);
     void addOwnPictureClipboard(uint32_t key);
+    static std::pair<AskOwnPic, std::string> readOwnFile(const std::string& path, uint32_t no, size_t maxPdf);
+    void startOwnRead(AskTalk& t, AskOwnPic slot, bool fromClipboard, std::function<std::pair<AskOwnPic, std::string>()> read);
     void askOwnPictureRead();
+    void drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip);
     const ui::ImageId* askSmallOwn(const AskOwnPic& o);
     void askTextOnly();
     std::vector<uint8_t> askSample(const UiRect& part) const;

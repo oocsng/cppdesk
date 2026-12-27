@@ -327,7 +327,7 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
             }, {}, t.messageOpen });
             items.push_back({ "askm_details", "Its system, memory, disk and uptime", false, [this]() { askDetails(!panelTalk().details); }, {}, t.details });
         }
-        items.push_back({ "askm_own", "A picture from this PC", false, [this]() { openOwnPictureDialog(); } });
+        items.push_back({ "askm_own", "Files or pictures", false, [this]() { openOwnPictureDialog(); } });
     } else {
         const auto field = askModelField();
         const std::string chosen = ai_->choice().*field;

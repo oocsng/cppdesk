@@ -72,6 +72,13 @@ public:
     using ChosenPath = std::function<void(std::optional<std::string>)>;
     virtual void chooseOpenFile(const std::string& title, const std::string& filterName,
                                 const std::string& filterPattern, ChosenPath chosen) = 0;
+    // Several files at once, several patterns in filterPattern (';' between them); nothing when cancelled
+    using ChosenPaths = std::function<void(std::vector<std::string>)>;
+    virtual void chooseOpenFiles(const std::string& title, const std::string& filterName, const std::string& filterPattern, ChosenPaths chosen) {
+        chooseOpenFile(title, filterName, filterPattern, [chosen](std::optional<std::string> path) { if (path) chosen({ *path }); });
+    }
+    // Files of this PC copied in its file manager, as paths; files the other computer offers are not among them
+    virtual std::vector<std::string> clipboardFiles() { return {}; }
     virtual void chooseFolder(const std::string& title, ChosenPath chosen) = 0;
     virtual void openUrl(const std::string& url) = 0;
     virtual void openFolder(const std::filesystem::path& folder) = 0;   // in the system's file manager

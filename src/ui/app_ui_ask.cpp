@@ -5,6 +5,7 @@
 #include "text_input.hpp"
 #include "theme.hpp"
 #include "vk_codes.hpp"
+#include "../ai/attach.hpp"
 #include "../ai/json_text.hpp"
 #include "../ai/picture.hpp"
 #include "../core/profile.hpp"
@@ -30,15 +31,30 @@ const char* const kSpeechOff = "Voice typing is switched off in the Windows sett
 const char* noteFor(ai::Maker maker, ai::Way way) {
     if (way == ai::Way::Key) {
         return maker == ai::Maker::OpenAI
-            ? "Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse."
-            : "Sent to Anthropic with your key. Not used for training by default. Usually deleted within 30 days, longer if flagged.";
+            ? "Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse. The files you add go to OpenAI."
+            : "Sent to Anthropic with your key. Not used for training by default. Usually deleted within 30 days, longer if flagged. The files you add go to Anthropic.";
     }
     return maker == ai::Maker::OpenAI
-        ? "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan."
-        : "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years.";
+        ? "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan. The files you add go to OpenAI."
+        : "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years. The files you add go to Anthropic.";
 }
 
 bool blank(const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; }
+
+// How many characters of each file go, when the text of a question's files is too long together; true per file that loses some
+template <class Files>
+std::vector<bool> onlyBeginning(const Files& own) {
+    std::vector<size_t> chars;
+    for (const auto& o : own) chars.push_back(o.chars);
+    const std::vector<size_t> shares = ai::textShares(chars);
+    std::vector<bool> out;
+    size_t i = 0;
+    for (const auto& o : own) {
+        out.push_back(o.cut || shares[i] < chars[i]);
+        ++i;
+    }
+    return out;
+}
 
 bool takeKeysOut(std::string& s) {
     std::string clean = withoutKeys(s);
@@ -321,7 +337,11 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     if (p.mark && takeKeysOut(p.mark->note)) t.keyOut = p.keyOut = true;
     p.own = std::move(q.own);
 
-    const size_t maxBytes = ai::maxPictureBytes(ai_->maker(), ai_->way());
+    // Pictures are made smaller to fit beside the files; files that are too big by themselves are refused by the service, in words
+    const size_t allBytes = ai::maxPictureBytes(ai_->maker(), ai_->way());
+    size_t fileBytes = 0;
+    for (const AskOwnPic& o : p.own) fileBytes += (o.file.pdf ? o.file.pdf->size() : 0) + o.file.text.size() * 3 / 4;
+    const size_t maxBytes = fileBytes < allBytes ? allBytes - fileBytes : allBytes;
     auto finishOrShrink = [&](AskShot readyShot) {
         size_t bytes = readyShot.pic.png.size();
         for (const AskOwnPic& o : p.own) bytes += o.pic.png.size();
@@ -459,7 +479,6 @@ void AppUi::sendNowFromQueue(uint32_t key, size_t index) {
             ut.message = std::move(old.message);
             ut.details = std::move(old.details);
             ut.own = std::move(old.own);
-            ut.ownCount = ut.own.size();
             ut.unfinished = true;
             ut.no = ++t.asked;
             t.turns.push_back(std::move(ut));
@@ -506,7 +525,6 @@ void AppUi::sendNowFromBox(uint32_t key) {
             ut.message = std::move(old.message);
             ut.details = std::move(old.details);
             ut.own = std::move(old.own);
-            ut.ownCount = ut.own.size();
             ut.unfinished = true;
             ut.no = ++t.asked;
             t.turns.push_back(std::move(ut));
@@ -542,7 +560,9 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
         textinput::appendUtf8Text(t.question, combined, kMaxQuestion, true);
     }
     for (AskOwnPic& o : q.own) {
-        if (t.own.size() < ai::kMaxOwnPictures) t.own.push_back(std::move(o));
+        if (t.own.size() >= ai::kMaxAttachments) t.ownSay = "At most 10 attachments.";
+        else if (o.picture() && static_cast<size_t>(std::count_if(t.own.begin(), t.own.end(), [](const AskOwnPic& a) { return a.picture(); })) >= ai::kMaxOwnPictures) t.ownSay = "At most 4 pictures.";
+        else t.own.push_back(std::move(o));
     }
     focusPanel();
     shell_->invalidate();
@@ -598,7 +618,8 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         turn.picW = turn.shot.pic.w;
         turn.picH = turn.shot.pic.h;
         turn.own = std::move(p.own);
-        turn.ownCount = turn.own.size();
+        const std::vector<bool> cut = onlyBeginning(turn.own);
+        for (size_t i = 0; i < turn.own.size(); ++i) turn.own[i].cut = cut[i];
         if (!turn.shot.pic.png.empty() && p.mouseNorm) {
             const float pw = std::max(1.0e-6f, turn.shot.part.right - turn.shot.part.left);
             const float ph = std::max(1.0e-6f, turn.shot.part.bottom - turn.shot.part.top);
@@ -640,7 +661,12 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
     turn.no = ++t.asked;
     for (AskTurn& old : t.turns) old.mark.reset();   // a marked spot goes with the next question only
     if (!turn.shot.pic.png.empty()) for (AskTurn& old : t.turns) old.shot.pic = {};   // only the newest picture goes again; the small one stays to be seen
-    if (!turn.own.empty()) for (AskTurn& old : t.turns) for (AskOwnPic& o : old.own) o.pic = {};   // only the newest own pictures go again
+    // Only the newest own pictures and files go again; what their chips show stays
+    if (!turn.own.empty()) for (AskTurn& old : t.turns) for (AskOwnPic& o : old.own) {
+        o.pic = {};
+        o.file.text = {};
+        o.file.pdf.reset();
+    }
     t.turns.push_back(std::move(turn));
     if (t.turns.size() > kMaxAskTurns) t.turns.erase(t.turns.begin());
 
@@ -661,14 +687,14 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         } else if (from.picW > 0) {
             to.question += "\n[earlier picture]";
         }
-        bool anyOwn = false;
+        bool pictures = false, files = false;   // were there, and do not go any more
         for (const AskOwnPic& o : from.own) {
-            if (!o.pic.png.empty()) {
-                to.own.push_back(o.pic);
-                anyOwn = true;
-            }
+            if (!o.pic.png.empty()) to.own.push_back(o.pic);
+            else if (o.file.pdf || !o.file.text.empty()) to.files.push_back(o.file);
+            else (o.picture() ? pictures : files) = true;
         }
-        if (!anyOwn && from.ownCount > 0) to.question += "\n[earlier picture]";
+        if (pictures) to.question += "\n[earlier picture]";
+        if (files) to.question += "\n[earlier file]";
         ask.turns.push_back(std::move(to));
     }
     if (!ai_->ask(std::move(ask))) {
@@ -987,7 +1013,7 @@ bool AppUi::askKey(uint16_t vk) {
     } else {
         askTab_ = next->id;
         focusedField_ = FocusedField::None;
-        if (next->rect.right < 0.0f) {   // out of view
+        if (next->rect.right < 0.0f && !next->id.starts_with("ask_drop_own_")) {   // out of view; the box scrolls its own as it draws
             t.scroll += next->rect.top < t.viewTop ? next->rect.top - t.viewTop - 8.0f : next->rect.bottom - t.viewTop - t.viewH + 8.0f;
             t.scroll = std::clamp(t.scroll, 0.0f, t.maxScroll);
             t.follow = false;
@@ -1001,6 +1027,11 @@ void AppUi::askWheel(int delta) {
     const auto at = askTalks_.find(panelKey());
     if (at == askTalks_.end()) return;
     AskTalk& t = at->second;
+    if (t.ownRows > t.ownShown && t.ownArea.contains(mouseX_, mouseY_)) {
+        t.ownTop = std::clamp(t.ownTop + (delta < 0 ? 1 : -1), 0, t.ownRows - t.ownShown);
+        shell_->invalidate();
+        return;
+    }
     t.scroll = std::clamp(t.scroll - static_cast<float>(delta) / 120.0f * 48.0f, 0.0f, t.maxScroll);
     t.follow = false;
     shell_->invalidate();
@@ -1138,52 +1169,53 @@ void AppUi::askTextOnly() {
 
 void AppUi::openOwnPictureDialog() {
     const uint32_t key = panelKey();
-    shell_->chooseOpenFile("Choose a picture", "PNG and JPEG pictures", "*.png;*.jpg;*.jpeg", [this, key](std::optional<std::string> path) {
-        if (!path || askLocked()) return;
-        askTalk(key).ownSay.clear();
-        addOwnPictureFile(key, *path);
-    });
+    shell_->chooseOpenFiles("Choose files or pictures", "Files and pictures",
+        "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.pdf;*.docx;*.xlsx;*.pptx;*.txt;*.md;*.csv;*.json;*.log;*.ini;*.xml;*.html;*.yml;*.yaml;*.toml;"
+        "*.c;*.cpp;*.h;*.hpp;*.cs;*.java;*.js;*.ts;*.py;*.go;*.rs;*.php;*.rb;*.sh;*.ps1;*.bat;*.css;*.sql", [this, key](std::vector<std::string> paths) {
+            if (paths.empty() || askLocked()) return;
+            askTalk(key).ownSay.clear();
+            for (const std::string& path : paths) addOwnPictureFile(key, path);
+        });
 }
 
-void AppUi::addOwnPictureFile(uint32_t key, const std::string& path) {
-    AskTalk& t = askTalk(key);
-    if (t.own.size() >= ai::kMaxOwnPictures) {
-        t.ownSay = "At most 4 pictures.";
-        shell_->invalidate();
-        return;
+// On a worker thread: the bytes of one file, what it is, and for a picture its preview. A refused one gives the words why.
+std::pair<AppUi::AskOwnPic, std::string> AppUi::readOwnFile(const std::string& path, uint32_t no, size_t maxPdf) {
+    namespace fs = std::filesystem;
+    const std::string name = ai::cleanName(path);
+    const fs::path file{ std::u8string(path.begin(), path.end()) };
+    std::error_code ec;
+    if (fs::is_directory(file, ec)) return { {}, name + " cannot be added. Pictures, PDF, Word, Excel, PowerPoint and text files work." };
+    const uintmax_t size = fs::file_size(file, ec);
+    if (ec) return { {}, name + " cannot be read." };
+    if (size > ai::kMaxFile) return { {}, name + " is too large. A file can be at most 30 MB." };
+    std::vector<uint8_t> bytes(static_cast<size_t>(size)), shown;
+    if (size > 0) {
+        std::ifstream in(file, std::ios::binary);
+        if (!in || !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) return { {}, name + " cannot be read." };
     }
-    AskOwnPic slot;
-    slot.no = ++askShots_;
-    slot.reading = true;
-    t.own.push_back(slot);
-    const uint32_t no = slot.no;
-    const uint64_t talkNum = t.number;
-    auto fut = std::async(std::launch::async, [path, no]() -> std::pair<AskOwnPic, std::string> {
-        namespace fs = std::filesystem;
-        std::string why;
-        AskOwnPic out;
-        out.no = no;
-        std::error_code ec;
-        const fs::path fsPath{ std::u8string(path.begin(), path.end()) };
-        if (fs::is_directory(fsPath, ec)) return { {}, "This is not a PNG or JPEG picture." };
-        const uintmax_t sz = fs::file_size(fsPath, ec);
-        if (ec) return { {}, "This picture cannot be read." };
-        if (sz > 30u * 1024 * 1024) return { {}, "This picture is too large." };
-        std::vector<uint8_t> bytes(static_cast<size_t>(sz));
-        if (sz > 0) {
-            std::ifstream in(fsPath, std::ios::binary);
-            if (!in || !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz)))
-                return { {}, "This picture cannot be read." };
-        }
-        std::vector<uint8_t> shown;
-        out.pic = ai::readPicture(bytes, ai::kOwnPictureLongSide, why, &shown);
-        if (out.pic.png.empty()) return { {}, why };
+    ai::Attachment a = ai::readAttachment(bytes, name, maxPdf, &shown);
+    if (!a.why.empty()) return { {}, a.why };
+    AskOwnPic out;
+    out.no = no;
+    out.size = bytes.size();
+    out.file = std::move(a.file);
+    out.chars = ai::textChars(out.file.text);
+    out.cut = a.cut;
+    out.keyOut = a.keyOut;
+    if (out.picture()) {
+        out.pic = std::move(a.picture);
         const ai::AiPicture sm = ai::makePicture(shown.data(), out.pic.w, out.pic.h, { 0.0f, 0.0f, 1.0f, 1.0f }, kThumbSide, &out.small);
         out.smallW = sm.w;
         out.smallH = sm.h;
-        return { std::move(out), {} };
-    });
-    askOwnReading_.push_back({ talkNum, no, false, std::move(fut) });
+    }
+    return { std::move(out), {} };
+}
+
+void AppUi::startOwnRead(AskTalk& t, AskOwnPic slot, bool fromClipboard, std::function<std::pair<AskOwnPic, std::string>()> read) {
+    const uint32_t no = slot.no;
+    t.own.push_back(std::move(slot));
+    t.ownTop = static_cast<int>(ai::kMaxAttachments);   // the newest one shows
+    askOwnReading_.push_back({ t.number, no, fromClipboard, std::async(std::launch::async, std::move(read)) });
     if (snapshotFrozen_) {
         askOwnReading_.back().done.wait();
         askOwnPictureRead();
@@ -1191,10 +1223,27 @@ void AppUi::addOwnPictureFile(uint32_t key, const std::string& path) {
     shell_->invalidate();
 }
 
+void AppUi::addOwnPictureFile(uint32_t key, const std::string& path) {
+    AskTalk& t = askTalk(key);
+    if (t.own.size() >= ai::kMaxAttachments) {
+        t.ownSay = "At most 10 attachments.";
+        shell_->invalidate();
+        return;
+    }
+    AskOwnPic slot;
+    slot.no = ++askShots_;
+    slot.reading = true;
+    slot.file = { ai::FileKind::Text, ai::cleanName(path) };   // what it is shows once it has been read
+    const size_t maxPdf = ai_ && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account ? ai::kMaxPictureBytesOfClaudeCode : ai::kMaxPdf;
+    const uint32_t no = slot.no;
+    startOwnRead(t, std::move(slot), false, [path, no, maxPdf] { return readOwnFile(path, no, maxPdf); });
+}
+
 void AppUi::addOwnPictureClipboard(uint32_t key) {
     AskTalk& t = askTalk(key);
-    if (t.own.size() >= ai::kMaxOwnPictures) {
-        t.ownSay = "At most 4 pictures.";
+    const auto pictures = std::count_if(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.picture(); });
+    if (t.own.size() >= ai::kMaxAttachments || static_cast<size_t>(pictures) >= ai::kMaxOwnPictures) {
+        t.ownSay = t.own.size() >= ai::kMaxAttachments ? "At most 10 attachments." : "At most 4 pictures.";
         shell_->invalidate();
         return;
     }
@@ -1202,11 +1251,9 @@ void AppUi::addOwnPictureClipboard(uint32_t key) {
     AskOwnPic slot;
     slot.no = ++askShots_;
     slot.reading = true;
-    t.own.push_back(slot);
     const uint32_t no = slot.no;
-    const uint64_t talkNum = t.number;
     ui::PlatformShell* sh = shell_;
-    auto fut = std::async(std::launch::async, [sh, no]() -> std::pair<AskOwnPic, std::string> {
+    startOwnRead(t, std::move(slot), true, [sh, no]() -> std::pair<AskOwnPic, std::string> {
         const std::vector<uint8_t> bytes = sh->clipboardPicture();
         if (bytes.empty()) return { {}, {} };   // nothing on the clipboard
         std::string why;
@@ -1220,12 +1267,6 @@ void AppUi::addOwnPictureClipboard(uint32_t key) {
         out.smallH = sm.h;
         return { std::move(out), {} };
     });
-    askOwnReading_.push_back({ talkNum, no, true, std::move(fut) });
-    if (snapshotFrozen_) {
-        askOwnReading_.back().done.wait();
-        askOwnPictureRead();
-    }
-    shell_->invalidate();
 }
 
 void AppUi::askOwnPictureRead() {
@@ -1243,9 +1284,12 @@ void AppUi::askOwnPictureRead() {
         AskTalk& t = talkIt->second;
         const auto slotIt = std::find_if(t.own.begin(), t.own.end(), [&](const AskOwnPic& o) { return o.no == no; });
         if (slotIt != t.own.end()) {
-            if (!pic.pic.png.empty()) {
+            if (pic.no != 0) {
+                if (pic.keyOut) t.keyOut = true;
                 *slotIt = std::move(pic);
-                slotIt->reading = false;
+                // What a file is shows only now, so the limit on pictures is looked at here
+                size_t pictures = 0;
+                if (std::erase_if(t.own, [&](const AskOwnPic& o) { return o.picture() && !o.reading && ++pictures > ai::kMaxOwnPictures; }) > 0) t.ownSay = "At most 4 pictures.";
             } else {
                 t.own.erase(slotIt);
                 if (!why.empty()) t.ownSay = why;
@@ -1253,6 +1297,33 @@ void AppUi::askOwnPictureRead() {
         }
         shell_->invalidate();
     }
+}
+
+// A file as a chip: a page, its name with the ending kept, and under it what it is
+void AppUi::drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip) {
+    fillRoundRect(r, 8.0f, COL_BG_SUBTLE);
+    strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f);
+    const float px = r.left + 10.0f, py = r.centerY() - 9.0f;
+    const std::pair<float, float> page[] = { { 9, 0 }, { 0, 0 }, { 0, 18 }, { 14, 18 }, { 14, 5 }, { 9, 0 }, { 9, 5 }, { 14, 5 } };
+    for (size_t i = 1; i < std::size(page); ++i) canvas_->drawLine(px + page[i - 1].first, py + page[i - 1].second, px + page[i].first, py + page[i].second, COL_TEXT_SECONDARY, 1.2f);
+    const float tx = px + 22.0f, right = r.right - 10.0f;
+    std::string name = o.file.name;
+    const size_t n = ai::textChars(name);
+    for (size_t keep = n; keep > 4 && canvas_->measureTextWidth(name, ui::FontRole::Small) > right - tx;) {
+        --keep;
+        const size_t tail = std::min<size_t>(keep / 2, 10);
+        name = ai::firstChars(o.file.name, keep - tail) + "\xE2\x80\xA6" + o.file.name.substr(ai::firstChars(o.file.name, n - tail).size());
+    }
+    static const char* const kKinds[] = { "Picture", "PDF", "Word", "Excel", "PowerPoint", "Text" };
+    char mb[24];
+    std::snprintf(mb, sizeof(mb), "%.1f MB", static_cast<double>(o.size) / 1e6);
+    const std::string size = o.size < 1000 ? std::to_string(o.size) + " bytes" : o.size < 1000000 ? std::to_string((o.size + 500) / 1000) + " KB" : std::string(mb);
+    const std::string under = o.reading ? "Reading" : cut ? "Only the beginning" : std::string(kKinds[static_cast<size_t>(o.file.kind)]) + ", " + size;
+    canvas_->pushClip({ tx, r.top, right, r.bottom });
+    drawText(name, { tx, r.top + 6.0f, right + 4.0f, r.top + 25.0f }, ui::FontRole::Small, COL_TEXT_PRIMARY);
+    drawText(under, { tx, r.top + 25.0f, right + 4.0f, r.bottom - 5.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    canvas_->popClip();
+    if (tip) activeTooltips_.push_back({ r, o.file.name, "" });
 }
 
 const ui::ImageId* AppUi::askSmallOwn(const AskOwnPic& o) {
@@ -1491,15 +1562,23 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             float ox = view.right;
             float rowH = 0.0f;
             for (auto oit = a.own.rbegin(); oit != a.own.rend(); ++oit) {
-                const ui::ImageId* img = askSmallOwn(*oit);
-                if (!img) continue;
-                const float s = std::min(76.0f / static_cast<float>(oit->smallW), 56.0f / static_cast<float>(oit->smallH));
-                const float iw = std::max(24.0f, static_cast<float>(oit->smallW) * s);
-                const float ih = std::max(24.0f, static_cast<float>(oit->smallH) * s);
-                if (ox - iw < view.left) break;
+                const ui::ImageId* img = oit->picture() ? askSmallOwn(*oit) : nullptr;
+                if (oit->picture() && !img) continue;
+                const float s = img ? std::min(76.0f / static_cast<float>(oit->smallW), 56.0f / static_cast<float>(oit->smallH)) : 0.0f;
+                const float iw = img ? std::max(24.0f, static_cast<float>(oit->smallW) * s) : std::min(220.0f, view.width());
+                const float ih = img ? std::max(24.0f, static_cast<float>(oit->smallH) * s) : 48.0f;
+                if (ox - iw < view.left && ox < view.right) {
+                    y += rowH + 6.0f;
+                    ox = view.right;
+                    rowH = 0.0f;
+                }
                 const UiRect r = { ox - iw, y, ox, y + ih };
-                canvas_->drawImage(*img, r, 1.0f);
-                strokeRoundRect(r, 4.0f, COL_BORDER_ALT, 1.0f);
+                if (img) {
+                    canvas_->drawImage(*img, r, 1.0f);
+                    strokeRoundRect(r, 4.0f, COL_BORDER_ALT, 1.0f);
+                } else {
+                    drawAskFile(*oit, r, oit->cut, r.top >= view.top && r.bottom <= view.bottom);
+                }
                 ox -= iw + 6.0f;
                 rowH = std::max(rowH, ih);
             }
@@ -1703,7 +1782,30 @@ void AppUi::drawAskPage(const UiRect& area) {
     // The box: what goes along, the question, and the row with its buttons
     const UiRect across = { area.left + 14.0f, 0.0f, area.right - 14.0f, 0.0f };
     const float chipH = (open && hasScreenChip) || (t.pendingSend && making) ? 40.0f : 0.0f;
-    const float ownH = open && !t.own.empty() ? 58.0f : 0.0f;
+    // Pictures as small pictures, files as chips, in rows; more than two rows scroll
+    const float inner = across.width() - 16.0f, fileW = inner >= 308.0f ? std::floor((inner - 8.0f) * 0.5f) : inner;
+    struct Spot { int row; float x, w; };
+    std::vector<Spot> spots;
+    int row = 0;
+    float at = 0.0f;
+    for (const AskOwnPic& o : t.own) {
+        const float wide = o.picture() ? 64.0f : fileW;
+        if (at > 0.0f && at + wide > inner) {
+            ++row;
+            at = 0.0f;
+        }
+        spots.push_back({ row, at, wide });
+        at += wide + 8.0f;
+    }
+    t.ownRows = open && !spots.empty() ? row + 1 : 0;
+    t.ownShown = std::min(t.ownRows, area.height() >= 420.0f ? 2 : 1);
+    if (askTab_.starts_with("ask_drop_own_")) {   // the one that Tab came to is in view
+        const size_t i = static_cast<size_t>(std::atoi(askTab_.c_str() + 13));
+        if (i < spots.size()) t.ownTop = std::clamp(t.ownTop, spots[i].row - t.ownShown + 1, spots[i].row);
+    }
+    t.ownTop = std::clamp(t.ownTop, 0, std::max(0, t.ownRows - t.ownShown));
+    t.ownArea = {};
+    const float ownH = t.ownShown > 0 ? 56.0f * static_cast<float>(t.ownShown) + 2.0f : 0.0f;
     const float messageH = open && t.messageOpen ? 68.0f : 0.0f, rowH = 40.0f;
     const float line = canvas_->measureTextBlock("Ag", ui::FontRole::Chat, 100.0f).y;
     const float most = std::max(line + 16.0f, std::min((area.bottom - panelTop()) / 3.0f, area.height() - 14.0f - aboveH - chipH - ownH - messageH - rowH - 70.0f));
@@ -1800,7 +1902,8 @@ void AppUi::drawAskPage(const UiRect& area) {
             const UiRect remR = { nowR.left - 4.0f - remW, rowTop, nowR.left - 4.0f, rowBot };
             const UiRect editR = { remR.left - 2.0f - editW, rowTop, remR.left - 2.0f, rowBot };
             const std::string idx = std::to_string(i);
-            const char* const rank = kRanks[std::min<size_t>(i, 4)];
+            const size_t with = t.queue[i].own.size();
+            const std::string rank = kRanks[std::min<size_t>(i, 4)] + (with == 0 ? std::string() : ", " + std::to_string(with) + (with == 1 ? " attachment" : " attachments"));
             canvas_->pushClip({ ix + 13.0f, rowTop, std::max(ix + 14.0f, editR.left - 4.0f), rowBot });
             drawText(rank, { ix + 13.0f, rowTop, std::max(ix + 14.0f, editR.left - 4.0f), rowBot }, ui::FontRole::Small, rankCol);
             canvas_->popClip();
@@ -1865,30 +1968,44 @@ void AppUi::drawAskPage(const UiRect& area) {
         y += chipH;
     }
     if (ownH > 0.0f) {
-        float ox = box.left + 8.0f;
-        const float thumbW = 64.0f, thumbH = 48.0f, gap = 8.0f;
-        for (size_t i = 0; i < t.own.size(); ++i) {
+        t.ownArea = { box.left, y, box.right, y + ownH };
+        const std::vector<bool> cut = onlyBeginning(t.own);
+        for (size_t i = 0; i < t.own.size() && i < spots.size(); ++i) {
             const AskOwnPic& o = t.own[i];
-            if (ox + thumbW > box.right - 8.0f) break;
-            const UiRect r = { ox, y + 6.0f, ox + thumbW, y + 6.0f + thumbH };
-            fillRoundRect(r, 8.0f, COL_BG_SUBTLE);
-            if (o.reading) {
-                drawText("Reading", r, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Center, ui::VAlign::Center);
-            } else if (const ui::ImageId* img = askSmallOwn(o)) {
-                const float s = std::min((thumbW - 4.0f) / static_cast<float>(o.smallW), (thumbH - 4.0f) / static_cast<float>(o.smallH));
-                const float iw = static_cast<float>(o.smallW) * s, ih = static_cast<float>(o.smallH) * s;
-                canvas_->drawImage(*img, { r.centerX() - iw * 0.5f, r.centerY() - ih * 0.5f, r.centerX() + iw * 0.5f, r.centerY() + ih * 0.5f }, 1.0f);
-            }
-            strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f);
-            const UiRect xBtn = { r.right - 18.0f, r.top - 4.0f, r.right + 2.0f, r.top + 16.0f };
-            drawButton("ask_drop_own_" + std::to_string(i), xBtn, "\xC3\x97", COL_BG_CARD, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 9.0f, [this, key, no = o.no]() {
+            const std::string id = "ask_drop_own_" + std::to_string(i);
+            const std::function<void()> drop = [this, key, no = o.no]() {
                 AskTalk& talk = askTalk(key);
-                talk.own.erase(std::remove_if(talk.own.begin(), talk.own.end(), [&](const AskOwnPic& p) { return p.no == no; }), talk.own.end());
+                std::erase_if(talk.own, [&](const AskOwnPic& p) { return p.no == no; });
                 talk.ownSay.clear();
                 shell_->invalidate();
-            }, ui::FontRole::Small);
+            };
+            const int line = spots[i].row - t.ownTop;
+            if (line < 0 || line >= t.ownShown) {
+                clickRegions_.push_back({ { -1.0e4f, y, -1.0e4f, y + 1.0f }, id, drop, false });   // for Tab, which brings it into view
+                continue;
+            }
+            const float left = box.left + 8.0f + spots[i].x, top = y + 6.0f + 56.0f * static_cast<float>(line);
+            const UiRect r = { left, top, left + spots[i].w, top + 48.0f };
+            if (!o.picture()) {
+                drawAskFile(o, r, cut[i], true);
+            } else {
+                fillRoundRect(r, 8.0f, COL_BG_SUBTLE);
+                if (o.reading) {
+                    drawText("Reading", r, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Center, ui::VAlign::Center);
+                } else if (const ui::ImageId* img = askSmallOwn(o)) {
+                    const float s = std::min((r.width() - 4.0f) / static_cast<float>(o.smallW), (r.height() - 4.0f) / static_cast<float>(o.smallH));
+                    const float iw = static_cast<float>(o.smallW) * s, ih = static_cast<float>(o.smallH) * s;
+                    canvas_->drawImage(*img, { r.centerX() - iw * 0.5f, r.centerY() - ih * 0.5f, r.centerX() + iw * 0.5f, r.centerY() + ih * 0.5f }, 1.0f);
+                }
+                strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f);
+            }
+            const UiRect xBtn = { r.right - 18.0f, r.top - 4.0f, r.right + 2.0f, r.top + 16.0f };
+            drawButton(id, xBtn, "\xC3\x97", COL_BG_CARD, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 9.0f, drop, ui::FontRole::Small);
             strokeRoundRect(xBtn, 9.0f, COL_BORDER, 1.0f);
-            ox += thumbW + gap;
+        }
+        if (t.ownRows > t.ownShown) {
+            const float full = ownH - 8.0f, h = full * static_cast<float>(t.ownShown) / static_cast<float>(t.ownRows), from = y + 6.0f + full * static_cast<float>(t.ownTop) / static_cast<float>(t.ownRows);
+            fillRoundRect({ box.right - 5.0f, from, box.right - 2.0f, from + h }, 1.5f, withAlpha(COL_TEXT_MUTED, 0.45f));
         }
         y += ownH;
     }
@@ -2007,7 +2124,7 @@ std::string AppUi::askFacts() const {
 void AppUi::applyAskSnapshot(const std::string& name) {
     if (name.starts_with("deskpal_")) {
         const bool home = name == "deskpal_home" || name == "deskpal_home_ready" || name == "deskpal_hidden_side" ||
-                          name == "deskpal_locked" || name == "deskpal_own_pictures";
+                          name == "deskpal_locked" || name == "deskpal_own_pictures" || name.starts_with("deskpal_files");
         applySnapshotState(home ? "home_desks" : name == "deskpal_fullscreen" ? "session_fullscreen" : "session_view");
         if (name == "deskpal_hidden_side") {
             AppSettings s = identity_.settings();
@@ -2057,7 +2174,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
             t.turns.emplace_back();
             t.turns.back() = { "Why is the printer stuck?", "", "",
                                "The Print Spooler service is stopped. Choose Start the service.",
-                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+                               {}, 1920, 1080, std::nullopt, {}, false, 1 };
         } else if (name == "deskpal_width_320" || name == "deskpal_width_560") {
             const int w = name == "deskpal_width_320" ? 320 : 560;
             changeSettings([w](AppSettings& s) { s.deskpalPanelWidth = w; });
@@ -2065,13 +2182,13 @@ void AppUi::applyAskSnapshot(const std::string& name) {
             t.turns.emplace_back();
             t.turns.back() = { "Why is the printer stuck?", "", "",
                                "The Print Spooler service is stopped. Open Services and choose Start the service.",
-                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+                               {}, 1920, 1080, std::nullopt, {}, false, 1 };
         } else if (name == "deskpal_point") {
             AskTalk& t = askTalk(sessionTabs_.activeTabId());
             t.turns.emplace_back();
             t.turns.back() = { "Where do I start the Print Spooler?", "", "",
                                "Choose Start the service, then print again.",
-                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+                               {}, 1920, 1080, std::nullopt, {}, false, 1 };
             t.turns.back().point = AskPoint{ ai::AiPoint{ 460, 440, 260, 68, "Start the service" },
                                              { 460.0f / 1920.0f, 440.0f / 1080.0f, 720.0f / 1920.0f, 508.0f / 1080.0f },
                                              {}, false };
@@ -2110,7 +2227,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
             t.running = true;
             t.queue.push_back({ "Is it safe to restart now?", "", "", false, false, true, {}, {} });
             t.queue.push_back({ "How long will the update take?", "", "", false, false, true, {}, {} });
-        } else if (name == "deskpal_own_pictures") {
+        } else if (name == "deskpal_own_pictures" || name.starts_with("deskpal_files")) {
             AskTalk& t = askTalk(kHelpTalk);
             t.question = "What does the orange light on my router mean?";
             std::vector<uint8_t> px(160u * 120u * 4u, 255);
@@ -2128,10 +2245,37 @@ void AppUi::applyAskSnapshot(const std::string& name) {
             ready.smallW = sm.w;
             ready.smallH = sm.h;
             t.own.push_back(std::move(ready));
-            AskOwnPic reading;
+            const auto file = [this](ai::FileKind kind, const char* file, size_t size, bool cut = false) {
+                AskOwnPic o;
+                o.no = ++askShots_;
+                o.file = { kind, file };
+                o.size = size;
+                o.cut = cut;
+                return o;
+            };
+            AskOwnPic reading = name == "deskpal_own_pictures" ? AskOwnPic{} : file(ai::FileKind::Text, "video-driver.txt", 0);
             reading.no = ++askShots_;
             reading.reading = true;
+            if (name == "deskpal_own_pictures") {
+                t.own.push_back(std::move(reading));
+                return;
+            }
+            t.own.push_back(file(ai::FileKind::Pdf, "router-manual.pdf", 1'200'000));
+            t.own.push_back(file(ai::FileKind::Word, "Notes about the router for the whole office 2026.docx", 48'000));
+            t.own.push_back(file(ai::FileKind::Excel, "Price list.xlsx", 9'300));
+            t.own.push_back(file(ai::FileKind::PowerPoint, "Setup.pptx", 3'400'000));
+            t.own.push_back(file(ai::FileKind::Text, "spooler.log", 640'000, true));
+            if (name == "deskpal_files_sent") {
+                t.turns.emplace_back();
+                t.turns.back().question = std::exchange(t.question, {});
+                t.turns.back().answer = "The orange light means that the router has no connection to the internet. Restart it once.";
+                t.turns.back().own = std::exchange(t.own, {});
+                t.turns.back().no = 1;
+                return;
+            }
             t.own.push_back(std::move(reading));
+            t.ownSay = "setup.exe cannot be added. Pictures, PDF, Word, Excel, PowerPoint and text files work.";
+            if (name == "deskpal_files_narrow") changeSettings([](AppSettings& s) { s.deskpalPanelWidth = 320; });
         } else if (name == "deskpal_large_view") {
             snapshotPerFrame_ = [](AppUi& a) {
                 if (AskTalk* s = a.sessionTalk(); s && !s->picViewOpen && a.frameBufferW_ > 0) {
@@ -2145,7 +2289,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
             t.turns.emplace_back();
             t.turns.back() = { "The printer is dead. Is it because of this here?", "", "",
                                "Yes. The Print Spooler, where your mouse is, is not running. It sends documents to the printer.\n\nChoose Start the service, then print again.",
-                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+                               {}, 1920, 1080, std::nullopt, {}, false, 1 };
             t.next = { "How do I stop it happening again?", "It still does not print" };
         } else if (name == "deskpal_one_ai") {
             aiSwitchAsk_ = AiSwitchAsk{
@@ -2186,7 +2330,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
     AskTalk& t = askTalk(sessionTabs_.activeTabId());
     if (name == "ask_answer" || name == "ask_plan" || name == "ask_claude_code") {
         t.turns.emplace_back();
-        t.turns.back() = { question, "", "", answer, {}, 912, 340, std::nullopt, {}, 0, false, 1 };
+        t.turns.back() = { question, "", "", answer, {}, 912, 340, std::nullopt, {}, false, 1 };
         t.turns.back().shot.pic.png = { 0 };   // it goes along again
     } else if (name == "ask_error") {
         t.question = question;

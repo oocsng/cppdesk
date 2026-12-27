@@ -111,7 +111,7 @@ drawText 934.00 497.58 1159.00 529.58 Body LC c0.96,0.96,0.97,1.00 |Office's scr
 strokePath M1168.50,513.93 L1171.56,516.99 L1177.68,510.34 c0.94,0.58,0.42,1.00 w1.35
 drawText 934.00 529.58 1179.00 561.58 Body LC c0.96,0.96,0.97,1.00 |A message from that PC
 drawText 934.00 561.58 1179.00 593.58 Body LC c0.96,0.96,0.97,1.00 |Its system, memory, disk and uptime
-drawText 934.00 593.58 1179.00 625.58 Body LC c0.96,0.96,0.97,1.00 |A picture from this PC
+drawText 934.00 593.58 1179.00 625.58 Body LC c0.96,0.96,0.97,1.00 |Files or pictures
 popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 endFrame

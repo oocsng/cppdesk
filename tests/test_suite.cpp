@@ -2095,6 +2095,9 @@ void testNativeClipboardFileTransfer() {
         fmtDesc.lindex = -1;
         fmtDesc.tymed = TYMED_HGLOBAL;
         TEST_ASSERT(dataObj.QueryGetData(&fmtDesc) == S_OK);
+        // The other computer's files are never files of this PC: a paste in Deskpal's box asks for CF_HDROP and gets nothing
+        FORMATETC fmtDrop = { CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+        TEST_ASSERT(dataObj.QueryGetData(&fmtDrop) != S_OK);
 
         // GetData for CFSTR_FILEDESCRIPTORW
         STGMEDIUM medDesc{};
@@ -9409,6 +9412,12 @@ public:
     uint64_t clock = 10000;
     uint64_t nowMs() const override { return clock; }
     void setTextInputActive(bool) override {}
+    std::vector<std::string> clipFiles, pickPaths;   // files copied in the file manager; what the dialog for several "chooses"
+    std::vector<std::string> clipboardFiles() override { return clipFiles; }
+    void chooseOpenFiles(const std::string& title, const std::string& name, const std::string& pattern, ChosenPaths chosen) override {
+        if (pickPaths.empty()) ui::PlatformShell::chooseOpenFiles(title, name, pattern, chosen);
+        else chosen(pickPaths);
+    }
     std::optional<std::string> pickPath;   // what chooseOpenFile "chooses"; nullopt = the user cancels
     void chooseOpenFile(const std::string&, const std::string&, const std::string&, ChosenPath chosen) override { chosen(pickPath); }
     void chooseFolder(const std::string&, ChosenPath chosen) override { chosen(std::nullopt); }
