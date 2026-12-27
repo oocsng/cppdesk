@@ -1495,7 +1495,7 @@ void AppUi::drawAskBox(const std::string& id, FocusedField field, const UiRect& 
     const float h = value.empty() ? line : high(value + (value.back() == '\n' ? " " : ""));
     const float top = focused && h > in.height() ? in.bottom - h : in.top;
     canvas_->pushClip({ in.left - 1.0f, r.top + 2.0f, in.right + 2.0f, r.bottom - 2.0f });
-    drawText(value.empty() ? placeholder : value, { in.left, top, in.right, top + std::max(h, value.empty() ? in.height() : h) + 2.0f }, ui::FontRole::Chat,
+    drawText(value.empty() ? placeholder : value, { in.left + (focused && value.empty() ? 4.0f : 0.0f), top, in.right, top + std::max(h, value.empty() ? in.height() : h) + 2.0f }, ui::FontRole::Chat,
              value.empty() ? COL_TEXT_MUTED : COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Top);
     if (focused) {
         // The last line starts with the word that first made the text this high

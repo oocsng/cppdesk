@@ -839,7 +839,7 @@ void AppUi::drawTextField(
     if (fT > 0.01f) strokeRoundRect(r, 8.0f, withAlpha(COL_BORDER_FOCUS, fT), 1.0f);
 
     const UiRect textR = { r.left + 12.0f, r.top + 2.0f, r.right - 12.0f, r.bottom - 2.0f };
-    if (value.empty()) drawText(placeholder, textR, ui::FontRole::Body, COL_TEXT_MUTED, ui::HAlign::Leading);
+    if (value.empty()) drawText(placeholder, { textR.left + (focused ? 3.0f : 0.0f), textR.top, textR.right, textR.bottom }, ui::FontRole::Body, COL_TEXT_MUTED, ui::HAlign::Leading);   // 2 past the caret
     if (!value.empty() || focused) {
         std::string display = value;
         if (maskPassword) {
