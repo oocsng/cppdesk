@@ -141,6 +141,7 @@ UiRect mapWholeNormToCanvas(const UiRect& wholeNorm, const UiRect& renderedCanva
 bool rectsTouch(const UiRect& a, const UiRect& b);
 std::vector<uint8_t> sampleBgraRect(const std::vector<uint8_t>& bgra, int w, int h, const UiRect& normRect);
 bool sampleChanged(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b);
+std::string formatPlanResetLocal(int64_t resetsAt, int64_t nowSec = 0);
 
 struct ClickRegion {
     UiRect                rect;
@@ -1313,6 +1314,11 @@ private:
     bool askMouse(MouseButtonId btn, bool down, float x, float y);   // true: taken
     void askMove(float x, float y);
     std::vector<std::string> askNotes(uint32_t key, const AskTalk& t) const;   // what was not said yet
+    bool                    planCardOpen_ = false;       // clicked open on the Claude plan ring
+    bool                    planCardDismissedHover_ = false; // dismissed via Esc or toggle while still hovering ring
+    UiRect                  planRingRect_{};             // last drawn ring rect, for card placement
+    void drawProgressRing(float cx, float cy, float radius, float thickness, float percent, ui::Color arcColor);
+    void drawPlanCard(const UiRect& panelRect, const ai::AiPlanUsage& plan);
     std::optional<UiRect>   lastPointOutline_;           // where the pointing outline was last drawn, for tests
     bool askPointTouchesHidden(const AskTalk& t, const AskTurn& turn, const UiRect& wholeNorm) const;
     bool askPointBlockedByUi() const;

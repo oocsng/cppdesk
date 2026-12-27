@@ -769,6 +769,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
             if (t.next.size() < 2 && !blank(q)) t.next.push_back(q);
         }
         if (u.point) acceptAskPoint(at->first, t, last, *u.point);
+        if (ai_) ai_->readPlanUsage();
     }
     t.runningFrameBgra.clear();
     t.runningFrameBgra.shrink_to_fit();
@@ -902,6 +903,10 @@ bool AppUi::askKey(uint16_t vk) {
         shell_->invalidate();
         if (askMenuOpen_) {
             askMenuOpen_ = false;
+            askTab_.clear();
+        } else if (planCardOpen_ || hoveredWidgetId_ == "ask_plan_ring" || hoveredWidgetId_ == "ask_plan_card") {
+            planCardOpen_ = false;
+            planCardDismissedHover_ = true;
             askTab_.clear();
         } else if (!askLocked() && t.picNewConfirm) {
             t.picNewConfirm = false;
@@ -1878,8 +1883,34 @@ void AppUi::drawAskPage(const UiRect& area) {
         }
     }
     if (model.empty()) model = "Model";
-    const float modelW = std::min(std::ceil(canvas_->measureTextWidth(model, ui::FontRole::Small)) + 20.0f, go.left - plus.right - 12.0f);
-    const UiRect mr = { go.left - 6.0f - modelW, go.top, go.left - 6.0f, go.bottom };
+    const auto planUsage = ai_ ? ai_->planUsage() : std::optional<ai::AiPlanUsage>{};
+    const bool hasPlan = planUsage && !planUsage->limits.empty();
+    planRingRect_ = {};
+    if (hasPlan) {
+        const ai::AiPlanUsage::Limit* worst = &planUsage->limits.front();
+        for (const auto& lim : planUsage->limits) if (lim.percent > worst->percent) worst = &lim;
+        const UiRect ringR = { go.left - 34.0f, go.top, go.left - 4.0f, go.bottom };
+        planRingRect_ = ringR;
+        const float pct = std::clamp(worst->percent, 0.0f, 100.0f);
+        const ui::Color arcCol = pct >= 80.0f ? COL_DANGER : COL_PRIMARY_ACCENT;
+        drawButton("ask_plan_ring", ringR, "", none, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f, [this]() {
+            if (planCardOpen_) {
+                planCardOpen_ = false;
+                planCardDismissedHover_ = true;
+            } else {
+                planCardOpen_ = true;
+                planCardDismissedHover_ = false;
+            }
+            askMenuOpen_ = false;
+            shell_->invalidate();
+        });
+        drawProgressRing(ringR.centerX(), ringR.centerY(), 7.5f, 2.2f, pct, arcCol);
+        const std::string tip = "Claude plan: " + std::to_string(static_cast<int>(std::lround(pct))) + "% used (" + worst->name + ")";
+        activeTooltips_.push_back({ ringR, tip, "ask_plan_ring" });
+    }
+    const float modelRight = hasPlan ? planRingRect_.left - 2.0f : go.left - 6.0f;
+    const float modelW = std::min(std::ceil(canvas_->measureTextWidth(model, ui::FontRole::Small)) + 20.0f, std::max(24.0f, modelRight - plus.right - 6.0f));
+    const UiRect mr = { modelRight - modelW, go.top, modelRight, go.bottom };
     drawButton("ask_model", mr, "", none, COL_SEC_BTN_HV, COL_TEXT_MUTED, 8.0f, [this, mr]() { openAskMenu(AskMenu::Model, mr); });
     canvas_->pushClip({ mr.left + 8.0f, mr.top, mr.right - 6.0f, mr.bottom });
     drawText(model, { mr.left + 10.0f, mr.top, mr.right, mr.bottom }, ui::FontRole::Small, COL_TEXT_MUTED);

@@ -66,6 +66,7 @@ void AppUi::closePanel() {
     const bool had = panelFocus() || focusedField_ == FocusedField::None;
     panelOpen_ = false;
     askMenuOpen_ = false;
+    planCardOpen_ = false;
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
@@ -92,7 +93,9 @@ void AppUi::togglePanel() {
     panelOpen_ = true;
     panelCloseDeferred_ = false;
     askMenuOpen_ = false;
+    planCardOpen_ = false;
     askMenuT_ = askMenuVel_ = 0.0f;
+    if (ai_) ai_->readPlanUsage();
     askDownOf_ = 0;   // the box is simply where it belongs
     const float w = desiredPanelWidth();
     const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(w));
@@ -262,6 +265,7 @@ void AppUi::openAskMenu(AskMenu menu, const UiRect& at) {
     askMenu_ = menu;
     askMenuAt_ = at;
     askMenuOpen_ = true;
+    planCardOpen_ = false;
     askMenuT_ = askMenuVel_ = 0.0f;
     if (menu == AskMenu::Model && ai_->models().size() < 2 && ai_->listModels() && ai_->way() == ai::Way::Key) aiListSaid_[static_cast<int>(ai_->maker())] = true;
 }
@@ -402,6 +406,21 @@ void AppUi::drawPanel(const UiRect& r) {
     if (!askLargeUsed_) {
         releaseImage(askLargeImage_);
         askLargeNo_ = 0;
+    }
+
+    if (uses && !anyModalActive() && !askMenuOpen_) {
+        const auto planUsage = ai_->planUsage();
+        if (planUsage && !planUsage->limits.empty() && planRingRect_.width() > 0.0f) {
+            const bool ringHover = hoveredWidgetId_ == "ask_plan_ring" || hoveredWidgetId_ == "ask_plan_card";
+            if (!ringHover) planCardDismissedHover_ = false;
+            if (planCardOpen_ || (ringHover && !planCardDismissedHover_)) drawPlanCard(r, *planUsage);
+        } else {
+            planCardOpen_ = false;
+            planCardDismissedHover_ = false;
+        }
+    } else {
+        planCardOpen_ = false;
+        planCardDismissedHover_ = false;
     }
 
     if (uses && (askMenuOpen_ || askMenuT_ > 0.004f)) {

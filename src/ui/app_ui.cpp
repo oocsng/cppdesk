@@ -8542,6 +8542,13 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
         leavePlace();   // the control a place lights up, clicked without "Done" first
     }
 
+    if (isDown && planCardOpen_) {
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
+        if (hit == clickRegions_.rend() || (hit->id != "ask_plan_ring" && hit->id != "ask_plan_card")) {
+            planCardOpen_ = false;
+            shell_->invalidate();
+        }
+    }
     if (isDown && panelOpen_ && !anyModalActive()) {   // the keys go where the last click went
         const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
         if (hit != clickRegions_.rend() && (hit->id.starts_with("deskpal_") || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_") || hit->id.starts_with("queue_"))) {
@@ -11213,7 +11220,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
     askTalks_.clear();
-    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = false;
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = false;
+    planRingRect_ = {};
     panelWideW_ = 0.0f;
     panelGivenW_ = 384.0f;
     panelDragW_ = 384.0f;

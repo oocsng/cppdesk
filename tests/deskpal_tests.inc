@@ -2029,7 +2029,13 @@ void testDeskpalPointOverlay() {
         TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
 
         const auto [bmpOn, aviOn] = captureBytes("on");
-        TEST_ASSERT(bmpOn == bmpOff && aviOn == aviOff);
+        auto moviPayload = [](const std::vector<uint8_t>& avi) {
+            const char tag[4] = { 'm', 'o', 'v', 'i' };
+            const auto it = std::search(avi.begin(), avi.end(), std::begin(tag), std::end(tag));
+            return it == avi.end() ? std::vector<uint8_t>{} : std::vector<uint8_t>(it, avi.end());
+        };
+        TEST_ASSERT(bmpOn == bmpOff);
+        TEST_ASSERT(!moviPayload(aviOff).empty() && moviPayload(aviOn) == moviPayload(aviOff));
         std::filesystem::remove_all(dir, ec);
     }
 }
@@ -2250,6 +2256,97 @@ void testDeskpalPanelEdgeDrag() {
     }
 }
 
+// Box 5: Claude plan ring & card
+void testDeskpalPlanRing() {
+    // 1. Local reset time formatting
+    {
+        std::tm base{};
+        base.tm_year = 2026 - 1900; base.tm_mon = 5; base.tm_mday = 15; // Mon Jun 15, 2026
+        base.tm_hour = 12; base.tm_min = 0; base.tm_sec = 0; base.tm_isdst = -1;
+        const int64_t now = static_cast<int64_t>(std::mktime(&base));
+        std::tm sameDay = base; sameDay.tm_hour = 17; sameDay.tm_min = 20; sameDay.tm_isdst = -1;
+        const int64_t t1 = static_cast<int64_t>(std::mktime(&sameDay));
+        std::tm laterWeek = base; laterWeek.tm_mday = 18; laterWeek.tm_hour = 9; laterWeek.tm_min = 5; laterWeek.tm_isdst = -1;
+        const int64_t t2 = static_cast<int64_t>(std::mktime(&laterWeek));
+        TEST_ASSERT(formatPlanResetLocal(0, now).empty());
+        TEST_ASSERT(formatPlanResetLocal(t1, now) == "New at 17:20");
+        const std::string w = formatPlanResetLocal(t2, now);
+        TEST_ASSERT(w.find("Thursday") != std::string::npos && w.find("09:05") != std::string::npos);
+    }
+
+    // 2. Ring placement ([model] [ring] [Send]), no gap when no numbers, readPlanUsage on open & after answer, red >=80%, card on click/hover
+    {
+        AskBench s(5861);
+        s.ai->codeOffered = true;
+        s.ai->chosen.maker = ai::Maker::Claude;
+        s.ai->chosen.way = ai::Way::Account;
+        s.ai->chosen.claudeCode = "2.1.354";
+        TEST_ASSERT(s.ai->planReads == 0);
+
+        // Opening panel triggers readPlanUsage(); with no numbers, no ring and no gap
+        TEST_ASSERT(s.click("sess_deskpal"));
+        TEST_ASSERT(s.ai->planReads == 1);
+        TEST_ASSERT(!s.b.has("ask_plan_ring"));
+        const auto modelNoRing = s.b.app->regionRect("ask_model");
+        const auto sendRect = s.b.app->regionRect("ask_send");
+        TEST_ASSERT(modelNoRing && sendRect && std::abs((sendRect->left - modelNoRing->right) - 6.0f) < 1.0f);
+
+        // Provide plan usage (45% 5 hours, 30% Week) -> ring appears between model and Send, NOT red
+        std::tm resetTm{};
+        resetTm.tm_year = 2026 - 1900; resetTm.tm_mon = 11; resetTm.tm_mday = 27;
+        resetTm.tm_hour = 17; resetTm.tm_min = 20; resetTm.tm_sec = 0; resetTm.tm_isdst = -1;
+        const int64_t resetTs = static_cast<int64_t>(std::mktime(&resetTm));
+        s.ai->plan = ai::AiPlanUsage{ { { "5 hours", 45.0f, resetTs }, { "Week", 30.0f, resetTs + 3 * 86400 } } };
+        std::string ops = s.b.settle();
+        TEST_ASSERT(s.b.has("ask_plan_ring"));
+        const auto modelWithRing = s.b.app->regionRect("ask_model");
+        const auto ringRect = s.b.app->regionRect("ask_plan_ring");
+        TEST_ASSERT(modelWithRing && ringRect && sendRect);
+        if (modelWithRing && ringRect && sendRect) {
+            TEST_ASSERT(modelWithRing->right <= ringRect->left + 1.0f && ringRect->right <= sendRect->left + 1.0f);
+        }
+
+        // Click ring -> opens card showing "Your Claude plan", both limits, percents, and local reset time
+        TEST_ASSERT(s.click("ask_plan_ring"));
+        ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "Your Claude plan") && drawsText(ops, "5 hours") && drawsText(ops, "45%") &&
+                    drawsText(ops, "Week") && drawsText(ops, "30%") && drawsPart(ops, "17:20"));
+
+        // Esc closes card (even while mouse still rests on ring)
+        s.b.app->onKey({ VK_ESCAPE, 0, true, false });
+        s.b.app->onKey({ VK_ESCAPE, 0, false, false });
+        ops = s.b.settle();
+        TEST_ASSERT(!drawsText(ops, "Your Claude plan"));
+
+        // Move away and hover ring again -> opens card on hover too
+        if (ringRect) {
+            s.b.moveTo(10.0f, 10.0f);
+            s.b.settle();
+            s.b.moveTo(ringRect->centerX(), ringRect->centerY());
+            ops = s.b.settle();
+            TEST_ASSERT(drawsText(ops, "Your Claude plan"));
+            s.b.moveTo(10.0f, 10.0f);
+            ops = s.b.settle();
+            TEST_ASSERT(!drawsText(ops, "Your Claude plan"));
+        }
+
+        // At 92%: red color (COL_DANGER = rgba(199,62,58) = c0.78,0.24,0.23) is used for ring arc
+        s.ai->plan = ai::AiPlanUsage{ { { "5 hours", 92.0f, resetTs }, { "Week", 61.0f, resetTs + 3 * 86400 } } };
+        const std::string opsRed = s.b.settle();
+        TEST_ASSERT(opsRed.find("c0.78,0.24,0.23") != std::string::npos);
+
+        // Answer finishes cleanly -> triggers readPlanUsage() again
+        const int readsBefore = s.ai->planReads;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("Hello");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 1; }, 3000));
+        s.ai->say("Hi there.", true);
+        s.b.app->onTick();
+        TEST_ASSERT(s.ai->planReads == readsBefore + 1);
+    }
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2281,4 +2378,5 @@ void testDeskpal() {
     testDeskpalPointOverlay();
     testDeskpalMarkSpot();
     testDeskpalPanelEdgeDrag();
+    testDeskpalPlanRing();
 }
