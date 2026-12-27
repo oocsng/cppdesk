@@ -11622,7 +11622,8 @@ void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, f
         return;
     }
     if (placeOpen()) leavePlace();
-    if (panelOpen_ && dropX >= contentWidth() && dropY >= panelTop()) {
+    // The whole panel, its top strip too; while it moves, what is to be seen of it and what it will take
+    if (dropX >= std::min(contentWidth(), besideWidth())) {
         if (!askLocked() && askSet() && !askOver()) {
             const uint32_t key = panelKey();
             askTalk(key).ownSay.clear();

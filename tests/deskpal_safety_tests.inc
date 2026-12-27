@@ -361,6 +361,45 @@ void testSafetyQueuedFiles() {
     fs::remove(path, ec);
 }
 
+// B1: the whole panel takes a drop, also its top strip and while it moves
+void testSafetyDrop() {
+    namespace fs = std::filesystem;
+    const fs::path path = fs::temp_directory_path() / "cppdesk_test_drop.txt";
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << "twelve bytes";
+    UiSession s(5944);
+    FakeAiService* ai = giveAi(s.b);
+    ai->setups[0].saved = true;
+    AskBench::sayAll(s.b);
+    s.b.settle();
+    const auto offered = [&] { return s.host.waitFor(PacketType::FILE_OFFER, 500, [](const std::vector<uint8_t>&) { return true; }); };
+    const auto chips = [&] {
+        fixHWait([&] { s.b.app->onTick(); return !s.b.app->askOwnReadingForTest(); }, 3000);
+        s.b.settle();
+        int n = 0;
+        while (s.b.has("ask_drop_own_" + std::to_string(n))) ++n;
+        return n;
+    };
+    TEST_ASSERT(s.b.click("sess_deskpal"));
+    s.b.frame();   // hardly begun to open
+    const float final = s.b.w - 300.0f;
+    TEST_ASSERT(s.b.app->contentWidth() > final);
+    s.b.app->onFilesDropped({ path.string() }, final, 10.0f);
+    TEST_ASSERT(!offered() && chips() == 1);
+    s.b.app->onFilesDropped({ path.string() }, final, 10.0f);
+    s.b.app->onFilesDropped({ path.string() }, final, 40.0f);
+    TEST_ASSERT(!offered() && chips() == 3);
+    TEST_ASSERT(s.b.click("sess_deskpal"));
+    s.b.frame();   // hardly begun to close: what is still to be seen of it
+    TEST_ASSERT(s.b.app->contentWidth() < s.b.w - 100.0f);
+    s.b.app->onFilesDropped({ path.string() }, s.b.w - 20.0f, 10.0f);
+    TEST_ASSERT(!offered());
+    s.b.settle();
+    s.b.app->onFilesDropped({ path.string() }, final, 300.0f);   // closed: the other computer, as ever
+    TEST_ASSERT(offered());
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -371,4 +410,5 @@ void testDeskpalSafety() {
     testSafetyPictureSize();
     testSafetyLargeView();
     testSafetyQueuedFiles();
+    testSafetyDrop();
 }
