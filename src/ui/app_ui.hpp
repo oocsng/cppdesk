@@ -1283,6 +1283,7 @@ private:
     void cancelPendingSend(AskTalk& t);
     bool askHasFrame() const;
     void sendTyped(uint32_t key);                        // Send, or Enter in the box
+    void speakIntoBox();                                 // the microphone beside Send
     void stopAsk(uint32_t key);
     void dropTalk(uint32_t key);
     void takeBack(AskTalk& t);

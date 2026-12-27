@@ -8897,6 +8897,8 @@ void AppUi::onCharInput(char16_t ch) {
             copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {
+        // Dictation brings line breaks with no Enter key held: a new line in the question, never a send
+        const bool dictated = focusedField_ == FocusedField::AiQuestion && shell_->has(ui::Capability::Dictation) && !shell_->isKeyDown(VK_RETURN);
         if (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword) {
             if (activeTab_ == ActiveTab::Dashboard) connectFromHomeBar();
             else initiateConnection();
@@ -8918,10 +8920,10 @@ void AppUi::onCharInput(char16_t ch) {
             focusedField_ = FocusedField::None;
             askTab_ = "ask_pic_done";
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;
-        } else if (focusedField_ == FocusedField::AiQuestion && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+        } else if (focusedField_ == FocusedField::AiQuestion && !dictated && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
             sendNowFromBox(panelKey());
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;
-        } else if (focusedField_ == FocusedField::AiQuestion && !shell_->isKeyDown(VK_SHIFT)) {
+        } else if (focusedField_ == FocusedField::AiQuestion && !dictated && !shell_->isKeyDown(VK_SHIFT)) {
             sendTyped(panelKey());
             if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not send again what came back at once
         } else if (focusedField_ == FocusedField::ScratchpadText || focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote) {

@@ -696,6 +696,15 @@ void AppUi::sendTyped(uint32_t key) {
     if (shell_->nowMs() >= t.sendFromMs) sendAsk(key);
 }
 
+// The system's own dictation types into the question box; nothing is sent by itself
+void AppUi::speakIntoBox() {
+    focusPanel();
+    askMenuOpen_ = false;
+    planCardOpen_ = false;
+    shell_->startDictation();
+    shell_->invalidate();
+}
+
 // The question that got no answer goes back into its box. When something was written there since, it stays in the talk with "Try again".
 void AppUi::takeBack(AskTalk& t) {
     if (t.turns.empty()) return;
@@ -1892,7 +1901,8 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (hasPlan) {
         const ai::AiPlanUsage::Limit* worst = &planUsage->limits.front();
         for (const auto& lim : planUsage->limits) if (lim.percent > worst->percent) worst = &lim;
-        const UiRect ringR = { go.left - 34.0f, go.top, go.left - 4.0f, go.bottom };
+        const float ringRight = go.left - (shell_->has(ui::Capability::Dictation) ? 34.0f : 4.0f);
+        const UiRect ringR = { ringRight - 30.0f, go.top, ringRight, go.bottom };
         planRingRect_ = ringR;
         const float pct = std::clamp(worst->percent, 0.0f, 100.0f);
         const ui::Color arcCol = pct >= 80.0f ? COL_DANGER : COL_PRIMARY_ACCENT;
@@ -1911,13 +1921,20 @@ void AppUi::drawAskPage(const UiRect& area) {
         const std::string tip = "Claude plan: " + std::to_string(static_cast<int>(std::lround(pct))) + "% used (" + worst->name + ")";
         activeTooltips_.push_back({ ringR, tip, "ask_plan_ring" });
     }
-    const float modelRight = hasPlan ? planRingRect_.left - 2.0f : go.left - 6.0f;
+    const bool mic = open && shell_->has(ui::Capability::Dictation);
+    const UiRect micR = { go.left - 34.0f, go.top, go.left - 4.0f, go.bottom };
+    const float modelRight = hasPlan ? planRingRect_.left - 2.0f : mic ? micR.left - 2.0f : go.left - 6.0f;
     const float modelW = std::min(std::ceil(canvas_->measureTextWidth(model, ui::FontRole::Small)) + 20.0f, std::max(24.0f, modelRight - plus.right - 6.0f));
     const UiRect mr = { modelRight - modelW, go.top, modelRight, go.bottom };
     drawButton("ask_model", mr, "", none, COL_SEC_BTN_HV, COL_TEXT_MUTED, 8.0f, [this, mr]() { openAskMenu(AskMenu::Model, mr); });
     canvas_->pushClip({ mr.left + 8.0f, mr.top, mr.right - 6.0f, mr.bottom });
     drawText(model, { mr.left + 10.0f, mr.top, mr.right, mr.bottom }, ui::FontRole::Small, COL_TEXT_MUTED);
     canvas_->popClip();
+    if (mic) {   // after the model, so Tab takes them in the order they stand
+        drawButton("ask_mic", micR, "", none, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f, [this]() { speakIntoBox(); });
+        drawIcon(UiIcon::Mic, micR.centerX(), micR.centerY(), COL_TEXT_SECONDARY);
+        activeTooltips_.push_back({ micR, "Speak", "ask_mic" });
+    }
     if (showStop) {
         drawButton("ask_stop", go, "", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this, key]() {
             const AskTalk& talk = askTalk(key);

@@ -118,7 +118,17 @@ struct AskBench {
         b.settle();
         return hit;
     }
-    void type(const std::string& text) { b.app->onText(text); b.settle(); }
+    // A "\r" at the end is the Enter key, held while its character comes: a bare one is a dictated line break
+    void type(const std::string& text) {
+        const bool enter = text.ends_with('\r');
+        if (enter) b.shell.held.insert(VK_RETURN);
+        b.app->onText(text);
+        if (enter) {
+            b.shell.held.erase(VK_RETURN);
+            b.app->onKey({ VK_RETURN, 0, false, false });
+        }
+        b.settle();
+    }
     std::string tick() {
         b.app->onTick();
         const std::string ops = b.settle();
@@ -423,7 +433,7 @@ void testAskKeyboard() {
     TEST_ASSERT(there);
     for (int press = 0; press < 2; ++press) {   // opens the menu, goes on in it, and takes the second thing there
         tourKey(s.b, VK_RETURN);
-        s.b.app->onText("\r");
+        s.type("\r");
         s.b.settle();
         if (press == 1) break;
         tourKey(s.b, VK_DOWN);
@@ -689,7 +699,7 @@ void testAskStopIsNotSend() {
     s.b.app->onTick();
     s.b.settle();
     tourKey(s.b, VK_RETURN);
-    s.b.app->onText("\r");
+    s.type("\r");
     TEST_ASSERT(s.ai->asked.size() == 1 && drawsText(s.b.settle(), "First?"));
     TEST_ASSERT(s.b.click("ask_send") && s.ai->asked.size() == 1);
     s.b.shell.clock += 500;
@@ -847,7 +857,10 @@ void testAskNothingReachesThem() {
     TEST_ASSERT(s.b.has("field_ask_question") && inputAt(s.host, 300) == 0);
     TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return picked(s.b); }, 3000));   // made beside the window's own thread
     TEST_ASSERT(s.b.click("field_ask_question"));
+    s.b.shell.held = { VK_RETURN };
     s.b.app->onText("\x01What?\r");
+    s.b.shell.held.clear();
+    s.b.app->onKey({ VK_RETURN, 0, false, false });
     TEST_ASSERT(ai->asked.size() == 1 && ai->asked[0].turns[0].picture);
     if (!ai->asked.empty() && ai->asked[0].turns[0].picture) {   // 640x480 is drawn 1.4 times as large beside the panel
         TEST_ASSERT(std::abs(ai->asked[0].turns[0].picture->w - 214) <= 2 && std::abs(ai->asked[0].turns[0].picture->h - 143) <= 2);
@@ -1079,12 +1092,15 @@ void testAskInHelp() {
     b.app->openHelp();
     b.app->onText("qwxzv");
     b.settle();
+    b.shell.held = { VK_RETURN };
     tourKey(b, VK_RETURN);
     b.app->onText("\r");
     TEST_ASSERT(ai->asked.size() == 1 && drawsText(b.settle(), "qwxzv"));   // in the box; the next Enter sends it
     b.shell.clock += 1000;
     tourKey(b, VK_RETURN);
     b.app->onText("\r");
+    b.shell.held.clear();
+    b.app->onKey({ VK_RETURN, 0, false, false });
     TEST_ASSERT(ai->asked.size() == 2);
     if (ai->asked.size() < 2) return;
     TEST_ASSERT(ai->asked[1].turns.size() == 2 && ai->asked[1].turns[1].question == "qwxzv");

@@ -1506,7 +1506,10 @@ void testDeskpalAsyncNoWait() {
 
         // Queue a second question and press Send now while the first picture is still being made
         TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.shell.held = { VK_RETURN };
         s.b.app->onText("Urgent now\r");
+        s.b.shell.held.clear();
+        s.b.app->onKey({ VK_RETURN, 0, false, false });
         s.b.settle();
         TEST_ASSERT(s.b.has("queue_now_0"));
         TEST_ASSERT(s.b.click("queue_now_0"));
@@ -2288,8 +2291,8 @@ void testDeskpalPlanRing() {
         TEST_ASSERT(s.ai->planReads == 1);
         TEST_ASSERT(!s.b.has("ask_plan_ring"));
         const auto modelNoRing = s.b.app->regionRect("ask_model");
-        const auto sendRect = s.b.app->regionRect("ask_send");
-        TEST_ASSERT(modelNoRing && sendRect && std::abs((sendRect->left - modelNoRing->right) - 6.0f) < 1.0f);
+        const auto micRect = s.b.app->regionRect("ask_mic"), sendRect = s.b.app->regionRect("ask_send");
+        TEST_ASSERT(modelNoRing && micRect && std::abs((micRect->left - modelNoRing->right) - 2.0f) < 1.0f);
 
         // Provide plan usage (45% 5 hours, 30% Week) -> ring appears between model and Send, NOT red
         std::tm resetTm{};
@@ -2358,6 +2361,87 @@ void testDeskpalDictationGate() {
     TEST_ASSERT(ui::dictationGate(std::nullopt, true, true) == D::Failed);     // a held modifier would make it another shortcut
 }
 
+// The button in the send row: [model] [ring] [microphone] [Send]
+void testDeskpalMicButton() {
+    const auto rect = [](AskBench& s, const char* id) { return s.b.app->regionRect(id).value_or(UiRect{}); };
+    {
+        AskBench s(5871);   // a system without dictation: no button and no gap
+        s.b.shell.dictate = false;
+        TEST_ASSERT(s.click("sess_deskpal") && !s.b.has("ask_mic"));
+        TEST_ASSERT(std::abs(rect(s, "ask_send").left - rect(s, "ask_model").right - 6.0f) < 0.5f);
+    }
+    {
+        AskBench s(5872);
+        TEST_ASSERT(s.click("sess_deskpal") && s.b.has("ask_mic"));
+        UiRect mic = rect(s, "ask_mic"), send = rect(s, "ask_send"), model = rect(s, "ask_model");
+        TEST_ASSERT(mic.width() == 30.0f && mic.top == send.top && mic.bottom == send.bottom);
+        TEST_ASSERT(mic.right == send.left - 4.0f && model.right <= mic.left && mic.left - model.right <= 2.5f);
+        s.b.moveTo(mic.centerX(), mic.centerY());
+        TEST_ASSERT(drawsText(s.b.settle(), "Speak"));
+
+        s.ai->plan = ai::AiPlanUsage{ { { "5 hours", 45.0f, 0 } } };
+        s.b.settle();
+        const UiRect ring = rect(s, "ask_plan_ring");
+        mic = rect(s, "ask_mic");
+        TEST_ASSERT(rect(s, "ask_model").right <= ring.left && ring.right <= mic.left && ring.width() == mic.width() && ring.top == mic.top && ring.bottom == mic.bottom);
+
+        // Pressed with the plan card open: the card closes, the words go into the question box, nothing is sent
+        TEST_ASSERT(s.click("ask_plan_ring") && s.b.has("ask_plan_card"));
+        TEST_ASSERT(s.click("ask_mic"));
+        TEST_ASSERT(s.b.shell.dictations == 1 && !s.b.has("ask_plan_card"));
+        s.type("why is it slow");
+        TEST_ASSERT(drawsText(s.b.settle(), "why is it slow") && s.ai->asked.empty());
+
+        // A Tab stop between the model and Send; Enter presses it
+        std::vector<std::string> stops;
+        for (int i = 0; i < 8; ++i) {
+            tourKey(s.b, VK_TAB);
+            s.b.settle();
+            stops.push_back(s.b.app->askFocusForTest());
+        }
+        const auto at = std::find(stops.begin(), stops.end(), "ask_mic");
+        TEST_ASSERT(at != stops.end() && at != stops.begin() && at + 1 != stops.end() && *(at - 1) == "ask_model" && *(at + 1) == "ask_send");        for (int i = 0; i < 16 && s.b.app->askFocusForTest() != "ask_mic"; ++i) { tourKey(s.b, VK_TAB); s.b.settle(); }
+        tourKey(s.b, VK_RETURN);
+        s.b.settle();
+        TEST_ASSERT(s.b.shell.dictations == 2 && s.b.app->askFocusForTest().empty() && s.ai->asked.empty());
+
+        s.b.app->showGuestForTest("Office");   // somebody is connected to this PC
+        s.b.settle();
+        TEST_ASSERT(!s.b.has("ask_mic"));
+    }
+    {
+        AskBench s(5873, "home_desks");
+        s.b.app->togglePanel();
+        s.b.settle();
+        TEST_ASSERT(s.b.has("ask_mic"));
+    }
+    {
+        AskBench s(5874, "session_view", false);   // the notes before the first question
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+        s.type("Hello");
+        TEST_ASSERT(s.click("ask_send") && s.b.has("ask_ok") && !s.b.has("ask_mic"));
+    }
+}
+
+// Dictation brings line breaks as characters, with no Enter key held: a new line, never a send
+void testDeskpalDictatedLines() {
+    AskBench s(5875);
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+    s.type("hello\rworld\nagain");
+    TEST_ASSERT(s.ai->asked.empty());
+    s.b.shell.held = { VK_RETURN };
+    s.type("\r");
+    s.b.shell.held.clear();
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 1; }, 3000));
+    TEST_ASSERT(!s.ai->asked.empty() && s.ai->asked[0].turns.back().question == "hello\nworld\nagain");
+
+    AskBench linux_(5876);   // no dictation there: as it was
+    linux_.b.shell.dictate = false;
+    TEST_ASSERT(linux_.click("sess_deskpal") && linux_.click("field_ask_question"));
+    linux_.type("hi\r");
+    TEST_ASSERT(fixHWait([&] { linux_.b.app->onTick(); return linux_.ai->asked.size() == 1; }, 3000));
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2391,4 +2475,6 @@ void testDeskpal() {
     testDeskpalPanelEdgeDrag();
     testDeskpalPlanRing();
     testDeskpalDictationGate();
+    testDeskpalMicButton();
+    testDeskpalDictatedLines();
 }
