@@ -183,6 +183,10 @@ A visitor who may use your mouse and keyboard can do what you can do. Hiding the
 - It works on the clipboard and on questions to the AI. It does not check what you type or paste into the chat, the notes or the terminal, and it does not hide a key that is visible on a shared screen.
 - Text with a key that arrives **from** the other computer is still put on your clipboard.
 
+## Other Programs' DLLs
+
+CppDesk blocks other programs' hook DLLs from 1.5 seconds after its window first has the keyboard focus (at once when it runs without a window); a DLL that was loaded before that stays loaded.
+
 ## Open Ports
 
 While the app runs, other computers that can reach yours can connect to these ports:
