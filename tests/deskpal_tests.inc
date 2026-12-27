@@ -1372,6 +1372,35 @@ void testDeskpalCrossedOffQueue() {
     }
 }
 
+// The one-AI question says where an open chat goes, when there is one
+void testDeskpalChangeAiSaysChat() {
+    const std::string more = "Your open chat goes to the new AI with your next question. Choose New chat first if you do not want that.";
+    for (const int chat : { 0, 1, 2 }) {   // none; in this session; at home while it is changed from the session
+        AskBench s(5888);
+        s.ai->setups[0] = {};
+        s.ai->setups[1].saved = true;
+        s.ai->chosen.maker = Maker::Claude;
+        s.ai->chosen.way = Way::Key;
+        if (chat == 2) {
+            s.b.app->switchTabForTest(ActiveTab::Dashboard);
+            s.tick();
+            TEST_ASSERT(s.click("side_deskpal") && s.ask("At home?"));
+            s.answer("Yes.");
+            s.b.app->switchTabForTest(ActiveTab::RemoteSession);
+            s.tick();
+        } else {
+            TEST_ASSERT(s.click("sess_deskpal"));
+            if (chat == 1) {
+                TEST_ASSERT(s.ask("Why?"));
+                s.answer("Because.");
+            }
+        }
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_change"));
+        const std::string ops = s.b.settle();
+        TEST_ASSERT(s.b.has("ai_switch_go") && drawsPart(ops, "is removed from this PC.") && drawsPart(ops, more) == (chat != 0));
+    }
+}
+
 // Box 11: Sum up this session in maker menu only when talk has an answer, AiAsk::sumUp, no picture, goes into note editor
 void testDeskpalBoxSumUp() {
     const QolClipboard clip;
@@ -1481,7 +1510,7 @@ void testDeskpalBoxSnapshotsAndFits() {
             else if (std::string(base) == "deskpal_large_view") TEST_ASSERT(b.has("ask_pic_hide") && b.has("ask_pic_undo") && b.has("ask_pic_done") && drawsText(ops, "Hidden"));
             else if (std::string(base) == "deskpal_next_questions") TEST_ASSERT(b.has("ask_next_0") && b.has("ask_next_1"));
             else if (std::string(base) == "deskpal_menu_model") TEST_ASSERT(b.has("askm_effort_low") && b.has("askm_effort_max"));
-            else if (std::string(base) == "deskpal_one_ai") TEST_ASSERT(b.has("ai_switch_cancel") && b.has("ai_switch_go"));
+            else if (std::string(base) == "deskpal_one_ai") TEST_ASSERT(b.has("ai_switch_cancel") && b.has("ai_switch_go") && drawsPart(ops, "Choose New chat first"));
 
             // 900x600 with largest text and reduced motion: renders balanced without clipping controls off-screen
             AppSettings set = b.id.settings();
@@ -2683,6 +2712,7 @@ void testDeskpal() {
     testDeskpalBoxModelEffort();
     testDeskpalBoxOneAi();
     testDeskpalCrossedOffQueue();
+    testDeskpalChangeAiSaysChat();
     testDeskpalBoxSumUp();
     testDeskpalBoxDeferredWidth();
     testDeskpalBoxSnapshotsAndFits();

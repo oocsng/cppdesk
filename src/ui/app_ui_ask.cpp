@@ -2156,7 +2156,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
             t.next = { "How do I stop it happening again?", "It still does not print" };
         } else if (name == "deskpal_one_ai") {
             aiSwitchAsk_ = AiSwitchAsk{
-                "CppDesk uses one AI at a time. When ChatGPT works, your Claude API key is removed from this PC.",
+                "CppDesk uses one AI at a time. When ChatGPT works, your Claude API key is removed from this PC. Your open chat goes to the new AI with your next question. Choose New chat first if you do not want that.",
                 []() {}
             };
         }
