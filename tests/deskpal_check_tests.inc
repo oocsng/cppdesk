@@ -509,20 +509,174 @@ void testCheckLongAnswer() {
     TEST_ASSERT(one);   // when it is complete it stands as one text again
 }
 
+// A refused question keeps its files, also when the box holds others by then
+void testCheckRefusedFiles() {
+    const auto dir = std::filesystem::temp_directory_path();
+    const std::string first = (dir / "cppdesk-refused-a.txt").string(), second = (dir / "cppdesk-refused-b.txt").string();
+    std::ofstream(first) << "first";
+    std::ofstream(second) << "second";
+    for (const bool stop : { false, true }) {   // the guard refuses it; Stop takes it back
+        UiSession s(5925 + stop);   // a real session: a snapshot state would wait for the packing here
+        FakeAiService* ai = giveAi(s.b);
+        ai->setups[0].saved = true;
+        AskBench::sayAll(s.b);
+        s.b.net->injectViewerFrameForTest(flat(640, 360, 80, 110, 140), 640, 360);
+        s.b.app->onFrameReady();
+        s.b.settle();
+        const auto tick = [&] { s.b.app->onTick(); s.b.settle(); };
+        const auto drop = [&](const std::string& path) {
+            s.b.app->onFilesDropped({ path }, s.b.app->contentWidth() + 40.0f, 300.0f);
+            for (int i = 0; i < 200 && s.b.app->askOwnReadingForTest(); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); s.b.app->onTick(); }
+            tick();
+        };
+        TEST_ASSERT(s.b.click("sess_deskpal"));
+        s.b.settle();
+        drop(first);
+        std::atomic<bool> go{ false };
+        s.b.app->setAskMakingHookForTest([&go] { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        s.b.shell.held = { VK_RETURN };
+        s.b.app->onText("Why?\r");
+        s.b.shell.held.clear();
+        s.b.app->onKey({ VK_RETURN, 0, false, false });
+        s.b.settle();
+        TEST_ASSERT(s.b.app->askMakingForTest());
+        drop(second);
+        if (stop) {
+            TEST_ASSERT(s.b.click("ask_stop"));
+        } else {
+            AppSettings st = s.b.id.settings();
+            st.aiNoteSeen = false;
+            s.b.id.updateSettings(st);
+        }
+        go = true;
+        for (int i = 0; i < 300 && s.b.app->askMakingForTest(); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); s.b.app->onTick(); }
+        tick();
+        int files = 0;
+        for (const auto& c : s.b.app->regionsForTest()) files += c.id.starts_with("ask_drop_own_");
+        TEST_ASSERT(ai->asked.empty() && files == 2);
+    }
+}
+
+// The large picture is open and a part is hidden: the waiting question waits, says what will go, and takes that
+void testCheckWaitsForDone() {
+    AskBench s(5928);
+    s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal") && s.ask("first") && s.click("field_ask_question"));
+    s.type("second\r");
+    TEST_ASSERT(s.click("ask_open_picture"));
+    const UiRect pic = s.b.app->regionRect("ask_pic_canvas").value_or(UiRect{});
+    s.b.app->onMouseButton(MouseButtonId::Left, true, pic.left + 0.25f * pic.width(), pic.top + 0.25f * pic.height());
+    s.b.moveTo(pic.left + 0.75f * pic.width(), pic.top + 0.75f * pic.height());
+    s.b.app->onMouseButton(MouseButtonId::Left, false, pic.left + 0.75f * pic.width(), pic.top + 0.75f * pic.height());
+    s.b.settle();
+    TEST_ASSERT(s.click("ask_pic_done"));
+    const std::string covered = "The picture with your hidden parts goes along";
+    std::string ops = s.b.settle();
+    const Said rank = saidAt(ops, "Next in queue");
+    const auto edit = s.b.app->regionRect("queue_edit_0");
+    TEST_ASSERT(rank.found && edit);
+    if (!rank.found || !edit) return;
+    std::string tips;
+    for (float x = rank.r.left; x < edit->left; x += 6.0f) tips += tipOver(s.b, { x, rank.r.top, x, rank.r.bottom });
+    TEST_ASSERT(drawsPart(tips, covered));
+    const auto chip = s.b.app->regionRect("ask_open_picture");
+    TEST_ASSERT(chip.has_value());
+    if (chip) TEST_ASSERT(!drawsPart(tipOver(s.b, *chip), "A new picture of this screen"));   // the box says the same
+    TEST_ASSERT(s.click("ask_open_picture"));
+    s.ai->say("A.", true);
+    s.tick();
+    TEST_ASSERT(s.ai->asked.size() == 1);   // the answer ended under the large picture
+    TEST_ASSERT(s.click("ask_pic_done"));
+    s.tick();
+    TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "second");
+    if (s.ai->asked.size() != 2) return;
+    const auto& sent = s.ai->asked.back().turns.back().picture;
+    std::string why;
+    std::vector<uint8_t> px;
+    TEST_ASSERT(sent.has_value());
+    if (!sent) return;
+    const ai::AiPicture p = ai::readPicture(sent->png, 4096, why, &px);
+    const size_t at = (static_cast<size_t>(p.h / 2) * p.w + p.w / 2) * 4;
+    TEST_ASSERT(px.size() > at + 2 && px[at] == ai::kHiddenBgr[0] && px[at + 1] == ai::kHiddenBgr[1] && px[at + 2] == ai::kHiddenBgr[2]);
+}
+
+// Settings > Deskpal calls the choice of maker "AI"
+void testCheckAiLabel() {
+    UiBench b(5929, "settings_claude_code");
+    const std::string ops = b.settle();
+    TEST_ASSERT(drawsText(ops, "AI") && !drawsText(ops, "Maker"));
+}
+
+// A notice stands beside the open drawer, not on it: in the free middle, or above the input row where that is too narrow
+void testCheckNoticeBesideDrawer() {
+    AskBench s(5930);
+    const auto rectOf = [&](const char* id) {   // what lies under something else too
+        std::optional<UiRect> r;
+        for (const auto& c : s.b.app->regionsForTest()) if (c.id == id) r = c.rect;
+        return r;
+    };
+    const auto f8 = [&] { s.b.app->onKey({ VK_F8, 0, true, false }); s.b.app->onKey({ VK_F8, 0, false, false }); s.b.settle(); };
+    f8();
+    auto toast = rectOf("toast");
+    TEST_ASSERT(toast && std::abs(toast->centerX() - s.b.w * 0.5f) < 1.0f && std::abs(toast->bottom - (s.b.h - 22.0f)) < 1.0f);
+    TEST_ASSERT(s.click("sess_chat"));
+    f8();
+    toast = rectOf("toast");
+    const auto drawer = rectOf("drawer_panel_bg");
+    TEST_ASSERT(toast && drawer && toast->right <= drawer->left && std::abs(toast->centerX() - drawer->left * 0.5f) < 1.0f);
+    s.b.w = 600.0f;
+    s.b.settle();
+    f8();
+    toast = rectOf("toast");
+    const auto input = rectOf("field_chat_input");
+    TEST_ASSERT(toast && input && toast->bottom <= input->top);
+}
+
+// A tile's state that does not fit ends in three dots and is told whole on hover
+void testCheckTileState() {
+    struct Wider : ui::RecordingCanvas {
+        float measureTextWidth(std::string_view t, ui::FontRole f) override { return 3.0f * ui::RecordingCanvas::measureTextWidth(t, f); }
+    } wide;
+    UiBench b(5931, "fleet_grid");
+    const std::string whole = "Failed: Connection timed out";
+    TEST_ASSERT(drawsText(b.settle(), whole));
+    const auto draw = [&] {
+        for (int i = 0; i < 90; ++i) b.app->render(wide, b.w, b.h, 1.0 / 60.0);
+        return wide.serialize();
+    };
+    std::string ops = draw();
+    const size_t at = ops.find("|Failed");
+    TEST_ASSERT(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const std::string shown = ops.substr(at + 1, ops.find('\n', at) - at - 1);
+    const Said said = saidAt(ops, shown);
+    TEST_ASSERT(shown.ends_with("\xE2\x80\xA6") && said.found && wide.measureTextWidth(shown, ui::FontRole::Small) <= said.r.width());
+    b.moveTo(said.r.centerX(), said.r.centerY());
+    TEST_ASSERT(drawsText(draw(), whole));
+}
+
 void testDeskpalCheck() {
-    testCheckSettingsRoom();
-    testCheckCardWidths();
-    testCheckDrawerWidth();
-    testCheckNarrowWords();
-    testCheckQueueCard();
-    testCheckPlanRed();
-    testCheckContrast();
-    testCheckDone();
-    testCheckChips();
-    testCheckNarrowTab();
-    testCheckTokens();
-    testCheckSmallThings();
-    testCheckGroupControl();
-    testCheckHiddenSizes();
-    testCheckLongAnswer();
+        testCheckSettingsRoom();
+        testCheckCardWidths();
+        testCheckDrawerWidth();
+        testCheckNarrowWords();
+        testCheckQueueCard();
+        testCheckPlanRed();
+        testCheckContrast();
+        testCheckDone();
+        testCheckChips();
+        testCheckNarrowTab();
+        testCheckTokens();
+        testCheckSmallThings();
+        testCheckGroupControl();
+        testCheckHiddenSizes();
+        testCheckLongAnswer();
+        testCheckRefusedFiles();
+        testCheckWaitsForDone();
+        testCheckAiLabel();
+        testCheckNoticeBesideDrawer();
+        testCheckTileState();
 }
