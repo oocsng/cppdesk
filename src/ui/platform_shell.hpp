@@ -26,7 +26,10 @@ enum class Capability {
     AutoUpdate,          // download and install a new version from inside the app (Windows, Linux)
     SessionEndLock,      // lock this PC when a session on it ends (Windows)
     OwnFrame,            // the window has no title bar: the app draws minimize, maximize and close (Windows)
+    Dictation,           // the system's own dictation can type into our boxes (Windows, macOS)
 };
+
+enum class Dictation : uint8_t { Started, OffOnThisPc, Failed };
 
 // Permissions a host needs before it can be seen and controlled. Platforms without them report everything allowed.
 enum class HostPermission { ScreenRecording, Accessibility };
@@ -106,6 +109,10 @@ public:
     virtual bool widenWindow(float /*dips*/) { return false; }
     // A copied picture as the bytes of a PNG or JPEG; empty: there is none. Text may be on the clipboard as well.
     virtual std::vector<uint8_t> clipboardPicture() { return {}; }
+
+    // Only asked for with Capability::Dictation. CppDesk hears nothing itself: the words arrive as typing.
+    virtual bool dictationOff() const { return false; }   // switched off for this PC
+    virtual Dictation startDictation() { return Dictation::Failed; }
 
     // Keep receiving mouse events while a button is held outside the window (scrubber drags).
     virtual void setMouseCapture(bool capture) = 0;

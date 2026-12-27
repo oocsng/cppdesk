@@ -9381,6 +9381,16 @@ public:
     bool widens = false;   // whether the window can get wider or narrower now
     std::vector<float> widened;
     bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
+    bool dictate = true, voiceOff = false;                // the system has dictation; switched off for this PC
+    ui::Dictation dictation = ui::Dictation::Started;     // what startDictation() gives
+    int dictations = 0;                                   // calls of it
+    std::function<void()> onDictate;
+    bool dictationOff() const override { return voiceOff; }
+    ui::Dictation startDictation() override {
+        ++dictations;
+        if (onDictate) onDictate();
+        return dictation;
+    }
     std::vector<uint8_t> clipPic;
     std::function<std::vector<uint8_t>()> clipPicFn;
     std::vector<uint8_t> clipboardPicture() override { return clipPicFn ? clipPicFn() : clipPic; }
@@ -9464,6 +9474,7 @@ public:
             case ui::Capability::AutoUpdate: return autoUpdate;
             case ui::Capability::SessionEndLock: return sessionLock;
             case ui::Capability::OwnFrame: return ownFrame;
+            case ui::Capability::Dictation: return dictate;
         }
         return false;
     }
