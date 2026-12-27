@@ -2652,16 +2652,10 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     }
     const UiRect strip = { sideBtn.right + 6.0f, bar.top, right - 40.0f, bar.bottom - 1.0f };
     const float gap = 4.0f, avail = std::max(90.0f, strip.width());
-    // In the narrowest bar the one tab gives way, with its title ending in three dots, so "+" stays beside it
+    // In the narrowest bar the one tab gives way so "+" stays beside it
     if (tabs.size() == 1 && strip.width() < 90.0f) {
-        Tab& s = tabs.front();
-        s.w = std::max(0.0f, strip.width());
-        const float room = s.w - 26.0f;
-        if (canvas_->measureTextWidth(s.title, ui::FontRole::BodyBold) > room) {
-            while (!s.title.empty() && canvas_->measureTextWidth(s.title + "\xE2\x80\xA6", ui::FontRole::BodyBold) > room) textinput::popLastCodePoint(s.title);
-            s.title += "\xE2\x80\xA6";
-        }
-        s.note.clear();
+        tabs.front().w = std::max(0.0f, strip.width());
+        tabs.front().note.clear();
     }
     float total = -gap, activeLeft = 0.0f, activeRight = 0.0f;
     for (const Tab& s : tabs) total += s.w + gap;
@@ -2706,7 +2700,14 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
                 textR = noteL - 6.0f;
             }
         }
-        drawText(s.title, { r.left + 14.0f, r.top, textR, r.bottom }, s.on ? ui::FontRole::BodyBold : ui::FontRole::Body, s.on ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY);
+        const ui::FontRole font = s.on ? ui::FontRole::BodyBold : ui::FontRole::Body;
+        std::string title = s.title;
+        const float room = textR - (r.left + 14.0f);
+        if (canvas_->measureTextWidth(title, font) > room) {   // three dots, never a flat cut
+            while (!title.empty() && canvas_->measureTextWidth(title + "\xE2\x80\xA6", font) > room) textinput::popLastCodePoint(title);
+            title += "\xE2\x80\xA6";
+        }
+        drawText(title, { r.left + 14.0f, r.top, textR, r.bottom }, font, s.on ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY);
         canvas_->popClip();
         if (hovered) {
             const UiRect c = { r.right - 24.0f, r.centerY() - 9.0f, r.right - 6.0f, r.centerY() + 9.0f };

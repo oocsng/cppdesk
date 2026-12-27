@@ -303,6 +303,17 @@ void testCheckNarrowTab() {
         if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f r7.00", &r.left, &r.top, &r.right, &r.bottom) == 4 && r.left == tab->right + 6.0f && r.top == tab->top) whole = r.right <= plus->left;
     }
     TEST_ASSERT(whole && !drawsText(ops, "Office"));
+
+    // At the widths in between too: the whole name or three dots, never a flat cut
+    const float name = b.rc.measureTextWidth("Office", ui::FontRole::BodyBold);
+    int flat = 0;
+    for (float w = 900.0f; w <= 1100.0f; w += 4.0f) {
+        b.w = w;
+        const Said said = saidAt(b.settle(), "Office");
+        if (said.found && said.r.width() < name) ++flat;
+    }
+    if (flat) std::cout << "  got: cut flat at " << flat << " widths" << std::endl;
+    TEST_ASSERT(flat == 0);
     const size_t at = ops.find("\xE2\x80\xA6\n");
     TEST_ASSERT(at != std::string::npos && ops.rfind("|O", at) != std::string::npos);
     UiBench full(5914, "session_view");
