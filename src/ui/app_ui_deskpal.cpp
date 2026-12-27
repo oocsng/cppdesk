@@ -329,7 +329,7 @@ void AppUi::drawAskChoice(const UiRect& area) {
             strokeRoundRect(getWidgetAnimRect(id, r), 9.0f, on ? COL_PRIMARY_ACCENT : COL_BORDER_ALT, 1.0f);
         };
         pick("ask_pick_claude", "Claude", ai::Maker::Claude, x);
-        pick("ask_pick_openai", "OpenAI", ai::Maker::OpenAI, rx - half);
+        pick("ask_pick_openai", "ChatGPT", ai::Maker::OpenAI, rx - half);
         const std::string who = sentTo(aiShown_);
         const float whoH = std::ceil(canvas_->measureTextBlock(who, ui::FontRole::Tooltip, rx - x).y);
         drawText(who, { x, y + 74.0f, rx, y + 76.0f + whoH }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
@@ -363,7 +363,7 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
     const bool openAi = maker == ai::Maker::OpenAI, account = ai_->way() == ai::Way::Account;
     std::vector<MenuEntry> items;
     if (askMenu_ == AskMenu::Maker) {
-        const std::string who = openAi ? (account ? "Using your ChatGPT plan" : "Using OpenAI with your API key") : account ? "Using Claude Code with your own account" : "Using Claude with your API key";
+        const std::string who = openAi ? (account ? "Using your ChatGPT plan" : "Using ChatGPT with your API key") : account ? "Using Claude Code with your own account" : "Using Claude with your API key";
         items.push_back({ "askm_new", "New chat", false, [this]() {
             dropTalk(panelKey());
             focusPanel();
@@ -466,7 +466,7 @@ void AppUi::drawPanel(const UiRect& r) {
     const bool uses = set && !locked && ai_->ready();   // nobody is named who would not get the next question
     if (!uses || anyModalActive()) askMenuOpen_ = false;
     if (uses) {
-        const std::string name = ai_->maker() != ai::Maker::OpenAI ? "Claude" : ai_->way() == ai::Way::Account ? "ChatGPT" : "OpenAI";
+        const std::string name = ai_->maker() == ai::Maker::OpenAI ? "ChatGPT" : "Claude";
         const UiRect at = { r.left + 14.0f, top + 7.0f, r.left + 34.0f + std::ceil(canvas_->measureTextWidth(name, ui::FontRole::Body)), top + 37.0f };
         drawButton("ask_menu", at, name, kClear, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 7.0f, [this, at]() { openAskMenu(AskMenu::Maker, at); }, ui::FontRole::Body);
     }

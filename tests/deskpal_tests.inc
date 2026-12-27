@@ -232,7 +232,7 @@ void testDeskpalMenus() {
     s.ai->offered = true;
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
     const struct { Maker maker; Way way; const char *name, *who; } uses[] = {
-        { Maker::OpenAI, Way::Key, "OpenAI", "Using OpenAI with your API key" }, { Maker::OpenAI, Way::Account, "ChatGPT", "Using your ChatGPT plan" },
+        { Maker::OpenAI, Way::Key, "ChatGPT", "Using ChatGPT with your API key" }, { Maker::OpenAI, Way::Account, "ChatGPT", "Using your ChatGPT plan" },
         { Maker::Claude, Way::Key, "Claude", "Using Claude with your API key" } };
     TEST_ASSERT(s.click("sess_deskpal"));
     for (const auto& u : uses) {
@@ -1333,6 +1333,20 @@ void testDeskpalBoxOneAi() {
         TEST_ASSERT(s.click("ai_switch_cancel") && s.ai->did.back() != "check");
         TEST_ASSERT(s.click("sett_code_check") && s.click("ai_switch_go") && s.ai->did.back() == "check");
         s.ai->stopClaudeCodeCheck();
+        s.b.settle();
+
+        // With a key too the question calls the AI ChatGPT; the key itself is OpenAI's
+        s.ai->chatGpt = {};
+        s.ai->setups[0] = {};
+        s.ai->setups[1].saved = true;
+        s.ai->chosen = {};
+        s.ai->chosen.maker = Maker::Claude;
+        s.b.settle();
+        TEST_ASSERT(s.click("sett_ai_openai") && s.click("field_ai_key") && drawsText(s.b.settle(), "CppDesk uses one AI at a time. When ChatGPT works, your Claude API key is removed from this PC."));
+        TEST_ASSERT(s.click("ai_switch_cancel"));
+        s.ai->setups[0].saved = true;
+        s.ai->setups[1] = {};
+        s.ai->chosen.maker = Maker::OpenAI;
         s.b.settle();
 
         // Same maker and way (OpenAI key box while only OpenAI key is connected) asks nothing

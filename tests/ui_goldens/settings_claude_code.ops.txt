@@ -30,13 +30,13 @@ drawText 456.00 208.00 1044.00 260.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your ques
 drawText 456.00 262.00 1044.00 298.00 Tooltip LT c0.35,0.35,0.36,1.00 |If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.
 drawText 456.00 300.00 1044.00 320.00 Tooltip LT c0.35,0.35,0.36,1.00 |For other people's screens an API key is the better choice.
 drawText 440.00 356.00 1060.00 376.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have an API key?
-fillRoundRect 440.00 384.00 1060.00 688.00 r10.00 c0.96,0.96,0.96,1.00
+fillRoundRect 440.00 384.00 1060.00 704.00 r10.00 c0.96,0.96,0.96,1.00
 drawText 456.00 384.00 832.00 434.00 Body LC c0.11,0.11,0.12,1.00 |Maker
 fillRoundRect 844.00 393.00 1044.00 425.00 r8.00 c0.94,0.94,0.95,1.00
-fillRoundRect 846.00 396.00 944.00 424.00 r6.50 c0.00,0.00,0.00,0.10
-fillRoundRect 846.00 395.00 944.00 423.00 r6.50 c1.00,1.00,1.00,1.00
-drawText 846.00 395.00 944.00 423.00 Small CC c0.11,0.11,0.12,1.00 |OpenAI
-drawText 944.00 395.00 1042.00 423.00 Small CC c0.35,0.35,0.36,1.00 |Claude
+fillRoundRect 944.00 396.00 1042.00 424.00 r6.50 c0.00,0.00,0.00,0.10
+fillRoundRect 944.00 395.00 1042.00 423.00 r6.50 c1.00,1.00,1.00,1.00
+drawText 846.00 395.00 944.00 423.00 Small CC c0.35,0.35,0.36,1.00 |Claude
+drawText 944.00 395.00 1042.00 423.00 Small CC c0.11,0.11,0.12,1.00 |ChatGPT
 fillRoundRect 456.00 434.00 1044.00 435.00 r0.00 c0.91,0.91,0.92,1.00
 fillRoundRect 964.00 450.00 1044.00 480.00 r7.00 c0.94,0.94,0.95,1.00
 drawText 964.00 450.00 1044.00 480.00 Small CC c0.11,0.11,0.12,1.00 |Get a key
@@ -48,21 +48,21 @@ strokeRoundRect 456.00 510.00 930.00 542.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
 drawText 468.00 512.00 918.00 540.00 Body LC c0.39,0.39,0.41,1.00 |Paste your OpenAI key
 fillRoundRect 940.00 510.00 1044.00 542.00 r7.00 c0.94,0.94,0.95,1.00
 drawText 940.00 510.00 1044.00 542.00 Small CC c0.39,0.39,0.41,1.00 |Test and save
-drawText 456.00 554.00 1044.00 574.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI.
-drawText 456.00 576.00 1044.00 596.00 Tooltip LT c0.35,0.35,0.36,1.00 |Make a key only for CppDesk, with a small spending limit and an end date.
-drawText 456.00 598.00 1044.00 618.00 Tooltip LT c0.35,0.35,0.36,1.00 |Copy and paste between computers is off while this page is open.
-fillRoundRect 456.00 626.00 1044.00 627.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 626.00 994.00 688.00 Body LC c0.11,0.11,0.12,1.00 |
-fillRoundRect 1006.00 646.00 1044.00 668.00 r11.00 c0.85,0.85,0.87,1.00
-fillRoundRect 1008.00 649.00 1026.00 667.00 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1008.00 648.00 1026.00 666.00 r9.00 c1.00,1.00,1.00,1.00
-drawText 456.00 637.00 994.00 657.00 Body LC c0.11,0.11,0.12,1.00 |Europe
-drawText 456.00 657.00 994.00 675.00 Small LC c0.35,0.35,0.36,1.00 |For keys of a project that keeps its data in Europe.
-drawText 440.00 716.00 1060.00 736.00 Tooltip LT c0.39,0.39,0.41,1.00 |A program or a visitor that controls this PC can read what you can read, and that includes the key.
-drawText 440.00 736.00 1060.00 756.00 Tooltip LT c0.39,0.39,0.41,1.00 |AI answers can be wrong. Check before you act.
-drawText 440.00 756.00 1060.00 776.00 Tooltip LT c0.39,0.39,0.41,1.00 |CppDesk is not made or approved by OpenAI or Anthropic.
+drawText 456.00 554.00 1044.00 590.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI, the maker of ChatGPT.
+drawText 456.00 592.00 1044.00 612.00 Tooltip LT c0.35,0.35,0.36,1.00 |Make a key only for CppDesk, with a small spending limit and an end date.
+drawText 456.00 614.00 1044.00 634.00 Tooltip LT c0.35,0.35,0.36,1.00 |Copy and paste between computers is off while this page is open.
+fillRoundRect 456.00 642.00 1044.00 643.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 642.00 994.00 704.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 662.00 1044.00 684.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 665.00 1026.00 683.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 664.00 1026.00 682.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 653.00 994.00 673.00 Body LC c0.11,0.11,0.12,1.00 |Europe
+drawText 456.00 673.00 994.00 691.00 Small LC c0.35,0.35,0.36,1.00 |For keys of a project that keeps its data in Europe.
+drawText 440.00 732.00 1060.00 752.00 Tooltip LT c0.39,0.39,0.41,1.00 |A program or a visitor that controls this PC can read what you can read, and that includes the key.
+drawText 440.00 752.00 1060.00 772.00 Tooltip LT c0.39,0.39,0.41,1.00 |AI answers can be wrong. Check before you act.
+drawText 440.00 772.00 1060.00 792.00 Tooltip LT c0.39,0.39,0.41,1.00 |CppDesk is not made or approved by OpenAI or Anthropic.
 popClip
-fillRoundRect 1269.00 302.98 1275.00 792.00 r3.00 c0.39,0.39,0.41,0.35
+fillRoundRect 1269.00 299.52 1275.00 781.79 r3.00 c0.39,0.39,0.41,0.35
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
 fillPath M1254.40,14.80 A1261.20,21.60,4.90,ccw,small A1254.40,14.80,6.80,cw,large c0.35,0.35,0.36,0.17

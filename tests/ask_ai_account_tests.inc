@@ -16,7 +16,8 @@ struct AccountBench : AiBench {
 
 void testAccountHidden() {
     AiBench t(5630);
-    TEST_ASSERT(!t.b.has("sett_gpt_start") && t.tick().find("ChatGPT") == std::string::npos);   // not offered: not a word
+    const std::string off = t.tick();
+    TEST_ASSERT(!t.b.has("sett_gpt_start") && off.find("your ChatGPT plan") == std::string::npos && off.find("with ChatGPT") == std::string::npos);   // the plan way is not offered: not a word of it
     t.ai->setups[0].saved = true;
     t.ai->chosen.way = Way::Account;   // chosen when it was offered: the key is what is used now, and is shown as that
     t.tick();

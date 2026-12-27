@@ -262,10 +262,11 @@ void testAskNoteGuard() {
     }
 }
 
-// The "Choose who answers" page and Settings name who gets the data at the chosen maker, before any key is there
+// The "Choose who answers" page and Settings name who gets the data at the chosen AI, before any key is there. The AI is
+// called ChatGPT, its company OpenAI
 void testAskWhoGetsIt() {
     const struct { const char* pick; const char* sett; const char* line; } makers[] = {
-        { "ask_pick_openai", "sett_ai_openai", "Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI." },
+        { "ask_pick_openai", "sett_ai_openai", "Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI, the maker of ChatGPT." },
         { "ask_pick_claude", "sett_ai_claude", "Your questions, and what you add to them, also pictures of the other screen, are sent to Anthropic, the maker of Claude." } };
     uint64_t instance = 5956;
     for (const auto& m : makers) {
@@ -274,10 +275,16 @@ void testAskWhoGetsIt() {
         s.b.settle();
         TEST_ASSERT(s.click("sess_deskpal") && s.click(m.pick));
         std::string ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, m.line) && drawsText(ops, "OpenAI") && !drawsText(ops, "ChatGPT"));
+        TEST_ASSERT(drawsText(ops, m.line) && drawsText(ops, "ChatGPT") && drawsText(ops, "Claude") && !drawsText(ops, "OpenAI"));
         TEST_ASSERT(s.click("ask_connect") && s.click(m.sett));
         ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, m.line));
+        TEST_ASSERT(drawsText(ops, m.line) && drawsText(ops, "ChatGPT") && !drawsText(ops, "OpenAI"));
+        // A key is asked for: a plan is not one, said while this CppDesk offers no way to use the plan
+        const bool claude = std::string(m.sett) == "sett_ai_claude";
+        const char* const needs = claude ? "This needs a Claude API key. A Claude plan does not include one." : "This needs an OpenAI API key. A ChatGPT plan does not include one.";
+        TEST_ASSERT(drawsText(ops, needs));
+        (claude ? s.ai->codeOffered : s.ai->offered) = true;
+        TEST_ASSERT(!drawsText(s.b.settle(), needs));
     }
 }
 
@@ -1201,7 +1208,7 @@ void testAskInHelp() {
 
 const char* const kAskUsage = "https://chatgpt.com/settings/usage";
 const char* const kAskCheck = "AI answers can be wrong. Check before you act.";
-const char* const kAskWho[] = { "Using your ChatGPT plan", "Using OpenAI with your API key", "Using Claude with your API key" };
+const char* const kAskWho[] = { "Using your ChatGPT plan", "Using ChatGPT with your API key", "Using Claude with your API key" };
 
 // Which of the three lines is drawn; -1: none, -2: more than one
 int whoAnswers(const std::string& ops) {
@@ -1233,7 +1240,7 @@ void testAskWhoAnswers() {
     AskBench s(5720);
     TEST_ASSERT(s.click("sess_deskpal"));
     const std::pair<Maker, Way> uses[] = { { Maker::OpenAI, Way::Account }, { Maker::OpenAI, Way::Key }, { Maker::Claude, Way::Key } };
-    const char* const names[] = { "ChatGPT", "OpenAI", "Claude" };
+    const char* const names[] = { "ChatGPT", "ChatGPT", "Claude" };
     bool usage = false;
     for (int i : { 1, 0, 2, 0 }) {
         usePlan(*s.ai);

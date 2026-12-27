@@ -150,7 +150,7 @@ void testAiKeyRefused() {
     AiBench t(5611);
     const struct { Maker maker; std::string text; const char* says; } cases[] = {
         { Maker::OpenAI, kClaudeKey, "This is a Claude key. Choose Claude above and paste it again." },
-        { Maker::Claude, kOpenAiKey, "This is an OpenAI key. Choose OpenAI above and paste it again." },
+        { Maker::Claude, kOpenAiKey, "This is an OpenAI key. Choose ChatGPT above and paste it again." },
         { Maker::Claude, "sk-ant-admin01-TEST_abcdef-0123456789", "This is an admin key. It can change the whole account. Make a normal API key." },
         { Maker::Claude, "sk-ant-api01-TEST_abcdef-0123456789", "This is an admin key. It can change the whole account. Make a normal API key." },
         { Maker::OpenAI, "sk-admin-TESTabcdef0123456789ABCDEFGHIJ", "This is an admin key. It can change the whole account. Make a normal API key." },
