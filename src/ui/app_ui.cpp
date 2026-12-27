@@ -162,7 +162,7 @@ void AppUi::switchTab(ActiveTab newTab) {
     settingsAsk_.clear();
     if (newTab == ActiveTab::Settings) {
         settingsBack_ = activeTab_;
-        if (panelOpen_ && besideWidth() < 640.0f) closePanel();
+        if (panelOpen_ && besideWidth() < kSettingsBeside) closePanel();
     }
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab

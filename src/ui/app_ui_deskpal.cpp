@@ -181,7 +181,7 @@ void AppUi::togglePanel() {
         panelVel_ = 0.0f;
     }
     const float widthAfter = frameWidth_ + (grew ? w : 0.0f);
-    if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(w, widthAfter * 0.48f) < 640.0f) {
+    if (activeTab_ == ActiveTab::Settings && widthAfter - std::min(w, widthAfter * 0.48f) < kSettingsBeside) {
         const ActiveTab back = settingsBack_ == ActiveTab::Settings || (settingsBack_ == ActiveTab::Fleet && fleet_.size() == 0) ? ActiveTab::Dashboard : settingsBack_;
         switchTab(back);
     }

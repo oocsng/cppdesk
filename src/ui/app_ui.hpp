@@ -358,6 +358,7 @@ private:
     void drawPointerTag(float x, float y, const std::string& tag, float scale);
     void drawDeskpalButton(const std::string& id, const UiRect& r, bool words);
     static constexpr float kGreetingH = 100.0f, kPanelRowH = 40.0f;
+    static constexpr float kSettingsBeside = 800.0f;   // what Settings needs beside the panel, else the panel closes
     float drawGreeting(float x, float rx, float y);
     void drawPanelRow(const std::string& id, const UiRect& r, const std::string& words, bool first, const char* does, std::function<void()> act);
     float drawStartRows(float x, float rx, float y, float bottom, bool measure);   // returns where they end

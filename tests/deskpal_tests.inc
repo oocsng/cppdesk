@@ -366,15 +366,15 @@ void testDeskpalSettingsNarrow() {
         TEST_ASSERT(b.app->activeTabForTest() == (fromSession ? ActiveTab::RemoteSession : ActiveTab::Dashboard));
     }
 
-    // Exact boundary: 1023 -> 639 (closes), 1024 -> 640 (stays), and when the window can widen at 900 it stays
-    for (const float w : { 1023.0f, 1024.0f }) {
+    // Exact boundary: 1183 -> 799 (closes), 1184 -> 800 (stays), and when the window can widen at 900 it stays
+    for (const float w : { 1183.0f, 1184.0f }) {
         UiBench b(5815, "home_desks");
         b.w = w;
         b.settle();
         TEST_ASSERT(b.click("side_deskpal"));
         b.app->switchTabForTest(ActiveTab::Settings);
         b.settle();
-        TEST_ASSERT(b.app->panelOpen() == (w >= 1024.0f));
+        TEST_ASSERT(b.app->panelOpen() == (w >= 1184.0f));
     }
     UiBench wide(5816, "home_desks");
     wide.w = 900.0f;
