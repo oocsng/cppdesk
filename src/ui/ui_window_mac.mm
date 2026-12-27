@@ -315,7 +315,8 @@ struct CppDeskWindowMacImpl {
 - (void)keyDown:(NSEvent*)event {
     if (!impl_ || !impl_->app) return;
     using cppdesk::InputInjector;
-    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode);
+    // The keypad's Enter (0x4C) is Enter too: the screens ask whether Return is held
+    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode == 0x4C ? 0x24 : event.keyCode);
     if (vk != 0) {
         impl_->keys[vk] = true;
         impl_->app->onKey(cppdesk::KeyEvent{ vk, 0, true, InputInjector::isExtendedVk(vk) });
@@ -348,7 +349,7 @@ struct CppDeskWindowMacImpl {
 - (void)keyUp:(NSEvent*)event {
     if (!impl_ || !impl_->app) return;
     using cppdesk::InputInjector;
-    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode);
+    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode == 0x4C ? 0x24 : event.keyCode);
     if (vk != 0 && impl_->keys[vk]) {
         impl_->keys[vk] = false;
         impl_->app->onKey(cppdesk::KeyEvent{ vk, 0, false, InputInjector::isExtendedVk(vk) });
@@ -669,6 +670,10 @@ public:
         return false;
     }
     std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
+    // The action behind Edit > Start Dictation; the view is an NSTextInputClient, so the words arrive as typing.
+    ui::Dictation startDictation() override {
+        return [NSApp sendAction:NSSelectorFromString(@"startDictation:") to:nil from:nil] ? ui::Dictation::Started : ui::Dictation::Failed;
+    }
     ui::WindowPresence windowPresence() const override {
         if (!live()) return ui::WindowPresence::Hidden;
         if (w_->window.isMiniaturized) return ui::WindowPresence::Minimized;
@@ -726,6 +731,7 @@ public:
     bool has(ui::Capability c) const override {
         if (c == ui::Capability::TrayIcon) return w_ && w_->statusItem != nil;
         if (c == ui::Capability::HostPermissions) return w_ != nullptr;   // not in snapshots: every screen looks alike
+        if (c == ui::Capability::Dictation) return true;
         return false;   // the Windows-only controls stay hidden
     }
 
