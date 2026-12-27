@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <future>
 
@@ -81,6 +82,7 @@ struct SnapshotAi : ai::AiService {
     bool usable = true, plan = false;
     bool codeOffered = false, codeOn = false;   // Claude Code
     bool moreModels = false;
+    std::optional<ai::AiPlanUsage> planData;
     bool ready() const override { return usable; }
     ai::AiChoice choice() const override {
         ai::AiChoice c;
@@ -123,7 +125,7 @@ struct SnapshotAi : ai::AiService {
     void stopAll() override {}
     std::vector<ai::AiUpdate> takeUpdates() override { return {}; }
     ai::AiUsage usage() const override { return { 12, 41000, 5200 }; }
-    std::optional<ai::AiPlanUsage> planUsage() const override { return std::nullopt; }
+    std::optional<ai::AiPlanUsage> planUsage() const override { return planData; }
     void readPlanUsage() override {}
     void block(bool) override {}
     bool blocked() const override { return false; }
@@ -1886,6 +1888,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const auto planUsage = ai_ ? ai_->planUsage() : std::optional<ai::AiPlanUsage>{};
     const bool hasPlan = planUsage && !planUsage->limits.empty();
     planRingRect_ = {};
+    planBoxTop_ = box.top;
     if (hasPlan) {
         const ai::AiPlanUsage::Limit* worst = &planUsage->limits.front();
         for (const auto& lim : planUsage->limits) if (lim.percent > worst->percent) worst = &lim;
@@ -1971,10 +1974,71 @@ void AppUi::applyAskSnapshot(const std::string& name) {
         auto service = std::make_unique<SnapshotAi>();
         service->usable = name != "deskpal_home";
         service->moreModels = name == "deskpal_menu_model";
+        if (name == "deskpal_plan_45" || name == "deskpal_plan_92") {
+            service->codeOffered = true;
+            service->codeOn = true;
+            const std::time_t nowTt = std::time(nullptr);
+            std::tm localNow{};
+#if defined(_WIN32)
+            localtime_s(&localNow, &nowTt);
+#else
+            localtime_r(&nowTt, &localNow);
+#endif
+            std::tm todayEnd = localNow;
+            todayEnd.tm_hour = 17; todayEnd.tm_min = 20; todayEnd.tm_sec = 0; todayEnd.tm_isdst = -1;
+            std::tm nextTue = localNow;
+            int daysTue = (2 - localNow.tm_wday + 7) % 7;
+            if (daysTue == 0) daysTue = 7;
+            nextTue.tm_mday += daysTue; nextTue.tm_hour = 9; nextTue.tm_min = 0; nextTue.tm_sec = 0; nextTue.tm_isdst = -1;
+            const int64_t t5h = static_cast<int64_t>(std::mktime(&todayEnd));
+            const int64_t tWeek = static_cast<int64_t>(std::mktime(&nextTue));
+            if (name == "deskpal_plan_45") {
+                service->planData = ai::AiPlanUsage{ { { "5 hours", 45.0f, t5h }, { "Week", 30.0f, tWeek } } };
+            } else {
+                service->planData = ai::AiPlanUsage{ { { "5 hours", 92.0f, t5h }, { "Week", 61.0f, tWeek } } };
+            }
+        }
         ai_ = std::move(service);
         panelOpen_ = true;
         focusedField_ = name == "deskpal_home" || name == "deskpal_locked" || name == "deskpal_one_ai" ? FocusedField::None : FocusedField::AiQuestion;
-        if (name == "deskpal_menu_maker" || name == "deskpal_menu_plus" || name == "deskpal_menu_model") {
+        if (name == "deskpal_plan_45" || name == "deskpal_plan_92") {
+            planCardOpen_ = true;
+            AskTalk& t = askTalk(sessionTabs_.activeTabId());
+            t.turns.emplace_back();
+            t.turns.back() = { "Why is the printer stuck?", "", "",
+                               "The Print Spooler service is stopped. Choose Start the service.",
+                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+        } else if (name == "deskpal_width_320" || name == "deskpal_width_560") {
+            const int w = name == "deskpal_width_320" ? 320 : 560;
+            changeSettings([w](AppSettings& s) { s.deskpalPanelWidth = w; });
+            AskTalk& t = askTalk(sessionTabs_.activeTabId());
+            t.turns.emplace_back();
+            t.turns.back() = { "Why is the printer stuck?", "", "",
+                               "The Print Spooler service is stopped. Open Services and choose Start the service.",
+                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+        } else if (name == "deskpal_point") {
+            AskTalk& t = askTalk(sessionTabs_.activeTabId());
+            t.turns.emplace_back();
+            t.turns.back() = { "Where do I start the Print Spooler?", "", "",
+                               "Choose Start the service, then print again.",
+                               {}, 1920, 1080, std::nullopt, {}, 0, false, 1 };
+            t.turns.back().point = AskPoint{ ai::AiPoint{ 460, 440, 260, 68, "Start the service" },
+                                             { 460.0f / 1920.0f, 440.0f / 1080.0f, 720.0f / 1920.0f, 508.0f / 1080.0f },
+                                             {}, false };
+            t.shownPointTurn = 1;
+            t.next = { "How do I stop it happening again?" };
+        } else if (name == "deskpal_mark_spot") {
+            snapshotPerFrame_ = [](AppUi& a) {
+                if (AskTalk* s = a.sessionTalk(); s && !s->picViewOpen && a.frameBufferW_ > 0) {
+                    a.openAskPicture();
+                    s->picHideMode = false;
+                    s->picMarkMode = true;
+                    s->shot.mark = AskMark{ { 0.08f, 0.12f, 0.44f, 0.34f }, "What does this mean?" };
+                    s->shot.hidden.push_back({ 0.42f, 0.50f, 0.78f, 0.78f });
+                    a.rebuildAskShot(*s);
+                }
+            };
+        } else if (name == "deskpal_menu_maker" || name == "deskpal_menu_plus" || name == "deskpal_menu_model") {
             const AskMenu menu = name == "deskpal_menu_maker" ? AskMenu::Maker : name == "deskpal_menu_plus" ? AskMenu::Plus : AskMenu::Model;
             const std::string btn = menu == AskMenu::Maker ? "ask_menu" : menu == AskMenu::Plus ? "ask_plus" : "ask_model";
             snapshotPerFrame_ = [menu, btn](AppUi& a) {

@@ -1316,7 +1316,8 @@ private:
     std::vector<std::string> askNotes(uint32_t key, const AskTalk& t) const;   // what was not said yet
     bool                    planCardOpen_ = false;       // clicked open on the Claude plan ring
     bool                    planCardDismissedHover_ = false; // dismissed via Esc or toggle while still hovering ring
-    UiRect                  planRingRect_{};             // last drawn ring rect, for card placement
+    UiRect                  planRingRect_{};             // last drawn ring rect
+    float                   planBoxTop_ = 0.0f;          // top of the message box, for card placement
     void drawProgressRing(float cx, float cy, float radius, float thickness, float percent, ui::Color arcColor);
     void drawPlanCard(const UiRect& panelRect, const ai::AiPlanUsage& plan);
     std::optional<UiRect>   lastPointOutline_;           // where the pointing outline was last drawn, for tests

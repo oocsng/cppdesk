@@ -197,7 +197,7 @@ std::string formatPlanResetLocal(int64_t resetsAt, int64_t nowSec) {
         return std::string("New at ") + hhmm;
     }
     static constexpr const char* kDays[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-    if (resetsAt > nowSec && resetsAt - nowSec < 6LL * 86400 && rt.tm_wday >= 0 && rt.tm_wday < 7) {
+    if (resetsAt > nowSec && resetsAt - nowSec <= 7LL * 86400 && rt.tm_wday >= 0 && rt.tm_wday < 7) {
         return std::string("New on ") + kDays[rt.tm_wday] + ", " + hhmm;
     }
     static constexpr const char* kMonths[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -225,17 +225,19 @@ void AppUi::drawProgressRing(float cx, float cy, float radius, float thickness, 
 void AppUi::drawPlanCard(const UiRect& panelRect, const ai::AiPlanUsage& plan) {
     if (plan.limits.empty() || planRingRect_.width() <= 0.0f) return;
     const float pad = 16.0f;
-    const float cardW = std::min(std::max(180.0f, panelRect.width() - 28.0f), 340.0f);
+    const float cardW = std::min(std::max(180.0f, panelRect.width() - 28.0f), 356.0f);
     const float innerW = std::max(80.0f, cardW - pad * 2.0f);
     const char* const footer = "Counts everything you do with Claude, not only Deskpal.";
     const float footerH = std::ceil(canvas_->measureTextBlock(footer, ui::FontRole::Tooltip, innerW).y);
-    const float rowH = 44.0f, rowGap = 10.0f;
+    const float ringR = 21.0f;
+    const float rowH = 48.0f, rowGap = 10.0f;
     const float rowsH = static_cast<float>(plan.limits.size()) * rowH + static_cast<float>(plan.limits.size() - 1) * rowGap;
     const float cardH = pad + 24.0f + 12.0f + rowsH + 12.0f + 1.0f + 10.0f + footerH + pad;
     const float cardR = panelRect.right - 14.0f;
-    const float cardL = std::max(panelRect.left + 10.0f, cardR - cardW);
+    const float cardL = std::max(panelRect.left + 14.0f, cardR - cardW);
     const float minTop = panelTop() + 4.0f;
-    const float cardB = std::max(minTop + cardH, planRingRect_.top - 8.0f);
+    const float anchorBottom = planBoxTop_ > 0.0f ? planBoxTop_ - 8.0f : planRingRect_.top - 8.0f;
+    const float cardB = std::max(minTop + cardH, anchorBottom);
     const float cardT = std::max(minTop, cardB - cardH);
     const UiRect card{ cardL, cardT, cardR, cardT + cardH };
 
@@ -254,18 +256,18 @@ void AppUi::drawPlanCard(const UiRect& panelRect, const ai::AiPlanUsage& plan) {
         const float pct = std::clamp(lim.percent, 0.0f, 100.0f);
         const bool high = pct >= 80.0f;
         const ui::Color arcCol = high ? COL_DANGER : COL_PRIMARY_ACCENT;
-        const float rcx = x + 20.0f, rcy = y + rowH * 0.5f;
-        drawProgressRing(rcx, rcy, 18.0f, 3.0f, pct, arcCol);
+        const float rcx = x + ringR + 2.0f, rcy = y + rowH * 0.5f;
+        drawProgressRing(rcx, rcy, ringR, 3.0f, pct, arcCol);
         const std::string pctStr = std::to_string(static_cast<int>(std::lround(pct))) + "%";
-        drawText(pctStr, { rcx - 18.0f, rcy - 10.0f, rcx + 18.0f, rcy + 10.0f }, ui::FontRole::Small,
+        drawText(pctStr, { rcx - ringR, rcy - 11.0f, rcx + ringR, rcy + 11.0f }, ui::FontRole::Small,
                  high ? COL_DANGER_TEXT : COL_TEXT_PRIMARY, ui::HAlign::Center, ui::VAlign::Center);
-        const float tx = x + 52.0f;
+        const float tx = x + ringR * 2.0f + 16.0f;
         const std::string when = formatPlanResetLocal(lim.resetsAt);
         if (when.empty()) {
             drawText(lim.name, { tx, y, rx, y + rowH }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
         } else {
-            drawText(lim.name, { tx, y + 2.0f, rx, y + 22.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-            drawText(when, { tx, y + 23.0f, rx, y + rowH }, ui::FontRole::Tooltip, COL_TEXT_MUTED);
+            drawText(lim.name, { tx, y + 3.0f, rx, y + 24.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+            drawText(when, { tx, y + 25.0f, rx, y + rowH }, ui::FontRole::Tooltip, COL_TEXT_MUTED);
         }
         y += rowH + (i + 1 < plan.limits.size() ? rowGap : 0.0f);
     }

@@ -152,7 +152,7 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
             if (!note.empty()) {
                 const std::string pillText = shorten(note, 48);
                 const float pillW = std::min(img.width() - 8.0f, std::ceil(canvas_->measureTextWidth(pillText, ui::FontRole::Small)) + 16.0f);
-                const float pillH = 22.0f;
+                const float pillH = std::max(22.0f, std::ceil(canvas_->measureTextBlock("Ag", ui::FontRole::Small, 200.0f).y) + 6.0f);
                 const float pl = (r.right + 6.0f + pillW <= img.right - 4.0f) ? r.right + 6.0f
                                : std::clamp(r.left, img.left + 4.0f, std::max(img.left + 4.0f, img.right - pillW - 4.0f));
                 const float pt = (r.right + 6.0f + pillW <= img.right - 4.0f) ? std::clamp(r.top, img.top + 4.0f, std::max(img.top + 4.0f, img.bottom - pillH - 4.0f))
