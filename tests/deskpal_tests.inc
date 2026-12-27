@@ -2032,13 +2032,22 @@ void testDeskpalPointOverlay() {
         TEST_ASSERT(s.b.app->askPointRectForTest().has_value());
 
         const auto [bmpOn, aviOn] = captureBytes("on");
-        auto moviPayload = [](const std::vector<uint8_t>& avi) {
-            const char tag[4] = { 'm', 'o', 'v', 'i' };
-            const auto it = std::search(avi.begin(), avi.end(), std::begin(tag), std::end(tag));
-            return it == avi.end() ? std::vector<uint8_t>{} : std::vector<uint8_t>(it, avi.end());
+        // The pictures themselves: how often one is repeated only says how long the recording happened to run
+        auto pictures = [](const std::vector<uint8_t>& avi) {
+            const std::string bytes(avi.begin(), avi.end());
+            std::vector<std::string> out;
+            size_t at = bytes.find("movi");
+            if (at == std::string::npos) return out;
+            for (at += 4; at + 8 <= bytes.size() && bytes.compare(at, 4, "00dc") == 0;) {
+                uint32_t size = 0;
+                std::memcpy(&size, bytes.data() + at + 4, 4);
+                if (size > 0) out.push_back(bytes.substr(at + 8, size));
+                at += 8 + size + (size & 1);
+            }
+            return out;
         };
         TEST_ASSERT(bmpOn == bmpOff);
-        TEST_ASSERT(!moviPayload(aviOff).empty() && moviPayload(aviOn) == moviPayload(aviOff));
+        TEST_ASSERT(!pictures(aviOff).empty() && pictures(aviOn) == pictures(aviOff));
         std::filesystem::remove_all(dir, ec);
     }
 }
