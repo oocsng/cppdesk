@@ -40,7 +40,7 @@ drawText 456.00 314.00 1044.00 334.00 Tooltip LT c0.71,0.71,0.73,1.00 |Turn off,
 drawText 456.00 336.00 1044.00 356.00 Tooltip LT c0.71,0.71,0.73,1.00 |To sign out of your account itself, open Claude Code and type /logout. CppDesk never does that.
 drawText 440.00 392.00 1060.00 412.00 BodyBold LC c0.96,0.96,0.97,1.00 |Do you have an API key?
 fillRoundRect 440.00 420.00 1060.00 740.00 r10.00 c0.16,0.16,0.17,1.00
-drawText 456.00 420.00 832.00 470.00 Body LC c0.96,0.96,0.97,1.00 |Maker
+drawText 456.00 420.00 832.00 470.00 Body LC c0.96,0.96,0.97,1.00 |AI
 fillRoundRect 844.00 429.00 1044.00 461.00 r8.00 c0.20,0.20,0.21,1.00
 fillRoundRect 944.00 432.00 1042.00 460.00 r6.50 c0.00,0.00,0.00,0.10
 fillRoundRect 944.00 431.00 1042.00 459.00 r6.50 c0.29,0.29,0.31,1.00

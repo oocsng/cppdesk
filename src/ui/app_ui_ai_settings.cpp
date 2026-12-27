@@ -349,7 +349,7 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     if (ai_->signInOffered()) drawChatGptAccount(x, rx, y);   // whatever maker the keys below are for, so that nothing moves away under a click
     if (ai_->claudeCodeOffered()) drawClaudeCode(x, rx, y);
     std::vector<SettingRow> rows;
-    rows.push_back(controlRow("Maker", 200.0f, [=, this](const UiRect& c) {
+    rows.push_back(controlRow("AI", 200.0f, [=, this](const UiRect& c) {
         drawSegmented(c, { { "sett_ai_claude", "Claude", false, [this]() { showAiMaker(ai::Maker::Claude); } },
                            { "sett_ai_openai", "ChatGPT", false, [this]() { showAiMaker(ai::Maker::OpenAI); } } }, claude ? 0 : 1);
     }));
