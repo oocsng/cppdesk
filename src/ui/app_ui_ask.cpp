@@ -353,6 +353,12 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     const size_t allBytes = ai::maxPictureBytes(ai_->maker(), ai_->way());
     size_t fileBytes = 0;
     for (const AskOwnPic& o : p.own) fileBytes += (o.file.pdf ? o.file.pdf->size() : 0) + o.file.text.size() * 3 / 4;
+    // A question without files of its own takes those of the last one that had some along
+    if (p.own.empty()) {
+        const auto had = std::find_if(t.turns.rbegin(), t.turns.rend(), [](const AskTurn& a) { return !a.own.empty(); });
+        if (had != t.turns.rend())
+            for (const AskOwnPic& o : had->own) fileBytes += (o.file.pdf ? o.file.pdf->size() : 0) + o.file.text.size() * 3 / 4 + o.pic.png.size();
+    }
     const size_t maxBytes = fileBytes < allBytes ? allBytes - fileBytes : allBytes;
     auto finishOrShrink = [&](AskShot readyShot) {
         size_t bytes = readyShot.pic.png.size();
@@ -1272,7 +1278,7 @@ void AppUi::addOwnPictureFile(uint32_t key, const std::string& path) {
     slot.no = ++askShots_;
     slot.reading = true;
     slot.file = { ai::FileKind::Text, ai::cleanName(path) };   // what it is shows once it has been read
-    const size_t maxPdf = ai_ && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account ? ai::kMaxPictureBytesOfClaudeCode : ai::kMaxPdf;
+    const size_t maxPdf = ai_ && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account ? ai::kMaxPictureBytesOfClaudeCode - ai::kScreenRoom : ai::kMaxPdf;
     const uint32_t no = slot.no;
     startOwnRead(t, std::move(slot), false, [path, no, maxPdf] { return readOwnFile(path, no, maxPdf); });
 }

@@ -12,7 +12,7 @@
 namespace cppdesk::ai {
 
 constexpr size_t kMaxFile = 30u * 1024 * 1024;
-constexpr size_t kMaxPdf = 20u * 1024 * 1024;
+constexpr size_t kMaxPdf = 16'000'000;
 constexpr size_t kMaxFileText = 100'000;   // characters of one file
 constexpr size_t kMaxAskText = 200'000;    // of all files of a question
 

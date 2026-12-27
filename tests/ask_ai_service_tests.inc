@@ -163,10 +163,10 @@ void testDeskpalOwnPictures() {
         for (const size_t n : own) a.turns[0].own.push_back({ std::vector<uint8_t>(n), 9, 9 });
         return a;
     };
-    TEST_ASSERT(!tooManyPictures(many(6'000'000, { 5'000'000, 5'000'000 })) && tooManyPictures(many(6'000'001, { 5'000'000, 5'000'000 })) && tooManyPictures(many(0, { 16'000'001 })));
+    TEST_ASSERT(!tooManyPictures(many(7'600'000, { 5'000'000, 5'000'000 })) && tooManyPictures(many(7'600'001, { 5'000'000, 5'000'000 })) && tooManyPictures(many(0, { 17'600'001 })));
     TEST_ASSERT(!tooManyPictures(many(0, { 1, 1, 1, 1 })) && tooManyPictures(many(0, { 1, 1, 1, 1, 1 })) && !tooManyPictures(many(0, {})));
     ai::AiAsk talk = many(0, { 9'000'000 });
-    talk.turns.insert(talk.turns.begin(), { "Before?", "", AiPicture{ std::vector<uint8_t>(7'000'000), 9, 9 }, "Before.", { AiPicture{ std::vector<uint8_t>(9'000'000), 9, 9 } } });
+    talk.turns.insert(talk.turns.begin(), { "Before?", "", AiPicture{ std::vector<uint8_t>(8'600'000), 9, 9 }, "Before.", { AiPicture{ std::vector<uint8_t>(9'000'000), 9, 9 } } });
     TEST_ASSERT(!tooManyPictures(talk));   // the older own one does not go
     talk.turns[0].picture->png.push_back(1);
     TEST_ASSERT(tooManyPictures(talk));    // the older screen does
@@ -179,9 +179,9 @@ void testDeskpalOwnPictures() {
         TEST_ASSERT(code.ask(many(3'000'000, { 4'000'000 })).fail == AiFail::None && code.sent().size() > before);
     }
     AiDesk d;
-    TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && d.ai->ask(many(0, { 16'000'000 })) && d.done() && d.net->count() == 2);
+    TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey) && d.ai->ask(many(0, { 17'600'000 })) && d.done() && d.net->count() == 2);
     d.got.clear();
-    TEST_ASSERT(d.ai->ask(many(0, { 16'000'001 })) && d.done());
+    TEST_ASSERT(d.ai->ask(many(0, { 17'600'001 })) && d.done());
     TEST_ASSERT(d.got.size() == 1 && d.got[0].fail == AiFail::TooLong && d.got[0].talk == 7 && d.got[0].say.find("picture") != std::string::npos && d.net->count() == 2);
     d.ai->removeAccount(AiMaker::Claude);
     TEST_ASSERT(d.settled(AiMaker::Claude));

@@ -163,10 +163,76 @@ void testSafetyStopReading() {
     fs::remove_all(dir, ec);
 }
 
+// B2: a PDF of 16 MB goes with the question and the picture of the other screen; more does not, and the file is named
+void testSafetyPdfSize() {
+    namespace fs = std::filesystem;
+    Bytes pdf = bytesOf("%PDF-1.4\n");
+    pdf.resize(16'000'000, ' ');
+    TEST_ASSERT(attach(pdf, "a.pdf").why.empty());
+    pdf.push_back(' ');
+    TEST_ASSERT(attach(pdf, "a.pdf").why == "a.pdf is too large. A PDF can be at most 16 MB.");
+    pdf.pop_back();
+
+    const auto file = [](const std::string& name, size_t size) {
+        ai::AiFile f;
+        f.kind = ai::FileKind::Pdf;
+        f.name = name;
+        f.pdf = std::make_shared<const Bytes>(size, uint8_t(' '));
+        return f;
+    };
+    AiDesk d;
+    TEST_ASSERT(d.addKey(AiMaker::Claude, kAiKey));
+    const auto say = [&](ai::AiAsk a) {
+        d.got.clear();
+        d.answer({ 200, { aiPiece(AiMaker::Claude, "Yes."), aiEnd(AiMaker::Claude) }, {}, {}, false });
+        return d.ai->ask(std::move(a)) && d.done() ? std::pair{ d.got.back().fail, d.got.back().say } : std::pair{ ai::AiFail::Broken, std::string("no answer") };
+    };
+    ai::AiAsk a = aiQuestion("?");
+    a.turns.back().picture = ai::AiPicture{ Bytes(1'500'000), 640, 640 };
+    a.turns.back().files = { file("a.pdf", 16'000'000) };
+    TEST_ASSERT(say(a).first == ai::AiFail::None);
+    a.turns.back().files = { file("small.pdf", 8'000'000), file("big.pdf", 10'000'000) };
+    TEST_ASSERT(say(a) == std::pair(ai::AiFail::TooLong, std::string("big.pdf is too big to go with the rest, so nothing was sent. Take it away.")));
+    ai::AiAsk later = a;   // the same files, from the question before
+    later.turns.back().answer = "Yes.";
+    later.turns.push_back(aiQuestion("And?").turns.back());
+    TEST_ASSERT(say(later) == std::pair(ai::AiFail::TooLong, std::string("big.pdf is too big to go with the rest, so nothing was sent. Start a new chat to leave it out.")));
+
+    // From the panel, with a screen that hardly packs: the picture gives way, also with the question after
+    const fs::path path = fs::temp_directory_path() / "cppdesk_test_big.pdf";
+    std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(pdf.data()), static_cast<std::streamsize>(pdf.size()));
+    AskBench s(5926);
+    Bytes noise(1920u * 1080u * 4u);
+    uint32_t x = 1;
+    for (uint8_t& b : noise) {
+        x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+        b = static_cast<uint8_t>(x);
+    }
+    s.b.net->injectViewerFrameForTest(noise, 1920, 1080);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal"));
+    s.b.app->onFilesDropped({ path.string() }, s.b.app->contentWidth() + 40.0f, 300.0f);
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askOwnReadingForTest(); }, 5000));
+    for (const size_t n : { size_t(1), size_t(2) }) {
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("What is in it?");
+        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == n; }, 20'000));
+        if (s.ai->asked.size() != n) break;
+        const ai::AiAsk& sent = s.ai->asked.back();
+        TEST_ASSERT(sent.turns.back().picture && !ai::detail::tooManyPictures(sent, ai::maxPictureBytes(Maker::OpenAI, Way::Key)));
+        s.answer("Yes.");
+    }
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
     testSafetyBuildList();
     testSafetyOfficeTime();
     testSafetyStopReading();
+    testSafetyPdfSize();
 }

@@ -72,6 +72,7 @@ std::optional<AiPoint> sanitizeAiPoint(const AiPoint& pt, int picW, int picH);
 std::optional<AiPoint> parsePointLine(std::string_view line, int picW, int picH);
 bool tooLong(const AiTurn& turn);   // it would not be sent in full
 bool tooManyPictures(const AiAsk& ask, size_t maxBytes = kMaxPictureBytes);
+std::string tooBigSay(const AiAsk& ask);
 std::string rulesFor(Subject subject, bool sumUp = false, bool hasPicture = false);
 
 // The levels of each model family, in one place: empty for a model that is not in the table
