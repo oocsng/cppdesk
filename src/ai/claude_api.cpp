@@ -1,4 +1,5 @@
 #include "maker_api.hpp"
+#include "attach.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,9 @@
 namespace cppdesk::ai::detail {
 
 std::string claudeImage(const AiPicture& picture) { return "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"" + base64(picture.png) + "\"}}"; }
+std::string claudeDocument(const AiFile& pdf) {
+    return "{\"type\":\"document\",\"source\":{\"type\":\"base64\",\"media_type\":\"application/pdf\",\"data\":\"" + base64(*pdf.pdf) + "\"},\"title\":" + jsonText(cleanName(pdf.name)) + "}";
+}
 
 namespace {
 
@@ -46,6 +50,8 @@ HttpRequest askRequest(const AiAsk& ask, const std::string& model, bool, Effort 
             if (t.picture) shown += "," + claudeImage(*t.picture);
             shown += "]},";
         }
+        for (const AiFile* f : t.pdfs) shown += claudeDocument(*f) + ",";
+        for (const std::string& f : t.files) shown += textBlock(f) + ",";
         for (const AiPicture* p : t.own) shown += claudeImage(*p) + ",";
         messages += message("user", shown + textBlock(t.question));
         if (!t.answer.empty()) messages += "," + message("assistant", textBlock(t.answer));
@@ -90,6 +96,7 @@ AiFail failOf(int status, const Json& error, std::string& name) {
     if (startsWith(message, "your credit balance is too low")) return AiFail::NoCredit;   // comes as an invalid_request_error
     if (code == "ramp_limit_exceeded") return AiFail::TooFast;
     if (code == "linked_billing_required" || type == "billing_error") return AiFail::NoCredit;
+    if (status == 400 && names("PDF")) name = "pdf";   // too many pages for the model, a password, damaged
     if (names("anthropic-workspace-id")) return AiFail::KeyNoRight;
     if (names("must have data retention enabled")) return AiFail::NotAvailable;
     if (type == "authentication_error" || status == 401) return AiFail::KeyWrong;

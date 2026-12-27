@@ -525,7 +525,7 @@ std::string shownText(const std::vector<SentTurn>& turns) {
     std::string earlier;
     for (size_t i = 0; i + 1 < turns.size(); ++i) {
         const SentTurn& t = turns[i];
-        earlier += std::string(earlier.empty() ? "" : ",") + "{" + (t.shown.empty() ? "" : "\"shown\":" + t.shown + ",") + (t.own.empty() ? "" : "\"pictures\":\"they come again with the new question\",") + "\"question\":" + jsonText(t.question) + ",\"answer\":" + jsonText(t.answer) + "}";
+        earlier += std::string(earlier.empty() ? "" : ",") + "{" + (t.shown.empty() ? "" : "\"shown\":" + t.shown + ",") + (t.own.empty() ? "" : "\"pictures\":\"they come again with the new question\",") + (t.files.empty() && t.pdfs.empty() ? "" : "\"files\":\"they come again with the new question\",") + "\"question\":" + jsonText(t.question) + ",\"answer\":" + jsonText(t.answer) + "}";
     }
     const std::string& now = turns.back().shown;
     if (earlier.empty() && now.empty()) return {};
@@ -545,8 +545,12 @@ std::string messagesFor(const AiAsk& ask) {
             if (t.picture) blocks += "," + claudeImage(*t.picture);
         out = message(blocks, "\"isSynthetic\":true,\"shouldQuery\":false");   // nobody typed it, and it asks nothing
     }
-    std::string mine;   // the person's own pictures stand in a message of the person only
-    for (const SentTurn& t : turns) for (const AiPicture* p : t.own) mine += claudeImage(*p) + ",";
+    std::string mine;   // the person's own pictures and files stand in a message of the person only
+    for (const SentTurn& t : turns) {
+        for (const AiFile* f : t.pdfs) mine += claudeDocument(*f) + ",";
+        for (const std::string& f : t.files) mine += text(f) + ",";
+        for (const AiPicture* p : t.own) mine += claudeImage(*p) + ",";
+    }
     return out + message(mine + text(turns.back().question), "\"origin\":{\"kind\":\"human\"}");
 }
 

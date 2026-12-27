@@ -63,6 +63,8 @@ struct SentTurn {
     const AiPicture* picture = nullptr; // only in the newest turn that has one
     std::vector<const AiPicture*> own{};   // the person's, also only in the newest turn that has some
     std::string answer;                 // empty in the last turn only
+    std::vector<std::string> files{};   // the person's text files, each as its JSON, and their PDFs: the same turn as own
+    std::vector<const AiFile*> pdfs{};
 };
 std::vector<SentTurn> sentTurns(const AiAsk& ask);
 std::pair<int, int> sentPictureSize(const AiAsk& ask);   // of the picture that goes with ask; {0, 0} when none goes
@@ -84,6 +86,7 @@ extern const char* const kShownBefore;   // the person's words before it
 
 std::string base64(const std::vector<uint8_t>& bytes);
 std::string claudeImage(const AiPicture& picture);   // as a block of a message
+std::string claudeDocument(const AiFile& pdf);
 
 // The events of one answer, from pieces cut anywhere
 class AnswerReader {

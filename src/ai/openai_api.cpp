@@ -1,4 +1,5 @@
 #include "maker_api.hpp"
+#include "attach.hpp"
 
 #include <algorithm>
 #include <array>
@@ -47,10 +48,12 @@ std::string openAiInput(const AiAsk& ask, const std::string& space) {
             if (t.picture) input += "," + image(*t.picture);
             input += "]},";
         }
-        if (t.own.empty()) {
+        if (t.own.empty() && t.pdfs.empty() && t.files.empty()) {
             input += said("user", t.question);
         } else {
             input += "{\"role\":\"user\",\"content\":[";
+            for (const AiFile* f : t.pdfs) input += "{\"type\":\"input_file\",\"filename\":" + jsonText(cleanName(f->name)) + ",\"file_data\":\"data:application/pdf;base64," + base64(*f->pdf) + "\"},";
+            for (const std::string& f : t.files) input += "{\"type\":\"input_text\",\"text\":" + jsonText(f) + "},";
             for (const AiPicture* p : t.own) input += image(*p) + ",";
             input += "{\"type\":\"input_text\",\"text\":" + jsonText(t.question) + "}]}";
         }

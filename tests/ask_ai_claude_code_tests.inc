@@ -145,6 +145,10 @@ int playClaudeCode(int argc, char** argv) {
             ++questions;
             const auto& blocks = j->at("message").at("content").items;
             if (blocks.size() == 1 && blocks[0].at("text").text == "/usage") isUsage = true;
+            for (const auto& block : blocks) {   // a PDF has to come as Anthropic's document block
+                const auto& source = block.at("source");
+                if (block.at("type").text == "document" && (source.at("type").text != "base64" || source.at("media_type").text != "application/pdf" || source.at("data").text.empty())) return 3;
+            }
         }
     }
     if (questions == 0) return 0;

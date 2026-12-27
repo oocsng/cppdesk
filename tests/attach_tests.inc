@@ -175,6 +175,88 @@ void testAttachPictures() {
 
 } // namespace
 
+ai::AiFile aiText(const std::string& name, const std::string& text) { return { ai::FileKind::Text, name, text }; }
+ai::AiFile aiPdf(const std::string& name, size_t size) {
+    std::vector<uint8_t> bytes(size, ' ');
+    std::memcpy(bytes.data(), "%PDF-1.4", std::min<size_t>(size, 8));
+    return { ai::FileKind::Pdf, name, "", std::make_shared<const std::vector<uint8_t>>(std::move(bytes)) };
+}
+
+void testAttachSending() {
+    using namespace ai::detail;
+    using ai::AiFail;
+    const std::string key = "sk-ant-" "api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const std::string fileJson = "{\"from\":\"a file the person added\",\"name\":\"notes.txt\",\"text\":\"my key: [key removed]\"}";
+    ai::AiAsk a = aiQuestion("What is in them?");
+    a.turns.back().own = { ownPicture("one") };
+    a.turns.back().files = { aiText("C:\\x\\notes.txt", "my key: " + key), aiPdf("a.pdf", 8) };
+    for (const AiMaker m : { AiMaker::OpenAI, AiMaker::Claude }) for (const ai::Way way : { ai::Way::Key, ai::Way::Account }) {
+        if (m == AiMaker::Claude && way == ai::Way::Account) continue;
+        const std::string text = makerApi(m, way).askRequest(a, "m", false, Effort::Low).body;
+        const auto b = ai::readJson(text);
+        TEST_ASSERT(b.has_value() && !has(text, key) && b->at(m == AiMaker::OpenAI ? "instructions" : "system").text.find("file that the person added") != std::string::npos);
+        const auto& blocks = ownMessage(*b, m).items;
+        TEST_ASSERT(blocks.size() == 4);
+        if (blocks.size() != 4) continue;
+        if (m == AiMaker::Claude)
+            TEST_ASSERT(blocks[0].at("type").text == "document" && blocks[0].at("title").text == "a.pdf" && blocks[0].at("source").at("type").text == "base64" &&
+                        blocks[0].at("source").at("media_type").text == "application/pdf" && blocks[0].at("source").at("data").text == "JVBERi0xLjQ=");
+        else
+            TEST_ASSERT(blocks[0].at("type").text == "input_file" && blocks[0].at("filename").text == "a.pdf" && blocks[0].at("file_data").text == "data:application/pdf;base64,JVBERi0xLjQ=");
+        TEST_ASSERT(blocks[1].at("text").text == fileJson && blocks[3].at("text").text == "What is in them?" && has(blocks[2].at("type").text, "image"));
+    }
+    // Only the newest question with files or pictures sends them again, and a note of the talk sends none
+    ai::AiAsk talk = a;
+    talk.turns.insert(talk.turns.begin(), { "Before?", "", std::nullopt, "Before." });
+    talk.turns[0].files = { aiText("old.txt", "old words") };
+    auto sent = sentTurns(talk);
+    TEST_ASSERT(sent.size() == 2 && sent[0].files.empty() && sent[0].question == "Before?\n[earlier file]" && sent[1].files.size() == 1 && sent[1].pdfs.size() == 1);
+    talk.turns.back().own.clear();
+    talk.turns.back().files.clear();
+    sent = sentTurns(talk);
+    TEST_ASSERT(sent.size() == 2 && sent[0].files.size() == 1 && has(sent[0].files[0], "old words"));
+    talk.sumUp = true;
+    talk.turns.back().answer = "Yes.";
+    sent = sentTurns(talk);
+    TEST_ASSERT(sent.size() == 2 && sent[0].files.empty() && sent[1].files.empty() && sent[1].pdfs.empty());
+    // All text of a question together
+    ai::AiAsk longOnes = aiQuestion("?");
+    longOnes.turns.back().files = { aiText("a", std::string(150000, 'a')), aiText("b", std::string(150000, 'b')), aiText("c", "short") };
+    sent = sentTurns(longOnes);
+    TEST_ASSERT(sent.back().files.size() == 3 && ai::readJson(sent.back().files[0])->at("text").text.size() == 99997 &&
+                ai::readJson(sent.back().files[1])->at("text").text.size() == 99998 && ai::readJson(sent.back().files[2])->at("text").text == "short");
+    // The byte budget counts the PDFs, and there are at most 10 attachments
+    ai::AiAsk big = aiQuestion("?");
+    big.turns.back().files = { aiPdf("a.pdf", 8'000'000), aiPdf("b.pdf", 8'000'000) };
+    TEST_ASSERT(!tooManyPictures(big));
+    big.turns.back().own = { ownPicture("x") };
+    TEST_ASSERT(tooManyPictures(big));
+    big.turns.back().own.clear();
+    big.turns.back().files.assign(ai::kMaxAttachments, aiText("a", "x"));
+    TEST_ASSERT(!tooManyPictures(big));
+    big.turns.back().own = { ownPicture("x") };
+    TEST_ASSERT(tooManyPictures(big));
+    {   // Claude Code: in the person's own message, as their pictures; what it cannot read gets a plain line
+        CodeDesk d;
+        TEST_ASSERT(d.turnOn().on);
+        TEST_ASSERT(d.ask(a).fail == AiFail::None);
+        const auto mine = d.sent().back().at("message").at("content").items;
+        TEST_ASSERT(mine.size() == 4 && mine[0].at("type").text == "document" && mine[0].at("source").at("data").text == "JVBERi0xLjQ=" && mine[1].at("text").text == fileJson && mine[3].at("text").text == "What is in them?");
+        TEST_ASSERT(d.sent().back().at("origin").at("kind").text == "human");
+        d.play({ { "assistant", R"({"type":"assistant","error":"invalid_request","message":{"content":[]}})" } });
+        const auto no = d.ask(a);
+        TEST_ASSERT(no.fail == AiFail::NotAccepted && no.say == "Claude Code could not read this PDF.");
+        ai::AiAsk plain = aiQuestion("?");
+        TEST_ASSERT(d.ask(plain).say != "Claude Code could not read this PDF.");
+    }
+    {   // The page limit of the maker is a plain line
+        std::string code;
+        const auto body = ai::readJson(R"({"type":"error","error":{"type":"invalid_request_error","message":"A maximum of 100 PDF pages may be provided."}})");
+        TEST_ASSERT(makerApi(AiMaker::Claude).readError(400, *body, code) == AiFail::NotAccepted && code == "pdf");
+        TEST_ASSERT(ai::failText(AiFail::NotAccepted, AiMaker::Claude, 0, code) == "The AI could not read this PDF. It may have more than 100 pages, have a password or be damaged.");
+    }
+}
+
 // The fuzzer's wrapper has to reach the readers, or it fuzzes nothing
 void testAttachFuzzWrapper() {
     const std::string body = "<w:p><w:t>reached</w:t></w:p>";
@@ -184,6 +266,7 @@ void testAttachFuzzWrapper() {
 
 void testDeskpalFiles() {
     testAttachFuzzWrapper();
+    testAttachSending();
     testAttachInflate();
     testAttachOffice();
     testAttachBadZips();
