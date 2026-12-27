@@ -11142,6 +11142,7 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     activeTooltips_.clear();
     updateActivePalette(smoothStepEase(themeAnimT_));
     canvas.beginFrame(widthDip, heightDip, COL_BG_MAIN);
+    askCaret_.reset();
     drawFrame(widthDip, heightDip);
     if (themeSpread_) {   // the same frame again in light, inside the circle; nothing moves in between
         const float outside = std::exchange(themeAnimT_, 1.0f - themeAnimT_), dt = std::exchange(lastDt_, 0.0f);
@@ -11159,6 +11160,11 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
         lastDt_ = dt;
     }
     canvas.endFrame();
+    shell_->setTextCaret(askCaret_);
+    if (std::exchange(speakDue_, false) && askCaret_) {   // voice typing finds the box only once its caret is there
+        startSpeaking();
+        shell_->invalidate();
+    }
 }
 
 void AppUi::ensureAppIconImage() {

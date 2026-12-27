@@ -85,6 +85,37 @@ public:
 
     float dpiScale() const override { return static_cast<float>(w_.dpi_) / 96.0f; }
 
+    void setTextCaret(const std::optional<ui::Rect>& rect) override {
+        caret_ = rect;
+        placeCaret(GetFocus() == w_.hwnd_);
+    }
+    // Voice typing types only into a window with a system caret. The app draws its own, so this one stays unseen:
+    // XOR with a black bitmap changes nothing. Called every frame, and with the focus coming and going.
+    void placeCaret(bool focused) {
+        const bool on = focused && caret_;
+        const float s = dpiScale();
+        const SIZE size = on ? SIZE{ std::max<LONG>(1, std::lround((caret_->right - caret_->left) * s)), std::max<LONG>(1, std::lround((caret_->bottom - caret_->top) * s)) } : SIZE{};
+        if (size.cx != caretSize_.cx || size.cy != caretSize_.cy) {
+            if (caretBits_) {
+                DestroyCaret();
+                DeleteObject(std::exchange(caretBits_, nullptr));
+            }
+            caretSize_ = size;
+            caretAt_ = { -1, -1 };
+            if (on) {
+                const std::vector<uint8_t> black(static_cast<size_t>((size.cx + 15) / 16 * 2 * size.cy), 0);   // rows are whole words
+                caretBits_ = CreateBitmap(size.cx, size.cy, 1, 1, black.data());
+                CreateCaret(w_.hwnd_, caretBits_, 0, 0);
+                ShowCaret(w_.hwnd_);
+            }
+        }
+        if (!on) return;
+        const POINT at{ std::lround(caret_->left * s), std::lround(caret_->top * s) };
+        if (at.x == caretAt_.x && at.y == caretAt_.y) return;
+        caretAt_ = at;
+        SetCaretPos(at.x, at.y);
+    }
+
     // Snapshots draw at a fixed instant so clock-driven pulses and timeouts are repeatable.
     uint64_t nowMs() const override { return w_.snapshotMode_ ? 10000 : GetTickCount64(); }
 
@@ -359,6 +390,10 @@ public:
 
 private:
     CppDeskWindow& w_;
+    std::optional<ui::Rect> caret_;   // window DIPs
+    HBITMAP caretBits_ = nullptr;
+    SIZE caretSize_{};
+    POINT caretAt_{ -1, -1 };
     std::shared_ptr<AutoUpdater::CallbackGate> updateGate_ = std::make_shared<AutoUpdater::CallbackGate>();
 };
 
@@ -852,6 +887,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (!frameHot_) app_->onMouseLeave();   // it only moved on to one of the window's own buttons
             return 0;
         case WM_KILLFOCUS:
+            static_cast<WinShell*>(shell_.get())->placeCaret(false);
             app_->onFocusChanged(false);
             return 0;
         case WM_ACTIVATE:
@@ -860,6 +896,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_SETFOCUS:
+            static_cast<WinShell*>(shell_.get())->placeCaret(true);
             app_->onFocusChanged(true);
             break;
         case WM_SYSCOMMAND: {

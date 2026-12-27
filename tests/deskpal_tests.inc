@@ -2572,6 +2572,47 @@ void testDeskpalSpeakHelp() {
     TEST_ASSERT(plus.right <= model.left && model.right <= ring.left);
 }
 
+// Voice typing types only where the system finds a text caret, so the boxes of the panel give theirs to the shell
+void testDeskpalCaret() {
+    const auto rect = [](AskBench& s, const char* id) { return s.b.app->regionRect(id).value_or(UiRect{}); };
+    const auto inside = [](const std::optional<UiRect>& c, const UiRect& r) { return c && c->left >= r.left && c->right <= r.right && c->top >= r.top && c->bottom <= r.bottom; };
+    {
+        AskBench s(5885);
+        const auto at = [&] { return s.b.shell.caret.value_or(UiRect{}); };
+        const auto below = [&] { return at().top - rect(s, "field_ask_question").top; };
+        TEST_ASSERT(!s.b.shell.caret);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question") && inside(s.b.shell.caret, rect(s, "field_ask_question")));
+        const UiRect empty = at();
+        const float first = below();
+        s.type("Why");
+        TEST_ASSERT(at().left > empty.left && below() == first);
+        s.type(std::string(60, 'x'));   // wraps to the next line
+        TEST_ASSERT(below() > first);
+        s.type(std::string(2000, 'x'));   // more lines than the box shows
+        TEST_ASSERT(inside(s.b.shell.caret, rect(s, "field_ask_question")));
+        TEST_ASSERT(s.click("ask_plus") && s.click("askm_message") && inside(s.b.shell.caret, rect(s, "field_ask_message")));
+
+        // The remote screen has the keyboard: none. The button gives the box the focus, and the caret is there before the dictation starts.
+        s.b.app->onMouseButton(MouseButtonId::Left, true, 300.0f, 200.0f);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, 300.0f, 200.0f);
+        s.b.settle();
+        TEST_ASSERT(!s.b.shell.caret);
+        bool there = false;
+        s.b.shell.onDictate = [&] { there = inside(s.b.shell.caret, rect(s, "field_ask_question")); };
+        TEST_ASSERT(s.click("ask_mic") && s.b.shell.dictations == 1 && there);
+
+        TEST_ASSERT(s.click("ask_close") && !s.b.shell.caret);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question") && s.b.shell.caret.has_value());
+        s.b.app->showGuestForTest("Office");   // somebody is connected to this PC
+        s.b.settle();
+        TEST_ASSERT(!s.b.shell.caret);
+    }
+    AskBench h(5886, "home_desks");   // a box that is not the panel's, the password one too
+    TEST_ASSERT(h.click("field_remote_id") && !h.b.shell.caret);
+    h.type("123456789");
+    TEST_ASSERT(h.click("field_remote_pw") && !h.b.shell.caret);
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2610,4 +2651,5 @@ void testDeskpal() {
     testDeskpalSpeechNotes();
     testDeskpalSpeakInCall();
     testDeskpalSpeakHelp();
+    testDeskpalCaret();
 }

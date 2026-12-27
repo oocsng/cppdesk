@@ -119,6 +119,9 @@ public:
     virtual bool dictationOff() const { return false; }   // switched off for this PC
     virtual Dictation startDictation() { return Dictation::Failed; }
 
+    // Where our own caret stands in a box of ours that is typed into, in window DIPs; empty: none. Voice typing asks the system for it.
+    virtual void setTextCaret(const std::optional<UiRect>&) {}
+
     // Keep receiving mouse events while a button is held outside the window (scrubber drags).
     virtual void setMouseCapture(bool capture) = 0;
     // Current state of a key or mouse button, by Windows virtual-key code (VK_LBUTTON, VK_CONTROL, ...).

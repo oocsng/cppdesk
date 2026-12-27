@@ -706,7 +706,7 @@ void AppUi::speakIntoBox() {
     AskTalk& t = panelTalk();
     if (shell_->dictationOff()) t.speechSay = kSpeechOff;
     else if (onWindowsShell() && !identity_.settings().aiSpeechNoteSeen) t.speechNote = true;   // the Mac asks by itself
-    else startSpeaking();
+    else speakDue_ = true;   // after the frame that draws the box with its caret
     shell_->invalidate();
 }
 
@@ -1412,7 +1412,8 @@ void AppUi::drawAskBox(const std::string& id, FocusedField field, const UiRect& 
         const float w = canvas_->measureTextWidth(std::string_view(value).substr(from), ui::FontRole::Chat);
         const float cx = std::min(in.left + w + 0.5f, in.right), cy = top + h - line * 0.5f;
         const float a = std::clamp(0.5f + 1.2f * std::sin(animTimeSec_ * 5.8f), 0.0f, 1.0f);
-        fillRoundRect({ cx, cy - 8.0f, cx + 1.5f, cy + 8.0f }, 0.75f, withAlpha(COL_PRIMARY_ACCENT, a));
+        askCaret_ = UiRect{ cx, cy - 8.0f, cx + 1.5f, cy + 8.0f };   // only the boxes of the panel are drawn here
+        fillRoundRect(*askCaret_, 0.75f, withAlpha(COL_PRIMARY_ACCENT, a));
     }
     canvas_->popClip();
     clickRegions_.push_back({ r, id, [this, field]() {
@@ -1748,7 +1749,7 @@ void AppUi::drawAskPage(const UiRect& area) {
             changeSettings([](AppSettings& s) { s.aiSpeechNoteSeen = true; });
             panelTalk().speechNote = false;
             focusPanel();
-            startSpeaking();
+            speakDue_ = true;
         };
         drawButton(okId, ok, speech ? "Go on" : "OK, send", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f, goOn, ui::FontRole::Small);
         strokeRoundRect(getWidgetAnimRect(okId, ok), 8.0f, COL_PRIMARY_ACCENT, 1.0f);

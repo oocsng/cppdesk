@@ -9386,6 +9386,8 @@ public:
     int dictations = 0;                                   // calls of it
     std::function<void()> onDictate;
     bool dictationOff() const override { return voiceOff; }
+    std::optional<ui::Rect> caret;                        // what setTextCaret() was last given
+    void setTextCaret(const std::optional<ui::Rect>& r) override { caret = r; }
     ui::Dictation startDictation() override {
         ++dictations;
         if (onDictate) onDictate();

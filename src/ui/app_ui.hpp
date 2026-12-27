@@ -1289,6 +1289,8 @@ private:
     void sendTyped(uint32_t key);                        // Send, or Enter in the box
     void speakIntoBox();                                 // the microphone beside Send
     void startSpeaking();
+    std::optional<UiRect> askCaret_;                // the text caret of the panel's focused box, in this frame
+    bool speakDue_ = false;                         // the dictation starts after the next frame
     void stopAsk(uint32_t key);
     void dropTalk(uint32_t key);
     void takeBack(AskTalk& t);
