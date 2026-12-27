@@ -81,7 +81,10 @@ void AppUi::openAskPicture() {
 void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool leaving) {   // open: 0 the small picture, 1 here
     const float x = area.left, rx = area.right, w = std::max(40.0f, rx - x);
     float y = area.top;
-    if (!leaving) drawText(askShotName(t.shot), { x, y, rx, y + 22.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    if (!leaving) {
+        askLeftTalk_ = 0;
+        drawText(askShotName(t.shot), { x, y, rx, y + 22.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    }
     y += 28.0f;
 
     // Measure bottom controls so the picture gets all remaining height without overlapping
@@ -298,6 +301,7 @@ bool AppUi::askPictureMouse(MouseButtonId btn, bool down, float x, float y) {
         if ((!t->picHideMode && !t->picMarkMode) || !img.contains(x, y) || img.width() <= 1.0f || img.height() <= 1.0f) return false;
         mouseLeftDown_ = true;
         t->picDrag = true;
+        t->dragSend = 0;
         t->picDragFrom = t->picDragTo = norm(x, y);
         shell_->setMouseCapture(true);
         shell_->invalidate();
@@ -327,6 +331,10 @@ bool AppUi::askPictureMouse(MouseButtonId btn, bool down, float x, float y) {
             t->picNewConfirm = false;
             rebuildAskShot(*t);
         }
+    }
+    if (const int how = std::exchange(t->dragSend, 0)) {   // Send waited for the end of the drag
+        if (how == 1) sendTyped(panelKey());
+        else sendNowFromBox(panelKey());
     }
     shell_->invalidate();
     return true;

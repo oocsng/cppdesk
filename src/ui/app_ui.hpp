@@ -1232,6 +1232,9 @@ private:
         std::string          detailsText;
         bool                 keyOut = false;             // a key was taken out of the text
         bool                 cut = false;                // what was pasted was too long
+        bool                 joinCut = false;            // words put back into a box did not all fit
+        bool                 saidReading = false;        // a send waited for a file that is still being read
+        int                  dragSend = 0;               // Enter (1) or Ctrl+Enter (2) while a part was dragged: goes when that is let go
         bool                 noDetails = false;          // the other computer does not tell them
         std::string          say;                        // what went wrong last
         AskFix               fix = AskFix::None;         // and what puts it right
@@ -1248,6 +1251,7 @@ private:
         int                  runningFrameW = 0, runningFrameH = 0;
     };
     static bool askHeld(const AskTalk& t, const AskQueued& q);
+    void closeAskPictureOnSend(AskTalk& t);
     static constexpr uint32_t kHelpTalk = UINT32_MAX;
     std::map<uint32_t, AskTalk> askTalks_;               // by session tab
     uint64_t                askNumbers_ = 0;
@@ -1270,6 +1274,8 @@ private:
     ui::ImageId             askLargeImage_{};
     uint32_t                askLargeNo_ = 0;
     bool                    askLargeUsed_ = false;
+    uint64_t                askLeftTalk_ = 0;          // whose large picture a send has just closed, and where it stood
+    UiRect                  askLeftRect_{};
     enum class AskMenu : uint8_t { Maker, Disconnect, Plus, Model };
     AskMenu                 askMenu_ = AskMenu::Maker;
     UiRect                  askMenuAt_{};                // the button it belongs to

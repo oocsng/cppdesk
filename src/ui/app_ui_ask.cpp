@@ -257,6 +257,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     t.say.clear();
     t.ownSay.clear();
     t.queueFull = false;
+    closeAskPictureOnSend(t);
     t.fix = AskFix::None;
     if (again) {
         AskPending p;
@@ -323,6 +324,14 @@ void AppUi::sumUpAsk(uint32_t key) {
 // The large picture is open, and what would go with this question is not what it shows
 bool AppUi::askHeld(const AskTalk& t, const AskQueued& q) {
     return t.picViewOpen && q.screenOn && (t.picDrag || t.shot.hidden.empty() || t.shot.pic.png.empty());
+// What the person sends closes the large picture; it goes back as with Done
+void AppUi::closeAskPictureOnSend(AskTalk& t) {
+    if (!t.picViewOpen) return;
+    askLeftTalk_ = t.number;
+    askLeftRect_ = t.picViewRect;
+    t.picViewOpen = t.picNewConfirm = t.picDrag = false;
+}
+
 }
 
 void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
@@ -476,6 +485,8 @@ void AppUi::enqueueAsk(uint32_t key) {
 }
 
 void AppUi::sendNowFromQueue(uint32_t key, size_t index) {
+    t.joinCut = false;
+    closeAskPictureOnSend(t);
     AskTalk& t = askTalk(key);
     if (!aiReady() || askLocked() || t.sendNow || index >= t.queue.size()) return;
     AskQueued q = std::move(t.queue[index]);
@@ -514,6 +525,10 @@ void AppUi::sendNowFromBox(uint32_t key) {
     if (takeKeysOut(t.question) || takeKeysOut(t.message)) t.keyOut = true;
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
     if (blank(t.question) || ownReading || (t.details && t.detailsText.empty())) return;
+    if (t.picViewOpen && t.picDrag) {
+        t.dragSend = 2;
+        return;
+    }
     if (!t.running && !t.pendingSend) {
         sendAsk(key);
         return;
@@ -530,13 +545,10 @@ void AppUi::sendNowFromBox(uint32_t key) {
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
     if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
-    t.queueFull = false;
+    t.queueFull = t.joinCut = false;
     t.ownSay.clear();
     shell_->invalidate();
-    if (askHeld(t, q)) {   // it goes first, once the large picture is closed
-        t.queue.push_front(std::move(q));
-        return;
-    }
+    closeAskPictureOnSend(t);
     if (t.pendingSend) {
         AskPending old = std::move(*t.pendingSend);
         t.pendingSend.reset();
@@ -768,6 +780,10 @@ void AppUi::sendTyped(uint32_t key) {
     if (shell_->nowMs() >= t.sendFromMs) sendAsk(key);
 }
 
+    if (t.picViewOpen && t.picDrag) {   // a part being dragged is not hidden yet: it goes when that is let go
+        t.dragSend = 1;
+        return;
+    }
 // The system's own dictation types into the question box; nothing is sent by itself
 void AppUi::speakIntoBox() {
     focusPanel();
@@ -2441,7 +2457,14 @@ void AppUi::drawAskPage(const UiRect& area) {
     }
     drawSoftGone();
     // Back into the small picture it came from, if that is still this one
-    if (!t.picViewOpen && picT > 0.004f && askLargeImage_.valid() && askLargeNo_ == t.shot.no && !t.shot.large.empty()) drawAskPictureView(t, askPicArea_, picT, true);
+    if (!t.picViewOpen && picT > 0.004f && askLargeImage_.valid()) {
+        if (askLargeNo_ == t.shot.no && !t.shot.large.empty()) drawAskPictureView(t, askPicArea_, picT, true);
+        else if (askLeftTalk_ == t.number) {   // what was sent took the shot along: its picture alone goes back
+            const auto to = [picT](float a, float b) { return a + (b - a) * picT; };
+            canvas_->drawImage(askLargeImage_, { to(askThumb_.left, askLeftRect_.left), to(askThumb_.top, askLeftRect_.top), to(askThumb_.right, askLeftRect_.right), to(askThumb_.bottom, askLeftRect_.bottom) }, 1.0f);
+            askLargeUsed_ = true;
+        }
+    }
     if (askOnTop_) askOnTop_();
 }
 
