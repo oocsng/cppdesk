@@ -1158,11 +1158,11 @@ void AppUi::drawFrame(float frameWidth, float height) {
         const UiRect panel = { width - off, 0.0f, width - off + panelWidth(), height };
         const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
         const ui::Transform2D before = canvas_->transform();
-        canvas_->setTransform(ui::Transform2D::translation(off, 0.0f) * before);
+        if (off != 0.0f) canvas_->setTransform(ui::Transform2D::translation(off, 0.0f) * before);
         drawPanel(panel);
         const float shade = glideTo("deskpal_shade", placeInPanel ? 0.0f : guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
         if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
-        canvas_->setTransform(before);
+        if (off != 0.0f) canvas_->setTransform(before);
         if (!panelOpen_) {   // on its way out: seen, but nothing in it acts
             clickRegions_.resize(regions);
             activeTooltips_.resize(tips);
