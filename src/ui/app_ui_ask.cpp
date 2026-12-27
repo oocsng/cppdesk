@@ -1247,7 +1247,13 @@ void AppUi::startOwnRead(AskTalk& t, AskOwnPic slot, bool fromClipboard, std::fu
     const uint32_t no = slot.no;
     t.own.push_back(std::move(slot));
     t.ownTop = static_cast<int>(ai::kMaxAttachments);   // the newest one shows
-    askOwnReading_.push_back({ t.number, no, fromClipboard, std::async(std::launch::async, std::move(read)) });
+    auto stop = std::make_shared<std::atomic<bool>>(false);
+    askOwnReading_.push_back({ t.number, no, fromClipboard, stop, std::async(std::launch::async, [stop, read = std::move(read)] {
+        ai::detail::readStop = stop.get();
+        auto result = read();
+        ai::detail::readStop = nullptr;
+        return result;
+    }) });
     if (snapshotFrozen_) {
         askOwnReading_.back().done.wait();
         askOwnPictureRead();
@@ -1304,6 +1310,10 @@ void AppUi::addOwnPictureClipboard(uint32_t key) {
 void AppUi::askOwnPictureRead() {
     for (auto it = askOwnReading_.begin(); it != askOwnReading_.end();) {
         if (!it->done.valid() || it->done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            const bool wanted = std::any_of(askTalks_.begin(), askTalks_.end(), [&](const auto& k) {
+                return k.second.number == it->talk && std::any_of(k.second.own.begin(), k.second.own.end(), [&](const AskOwnPic& o) { return o.no == it->no; });
+            });
+            if (!wanted) *it->stop = true;
             ++it;
             continue;
         }

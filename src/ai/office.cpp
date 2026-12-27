@@ -50,6 +50,7 @@ bool inflateRaw(const uint8_t* in, size_t n, std::vector<uint8_t>& out, size_t m
         return 0u;
     };
     for (bool last = false; !last;) {
+        if (readStopped()) return false;
         last = bits(1) != 0;
         const unsigned kind = bits(2);
         if (!ok || kind == 3) return false;
@@ -90,7 +91,7 @@ bool inflateRaw(const uint8_t* in, size_t n, std::vector<uint8_t>& out, size_t m
         const Codes lit = codes(lengths.data(), literals), dist = codes(lengths.data() + literals, distances);
         for (;;) {
             const unsigned s = read(lit);
-            if (!ok) return false;
+            if (!ok || readStopped()) return false;
             if (s == 256) break;
             if (s < 256) {
                 if (out.size() == maxOut) return false;
@@ -204,7 +205,7 @@ public:
     explicit Xml(std::string_view s) : s_(s) {}
 
     bool next(std::string_view& text, Tag& tag) {
-        for (;;) {
+        while (!detail::readStopped()) {
             const size_t open = s_.find('<', at_);
             if (open == std::string_view::npos) return false;
             text = s_.substr(at_, open - at_);
@@ -229,6 +230,7 @@ public:
             tag.name = colon == std::string_view::npos ? tag.full : tag.full.substr(colon + 1);
             return true;
         }
+        return false;
     }
 
 private:

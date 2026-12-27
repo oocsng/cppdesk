@@ -1156,6 +1156,7 @@ private:
         uint64_t talk = 0;
         uint32_t no = 0;
         bool     fromClipboard = false;
+        std::shared_ptr<std::atomic<bool>> stop;         // the chip was taken away, the talk ended, or CppDesk closes
         std::future<std::pair<AskOwnPic, std::string>> done;
     };
     struct AskPoint {

@@ -188,7 +188,7 @@ bool holdsAllPixels(const std::vector<uint8_t>& png, uint32_t w, uint32_t h) {
         ok = false;
         return 0u;
     };
-    for (bool last = false; ok && !last && missing > 0;) {
+    for (bool last = false; ok && !last && missing > 0 && !detail::readStopped();) {
         last = bits(1) != 0;
         const unsigned kind = bits(2);
         if (kind == 0) {
@@ -226,7 +226,7 @@ bool holdsAllPixels(const std::vector<uint8_t>& png, uint32_t w, uint32_t h) {
             }
         } else return false;
         const Codes lit = codes(lengths.data(), literals), dist = codes(lengths.data() + literals, distances);
-        while (ok && missing > 0) {
+        while (ok && missing > 0 && !detail::readStopped()) {
             const unsigned s = next(lit);
             if (s == 256) break;
             unsigned len = 1;

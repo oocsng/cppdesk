@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -56,6 +57,12 @@ struct AiPoint {
     std::string label;
     bool operator==(const AiPoint&) const = default;
 };
+
+namespace detail {
+// Set by a thread that reads a file: true ends the reading, whose result nobody wants any more
+inline thread_local const std::atomic<bool>* readStop = nullptr;
+inline bool readStopped() { return readStop && readStop->load(std::memory_order_relaxed); }
+}
 
 struct AiPicture {
     std::vector<uint8_t> png;   // sent as it is

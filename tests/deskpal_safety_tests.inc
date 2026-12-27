@@ -115,9 +115,58 @@ void testSafetyOfficeTime() {
     }
 }
 
+// C13: a chip taken away and CppDesk closing end a long reading
+void testSafetyStopReading() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "cppdesk_test_stop";
+    fs::create_directories(dir);
+    const Bytes empties = emptyBlocks(6'000'000);
+    Bytes png = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+    const auto chunk = [&](const char* type, const Bytes& data) {
+        for (int i = 3; i >= 0; --i) png.push_back(static_cast<uint8_t>(data.size() >> (8 * i)));
+        png.insert(png.end(), type, type + 4);
+        png.insert(png.end(), data.begin(), data.end());
+        png.insert(png.end(), 4, 0);   // its checksum is not looked at
+    };
+    chunk("IHDR", { 0, 0, 0, 64, 0, 0, 0, 64, 8, 2, 0, 0, 0 });
+    Bytes idat = { 0x78, 0x01 };
+    idat.insert(idat.end(), empties.begin(), empties.end());
+    chunk("IDAT", idat);
+    chunk("IEND", {});
+    const auto put = [&](const std::string& name, const Bytes& bytes) {
+        std::ofstream(dir / name, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return (dir / name).string();
+    };
+    const std::string picture = put("slow.png", png), word = put("slow.docx", zipOf({ { "word/document.xml", std::string(empties.begin(), empties.end()), 8, 0, 1 } }));
+    uint64_t instance = 5920;
+    for (const std::string& path : { picture, word }) {
+        for (const bool close : { false, true }) {
+            AskBench h(instance++, "");   // not a still picture: it reads beside the window, as it does for people
+            TEST_ASSERT(h.click("side_deskpal"));
+            h.b.app->onFilesDropped({ path }, h.b.app->contentWidth() + 40.0f, 300.0f);
+            h.b.settle();
+            TEST_ASSERT(h.b.has("ask_drop_own_0") && h.b.app->askOwnReadingForTest());
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            const long long ms = safetyMs([&] {
+                if (close) h.b.app.reset();
+                else {
+                    h.click("ask_drop_own_0");
+                    fixHWait([&] { h.b.app->onTick(); return !h.b.app->askOwnReadingForTest(); }, 30'000);
+                }
+            });
+            const long long most = close ? 300 : 1000;
+            if (ms >= most) std::cerr << "  got: " << (close ? "closing" : "taking the chip away") << " took " << ms << " ms\n";
+            TEST_ASSERT(ms < most);
+        }
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
     testSafetyBuildList();
     testSafetyOfficeTime();
+    testSafetyStopReading();
 }
