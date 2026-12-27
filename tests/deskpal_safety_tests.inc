@@ -228,6 +228,18 @@ void testSafetyPdfSize() {
     fs::remove(path, ec);
 }
 
+// C14: no picture is over what Claude takes for one
+void testSafetyPictureSize() {
+    Bytes noise(2048u * 2048u * 4u);
+    uint32_t x = 1;
+    for (uint8_t& b : noise) {
+        x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+        b = static_cast<uint8_t>(x);
+    }
+    const ai::AiPicture p = ai::makePicture(noise.data(), 2048, 2048, { 0, 0, 1, 1 }, 2048);
+    TEST_ASSERT(!p.png.empty() && p.png.size() <= 7'400'000);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -235,4 +247,5 @@ void testDeskpalSafety() {
     testSafetyOfficeTime();
     testSafetyStopReading();
     testSafetyPdfSize();
+    testSafetyPictureSize();
 }
