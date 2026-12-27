@@ -269,7 +269,8 @@ uint64_t X11Clipboard::copiedAt(int timeoutMs) {
         return copies_;
     }
     const std::string at = request(timestamp_, timeoutMs).value_or("");
-    return !at.empty() && at.find_first_not_of("0123456789") == std::string::npos ? std::stoull(at) : 0;
+    // 19 digits fit in a number; an owner that writes more does not say when
+    return !at.empty() && at.size() <= 19 && at.find_first_not_of("0123456789") == std::string::npos ? std::stoull(at) : 0;
 }
 
 bool X11Clipboard::holdsPassword(int timeoutMs) {

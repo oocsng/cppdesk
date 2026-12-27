@@ -8676,7 +8676,7 @@ void testX11Clipboard() {
     // Another app copies; CppDesk reads its text.
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
     XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
-    std::atomic<bool> stop{false}, password{false}, mute{false}, moveOwner{false};
+    std::atomic<bool> stop{false}, password{false}, mute{false}, moveOwner{false}, longTime{false};
     std::atomic<long> copiedAt{0};   // 0: this app does not say
     const Window second = XCreateSimpleWindow(peer, DefaultRootWindow(peer), 0, 0, 1, 1, 0, 0, 0);
     const Atom timestamp = XInternAtom(peer, "TIMESTAMP", False);
@@ -8702,7 +8702,12 @@ void testX11Clipboard() {
             reply.xselection.target = req.target;
             reply.xselection.time = req.time;
             reply.xselection.property = None;
-            if (req.target == timestamp && copiedAt.load()) {
+            if (req.target == timestamp && longTime.load()) {
+                const std::string at(24, '9');
+                XChangeProperty(peer, req.requestor, req.property, XA_STRING, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(at.data()), static_cast<int>(at.size()));
+                reply.xselection.property = req.property;
+            } else if (req.target == timestamp && copiedAt.load()) {
                 const long at = copiedAt.load();
                 XChangeProperty(peer, req.requestor, req.property, XA_INTEGER, 32, PropModeReplace,
                                 reinterpret_cast<const unsigned char*>(&at), 1);
@@ -8746,6 +8751,9 @@ void testX11Clipboard() {
         };
         std::string got;
         ClipboardManager clipboard;
+        longTime = true;   // more digits than a number holds: it does not say when
+        TEST_ASSERT(ClipboardCopy::current().number == 0);
+        longTime = false;
         copiedAt = 100;
         clipboard.startOfSession();
         TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::No);
