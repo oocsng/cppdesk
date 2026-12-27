@@ -6290,8 +6290,17 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
             state = busy ? "Busy" : "Failed: " + t.statusMessage;
             stateCol = busy ? COL_WARNING : COL_DANGER_TEXT;
         }
-        const float stateW = canvas_->measureTextBlock(state, ui::FontRole::Small, openBtn.left - 6.0f - tx).x;
-        drawText(state, { tx, by + 20.0f, openBtn.left - 6.0f, by + 37.0f }, ui::FontRole::Small, stateCol);
+        const UiRect stateR = { tx, by + 20.0f, openBtn.left - 6.0f, by + 37.0f };
+        std::string shown = state;
+        if (canvas_->measureTextWidth(shown, ui::FontRole::Small) > stateR.width()) {   // never cut in a word: dots, and all of it on hover
+            while (!shown.empty() && canvas_->measureTextWidth(shown + "\xE2\x80\xA6", ui::FontRole::Small) > stateR.width()) textinput::popLastCodePoint(shown);
+            shown += "\xE2\x80\xA6";
+            const std::string id = "fleet_state_" + std::to_string(t.deskId);
+            clickRegions_.push_back({ stateR, id, []() {}, false });
+            activeTooltips_.push_back({ stateR, state, id });
+        }
+        const float stateW = canvas_->measureTextBlock(shown, ui::FontRole::Small, stateR.width()).x;
+        drawText(shown, stateR, ui::FontRole::Small, stateCol);
         if (t.lastOutgoing && tx + stateW + 10.0f < openBtn.left - 6.0f) {
             std::string sent;
             ui::Color sentCol = COL_TEXT_SECONDARY;
