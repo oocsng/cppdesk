@@ -85,7 +85,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 - Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, password login with CPace (nothing sent can be used to guess the password offline), optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
 - Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (what was copied before the session is not sent by itself; text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
 - Find in CppDesk: press F1 or open Help and type what you want to do, such as "send a file". "Show me" opens the right page and points at the button. This is a plain search on your computer, not an AI.
-- Ask AI (optional): with your own OpenAI or Claude API key (Settings > AI helper), ask about CppDesk in Help, or about the computer you are connected to. Choose a part of its screen, see the picture first, then send it. The AI only gives advice and cannot control anything. You pay OpenAI or Anthropic for the key, and no question is sent before you press Send. What is sent, and how long it is kept: [Ask AI and your privacy](docs/PRIVACY.md). AI answers can be wrong. CppDesk is not made or approved by OpenAI or Anthropic.
+- Deskpal (optional): an AI chat panel, at home and in a session. You need your own OpenAI or Claude API key (Settings > Deskpal) and pay the maker for it. In a session a picture of the other screen goes along with your question until you cross it off, and you can hide parts of it first. You can also add pictures from your PC, mark a spot, queue the next question and, on Windows and macOS, speak. It answers in words and can point at a place on your screen. It cannot control anything. What is sent, and how long it is kept: [Deskpal and your privacy](docs/PRIVACY.md). AI answers can be wrong. CppDesk is not made or approved by OpenAI or Anthropic.
 - Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
 
 ## Quick start
@@ -175,7 +175,7 @@ programs when they are installed and works without them:
 - `zenity` or `kdialog` for open-file and choose-folder dialogs
 - `xdg-open` for links and "show in folder"
 - `notify-send` for desktop notifications
-- `libcurl` 7.66 or newer for Ask AI, and a keyring (Secret Service) to keep its key after CppDesk closes
+- `libcurl` 7.66 or newer for Deskpal, and a keyring (Secret Service) to keep its key after CppDesk closes
 - `fonts-noto-cjk` and `fonts-noto-color-emoji` to show Chinese, Japanese, Korean and emoji text
 
 The tray icon needs a panel with a system tray. GNOME has none without the AppIndicator extension; there the
@@ -243,7 +243,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ├── build.ps1                     # Windows build and test automation script
 ├── CMakeLists.txt                # Cross-platform CMake build configuration
 ├── src/
-│   ├── ai/                       # Ask AI: keys and requests to OpenAI and Anthropic
+│   ├── ai/                       # Deskpal: keys and requests to OpenAI and Anthropic
 │   ├── capture/                  # Screen capture (DXGI, GDI, ScreenCaptureKit, X11 SHM), display management, rewind buffer
 │   ├── control/                  # Input injection (SendInput, CGEvent, XTest), session tabs, whiteboard, scratchpad
 │   ├── core/                     # Protocol definitions, crypto identity, and TOTP 2FA
@@ -263,7 +263,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test and pull request workflow
 - [SECURITY.md](SECURITY.md): supported versions and how to report a vulnerability privately
-- [docs/PRIVACY.md](docs/PRIVACY.md): what Ask AI sends, to whom, and how to stop
+- [docs/PRIVACY.md](docs/PRIVACY.md): what Deskpal sends, to whom, and how to stop
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - Hand-test checklists for hardware CI cannot cover: [sound](docs/audio-test-checklist.md), [Mac host](docs/mac-host-test-checklist.md), [Wayland host](docs/wayland-host-test-checklist.md)
 
