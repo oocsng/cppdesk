@@ -333,6 +333,34 @@ void testSafetyLargeView() {
     }
 }
 
+// C15: somebody connects while a question with a file waits
+void testSafetyQueuedFiles() {
+    namespace fs = std::filesystem;
+    const fs::path path = fs::temp_directory_path() / "cppdesk_test_queued.txt";
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << "twelve bytes";
+    for (const bool full : { false, true }) {
+        AskBench h(5940 + full, "home_desks");
+        TEST_ASSERT(h.click("side_deskpal") && h.ask("Running?"));
+        const auto drop = [&](size_t n) {
+            h.b.app->onFilesDropped(std::vector<std::string>(n, path.string()), h.b.app->contentWidth() + 40.0f, 300.0f);
+            h.b.settle();
+        };
+        drop(1);
+        TEST_ASSERT(h.click("field_ask_question"));
+        h.type("And this?\r");
+        TEST_ASSERT(h.b.has("queue_edit_0"));
+        if (full) drop(10);
+        h.b.app->showGuestForTest("Visitor");
+        h.tick();
+        h.b.app->showGuestForTest("");
+        const std::string ops = h.tick();
+        TEST_ASSERT(h.b.has(full ? "ask_drop_own_9" : "ask_drop_own_0") && !h.b.has("queue_edit_0"));   // ten: the box shows the last
+        TEST_ASSERT(drawsPart(ops, "Add your files again.") == full);
+    }
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
@@ -342,4 +370,5 @@ void testDeskpalSafety() {
     testSafetyPdfSize();
     testSafetyPictureSize();
     testSafetyLargeView();
+    testSafetyQueuedFiles();
 }

@@ -602,17 +602,31 @@ void AppUi::drainQueueToBox(AskTalk& t) {
         if (!combined.empty()) combined += "\n";
         combined += s;
     };
+    std::vector<AskOwnPic> files;
+    const auto take = [&](std::vector<AskOwnPic>& from) {
+        for (AskOwnPic& o : from) files.push_back(std::move(o));
+    };
     if (t.pendingSend && !t.pendingSend->again) {
         add(t.pendingSend->question);
+        take(t.pendingSend->own);
         t.pendingSend.reset();
         cancelAskMaking(t.number, true);
     }
     if (t.sendNow) {
         add(t.sendNow->question);
+        take(t.sendNow->own);
         t.sendNow.reset();
     }
-    for (const AskQueued& q : t.queue) add(q.question);
+    for (AskQueued& q : t.queue) {
+        add(q.question);
+        take(q.own);
+    }
     t.queue.clear();
+    for (AskOwnPic& o : files) {
+        const auto pictures = std::count_if(t.own.begin(), t.own.end(), [](const AskOwnPic& a) { return a.picture(); });
+        if (t.own.size() >= ai::kMaxAttachments || (o.picture() && static_cast<size_t>(pictures) >= ai::kMaxOwnPictures)) t.ownSay = "Add your files again.";
+        else t.own.push_back(std::move(o));
+    }
     t.queueFull = false;
     if (!blank(t.question)) add(t.question);
     if (!combined.empty()) {
