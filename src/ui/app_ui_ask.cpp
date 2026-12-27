@@ -22,7 +22,7 @@ namespace cppdesk {
 
 namespace {
 
-constexpr size_t kMaxAskTurns = 10, kMaxQuestion = 4000, kMaxQueue = 5;
+constexpr size_t kMaxAskTurns = 10, kMaxQuestion = 4000, kMaxMessage = 16384, kMaxQueue = 5;
 constexpr int kThumbSide = 264;
 const char* const kCheckLine = "AI answers can be wrong. Check before you act.";
 const char* const kSpeechOff = "Voice typing is switched off in the Windows settings of this PC.";
@@ -52,6 +52,15 @@ std::vector<bool> onlyBeginning(const Files& own) {
         ++i;
     }
     return out;
+}
+
+// Old words come back before what was typed since, on their own line; true when they did not all fit
+bool putBack(std::string& box, std::string old, size_t maxLen) {
+    if (blank(old)) return false;
+    if (!blank(box)) old += "\n" + box;
+    box.clear();
+    textinput::appendUtf8Text(box, old, maxLen, true);
+    return old.size() > maxLen;
 }
 
 bool takeKeysOut(std::string& s) {
@@ -223,16 +232,9 @@ void AppUi::cancelPendingSend(AskTalk& t) {
     AskPending p = std::move(*t.pendingSend);
     t.pendingSend.reset();
     if (p.again) return;
-    // Old words come back before what was typed since, on their own line
-    const auto putBack = [](std::string& box, std::string old) {
-        if (blank(old)) return;
-        if (!blank(box)) old += "\n" + box;
-        box.clear();
-        textinput::appendUtf8Text(box, old, kMaxQuestion, true);
-    };
-    putBack(t.question, std::move(p.question));
+    if (putBack(t.question, std::move(p.question), kMaxQuestion)) t.joinCut = true;
     if (!blank(p.message)) t.messageOpen = true;
-    putBack(t.message, std::move(p.message));
+    if (putBack(t.message, std::move(p.message), kMaxMessage)) t.joinCut = true;
     if (!p.details.empty() && !t.details) {
         t.details = true;
         t.detailsText = std::move(p.details);
@@ -248,16 +250,17 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     const bool a = takeKeysOut(t.question), b = takeKeysOut(t.message);
     if (a || b) t.keyOut = true;
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
+    if (ownReading && !again) t.saidReading = true;   // also after "Got it, send": say why nothing went
     if (again ? t.turns.empty() || !t.turns.back().unfinished
               : blank(t.question) || (t.details && t.detailsText.empty()) || ownReading || askMakingFor(t.number, false)) return;   // what is still to come would be missing
     if (!identity_.settings().aiNoteSeen) {
         openSendCard(false, key, [this, key, again]() { sendAsk(key, again); });
         return;
     }
+    closeAskPictureOnSend(t);
     t.say.clear();
     t.ownSay.clear();
     t.queueFull = false;
-    closeAskPictureOnSend(t);
     t.fix = AskFix::None;
     if (again) {
         AskPending p;
@@ -279,7 +282,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     q.own = std::exchange(t.own, {});
     t.details = t.messageOpen = false;   // they are in the talk now
     t.keyOut = a || b || c;
-    t.cut = t.noDetails = false;
+    t.cut = t.joinCut = t.noDetails = false;
     sendQueuedItem(key, std::move(q));
 }
 
@@ -321,9 +324,6 @@ void AppUi::sumUpAsk(uint32_t key) {
     askTab_.clear();
 }
 
-// The large picture is open, and what would go with this question is not what it shows
-bool AppUi::askHeld(const AskTalk& t, const AskQueued& q) {
-    return t.picViewOpen && q.screenOn && (t.picDrag || t.shot.hidden.empty() || t.shot.pic.png.empty());
 // What the person sends closes the large picture; it goes back as with Done
 void AppUi::closeAskPictureOnSend(AskTalk& t) {
     if (!t.picViewOpen) return;
@@ -332,6 +332,9 @@ void AppUi::closeAskPictureOnSend(AskTalk& t) {
     t.picViewOpen = t.picNewConfirm = t.picDrag = false;
 }
 
+// The large picture is open, and what would go with this question is not what it shows
+bool AppUi::askHeld(const AskTalk& t, const AskQueued& q) {
+    return t.picViewOpen && q.screenOn && (t.picDrag || t.shot.hidden.empty() || t.shot.pic.png.empty());
 }
 
 void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
@@ -482,11 +485,11 @@ void AppUi::enqueueAsk(uint32_t key) {
     if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
     t.queue.push_back(std::move(q));
+    t.joinCut = false;
+    closeAskPictureOnSend(t);
 }
 
 void AppUi::sendNowFromQueue(uint32_t key, size_t index) {
-    t.joinCut = false;
-    closeAskPictureOnSend(t);
     AskTalk& t = askTalk(key);
     if (!aiReady() || askLocked() || t.sendNow || index >= t.queue.size()) return;
     AskQueued q = std::move(t.queue[index]);
@@ -522,18 +525,23 @@ void AppUi::sendNowFromBox(uint32_t key) {
     if (sendCardPressed()) return;
     AskTalk& t = askTalk(key);
     if (!aiReady() || askLocked()) return;
-    if (takeKeysOut(t.question) || takeKeysOut(t.message)) t.keyOut = true;
-    const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
-    if (blank(t.question) || ownReading || (t.details && t.detailsText.empty())) return;
     if (t.picViewOpen && t.picDrag) {
         t.dragSend = 2;
         return;
     }
+    if (takeKeysOut(t.question) || takeKeysOut(t.message)) t.keyOut = true;
+    const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
+    if (blank(t.question) || ownReading || (t.details && t.detailsText.empty())) return;
     if (!t.running && !t.pendingSend) {
         sendAsk(key);
         return;
     }
     if (t.sendNow) return;   // already stopping for a Send now
+    if (t.queue.size() >= kMaxQueue) {   // it would wait as a sixth if it cannot go when the answer has stopped
+        t.queueFull = true;
+        shell_->invalidate();
+        return;
+    }
     AskQueued q;
     q.question = std::exchange(t.question, {});
     q.message = std::exchange(t.message, {});
@@ -578,20 +586,16 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
     t.queueFull = false;
     if (blank(t.question)) {
         t.question = std::move(q.question);
-        if (!q.message.empty() && blank(t.message)) {
-            t.message = std::move(q.message);
-            t.messageOpen = true;
-        }
-        if (q.details && !t.details) {
-            t.details = true;
-            t.detailsText = std::move(q.detailsText);
-        }
         if (key != kHelpTalk) t.screenOn = q.screenOn;
         if (q.shot.what == AskWhat::Part && t.shot.hidden.empty()) t.shot = std::move(q.shot);
-    } else {
-        std::string combined = q.question + "\n" + t.question;
-        t.question.clear();
-        textinput::appendUtf8Text(t.question, combined, kMaxQuestion, true);
+    } else if (putBack(t.question, std::move(q.question), kMaxQuestion)) {
+        t.joinCut = true;
+    }
+    if (!blank(q.message)) t.messageOpen = true;
+    if (putBack(t.message, std::move(q.message), kMaxMessage)) t.joinCut = true;
+    if (q.details && !t.details) {
+        t.details = true;
+        t.detailsText = std::move(q.detailsText);
     }
     for (AskOwnPic& o : q.own) {
         if (t.own.size() >= ai::kMaxAttachments) t.ownSay = "At most 10 attachments.";
@@ -603,38 +607,41 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
 }
 
 void AppUi::drainQueueToBox(AskTalk& t) {
-    std::string combined;
-    auto add = [&](const std::string& s) {
-        if (blank(s)) return;
-        if (!combined.empty()) combined += "\n";
-        combined += s;
-    };
+    std::string question, message, details;
+    bool wantsDetails = false;
     std::vector<AskOwnPic> files;
-    const auto take = [&](std::vector<AskOwnPic>& from) {
-        for (AskOwnPic& o : from) files.push_back(std::move(o));
+    const auto take = [&](std::string& words, std::string& pasted, bool hasDetails, std::string& told, std::vector<AskOwnPic>& own) {
+        const auto add = [](std::string& to, const std::string& from) {
+            if (blank(from)) return;
+            if (!to.empty()) to += "\n";
+            to += from;
+        };
+        add(question, words);
+        add(message, pasted);
+        if (hasDetails) wantsDetails = true;
+        if (!told.empty()) details = std::move(told);
+        for (AskOwnPic& o : own) files.push_back(std::move(o));
     };
     if (t.pendingSend && !t.pendingSend->again) {
-        add(t.pendingSend->question);
-        take(t.pendingSend->own);
+        AskPending& p = *t.pendingSend;
+        take(p.question, p.message, !p.details.empty(), p.details, p.own);
         t.pendingSend.reset();
         cancelAskMaking(t.number, true);
     }
     if (t.sendNow) {
-        add(t.sendNow->question);
-        take(t.sendNow->own);
+        take(t.sendNow->question, t.sendNow->message, t.sendNow->details, t.sendNow->detailsText, t.sendNow->own);
         t.sendNow.reset();
     }
-    for (AskQueued& q : t.queue) {
-        add(q.question);
-        take(q.own);
-    }
+    for (AskQueued& q : t.queue) take(q.question, q.message, q.details, q.detailsText, q.own);
     t.queue.clear();
     giveBackFiles(t, files);
     t.queueFull = false;
-    if (!blank(t.question)) add(t.question);
-    if (!combined.empty()) {
-        t.question.clear();
-        textinput::appendUtf8Text(t.question, combined, kMaxQuestion, true);
+    if (putBack(t.question, std::move(question), kMaxQuestion)) t.joinCut = true;
+    if (!message.empty()) t.messageOpen = true;
+    if (putBack(t.message, std::move(message), kMaxMessage)) t.joinCut = true;
+    if (wantsDetails && !t.details) {
+        t.details = true;
+        t.detailsText = std::move(details);
     }
 }
 
@@ -773,6 +780,10 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
 void AppUi::sendTyped(uint32_t key) {
     if (sendCardPressed()) return;
     AskTalk& t = askTalk(key);
+    if (t.picViewOpen && t.picDrag) {   // a part being dragged is not hidden yet: it goes when that is let go
+        t.dragSend = 1;
+        return;
+    }
     if (t.running || t.pendingSend) {
         enqueueAsk(key);
         return;
@@ -780,10 +791,6 @@ void AppUi::sendTyped(uint32_t key) {
     if (shell_->nowMs() >= t.sendFromMs) sendAsk(key);
 }
 
-    if (t.picViewOpen && t.picDrag) {   // a part being dragged is not hidden yet: it goes when that is let go
-        t.dragSend = 1;
-        return;
-    }
 // The system's own dictation types into the question box; nothing is sent by itself
 void AppUi::speakIntoBox() {
     focusPanel();
@@ -970,6 +977,7 @@ void AppUi::askTick() {
             AskQueued next = std::move(shown.queue.front());
             shown.queue.pop_front();
             shown.queueFull = false;
+            shown.held = false;   // the ones behind it wait their turn again, also when Stop takes this one back
             sendQueuedItem(at->first, std::move(next));
         }
     }
@@ -977,7 +985,6 @@ void AppUi::askTick() {
     AskTalk* t = panelOpen_ && !askChoosing_ && panelKey() != kHelpTalk && !ended ? sessionTalk() : nullptr;
     const ViewerSessionStats stats = network_.viewerStats();
     if (t && t->details && t->detailsText.empty() && stats.state == ViewerConnectionState::Connected && (stats.grantedPermissions & PERM_INPUT) == 0) {   // it would never answer
-            shown.held = false;   // the ones behind it wait their turn again, also when Stop takes this one back
         t->details = false;
         t->noDetails = true;
         shell_->invalidate();
@@ -2065,6 +2072,9 @@ void AppUi::drawAskPage(const UiRect& area) {
     std::vector<std::pair<std::string, ui::Color>> hints;
     if (t.keyOut) hints.push_back({ "A key was taken out of the text.", COL_TEXT_PRIMARY });
     if (t.cut) hints.push_back({ "The pasted text was too long. Only its beginning is there.", COL_TEXT_PRIMARY });
+    if (t.joinCut) hints.push_back({ "The text was too long. Only its beginning is there.", COL_TEXT_PRIMARY });
+    t.saidReading = t.saidReading && ownReading;
+    if (t.saidReading) hints.push_back({ "Still reading a file", COL_TEXT_PRIMARY });
     if (t.queueFull) hints.push_back({ "The queue is full.", COL_DANGER_TEXT });
     if (!t.speechSay.empty()) hints.push_back({ t.speechSay, COL_DANGER_TEXT });
     if (!t.ownSay.empty()) hints.push_back({ t.ownSay, COL_DANGER_TEXT });
@@ -2182,16 +2192,6 @@ void AppUi::drawAskPage(const UiRect& area) {
             t.queue[i].from = ui::Point{ card.left + 12.0f, card.top + 7.0f };
             std::string preview = t.queue[i].question;
             std::replace(preview.begin(), preview.end(), '\n', ' ');
-            askSoft(soft, [=, this]() {
-            fillRoundRect(card, 10.0f, COL_BG_CARD);
-            strokeRoundRect(card, 10.0f, COL_BORDER, 1.0f);
-            canvas_->pushClip({ card.left + 12.0f, card.top + 6.0f, card.right - 12.0f, card.top + 28.0f });
-            drawText(preview, { card.left + 12.0f, card.top + 6.0f, card.right - 12.0f, card.top + 28.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
-            canvas_->popClip();
-
-            const float rowTop = card.bottom - 28.0f, rowBot = card.bottom - 5.0f;
-            const ui::Color rankCol = i == 0 ? COL_TEXT_ACCENT : COL_TEXT_MUTED;
-            // Small three-bar queue icon
             // One line, ending in three dots. Only these words and what is worked out here go into the drawing: the talk
             // holds its pictures, and a copy of it in every frame for every card is slow
             const float room = card.width() - 24.0f;
@@ -2217,6 +2217,16 @@ void AppUi::drawAskPage(const UiRect& area) {
                 else if (askHasFrame()) goes = "A new picture of " + askName() + "'s screen goes along";
             }
             const size_t with = q.own.size();
+            askSoft(soft, [=, this]() {
+            fillRoundRect(card, 10.0f, COL_BG_CARD);
+            strokeRoundRect(card, 10.0f, COL_BORDER, 1.0f);
+            canvas_->pushClip({ card.left + 12.0f, card.top + 6.0f, card.right - 12.0f, card.top + 28.0f });
+            drawText(preview, { card.left + 12.0f, card.top + 6.0f, card.right - 12.0f, card.top + 28.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
+            canvas_->popClip();
+
+            const float rowTop = card.bottom - 28.0f, rowBot = card.bottom - 5.0f;
+            const ui::Color rankCol = i == 0 ? COL_TEXT_ACCENT : COL_TEXT_MUTED;
+            // Small three-bar queue icon
             const float ix = card.left + 12.0f, iy = (rowTop + rowBot) * 0.5f;
             canvas_->drawLine(ix, iy - 3.5f, ix + 9.0f, iy - 3.5f, rankCol, 1.4f);
             canvas_->drawLine(ix, iy, ix + 9.0f, iy, rankCol, 1.4f);
