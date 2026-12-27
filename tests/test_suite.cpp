@@ -2857,11 +2857,9 @@ void testDesktopShortcutsAndUriProtocol() {
 
 #if defined(_WIN32)
     // 3. URI Protocol registry state check
-    bool initialReg = ShortcutManager::isUriProtocolRegistered();
-    bool regSuccess = ShortcutManager::setUriProtocolRegistered(true);
-    TEST_ASSERT(regSuccess);
-    TEST_ASSERT(ShortcutManager::isUriProtocolRegistered());
-    if (!initialReg) {
+    if (!ShortcutManager::isUriProtocolRegistered()) {   // never over the person's own registration
+        TEST_ASSERT(ShortcutManager::setUriProtocolRegistered(true));
+        TEST_ASSERT(ShortcutManager::isUriProtocolRegistered());
         ShortcutManager::setUriProtocolRegistered(false);
         TEST_ASSERT(!ShortcutManager::isUriProtocolRegistered());
     }
