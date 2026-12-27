@@ -1401,7 +1401,8 @@ private:
     // "Good to know": the reminder that grows out of the button that was pressed, once ever for Send and once for the microphone
     struct SendCard {
         bool      speech = false;
-        uint32_t  key = 0, talk = 0;            // whose button it belongs to; anything else closes it
+        uint32_t  key = 0;                      // whose button it belongs to; anything else closes it
+        uint64_t  talk = 0;
         ai::Maker maker{};
         ai::Way   way{};
         std::function<void()> go;               // what agreeing does next

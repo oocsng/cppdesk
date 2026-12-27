@@ -223,11 +223,16 @@ void AppUi::cancelPendingSend(AskTalk& t) {
     AskPending p = std::move(*t.pendingSend);
     t.pendingSend.reset();
     if (p.again) return;
-    if (blank(t.question)) t.question = std::move(p.question);
-    if (blank(t.message) && !p.message.empty()) {
-        t.message = std::move(p.message);
-        t.messageOpen = true;
-    }
+    // Old words come back before what was typed since, on their own line
+    const auto putBack = [](std::string& box, std::string old) {
+        if (blank(old)) return;
+        if (!blank(box)) old += "\n" + box;
+        box.clear();
+        textinput::appendUtf8Text(box, old, kMaxQuestion, true);
+    };
+    putBack(t.question, std::move(p.question));
+    if (!blank(p.message)) t.messageOpen = true;
+    putBack(t.message, std::move(p.message));
     if (!p.details.empty() && !t.details) {
         t.details = true;
         t.detailsText = std::move(p.details);
@@ -322,7 +327,10 @@ bool AppUi::askHeld(const AskTalk& t, const AskQueued& q) {
 
 void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     AskTalk& t = askTalk(key);
-    if (t.running || t.pendingSend || !aiReady() || askLocked()) return;
+    if (t.running || t.pendingSend || !aiReady() || askLocked()) {
+        t.queue.push_front(std::move(q));   // it keeps its turn, or goes back into the box with the rest
+        return;
+    }
     if (takeKeysOut(q.question) || takeKeysOut(q.message)) t.keyOut = true;
     if (blank(q.question)) return;
     t.say.clear();
@@ -881,6 +889,8 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
             t.held = true;
         } else if (!askLocked() && (at->first == kHelpTalk || !askEnded())) {
             sendQueuedItem(at->first, std::move(next));
+        } else {
+            t.queue.push_front(std::move(next));
         }
         return;
     }
@@ -1063,7 +1073,7 @@ bool AppUi::askKey(uint16_t vk) {
     }
     if (askMenuOpen_ ? vk != VK_TAB && vk != VK_UP && vk != VK_DOWN : vk != VK_TAB) return !askMenuOpen_ && !t.noteOpen && !askLocked() && askScroll(t, vk);
     std::vector<const ClickRegion*> stops;
-    for (const ClickRegion& c : clickRegions_) if (card ? onCard(c.id) : askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : c.id == "deskpal_edge" || (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || c.id.starts_with("queue_")) stops.push_back(&c);
+    for (const ClickRegion& c : clickRegions_) if (card ? onCard(c.id) : askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : c.id == "deskpal_edge" || (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || (c.id.starts_with("queue_") && !c.id.starts_with("queue_screen_"))) stops.push_back(&c);
     if (stops.empty()) return true;
     const std::string here = !askTab_.empty() ? askTab_ : focusedField_ == FocusedField::AiQuestion ? "field_ask_question"
                            : focusedField_ == FocusedField::AiMessage ? "field_ask_message" : focusedField_ == FocusedField::AiNote ? "field_ask_note"
