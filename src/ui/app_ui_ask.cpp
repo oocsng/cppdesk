@@ -29,6 +29,16 @@ const char* const kSpeechOff = "Voice typing is switched off in the Windows sett
 
 bool blank(const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; }
 
+// Files come back into the box behind what was added meanwhile, as far as there is room
+template <class Talk, class Files>
+void giveBackFiles(Talk& t, Files& files) {
+    for (auto& o : files) {
+        const auto pictures = std::count_if(t.own.begin(), t.own.end(), [](const auto& a) { return a.picture(); });
+        if (t.own.size() >= ai::kMaxAttachments || (o.picture() && static_cast<size_t>(pictures) >= ai::kMaxOwnPictures)) t.ownSay = "Add your files again.";
+        else t.own.push_back(std::move(o));
+    }
+}
+
 // How many characters of each file go, when the text of a question's files is too long together; true per file that loses some
 template <class Files>
 std::vector<bool> onlyBeginning(const Files& own) {
@@ -222,7 +232,7 @@ void AppUi::cancelPendingSend(AskTalk& t) {
         t.details = true;
         t.detailsText = std::move(p.details);
     }
-    if (t.own.empty() && !p.own.empty()) t.own = std::move(p.own);
+    giveBackFiles(t, p.own);
 }
 
 void AppUi::sendAsk(uint32_t key, bool again) {
@@ -599,11 +609,7 @@ void AppUi::drainQueueToBox(AskTalk& t) {
         take(q.own);
     }
     t.queue.clear();
-    for (AskOwnPic& o : files) {
-        const auto pictures = std::count_if(t.own.begin(), t.own.end(), [](const AskOwnPic& a) { return a.picture(); });
-        if (t.own.size() >= ai::kMaxAttachments || (o.picture() && static_cast<size_t>(pictures) >= ai::kMaxOwnPictures)) t.ownSay = "Add your files again.";
-        else t.own.push_back(std::move(o));
-    }
+    giveBackFiles(t, files);
     t.queueFull = false;
     if (!blank(t.question)) add(t.question);
     if (!combined.empty()) {
