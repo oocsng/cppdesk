@@ -1,4 +1,5 @@
 #include "screen_capture.hpp"
+#include "../ai/ai_types.hpp"   // before the X11 headers: their None breaks it
 #include <cstdlib>
 #include "../simd/simd_kernels.hpp"
 #if defined(__linux__)
@@ -67,7 +68,6 @@ extern "C" {
 #include <jpeglib.h>
 #include <jerror.h>
 #include <csetjmp>
-#include "ai/ai_types.hpp"
 
 namespace {
 struct SafeJpegErrorManager {
