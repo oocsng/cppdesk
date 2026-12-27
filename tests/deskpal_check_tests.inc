@@ -509,7 +509,7 @@ void testCheckLongAnswer() {
     TEST_ASSERT(one);   // when it is complete it stands as one text again
 }
 
-// A refused question keeps its files, also when the box holds others by then
+// A refused question keeps its words and files, also when the box holds others by then
 void testCheckRefusedFiles() {
     const auto dir = std::filesystem::temp_directory_path();
     const std::string first = (dir / "cppdesk-refused-a.txt").string(), second = (dir / "cppdesk-refused-b.txt").string();
@@ -534,14 +534,28 @@ void testCheckRefusedFiles() {
         drop(first);
         std::atomic<bool> go{ false };
         s.b.app->setAskMakingHookForTest([&go] { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
-        TEST_ASSERT(s.b.click("field_ask_question"));
-        s.b.shell.held = { VK_RETURN };
-        s.b.app->onText("Why?\r");
-        s.b.shell.held.clear();
-        s.b.app->onKey({ VK_RETURN, 0, false, false });
-        s.b.settle();
+        const auto note = [&](const char* text) {   // the message from that PC
+            TEST_ASSERT(s.b.click("ask_plus"));
+            s.b.settle();
+            TEST_ASSERT(s.b.click("askm_message"));
+            s.b.settle();
+            TEST_ASSERT(s.b.click("field_ask_message"));
+            s.b.app->onText(text);
+            TEST_ASSERT(s.b.click("field_ask_question"));
+        };
+        const auto enter = [&](const char* text) {
+            s.b.shell.held = { VK_RETURN };
+            s.b.app->onText(std::string(text) + "\r");
+            s.b.shell.held.clear();
+            s.b.app->onKey({ VK_RETURN, 0, false, false });
+            s.b.settle();
+        };
+        note("old note");
+        enter("Why?");
         TEST_ASSERT(s.b.app->askMakingForTest());
         drop(second);
+        note("new note");
+        s.b.app->onText("And how?");
         if (stop) {
             TEST_ASSERT(s.b.click("ask_stop"));
         } else {
@@ -555,7 +569,60 @@ void testCheckRefusedFiles() {
         int files = 0;
         for (const auto& c : s.b.app->regionsForTest()) files += c.id.starts_with("ask_drop_own_");
         TEST_ASSERT(ai->asked.empty() && files == 2);
+        AskBench::sayAll(s.b);   // and now it goes
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        enter("");
+        for (int i = 0; i < 300 && s.b.app->askMakingForTest(); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); s.b.app->onTick(); }
+        TEST_ASSERT(ai->asked.size() == 1);
+        if (ai->asked.size() != 1) continue;
+        const auto& sent = ai->asked.back().turns.back();
+        TEST_ASSERT(sent.question == "Why?\nAnd how?" && sent.untrusted.find("old note\nnew note") != std::string::npos);
     }
+}
+
+// A waiting question that cannot go when its turn comes stays, or comes back into the box
+void testCheckWaitingNotLost() {
+    for (const int how : { 0, 1, 2 }) {   // its turn while the AI is not there; "Send now" likewise; somebody connects
+        AskBench s(5932 + how, "home_desks");
+        TEST_ASSERT(s.click("side_deskpal") && s.ask("first") && s.click("field_ask_question"));
+        s.type("second\r");
+        TEST_ASSERT(s.b.has("queue_edit_0"));
+        if (how > 0) TEST_ASSERT(s.click("queue_now_0"));
+        if (how == 2) s.b.app->showGuestForTest("Visitor");
+        else s.ai->setups[0].saved = s.ai->setups[1].saved = false;
+        s.ai->say(how == 0 ? "A." : "", true, how == 0 ? ai::AiFail::None : ai::AiFail::Stopped);
+        s.tick();
+        if (how == 2) s.b.app->showGuestForTest("");
+        else s.ai->setups[0].saved = s.ai->setups[1].saved = true;
+        std::string ops = s.tick();
+        if (how == 2) {   // back in the box
+            TEST_ASSERT(s.click("field_ask_question"));
+            s.type("\r");
+            TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "second");
+        } else {
+            TEST_ASSERT(s.b.has("queue_edit_0") && drawsText(ops, "second"));
+        }
+    }
+}
+
+// The picture sign on a waiting card is told on hover and is no Tab stop
+void testCheckSignNoTabStop() {
+    AskBench s(5935);
+    s.b.net->injectViewerFrameForTest(flat(800, 600, 200, 100, 40), 800, 600);
+    s.b.app->onFrameReady();
+    s.b.settle();
+    TEST_ASSERT(s.click("sess_deskpal") && s.ask("first") && s.click("field_ask_question"));
+    s.type("second\r");
+    TEST_ASSERT(s.b.has("queue_screen_0"));
+    bool sign = false, edit = false;
+    for (int i = 0; i < 24; ++i) {
+        s.b.app->onKey({ VK_TAB, 0, true, false });
+        s.b.app->onKey({ VK_TAB, 0, false, false });
+        s.b.settle();
+        sign = sign || s.b.app->askFocusForTest().starts_with("queue_screen_");
+        edit = edit || s.b.app->askFocusForTest() == "queue_edit_0";
+    }
+    TEST_ASSERT(edit && !sign);
 }
 
 // The large picture is open and a part is hidden: the waiting question waits, says what will go, and takes that
@@ -679,4 +746,6 @@ void testDeskpalCheck() {
         testCheckAiLabel();
         testCheckNoticeBesideDrawer();
         testCheckTileState();
+    testCheckWaitingNotLost();
+    testCheckSignNoTabStop();
 }
