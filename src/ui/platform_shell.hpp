@@ -30,6 +30,11 @@ enum class Capability {
 };
 
 enum class Dictation : uint8_t { Started, OffOnThisPc, Failed };
+// Windows: what becomes of a press on the microphone. Started: Win+H is to be sent. A held modifier would make it another shortcut.
+constexpr Dictation dictationGate(std::optional<uint32_t> policy, bool foreground, bool modifierHeld) {
+    if (policy == 0u) return Dictation::OffOnThisPc;
+    return foreground && !modifierHeld ? Dictation::Started : Dictation::Failed;
+}
 
 // Permissions a host needs before it can be seen and controlled. Platforms without them report everything allowed.
 enum class HostPermission { ScreenRecording, Accessibility };

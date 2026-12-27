@@ -2347,6 +2347,17 @@ void testDeskpalPlanRing() {
     }
 }
 
+// The microphone: what Windows does before it sends Win+H
+void testDeskpalDictationGate() {
+    using D = ui::Dictation;
+    TEST_ASSERT(ui::dictationGate(std::nullopt, true, false) == D::Started);
+    TEST_ASSERT(ui::dictationGate(1u, true, false) == D::Started);
+    TEST_ASSERT(ui::dictationGate(0u, true, false) == D::OffOnThisPc);
+    TEST_ASSERT(ui::dictationGate(0u, false, true) == D::OffOnThisPc);
+    TEST_ASSERT(ui::dictationGate(std::nullopt, false, false) == D::Failed);   // our window is not in front
+    TEST_ASSERT(ui::dictationGate(std::nullopt, true, true) == D::Failed);     // a held modifier would make it another shortcut
+}
+
 void testDeskpal() {
     testDeskpalPlace();
     testDeskpalPicture();
@@ -2379,4 +2390,5 @@ void testDeskpal() {
     testDeskpalMarkSpot();
     testDeskpalPanelEdgeDrag();
     testDeskpalPlanRing();
+    testDeskpalDictationGate();
 }

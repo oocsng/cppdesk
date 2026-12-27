@@ -240,6 +240,28 @@ public:
     bool widenWindow(float dips) override { return w_.hwnd_ && w_.widenWindow(dips); }
     std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     bool windowMaximized() const override { return w_.hwnd_ && IsZoomed(w_.hwnd_); }
+    // Voice typing (Win+H). The registry is only read.
+    static std::optional<uint32_t> inputPersonalization() {
+        DWORD value = 0, size = sizeof(value);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\InputPersonalization", L"AllowInputPersonalization",
+                         RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) return std::nullopt;
+        return value;
+    }
+    bool dictationOff() const override { return inputPersonalization() == 0u; }
+    ui::Dictation startDictation() override {
+        bool modifier = false;
+        for (const int vk : { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN }) modifier |= (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const ui::Dictation gate = ui::dictationGate(inputPersonalization(), isWindowForeground(), modifier);
+        if (gate != ui::Dictation::Started) return gate;
+        const WORD vks[4] = { VK_LWIN, 'H', 'H', VK_LWIN };
+        INPUT keys[4]{};
+        for (int i = 0; i < 4; ++i) {
+            keys[i].type = INPUT_KEYBOARD;
+            keys[i].ki.wVk = vks[i];
+            if (i >= 2) keys[i].ki.dwFlags = KEYEVENTF_KEYUP;
+        }
+        return SendInput(4, keys, sizeof(INPUT)) == 4 ? gate : ui::Dictation::Failed;
+    }
     void setMouseCapture(bool capture) override {
         if (capture) {
             if (w_.hwnd_) SetCapture(w_.hwnd_);
