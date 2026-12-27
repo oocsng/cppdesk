@@ -2094,7 +2094,7 @@ void AppUi::drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, i
 }
 
 void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
-                            bool& open, float animT, float winW, float winH, const std::string& idPrefix) {
+                            bool& open, float animT, float winW, float winH, const std::string& idPrefix, float above) {
     if (items.empty()) return;
     const float pad = 6.0f, groupH = 27.0f;
     float w = 212.0f;
@@ -2113,7 +2113,9 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     const float itemH = std::clamp((winH - minTop - 8.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
     const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
-    const float top = (anchorY + h > winH - 8.0f) ? std::max(minTop, anchorY - h) : anchorY;
+    const bool up = anchorY + h > winH - 8.0f;
+    if (up && above >= 0.0f) anchorY = above;   // over the button it hangs from, not over the button itself
+    const float top = up ? std::max(minTop, anchorY - h) : anchorY;
     const UiRect menu = { left, top, left + w, top + h };
 
     if (open) {
@@ -2137,6 +2139,11 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
             const float gh = groupHeight(group);
             drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad - 10.0f, y + gh },
                      groupWraps(group) ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_MUTED);
+            if (open && !e.groupTip.empty()) {
+                const UiRect head = { menu.left + pad, y, menu.right - pad, y + gh };
+                clickRegions_.push_back({ head, idPrefix + "_head", []() {}, false });
+                activeTooltips_.push_back({ head, e.groupTip, idPrefix + "_head" });
+            }
             y += gh;
         }
         if (e.danger) {

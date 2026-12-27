@@ -417,9 +417,13 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
                 words(list, r.left, r.right, top, bad ? COL_DANGER_TEXT : COL_TEXT_PRIMARY);
             } });
         }
-        questions.push_back(actionRow(std::to_string(used.questions) + (used.questions == 1 ? " question" : " questions") + " since CppDesk was started",
-                  std::to_string(used.tokensIn) + " tokens sent, " + std::to_string(used.tokensOut) + " received", {
-            { "sett_ai_usage", "Usage", false, [this, claude]() { shell_->openUrl(claude ? "https://platform.claude.com/spending/api-usage" : "https://platform.openai.com/usage"); } } }));
+        SettingRow count = actionRow(std::to_string(used.questions) + (used.questions == 1 ? " question" : " questions"),
+                  "About " + roundTokens(used.tokensIn + used.tokensOut) + " tokens used since CppDesk was started", {
+            { "sett_ai_usage", "Usage", false, [this, claude]() { shell_->openUrl(claude ? "https://platform.claude.com/spending/api-usage" : "https://platform.openai.com/usage"); } } });
+        questions.push_back({ count.height, [this, draw = count.draw](const UiRect& r) {
+            draw(r);
+            activeTooltips_.push_back({ { r.left, r.top, r.right - 100.0f, r.bottom }, kTokensTip, "" });
+        } });
         drawGroup("Questions", questions, x, rx, y);
     }
 

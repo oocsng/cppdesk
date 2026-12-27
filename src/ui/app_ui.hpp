@@ -454,10 +454,12 @@ private:
     void saveDeskEdit();
     void refreshNearby();
     void drawHomeMenu(float winW, float winH);
-    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
+    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; std::string groupTip = {}; };
+    static std::string roundTokens(uint64_t n);   // as a person reads it: "46,000"
+    static constexpr const char* kTokensTip = "Tokens are pieces of words. The maker counts them for the bill.";
     void drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, int active);
     void drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
-                         bool& open, float animT, float winW, float winH, const std::string& idPrefix);
+                         bool& open, float animT, float winW, float winH, const std::string& idPrefix, float above = -1.0f);
     void drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats);
     void buildSessionMenu(const ViewerSessionStats& stats);
     void sendSystemAction(SystemActionType action, const char* sent);   // refused where the host cannot do it

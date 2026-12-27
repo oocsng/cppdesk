@@ -353,6 +353,14 @@ std::string ai::AiChoice::* AppUi::askModelField() const {
     return account ? &ai::AiChoice::claudeCodeModel : &ai::AiChoice::claudeModel;
 }
 
+// Exact under 1,000, then to the nearest 100, and from 10,000 to the nearest 1,000
+std::string AppUi::roundTokens(uint64_t n) {
+    const uint64_t to = n < 1000 ? 1 : n < 10000 ? 100 : 1000;
+    std::string s = std::to_string((n + to / 2) / to * to);
+    for (size_t i = s.size(); i > 3; i -= 3) s.insert(i - 3, 1, ',');
+    return s;
+}
+
 std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
     const ai::Maker maker = ai_->maker();
     const bool openAi = maker == ai::Maker::OpenAI, account = ai_->way() == ai::Way::Account;
@@ -411,10 +419,11 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
         std::string head = "Model";
         if (!account) {
             const ai::AiUsage u = ai_->usage();
-            head = std::to_string(u.questions) + (u.questions == 1 ? " question, " : " questions, ") + std::to_string(u.tokensIn + u.tokensOut) + " tokens since CppDesk was started";
+            head = std::to_string(u.questions) + (u.questions == 1 ? " question, " : " questions, ") + "about " + roundTokens(u.tokensIn + u.tokensOut) + " tokens used since CppDesk was started";
         }
         const std::vector<ai::AiModel> models = ai_->models();
         const ai::AiModel* active = nullptr;
+        const size_t first = items.size();
         for (const ai::AiModel& m : models) {
             const bool on = chosen.empty() ? &m == &models.front() : m.id == chosen;
             if (on) active = &m;
@@ -425,6 +434,7 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
             }, head, on });
         }
         if (!chosen.empty() && std::none_of(items.begin(), items.end(), [](const MenuEntry& e) { return e.checked; })) items.push_back({ "askm_model_now", chosen, false, []() {}, head, true });
+        if (!account && items.size() > first) items[first].groupTip = kTokensTip;
         if (active && !active->efforts.empty()) {
             const ai::Effort cur = effectiveEffort(active->efforts, ai_->choice().effort);
             for (const ai::Effort e : active->efforts) {
@@ -516,7 +526,7 @@ void AppUi::drawPanel(const UiRect& r) {
     if (uses && (askMenuOpen_ || askMenuT_ > 0.004f)) {
         const std::vector<MenuEntry> items = askMenuItems();
         const bool below = askMenuAt_.bottom + 52.0f + 32.0f * static_cast<float>(items.size()) <= frameHeight_, right = askMenu_ == AskMenu::Model;
-        drawPopoverMenu(items, right ? r.right - 12.0f : askMenuAt_.left, below ? askMenuAt_.bottom + 4.0f : askMenuAt_.top - 4.0f, right, askMenuOpen_, askMenuT_, frameWidth_, frameHeight_, "askm_menu");
+        drawPopoverMenu(items, right ? r.right - 12.0f : askMenuAt_.left, below ? askMenuAt_.bottom + 4.0f : frameHeight_, right, askMenuOpen_, askMenuT_, frameWidth_, frameHeight_, "askm_menu", askMenuAt_.top - 4.0f);
     }
 
     if (askTab_.empty()) return;

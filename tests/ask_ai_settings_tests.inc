@@ -912,7 +912,7 @@ void testAiSetupShown() {
     TEST_ASSERT(b.click("sett_ai_europe") && !t.ai->chosen.europe);
     b.settle();
     t.ai->used = { 3, 1234, 567 };
-    TEST_ASSERT(drawsText(t.tick(), "3 questions since CppDesk was started") && drawsText(b.settle(), "1234 tokens sent, 567 received"));
+    TEST_ASSERT(drawsText(t.tick(), "3 questions") && drawsText(b.settle(), "About 1,800 tokens used since CppDesk was started"));
     TEST_ASSERT(b.click("sett_ai_usage") && b.shell.openedUrls.back() == "https://platform.openai.com/usage");
 
     // The list of models is asked for when somebody opens it, once

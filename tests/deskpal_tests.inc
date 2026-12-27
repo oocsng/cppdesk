@@ -251,7 +251,7 @@ void testDeskpalMenus() {
 
     // The key counts, the plan does not
     s.ai->used = { 12, 3000, 400 };
-    TEST_ASSERT(s.click("ask_model") && drawsPart(s.b.settle(), "12 questions, 3400 tokens since CppDesk was started"));
+    TEST_ASSERT(s.click("ask_model") && drawsPart(s.b.settle(), "12 questions, about 3,400 tokens used since CppDesk was started"));
     TEST_ASSERT(s.click("askm_model_model-b") && s.ai->chosen.claudeModel == "model-b" && drawsText(s.b.settle(), "Model B"));
 
     // Disconnect asks first
@@ -452,11 +452,11 @@ void testDeskpalSnapshots() {
             else if (std::string(base) == "deskpal_menu_maker") TEST_ASSERT(b.has("askm_new") && b.has("askm_settings"));
             else if (std::string(base) == "deskpal_menu_plus") TEST_ASSERT(b.has("askm_part") && b.has("askm_screen") && b.has("askm_details"));
             else if (std::string(base) == "deskpal_menu_model") {
-                TEST_ASSERT(drawsPart(ops, "tokens since CppDesk was started"));
+                TEST_ASSERT(drawsPart(ops, "tokens used since CppDesk was started"));
                 WideCanvas wide;
                 for (int f = 0; f < 4; ++f) b.app->render(wide, b.w, b.h, 1.0 / 60.0);
                 const std::string wops = wide.serialize();
-                const size_t at = wops.find("tokens since CppDesk was started"), bol = wops.rfind('\n', at);
+                const size_t at = wops.find("tokens used since CppDesk was started"), bol = wops.rfind('\n', at);
                 const std::string line = wops.substr(bol == std::string::npos ? 0 : bol + 1, wops.find('\n', at) - (bol == std::string::npos ? 0 : bol + 1));
                 float l = 0.0f, t = 0.0f, r = 0.0f, bt = 0.0f;
                 char font[16] = {};
