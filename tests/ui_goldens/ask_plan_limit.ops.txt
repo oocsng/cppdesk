@@ -2,7 +2,7 @@ beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
 pushClip 0.00 0.00 896.00 800.00
 fillRoundRect 0.00 0.00 896.00 44.00 r0.00 c1.00,1.00,1.00,1.00
 fillRoundRect 0.00 43.00 896.00 44.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 798.00 6.00 850.00 38.00 BodyBold CC c0.78,0.24,0.23,1.00 |End
+drawText 798.00 6.00 850.00 38.00 BodyBold CC c0.75,0.22,0.20,1.00 |End
 fillEllipse 772.50 22.00 1.50 1.50 c0.35,0.35,0.36,1.00
 fillEllipse 778.00 22.00 1.50 1.50 c0.35,0.35,0.36,1.00
 fillEllipse 783.50 22.00 1.50 1.50 c0.35,0.35,0.36,1.00
@@ -48,20 +48,20 @@ fillRoundRect 896.00 0.00 897.00 800.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 910.00 7.00 979.00 37.00 Body CC c0.35,0.35,0.36,1.00 |ChatGPT
 strokePath M1247.00,18.00 L1255.00,26.00 M1255.00,18.00 L1247.00,26.00 c0.35,0.35,0.36,1.00 w1.50
 pushClip 920.00 48.00 1270.00 636.85
-drawText 920.00 48.00 1256.00 82.00 Tooltip LT c0.78,0.24,0.23,1.00 |A limit of your plan, or of CppDesk in it, is reached. See Manage usage.
+drawText 920.00 48.00 1256.00 82.00 Tooltip LT c0.75,0.22,0.20,1.00 |A limit of your plan, or of CppDesk in it, is reached. See Manage usage.
 fillRoundRect 920.00 88.00 1012.00 114.00 r7.00 c0.77,0.33,0.18,1.00
 drawText 920.00 88.00 1012.00 114.00 Small CC c1.00,1.00,1.00,1.00 |Manage usage
 popClip
 fillRoundRect 907.00 643.85 1269.00 789.00 r17.00 c0.77,0.33,0.18,0.22
 fillRoundRect 910.00 646.85 1266.00 786.00 r14.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 910.00 646.85 1266.00 786.00 r14.00 c0.77,0.33,0.18,1.00 w1.00
-fillRoundRect 918.00 654.85 1146.00 688.85 r8.00 c0.96,0.96,0.96,1.00
-strokeRoundRect 918.00 654.85 1146.00 688.85 r8.00 c0.91,0.91,0.92,1.00 w1.00
-drawImage 2 923.00 662.60 967.00 681.10 o1.00
-pushClip 974.00 654.85 1116.00 688.85
-drawText 974.00 654.85 1116.00 688.85 Small LC c0.35,0.35,0.36,1.00 |Part of Office's screen
+fillRoundRect 924.00 654.85 1152.00 688.85 r8.00 c0.96,0.96,0.96,1.00
+strokeRoundRect 924.00 654.85 1152.00 688.85 r8.00 c0.91,0.91,0.92,1.00 w1.00
+drawImage 2 929.00 662.60 973.00 681.10 o1.00
+pushClip 980.00 654.85 1122.00 688.85
+drawText 980.00 654.85 1122.00 688.85 Small LC c0.35,0.35,0.36,1.00 |Part of Office's screen
 popClip
-strokePath M1126.00,667.85 L1134.00,675.85 M1134.00,667.85 L1126.00,675.85 c0.35,0.35,0.36,1.00 w1.50
+strokePath M1132.00,667.85 L1140.00,675.85 M1140.00,667.85 L1132.00,675.85 c0.35,0.35,0.36,1.00 w1.50
 pushClip 923.00 692.85 1254.00 744.00
 drawText 924.00 698.85 1252.00 740.00 Chat LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
 fillRoundRect 1015.50 720.21 1017.00 736.21 r0.75 c0.77,0.33,0.18,1.00

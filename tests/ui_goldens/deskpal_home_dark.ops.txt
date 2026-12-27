@@ -143,6 +143,6 @@ fillRoundRect 920.00 497.00 1256.00 498.00 r0.00 c0.22,0.22,0.24,1.00
 drawText 920.00 497.00 1204.00 537.00 Body LC c0.96,0.96,0.97,1.00 |Send a file
 drawText 1204.00 497.00 1256.00 537.00 Small TC c0.67,0.67,0.69,1.00 |Show me
 fillRoundRect 920.00 537.00 1256.00 538.00 r0.00 c0.22,0.22,0.24,1.00
-drawText 920.00 537.00 1204.00 577.00 Body LC c0.96,0.96,0.97,1.00 |Let someone connect while I am away
+drawText 920.00 537.00 1204.00 577.00 Body LC c0.96,0.96,0.97,1.00 |Let someone in while I am away
 drawText 1204.00 537.00 1256.00 577.00 Small TC c0.67,0.67,0.69,1.00 |Show me
 endFrame

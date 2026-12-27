@@ -7,7 +7,7 @@ drawText 422.00 64.00 896.00 102.00 Title LC c0.11,0.11,0.12,1.00 |Desks
 fillRoundRect 419.00 113.00 785.32 159.00 r11.00 c0.77,0.33,0.18,0.22
 fillRoundRect 422.00 116.00 782.32 156.00 r8.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 422.00 116.00 782.32 156.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
-drawText 434.00 118.00 770.32 154.00 Body LC c0.39,0.39,0.41,1.00 |Desk ID or name
+drawText 437.00 118.00 770.32 154.00 Body LC c0.39,0.39,0.41,1.00 |Desk ID or name
 pushClip 433.00 118.00 770.32 154.00
 fillRoundRect 433.00 128.00 434.50 144.00 r0.75 c0.77,0.33,0.18,1.00
 popClip
@@ -66,7 +66,7 @@ drawText 656.00 342.00 836.00 374.00 Body LC c0.11,0.11,0.12,1.00 |Rename & tags
 drawText 656.00 374.00 836.00 406.00 Body LC c0.11,0.11,0.12,1.00 |Copy desk ID
 drawText 656.00 406.00 836.00 438.00 Body LC c0.11,0.11,0.12,1.00 |Create desktop shortcut
 fillRoundRect 650.00 442.00 842.00 443.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 656.00 447.00 836.00 479.00 Body LC c0.78,0.24,0.23,1.00 |Remove
+drawText 656.00 447.00 836.00 479.00 Body LC c0.75,0.22,0.20,1.00 |Remove
 popOpacity
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00

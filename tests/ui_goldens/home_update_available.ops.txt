@@ -9,7 +9,7 @@ drawText 922.00 69.00 1046.00 97.00 Small CC c1.00,1.00,1.00,1.00 |Update to v1.
 fillRoundRect 419.00 113.00 979.00 159.00 r11.00 c0.77,0.33,0.18,0.22
 fillRoundRect 422.00 116.00 976.00 156.00 r8.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 422.00 116.00 976.00 156.00 r8.00 c0.77,0.33,0.18,1.00 w1.00
-drawText 434.00 118.00 964.00 154.00 Body LC c0.39,0.39,0.41,1.00 |Desk ID or name
+drawText 437.00 118.00 964.00 154.00 Body LC c0.39,0.39,0.41,1.00 |Desk ID or name
 pushClip 433.00 118.00 964.00 154.00
 fillRoundRect 433.00 128.00 434.50 144.00 r0.75 c0.77,0.33,0.18,1.00
 popClip

@@ -69,13 +69,13 @@ fillRoundRect 920.00 475.58 1256.00 476.58 r0.00 c0.22,0.22,0.24,1.00
 drawText 920.00 475.58 1204.00 515.58 Body LC c0.96,0.96,0.97,1.00 |Send a file
 drawText 1204.00 475.58 1256.00 515.58 Small TC c0.67,0.67,0.69,1.00 |Show me
 fillRoundRect 920.00 515.58 1256.00 516.58 r0.00 c0.22,0.22,0.24,1.00
-drawText 920.00 515.58 1204.00 555.58 Body LC c0.96,0.96,0.97,1.00 |Let someone connect while I am away
+drawText 920.00 515.58 1204.00 555.58 Body LC c0.96,0.96,0.97,1.00 |Let someone in while I am away
 drawText 1204.00 515.58 1256.00 555.58 Small TC c0.67,0.67,0.69,1.00 |Show me
 fillRoundRect 907.00 341.00 1269.00 426.58 r17.00 c0.77,0.33,0.18,0.22
 fillRoundRect 910.00 344.00 1266.00 423.58 r14.00 c0.17,0.17,0.18,1.00
 strokeRoundRect 910.00 344.00 1266.00 423.58 r14.00 c0.77,0.33,0.18,1.00 w1.00
 pushClip 923.00 350.00 1254.00 381.58
-drawText 924.00 356.00 1252.00 377.58 Chat LT c0.67,0.67,0.69,1.00 |Ask anything
+drawText 928.00 356.00 1252.00 377.58 Chat LT c0.67,0.67,0.69,1.00 |Ask anything
 fillRoundRect 924.50 357.79 926.00 373.79 r0.75 c0.77,0.33,0.18,1.00
 popClip
 strokePath M928.25,399.58 L939.75,399.58 c0.71,0.71,0.73,1.00 w1.50

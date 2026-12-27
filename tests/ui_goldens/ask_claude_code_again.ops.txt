@@ -2,7 +2,7 @@ beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
 pushClip 0.00 0.00 896.00 800.00
 fillRoundRect 0.00 0.00 896.00 44.00 r0.00 c1.00,1.00,1.00,1.00
 fillRoundRect 0.00 43.00 896.00 44.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 798.00 6.00 850.00 38.00 BodyBold CC c0.78,0.24,0.23,1.00 |End
+drawText 798.00 6.00 850.00 38.00 BodyBold CC c0.75,0.22,0.20,1.00 |End
 fillEllipse 772.50 22.00 1.50 1.50 c0.35,0.35,0.36,1.00
 fillEllipse 778.00 22.00 1.50 1.50 c0.35,0.35,0.36,1.00
 fillEllipse 783.50 22.00 1.50 1.50 c0.35,0.35,0.36,1.00
@@ -48,22 +48,22 @@ fillRoundRect 896.00 0.00 897.00 800.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 910.00 7.00 972.00 37.00 Body CC c0.35,0.35,0.36,1.00 |Claude
 strokePath M1247.00,18.00 L1255.00,26.00 M1255.00,18.00 L1247.00,26.00 c0.35,0.35,0.36,1.00 w1.50
 pushClip 920.00 48.00 1270.00 636.85
-drawText 920.00 48.00 1256.00 114.00 Tooltip LT c0.78,0.24,0.23,1.00 |Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. If another address or rules are set in Claude Code, they hold here too, and others may see your questions. Press Send again if that is right.
+drawText 920.00 48.00 1256.00 114.00 Tooltip LT c0.75,0.22,0.20,1.00 |Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. If another address or rules are set in Claude Code, they hold here too, and others may see your questions. Press Send again if that is right.
 popClip
 fillRoundRect 907.00 643.85 1269.00 789.00 r17.00 c0.77,0.33,0.18,0.22
 fillRoundRect 910.00 646.85 1266.00 786.00 r14.00 c1.00,1.00,1.00,1.00
 strokeRoundRect 910.00 646.85 1266.00 786.00 r14.00 c0.77,0.33,0.18,1.00 w1.00
-fillRoundRect 918.00 654.85 1082.00 688.85 r8.00 c0.96,0.96,0.96,1.00
-strokeRoundRect 918.00 654.85 1082.00 688.85 r8.00 c0.91,0.91,0.92,1.00 w1.00
-fillRoundRect 924.00 662.85 952.00 680.85 r3.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 924.00 662.85 952.00 680.85 r3.00 c0.84,0.84,0.85,1.00 w1.00
-fillRoundRect 932.78 667.35 943.22 674.19 r1.87 c0.35,0.35,0.36,0.17
-strokeRoundRect 932.78 667.35 943.22 674.19 r1.87 c0.35,0.35,0.36,1.00 w1.08
-strokePath M936.02,676.35 L939.98,676.35 c0.35,0.35,0.36,1.00 w1.08
-pushClip 958.00 654.85 1052.00 688.85
-drawText 958.00 654.85 1052.00 688.85 Small LC c0.35,0.35,0.36,1.00 |Office's screen
+fillRoundRect 924.00 654.85 1088.00 688.85 r8.00 c0.96,0.96,0.96,1.00
+strokeRoundRect 924.00 654.85 1088.00 688.85 r8.00 c0.91,0.91,0.92,1.00 w1.00
+fillRoundRect 930.00 662.85 958.00 680.85 r3.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 930.00 662.85 958.00 680.85 r3.00 c0.84,0.84,0.85,1.00 w1.00
+fillRoundRect 938.78 667.35 949.22 674.19 r1.87 c0.35,0.35,0.36,0.17
+strokeRoundRect 938.78 667.35 949.22 674.19 r1.87 c0.35,0.35,0.36,1.00 w1.08
+strokePath M942.02,676.35 L945.98,676.35 c0.35,0.35,0.36,1.00 w1.08
+pushClip 964.00 654.85 1058.00 688.85
+drawText 964.00 654.85 1058.00 688.85 Small LC c0.35,0.35,0.36,1.00 |Office's screen
 popClip
-strokePath M1062.00,667.85 L1070.00,675.85 M1070.00,667.85 L1062.00,675.85 c0.35,0.35,0.36,1.00 w1.50
+strokePath M1068.00,667.85 L1076.00,675.85 M1076.00,667.85 L1068.00,675.85 c0.35,0.35,0.36,1.00 w1.50
 pushClip 923.00 692.85 1254.00 744.00
 drawText 924.00 698.85 1252.00 740.00 Chat LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
 fillRoundRect 1015.50 720.21 1017.00 736.21 r0.75 c0.77,0.33,0.18,1.00

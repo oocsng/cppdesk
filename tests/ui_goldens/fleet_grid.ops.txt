@@ -36,7 +36,7 @@ strokeRoundRect 244.00 447.00 744.00 728.25 r10.00 c0.91,0.91,0.92,1.00 w1.00
 fillEllipse 263.00 708.25 9.00 9.00 c0.53,0.31,0.46,1.00
 drawText 254.00 699.25 272.00 717.25 Small CC c1.00,1.00,1.00,1.00 |L
 drawText 276.00 691.25 674.00 708.25 Small LC c0.11,0.11,0.12,1.00 |Lab 1
-drawText 276.00 708.25 674.00 725.25 Small LC c0.78,0.24,0.23,1.00 |Failed: Connection timed out
+drawText 276.00 708.25 674.00 725.25 Small LC c0.75,0.22,0.20,1.00 |Failed: Connection timed out
 fillRoundRect 680.00 696.25 734.00 720.25 r6.00 c0.94,0.94,0.95,1.00
 drawText 680.00 696.25 734.00 720.25 Small CC c0.11,0.11,0.12,1.00 |Open
 fillRoundRect 756.00 447.00 1256.00 728.25 r10.00 c1.00,1.00,1.00,1.00

@@ -3,7 +3,7 @@ pushClip 220.00 44.00 1280.00 800.00
 pushClip 220.00 44.00 1280.00 800.00
 drawText 440.00 64.00 1060.00 102.00 Title LC c0.11,0.11,0.12,1.00 |Glide
 drawText 440.00 120.00 1060.00 140.00 Body LC c0.35,0.35,0.36,1.00 |Move the pointer past a screen edge to control the desk placed there.
-drawText 440.00 156.00 1060.00 172.00 Small LC c0.66,0.36,0.07,1.00 |Glide requires X11. On Wayland, other desks can still glide to this one.
+drawText 440.00 156.00 1060.00 172.00 Small LC c0.62,0.34,0.06,1.00 |Glide requires X11. On Wayland, other desks can still glide to this one.
 fillRoundRect 440.00 178.00 1060.00 230.00 r10.00 c0.96,0.96,0.96,1.00
 drawText 456.00 178.00 1044.00 230.00 Body LC c0.35,0.35,0.36,1.00 |No paired desks yet. Connect to a desk and choose Pair.
 popClip
