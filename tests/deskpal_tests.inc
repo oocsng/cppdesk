@@ -2422,10 +2422,10 @@ void testDeskpalPlanRing() {
             TEST_ASSERT(!drawsText(ops, "Your Claude plan"));
         }
 
-        // At 92%: red color (COL_DANGER = rgba(199,62,58) = c0.78,0.24,0.23) is used for ring arc
+        // At 92%: red color (light COL_DANGER_TEXT = rgba(190,55,51) = c0.75,0.22,0.20) is used for ring arc
         s.ai->plan = ai::AiPlanUsage{ { { "5 hours", 92.0f, resetTs }, { "Week", 61.0f, resetTs + 3 * 86400 } } };
         const std::string opsRed = s.b.settle();
-        TEST_ASSERT(opsRed.find("c0.78,0.24,0.23") != std::string::npos);
+        TEST_ASSERT(opsRed.find("c0.75,0.22,0.20") != std::string::npos);
 
         // Answer finishes cleanly -> triggers readPlanUsage() again
         const int readsBefore = s.ai->planReads;

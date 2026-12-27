@@ -14,7 +14,7 @@ namespace {
 constexpr int kLargeSide = 800;
 constexpr int kThumbSide = 264;
 constexpr ui::Color kHiddenFill{ ai::kHiddenBgr[2] / 255.0f, ai::kHiddenBgr[1] / 255.0f, ai::kHiddenBgr[0] / 255.0f, 1.0f };
-constexpr ui::Color kHiddenInk{ 0.14f, 0.14f, 0.14f, 1.0f };
+constexpr ui::Color kHiddenInk{ 0.10f, 0.10f, 0.10f, 1.0f };
 
 } // namespace
 

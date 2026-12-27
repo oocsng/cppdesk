@@ -2348,7 +2348,7 @@ void AppUi::drawAskPage(const UiRect& area) {
         const UiRect ringR = { ringRight - 30.0f, go.top, ringRight, go.bottom };
         planRingRect_ = ringR;
         const float pct = std::clamp(worst->percent, 0.0f, 100.0f);
-        const ui::Color arcCol = pct >= 80.0f ? COL_DANGER : COL_PRIMARY_ACCENT;
+        const ui::Color arcCol = pct >= 80.0f ? COL_DANGER_TEXT : COL_PRIMARY_ACCENT;
         drawButton("ask_plan_ring", ringR, "", none, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f, [this]() {
             if (planCardOpen_) {
                 planCardOpen_ = false;

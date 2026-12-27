@@ -255,7 +255,7 @@ void AppUi::drawPlanCard(const UiRect& panelRect, const ai::AiPlanUsage& plan) {
         const auto& lim = plan.limits[i];
         const float pct = std::clamp(lim.percent, 0.0f, 100.0f);
         const bool high = pct >= 80.0f;
-        const ui::Color arcCol = high ? COL_DANGER : COL_PRIMARY_ACCENT;
+        const ui::Color arcCol = high ? COL_DANGER_TEXT : COL_PRIMARY_ACCENT;
         const float rcx = x + ringR + 2.0f, rcy = y + rowH * 0.5f;
         drawProgressRing(rcx, rcy, ringR, 3.0f, pct, arcCol);
         const std::string pctStr = std::to_string(static_cast<int>(std::lround(pct))) + "%";
