@@ -9,7 +9,7 @@ What CppDesk sends without Deskpal is listed in [SECURITY.md](../SECURITY.md#out
 ## When a question goes out
 
 - When you press **Send**, or Enter in the message box.
-- When you press **OK, send** on the note that says who gets it. CppDesk shows it before the first question and before the first picture of another screen.
+- When you press **Got it, send** on the note that says who gets it. CppDesk shows it once, before the first question you ever send, and does not ask again for another AI or for a picture. Until you agree, nothing is sent. **Reset all settings** brings the note back. What goes where is said on the setup page of each AI in **Settings > Deskpal**, and on this page.
 - When you press **Try again** under an unfinished answer.
 - When you press **Send now** on a waiting question, or Ctrl+Enter in the message box. This stops the answer that is being written.
 - When you choose **Sum up this session**.
@@ -54,7 +54,7 @@ Other kinds and folders are not taken. When you paste, only files of this PC are
 
 CppDesk takes words that look like an API key out of the text before it is sent, also out of the text of files you add. It cannot do that in a picture or a PDF, and it does not find other secrets. Look at the picture before you send it.
 
-Ask the other person before you send a picture of their screen. Do not send health data or anything about children.
+Ask the other person before you send a picture of their screen. Do not send health data or anything about children. For other people's screens an API key is the better choice.
 
 ## What the AI can do
 

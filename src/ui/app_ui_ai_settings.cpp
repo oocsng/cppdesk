@@ -11,10 +11,6 @@ namespace cppdesk {
 
 namespace {
 
-uint8_t noteBit(ai::Maker maker, ai::Way way) {
-    return static_cast<uint8_t>(1 << (2 * static_cast<int>(maker) + static_cast<int>(way)));
-}
-
 // Text that may be a key, wiped when it goes
 struct WipedText {
     std::string s;
@@ -30,7 +26,7 @@ std::string keyProblem(std::string_view key, ai::Maker maker) {
         return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_';
     });
     if (shaped && key.starts_with("sk-ant-") != claude)
-        return claude ? "This is an OpenAI key. Choose OpenAI above and paste it again." : "This is a Claude key. Choose Claude above and paste it again.";
+        return claude ? "This is an OpenAI key. Choose ChatGPT above and paste it again." : "This is a Claude key. Choose Claude above and paste it again.";
     if (!shaped) return claude ? "This does not look like a Claude key. It starts with sk-ant-" : "This does not look like an OpenAI key. It starts with sk-";
     return {};
 }
@@ -68,10 +64,9 @@ void AppUi::openAiSettings() {
     shell_->invalidate();
 }
 
-bool AppUi::aiNoteSeen(ai::Maker maker, ai::Way way) const { return (identity_.settings().aiNotesSeen & noteBit(maker, way)) != 0; }
-
-void AppUi::setAiNoteSeen(ai::Maker maker, ai::Way way) {
-    changeSettings([&](AppSettings& s) { s.aiNotesSeen |= noteBit(maker, way); });
+const char* AppUi::sentTo(ai::Maker maker) {
+    return maker == ai::Maker::OpenAI ? "Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI, the maker of ChatGPT."
+                                      : "Your questions, and what you add to them, also pictures of the other screen, are sent to Anthropic, the maker of Claude.";
 }
 
 void AppUi::tickAi() {
@@ -265,7 +260,7 @@ bool AppUi::askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> tar
         oldList += removed[i];
     }
     const char* newName = targetMaker == ai::Maker::OpenAI
-        ? (targetWay == ai::Way::Key ? "OpenAI" : "ChatGPT")
+        ? "ChatGPT"
         : (targetWay == ai::Way::Account ? "Claude Code" : "Claude");
     std::string words = std::string("CppDesk uses one AI at a time. When ") + newName + " works, " + oldList +
                         (removed.size() > 1 ? " are" : " is") + " removed from this PC.";
@@ -347,8 +342,8 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     if (ai_->claudeCodeOffered()) drawClaudeCode(x, rx, y);
     std::vector<SettingRow> rows;
     rows.push_back(controlRow("Maker", 200.0f, [=, this](const UiRect& c) {
-        drawSegmented(c, { { "sett_ai_openai", "OpenAI", false, [this]() { showAiMaker(ai::Maker::OpenAI); } },
-                           { "sett_ai_claude", "Claude", false, [this]() { showAiMaker(ai::Maker::Claude); } } }, claude ? 1 : 0);
+        drawSegmented(c, { { "sett_ai_claude", "Claude", false, [this]() { showAiMaker(ai::Maker::Claude); } },
+                           { "sett_ai_openai", "ChatGPT", false, [this]() { showAiMaker(ai::Maker::OpenAI); } } }, claude ? 0 : 1);
     }));
     const SettingRow getKey = actionRow(setup.saved ? "Your keys at " + site : "No key yet?",
         !setup.saved ? "You pay for a key separately, even with a plan." : claude ? "See when it ends, or delete a key for good." : "Set a limit there, or delete a key for good.", {
@@ -368,6 +363,10 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     else if (setup.working && !aboutList) lines.push_back({ aiTesting_ ? "Testing the key..." : "One moment...", COL_TEXT_PRIMARY });
     else if (!setup.say.empty() && !aboutList) lines.push_back({ setup.say, setup.fail != ai::AiFail::None || !usable ? COL_DANGER_TEXT : COL_TEXT_PRIMARY });
     if (aiAccepted_ && aiKeyNote_.empty()) lines.push_back({ "The test only lists models, so it can't tell if there is credit.", COL_TEXT_PRIMARY });
+    // Where no plan can be used instead, somebody with one must not think it is meant
+    if (!(claude ? ai_->claudeCodeOffered() : ai_->signInOffered()))
+        lines.push_back({ claude ? "This needs a Claude API key. A Claude plan does not include one." : "This needs an OpenAI API key. A ChatGPT plan does not include one.", COL_TEXT_SECONDARY });
+    lines.push_back({ sentTo(aiShown_), COL_TEXT_SECONDARY });
     // Anthropic has no spending limit for one key, only for a workspace
     lines.push_back({ claude ? "Make a key only for CppDesk, with an end date, in a workspace with a small spending limit."
                              : "Make a key only for CppDesk, with a small spending limit and an end date.", COL_TEXT_SECONDARY });

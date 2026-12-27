@@ -232,7 +232,7 @@ void testDeskpalMenus() {
     s.ai->offered = true;
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
     const struct { Maker maker; Way way; const char *name, *who; } uses[] = {
-        { Maker::OpenAI, Way::Key, "OpenAI", "Using OpenAI with your API key" }, { Maker::OpenAI, Way::Account, "ChatGPT", "Using your ChatGPT plan" },
+        { Maker::OpenAI, Way::Key, "ChatGPT", "Using ChatGPT with your API key" }, { Maker::OpenAI, Way::Account, "ChatGPT", "Using your ChatGPT plan" },
         { Maker::Claude, Way::Key, "Claude", "Using Claude with your API key" } };
     TEST_ASSERT(s.click("sess_deskpal"));
     for (const auto& u : uses) {
@@ -506,8 +506,8 @@ void testDeskpalLooks() {
     {
         UiBench b(5821, "ask_notes");
         const std::string ops = b.settle();
-        const size_t nAt = ops.find("|Sent to OpenAI with your key.");
-        TEST_ASSERT(nAt != std::string::npos && ops.substr(ops.rfind('\n', nAt) + 1, nAt - ops.rfind('\n', nAt)).find(" Tooltip ") != std::string::npos);
+        const size_t nAt = ops.find("|Your question, files and pictures go to OpenAI with your key.");
+        TEST_ASSERT(nAt != std::string::npos && ops.substr(ops.rfind('\n', nAt) + 1, nAt - ops.rfind('\n', nAt)).find(" Chat ") != std::string::npos);
     }
 
     // 2. Greeting and "Choose who answers" are left-aligned at the panel's left text edge (contentWidth + 24)
@@ -576,7 +576,7 @@ void testDeskpalAutoScreen() {
         s.b.moveTo(448.0f, 422.0f);
         TEST_ASSERT(!s.ask("What is here?") && s.ai->asked.empty() && s.b.app->askPacksForTest() == 0);
         ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, kAskPictureNote) && s.b.has("ask_ok"));
+        TEST_ASSERT(drawsText(ops, kAskPictureLine) && s.b.has("ask_ok"));
         TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == 1 && s.b.app->askPacksForTest() == 1);
         const auto& t0 = s.ai->asked[0].turns[0];
         TEST_ASSERT(t0.picture && t0.picture->w == 1920 && t0.picture->h == 1080);
@@ -1333,6 +1333,20 @@ void testDeskpalBoxOneAi() {
         TEST_ASSERT(s.click("ai_switch_cancel") && s.ai->did.back() != "check");
         TEST_ASSERT(s.click("sett_code_check") && s.click("ai_switch_go") && s.ai->did.back() == "check");
         s.ai->stopClaudeCodeCheck();
+        s.b.settle();
+
+        // With a key too the question calls the AI ChatGPT; the key itself is OpenAI's
+        s.ai->chatGpt = {};
+        s.ai->setups[0] = {};
+        s.ai->setups[1].saved = true;
+        s.ai->chosen = {};
+        s.ai->chosen.maker = Maker::Claude;
+        s.b.settle();
+        TEST_ASSERT(s.click("sett_ai_openai") && s.click("field_ai_key") && drawsText(s.b.settle(), "CppDesk uses one AI at a time. When ChatGPT works, your Claude API key is removed from this PC."));
+        TEST_ASSERT(s.click("ai_switch_cancel"));
+        s.ai->setups[0].saved = true;
+        s.ai->setups[1] = {};
+        s.ai->chosen.maker = Maker::OpenAI;
         s.b.settle();
 
         // Same maker and way (OpenAI key box while only OpenAI key is connected) asks nothing
@@ -2508,7 +2522,7 @@ void testDeskpalMicButton() {
         AskBench s(5874, "session_view", false);   // the notes before the first question
         TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
         s.type("Hello");
-        TEST_ASSERT(s.click("ask_send") && s.b.has("ask_ok") && !s.b.has("ask_mic"));
+        TEST_ASSERT(s.click("ask_send") && s.b.has("ask_ok"));
     }
 }
 
@@ -2544,8 +2558,17 @@ void testDeskpalSpeechNotes() {
         unsee(s);
         TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_mic"));
         std::string ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, "Before you speak") && drawsPart(ops, "may send the sound") && drawsText(ops, "Go on") && drawsText(ops, "Not now"));
-        TEST_ASSERT(s.b.shell.dictations == 0 && !s.b.has("ask_mic"));
+        TEST_ASSERT(drawsText(ops, "Good to know") && drawsPart(ops, "may send the sound") && drawsText(ops, "Got it, speak") && drawsText(ops, "Not now"));
+        TEST_ASSERT(s.b.shell.dictations == 0 && s.b.has("ask_card"));
+        for (const ClickRegion& c : s.b.app->regionsForTest()) {   // the button under it: a click beside
+            if (c.id != "ask_mic") continue;
+            const float x = c.rect.centerX(), y = c.rect.centerY();
+            s.b.app->onMouseButton(MouseButtonId::Left, true, x, y);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+            break;
+        }
+        s.b.settle();
+        TEST_ASSERT(s.b.shell.dictations == 0 && !s.b.has("ask_speech_go") && s.click("ask_mic"));
         TEST_ASSERT(s.click("ask_speech_later") && s.b.shell.dictations == 0 && !drawsPart(s.b.settle(), "may send the sound") && !s.b.id.settings().aiSpeechNoteSeen);
         TEST_ASSERT(s.click("ask_mic") && s.b.has("ask_speech_go"));   // asked again
         tourKey(s.b, VK_ESCAPE);

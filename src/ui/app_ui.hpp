@@ -245,8 +245,6 @@ public:
     void setAiService(std::unique_ptr<ai::AiService> service);
     bool aiReady() const;                    // set up, and nobody is connected to this PC
     void openAiSettings();
-    bool aiNoteSeen(ai::Maker maker, ai::Way way) const;   // the line that says who gets a question
-    void setAiNoteSeen(ai::Maker maker, ai::Way way);
 
     const std::string& askFocusForTest() const { return askTab_; }
     float askViewForTest() { return panelTalk().viewH; }
@@ -1229,15 +1227,12 @@ private:
         bool                 messageOpen = false;        // its box is there
         bool                 details = false;
         std::string          detailsText;
-        bool                 notes = false;              // what has to be said before the first question is showing
-        bool                 again = false;              // and then the last question goes again, not the one in the box
         bool                 keyOut = false;             // a key was taken out of the text
         bool                 cut = false;                // what was pasted was too long
         bool                 noDetails = false;          // the other computer does not tell them
         std::string          say;                        // what went wrong last
         AskFix               fix = AskFix::None;         // and what puts it right
         bool                 noteOpen = false;
-        bool                 speechNote = false;         // where the sound of dictation goes is being said
         std::string          speechSay;                  // why it did not start; gone with the next key or click
         std::map<uint32_t, std::string> drafts;          // the session notes, by the number of their question
         uint32_t             noteOf = 0, asked = 0;
@@ -1377,7 +1372,6 @@ private:
     void endChoosing();
     bool askMouse(MouseButtonId btn, bool down, float x, float y);   // true: taken
     void askMove(float x, float y);
-    std::vector<std::string> askNotes(uint32_t key, const AskTalk& t) const;   // what was not said yet
     bool                    planCardOpen_ = false;       // clicked open on the Claude plan ring
     bool                    planCardDismissedHover_ = false; // dismissed via Esc or toggle while still hovering ring
     UiRect                  planRingRect_{};             // last drawn ring rect
@@ -1400,9 +1394,27 @@ private:
     std::vector<MenuEntry> askMenuItems();
     std::string ai::AiChoice::* askModelField() const;   // the model of the maker and way in use
     void drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view);
-    float drawAskNotes(const std::vector<std::string>& lines, const UiRect& area);   // returns the top of its buttons
+    // "Good to know": the reminder that grows out of the button that was pressed, once ever for Send and once for the microphone
+    struct SendCard {
+        bool      speech = false;
+        uint32_t  key = 0, talk = 0;            // whose button it belongs to; anything else closes it
+        ai::Maker maker{};
+        ai::Way   way{};
+        std::function<void()> go;               // what agreeing does next
+        float     t = 0.0f;                     // 0: still in the button, 1: whole
+        bool      closing = false;
+        uint64_t  wholeMs = 0;                  // since when it is whole
+    };
+    std::optional<SendCard> sendCard_;
+    UiRect askSendRect_{}, askMicRect_{};       // last drawn, for the card
+    void openSendCard(bool speech, uint32_t key, std::function<void()> go);
+    bool sendCardFits();                        // still about what is on the panel
+    void agreeSendCard();
+    bool sendCardPressed();                     // Send or Enter once more, while the card is there
+    void drawSendCard(const UiRect& panel);
     void drawAskBox(const std::string& id, FocusedField field, const UiRect& r, const std::string& value, const std::string& placeholder, bool bare = false);
     void drawAskChoosing();
+    static const char* sentTo(ai::Maker maker);        // said at the chosen maker, before a key is there
     MenuEntry askFixButton(AskFix fix);                  // its id without the start
     void applyAskSnapshot(const std::string& name);
     std::string askFacts() const;

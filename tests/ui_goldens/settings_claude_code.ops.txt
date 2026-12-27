@@ -1,67 +1,68 @@
 beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
 pushClip 220.00 44.00 1280.00 800.00
 pushClip 220.00 44.00 1280.00 800.00
-drawText 440.00 -302.00 1060.00 -264.00 Title LC c0.11,0.11,0.12,1.00 |Deskpal
-drawText 440.00 -246.00 1060.00 -226.00 Body LC c0.35,0.35,0.36,1.00 |Ask an AI about CppDesk, or about the computer you are connected to. This is optional.
-drawText 440.00 -206.00 1060.00 -186.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have a ChatGPT plan?
-fillRoundRect 440.00 -178.00 1060.00 62.00 r10.00 c0.96,0.96,0.96,1.00
-fillRoundRect 892.00 -162.00 1044.00 -132.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 892.00 -162.00 1044.00 -132.00 Small CC c0.11,0.11,0.12,1.00 |Continue with ChatGPT
-drawText 456.00 -167.00 880.00 -147.00 Body LC c0.11,0.11,0.12,1.00 |Use your ChatGPT plan
-drawText 456.00 -147.00 880.00 -129.00 Small LC c0.35,0.35,0.36,1.00 |You sign in with your browser.
-fillRoundRect 456.00 -116.00 1044.00 -115.00 r0.00 c0.91,0.91,0.92,1.00
-fillRoundRect 904.00 -100.00 1044.00 -70.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 904.00 -100.00 1044.00 -70.00 Small CC c0.11,0.11,0.12,1.00 |Use another account
-drawText 456.00 -105.00 892.00 -85.00 Body LC c0.11,0.11,0.12,1.00 |Another account
-drawText 456.00 -85.00 892.00 -67.00 Small LC c0.35,0.35,0.36,1.00 |Not the one from last time.
-fillRoundRect 456.00 -54.00 1044.00 -53.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 -42.00 1044.00 -6.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, are sent to OpenAI under your ChatGPT plan. They may be used for training unless you turn that off in ChatGPT, and they count against your plan.
-drawText 456.00 -4.00 1044.00 16.00 Tooltip LT c0.35,0.35,0.36,1.00 |For other people's screens an API key is the better choice.
-drawText 456.00 18.00 1044.00 54.00 Tooltip LT c0.35,0.35,0.36,1.00 |To stop, sign out here, or disconnect CppDesk in ChatGPT: Settings > Security and login > Sign in with ChatGPT.
-drawText 440.00 90.00 1060.00 110.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have a Claude plan?
-fillRoundRect 440.00 118.00 1060.00 350.00 r10.00 c0.96,0.96,0.96,1.00
-fillRoundRect 988.00 134.00 1044.00 164.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 988.00 134.00 1044.00 164.00 Small CC c0.11,0.11,0.12,1.00 |Check
-drawText 456.00 129.00 976.00 149.00 Body LC c0.11,0.11,0.12,1.00 |Run AI assistant on this PC
-drawText 456.00 149.00 976.00 167.00 Small LC c0.35,0.35,0.36,1.00 |Runs Claude Code on this PC with your own account.
-fillRoundRect 456.00 180.00 1044.00 181.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 192.00 1044.00 228.00 Tooltip LT c0.35,0.35,0.36,1.00 |You need Claude Code from Anthropic on this PC, and to be signed in there. CppDesk does not install it and never sees your sign-in. Check starts it and asks it one short question.
-drawText 456.00 230.00 1044.00 282.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, are sent to Anthropic under your own account, and they count against your plan. On a personal plan your Claude setting decides if they may be used for training and kept up to 5 years.
-drawText 456.00 284.00 1044.00 320.00 Tooltip LT c0.35,0.35,0.36,1.00 |If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.
-drawText 456.00 322.00 1044.00 342.00 Tooltip LT c0.35,0.35,0.36,1.00 |For other people's screens an API key is the better choice.
-drawText 440.00 378.00 1060.00 398.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have an API key?
-fillRoundRect 440.00 406.00 1060.00 688.00 r10.00 c0.96,0.96,0.96,1.00
-drawText 456.00 406.00 832.00 456.00 Body LC c0.11,0.11,0.12,1.00 |Maker
-fillRoundRect 844.00 415.00 1044.00 447.00 r8.00 c0.94,0.94,0.95,1.00
-fillRoundRect 846.00 418.00 944.00 446.00 r6.50 c0.00,0.00,0.00,0.10
-fillRoundRect 846.00 417.00 944.00 445.00 r6.50 c1.00,1.00,1.00,1.00
-drawText 846.00 417.00 944.00 445.00 Small CC c0.11,0.11,0.12,1.00 |OpenAI
-drawText 944.00 417.00 1042.00 445.00 Small CC c0.35,0.35,0.36,1.00 |Claude
-fillRoundRect 456.00 456.00 1044.00 457.00 r0.00 c0.91,0.91,0.92,1.00
-fillRoundRect 964.00 472.00 1044.00 502.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 964.00 472.00 1044.00 502.00 Small CC c0.11,0.11,0.12,1.00 |Get a key
-drawText 456.00 467.00 952.00 487.00 Body LC c0.11,0.11,0.12,1.00 |No key yet?
-drawText 456.00 487.00 952.00 505.00 Small LC c0.35,0.35,0.36,1.00 |You pay for a key separately, even with a plan.
-fillRoundRect 456.00 518.00 1044.00 519.00 r0.00 c0.91,0.91,0.92,1.00
-fillRoundRect 456.00 532.00 930.00 564.00 r8.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 456.00 532.00 930.00 564.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
-drawText 468.00 534.00 918.00 562.00 Body LC c0.39,0.39,0.41,1.00 |Paste your OpenAI key
-fillRoundRect 940.00 532.00 1044.00 564.00 r7.00 c0.94,0.94,0.95,1.00
-drawText 940.00 532.00 1044.00 564.00 Small CC c0.39,0.39,0.41,1.00 |Test and save
-drawText 456.00 576.00 1044.00 596.00 Tooltip LT c0.35,0.35,0.36,1.00 |Make a key only for CppDesk, with a small spending limit and an end date.
-drawText 456.00 598.00 1044.00 618.00 Tooltip LT c0.35,0.35,0.36,1.00 |Copy and paste between computers is off while this page is open.
-fillRoundRect 456.00 626.00 1044.00 627.00 r0.00 c0.91,0.91,0.92,1.00
-drawText 456.00 626.00 994.00 688.00 Body LC c0.11,0.11,0.12,1.00 |
-fillRoundRect 1006.00 646.00 1044.00 668.00 r11.00 c0.85,0.85,0.87,1.00
-fillRoundRect 1008.00 649.00 1026.00 667.00 r9.00 c0.00,0.00,0.00,0.16
-fillRoundRect 1008.00 648.00 1026.00 666.00 r9.00 c1.00,1.00,1.00,1.00
-drawText 456.00 637.00 994.00 657.00 Body LC c0.11,0.11,0.12,1.00 |Europe
-drawText 456.00 657.00 994.00 675.00 Small LC c0.35,0.35,0.36,1.00 |For keys of a project that keeps its data in Europe.
-drawText 440.00 716.00 1060.00 736.00 Tooltip LT c0.39,0.39,0.41,1.00 |A program or a visitor that controls this PC can read what you can read, and that includes the key.
-drawText 440.00 736.00 1060.00 756.00 Tooltip LT c0.39,0.39,0.41,1.00 |AI answers can be wrong. Check before you act.
-drawText 440.00 756.00 1060.00 776.00 Tooltip LT c0.39,0.39,0.41,1.00 |CppDesk is not made or approved by OpenAI or Anthropic.
+drawText 440.00 -324.00 1060.00 -286.00 Title LC c0.11,0.11,0.12,1.00 |Deskpal
+drawText 440.00 -268.00 1060.00 -248.00 Body LC c0.35,0.35,0.36,1.00 |Ask an AI about CppDesk, or about the computer you are connected to. This is optional.
+drawText 440.00 -228.00 1060.00 -208.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have a ChatGPT plan?
+fillRoundRect 440.00 -200.00 1060.00 40.00 r10.00 c0.96,0.96,0.96,1.00
+fillRoundRect 892.00 -184.00 1044.00 -154.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 892.00 -184.00 1044.00 -154.00 Small CC c0.11,0.11,0.12,1.00 |Continue with ChatGPT
+drawText 456.00 -189.00 880.00 -169.00 Body LC c0.11,0.11,0.12,1.00 |Use your ChatGPT plan
+drawText 456.00 -169.00 880.00 -151.00 Small LC c0.35,0.35,0.36,1.00 |You sign in with your browser.
+fillRoundRect 456.00 -138.00 1044.00 -137.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 904.00 -122.00 1044.00 -92.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 904.00 -122.00 1044.00 -92.00 Small CC c0.11,0.11,0.12,1.00 |Use another account
+drawText 456.00 -127.00 892.00 -107.00 Body LC c0.11,0.11,0.12,1.00 |Another account
+drawText 456.00 -107.00 892.00 -89.00 Small LC c0.35,0.35,0.36,1.00 |Not the one from last time.
+fillRoundRect 456.00 -76.00 1044.00 -75.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 -64.00 1044.00 -28.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, are sent to OpenAI under your ChatGPT plan. They may be used for training unless you turn that off in ChatGPT, and they count against your plan.
+drawText 456.00 -26.00 1044.00 -6.00 Tooltip LT c0.35,0.35,0.36,1.00 |For other people's screens an API key is the better choice.
+drawText 456.00 -4.00 1044.00 32.00 Tooltip LT c0.35,0.35,0.36,1.00 |To stop, sign out here, or disconnect CppDesk in ChatGPT: Settings > Security and login > Sign in with ChatGPT.
+drawText 440.00 68.00 1060.00 88.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have a Claude plan?
+fillRoundRect 440.00 96.00 1060.00 328.00 r10.00 c0.96,0.96,0.96,1.00
+fillRoundRect 988.00 112.00 1044.00 142.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 988.00 112.00 1044.00 142.00 Small CC c0.11,0.11,0.12,1.00 |Check
+drawText 456.00 107.00 976.00 127.00 Body LC c0.11,0.11,0.12,1.00 |Run AI assistant on this PC
+drawText 456.00 127.00 976.00 145.00 Small LC c0.35,0.35,0.36,1.00 |Runs Claude Code on this PC with your own account.
+fillRoundRect 456.00 158.00 1044.00 159.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 170.00 1044.00 206.00 Tooltip LT c0.35,0.35,0.36,1.00 |You need Claude Code from Anthropic on this PC, and to be signed in there. CppDesk does not install it and never sees your sign-in. Check starts it and asks it one short question.
+drawText 456.00 208.00 1044.00 260.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, are sent to Anthropic under your own account, and they count against your plan. On a personal plan your Claude setting decides if they may be used for training and kept up to 5 years.
+drawText 456.00 262.00 1044.00 298.00 Tooltip LT c0.35,0.35,0.36,1.00 |If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.
+drawText 456.00 300.00 1044.00 320.00 Tooltip LT c0.35,0.35,0.36,1.00 |For other people's screens an API key is the better choice.
+drawText 440.00 356.00 1060.00 376.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have an API key?
+fillRoundRect 440.00 384.00 1060.00 704.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 384.00 832.00 434.00 Body LC c0.11,0.11,0.12,1.00 |Maker
+fillRoundRect 844.00 393.00 1044.00 425.00 r8.00 c0.94,0.94,0.95,1.00
+fillRoundRect 944.00 396.00 1042.00 424.00 r6.50 c0.00,0.00,0.00,0.10
+fillRoundRect 944.00 395.00 1042.00 423.00 r6.50 c1.00,1.00,1.00,1.00
+drawText 846.00 395.00 944.00 423.00 Small CC c0.35,0.35,0.36,1.00 |Claude
+drawText 944.00 395.00 1042.00 423.00 Small CC c0.11,0.11,0.12,1.00 |ChatGPT
+fillRoundRect 456.00 434.00 1044.00 435.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 964.00 450.00 1044.00 480.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 964.00 450.00 1044.00 480.00 Small CC c0.11,0.11,0.12,1.00 |Get a key
+drawText 456.00 445.00 952.00 465.00 Body LC c0.11,0.11,0.12,1.00 |No key yet?
+drawText 456.00 465.00 952.00 483.00 Small LC c0.35,0.35,0.36,1.00 |You pay for a key separately, even with a plan.
+fillRoundRect 456.00 496.00 1044.00 497.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 456.00 510.00 930.00 542.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 456.00 510.00 930.00 542.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
+drawText 468.00 512.00 918.00 540.00 Body LC c0.39,0.39,0.41,1.00 |Paste your OpenAI key
+fillRoundRect 940.00 510.00 1044.00 542.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 940.00 510.00 1044.00 542.00 Small CC c0.39,0.39,0.41,1.00 |Test and save
+drawText 456.00 554.00 1044.00 590.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI, the maker of ChatGPT.
+drawText 456.00 592.00 1044.00 612.00 Tooltip LT c0.35,0.35,0.36,1.00 |Make a key only for CppDesk, with a small spending limit and an end date.
+drawText 456.00 614.00 1044.00 634.00 Tooltip LT c0.35,0.35,0.36,1.00 |Copy and paste between computers is off while this page is open.
+fillRoundRect 456.00 642.00 1044.00 643.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 642.00 994.00 704.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 662.00 1044.00 684.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 665.00 1026.00 683.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 664.00 1026.00 682.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 653.00 994.00 673.00 Body LC c0.11,0.11,0.12,1.00 |Europe
+drawText 456.00 673.00 994.00 691.00 Small LC c0.35,0.35,0.36,1.00 |For keys of a project that keeps its data in Europe.
+drawText 440.00 732.00 1060.00 752.00 Tooltip LT c0.39,0.39,0.41,1.00 |A program or a visitor that controls this PC can read what you can read, and that includes the key.
+drawText 440.00 752.00 1060.00 772.00 Tooltip LT c0.39,0.39,0.41,1.00 |AI answers can be wrong. Check before you act.
+drawText 440.00 772.00 1060.00 792.00 Tooltip LT c0.39,0.39,0.41,1.00 |CppDesk is not made or approved by OpenAI or Anthropic.
 popClip
-fillRoundRect 1269.00 293.39 1275.00 792.00 r3.00 c0.39,0.39,0.41,0.35
+fillRoundRect 1269.00 299.52 1275.00 781.79 r3.00 c0.39,0.39,0.41,0.35
 setTransform 1.00 0.00 0.00 1.00 0.00 0.00
 popClip
 fillPath M1254.40,14.80 A1261.20,21.60,4.90,ccw,small A1254.40,14.80,6.80,cw,large c0.35,0.35,0.36,0.17

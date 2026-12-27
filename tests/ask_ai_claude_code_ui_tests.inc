@@ -126,10 +126,8 @@ void testCodeAsks() {
         tourKey(s.b, VK_ESCAPE);
         std::string ops = s.tick();
         TEST_ASSERT(help ? askFromHelp(s.b, "why so?") : !s.ask("why so?"));
-        TEST_ASSERT(s.ai->asked.empty() && s.b.settle().find("under your own Claude Code sign-in") != std::string::npos);
-        AskBench::sayAll(s.b);
-        s.b.settle();
-        TEST_ASSERT(s.click("ask_send"));
+        TEST_ASSERT(s.ai->asked.empty() && s.b.settle().find("through your own Claude Code.") != std::string::npos);
+        TEST_ASSERT(s.click("ask_ok"));
         TEST_ASSERT(s.ai->asked.size() == 1);
         // Another account than before: nothing was sent, and the question is still there to be sent again
         s.ai->say("", true, AiFail::SendAgain);
