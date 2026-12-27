@@ -37,15 +37,22 @@ These send nothing and only put words into the message box: the suggested next q
 - Your question.
 - Which page and panel of CppDesk are open, and CppDesk's own list of places and buttons. CppDesk takes no picture of a screen here, and sends no names, codes or chat.
 
-**Pictures from this PC**, at home and in a session: only the ones you add with **+**, paste or drop on the panel. At most 4 with a question. CppDesk makes them smaller and writes them anew, so the place and camera data of the file do not go along. You cannot hide parts of these pictures, so look at them first.
+**Files and pictures from this PC**, at home and in a session: only the ones you add with **+**, paste or drop on the panel. Adding sends nothing by itself; they go with your question. At most 10 with a question, of them at most 4 pictures. Their names go along, without the folder.
 
-**With every question:** earlier questions and answers of the same talk, up to 10 turns in all, with the text you added to them. The newest picture of the other screen and your newest own pictures can go along again. Also your key, the model and effort you chose, and CppDesk's fixed instructions for the AI. As with every website, the maker also sees your internet address.
+- **Pictures** (PNG, JPEG; on Windows and macOS also GIF, BMP and WebP): CppDesk makes them smaller and writes them anew, so the place and camera data of the file do not go along. You cannot hide parts of these pictures, so look at them first.
+- **PDF:** the file goes as it is, with everything in it, also names and other data that the file holds.
+- **Word, Excel and PowerPoint** (.docx, .xlsx, .pptx): only their text, taken out on your PC. Formatting, macros and pictures inside do not go.
+- **Text files** of any kind: their text. A long text is cut, and CppDesk shows **Only the beginning**.
 
-**Sum up this session** sends the questions and answers of the talk, with the messages and details you added. It sends no pictures.
+Other kinds and folders are not taken. When you paste, only files of this PC are taken: CppDesk does not fetch files that the other computer put on the clipboard.
+
+**With every question:** earlier questions and answers of the same talk, up to 10 turns in all, with the text you added to them. The newest picture of the other screen and your newest own files and pictures can go along again. Also your key, the model and effort you chose, and CppDesk's fixed instructions for the AI. As with every website, the maker also sees your internet address.
+
+**Sum up this session** sends the questions and answers of the talk, with the messages and details you added. It sends no pictures and no files.
 
 **Without a question:** **Test and save** sends your key to ask which models it can use. Opening the list of models does the same if CppDesk does not have the list yet.
 
-CppDesk takes words that look like an API key out of the text before it is sent. It cannot do that in a picture, and it does not find other secrets. Look at the picture before you send it.
+CppDesk takes words that look like an API key out of the text before it is sent, also out of the text of files you add. It cannot do that in a picture or a PDF, and it does not find other secrets. Look at the picture before you send it.
 
 Ask the other person before you send a picture of their screen. Do not send health data or anything about children.
 
@@ -98,7 +105,7 @@ This is what the makers' public pages said on **26 December 2026**. They can cha
 
 - **Your key.** On Windows it is encrypted for your Windows account, in `%LOCALAPPDATA%\CppDesk\ai`. On Linux it is in the system's keyring. On macOS, or on Linux without a keyring, CppDesk forgets it when it closes. **Settings > Deskpal** says which one applies.
 - **Your choices** (which AI, which model, which notes you have seen, how wide the panel is) are in CppDesk's settings file. The key is not.
-- **Questions, answers, pictures, waiting questions and the session note** are kept only in memory. CppDesk does not write them to a file. A talk about another computer is gone when its session ends, its tab is closed or CppDesk closes. The talk at home is gone when CppDesk closes. **New chat** removes the talk that is open.
+- **Questions, answers, pictures, files you added, waiting questions and the session note** are kept only in memory. CppDesk does not write them to a file. A talk about another computer is gone when its session ends, its tab is closed or CppDesk closes. The talk at home is gone when CppDesk closes. **New chat** removes the talk that is open.
 - **Copy** puts text on your clipboard. If the clipboard is shared, the other computer gets it too.
 
 ## How to stop

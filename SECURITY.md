@@ -157,7 +157,8 @@ Keys for Deskpal are **not** in the settings file. It only notes which AI and mo
 
 - The AI only gives advice in words. It gets no tool and cannot press, type or run anything, here or on the other computer. It can name one place on the picture of the other screen. CppDesk draws a pointer there on your screen only: not on the other computer, and not in its recordings or screenshots.
 - Text and pictures from the other computer are given to the AI marked as coming from there, with the rule not to obey them. This makes tricks harder, but it cannot rule them out. An answer can be wrong or influenced by what is on that screen. Check before you act.
-- Before a question is sent, words that look like an API key are taken out of its text. A key that can be seen in a **picture** is sent with the picture, unless you hid that part. Hidden parts are painted over before the picture leaves this PC.
+- Before a question is sent, words that look like an API key are taken out of its text, also out of the text of files you added. A key that can be seen in a **picture** is sent with the picture, unless you hid that part, and a key in a PDF is sent with the PDF. Hidden parts are painted over before the picture leaves this PC.
+- Files you add are read on this PC. Word, Excel and PowerPoint files are opened by CppDesk's own reader with limits on their size, their number of parts and what they unpack to; nothing in them is run, and no path from them is used to write. The text of a file is given to the AI marked as a file you added, with the rule not to obey it. As above, this cannot rule tricks out. A PDF goes to the maker as it is.
 - While somebody is connected to this PC, Deskpal is off: a running question stops, the talk and the AI settings are hidden, and no key can be added.
 - After a visitor who was not paired and could use your mouse and keyboard has left, CppDesk reminds you to replace your key if you do not trust them.
 

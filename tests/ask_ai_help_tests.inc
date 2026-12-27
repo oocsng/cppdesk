@@ -198,7 +198,7 @@ void testHelpDeskpalPlaces() {
         return std::any_of(found.begin(), found.end(), [&](const HelpPlace* p) { return p->id == id; });
     };
     const struct { const char* typed; const char* id; } cases[] = {
-        { "paste a picture", "own_picture" }, { "picture from my pc", "own_picture" }, { "hide a part", "hide_part" }, { "mark a spot", "hide_part" },
+        { "paste a picture", "own_picture" }, { "picture from my pc", "own_picture" }, { "attach a file", "own_picture" }, { "add a pdf", "own_picture" }, { "word document", "own_picture" }, { "hide a part", "hide_part" }, { "mark a spot", "hide_part" },
         { "queue", "queue" }, { "send now", "queue" }, { "change ai", "change_ai" }, { "sum up", "change_ai" }, { "new chat", "change_ai" },
         { "point", "point" }, { "wider", "panel_width" }, { "speak", "speak" } };
     for (const auto& c : cases) {
