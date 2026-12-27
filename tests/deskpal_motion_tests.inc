@@ -610,6 +610,47 @@ void testNewPageFades() {
     TEST_ASSERT(!s.b.app->wantsAnimationFrame());
 }
 
+// The card grows out of the Send button and goes back into it, shorter; with reduced motion it only fades
+void testSendCardMotion() {
+    const auto scaledBy = [](const std::string& ops, const UiRect& button) {   // the scale of the card's words, if it is about the button
+        const size_t at = ops.find("|Good to know");
+        const size_t set = at == std::string::npos ? std::string::npos : ops.rfind("setTransform ", at);
+        if (set == std::string::npos) return 1.0f;
+        float m[6] = {};
+        std::sscanf(ops.c_str() + set, "setTransform %f %f %f %f %f %f", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]);
+        if (m[0] >= 1.0f) return m[0];
+        const float size = 1.0f - m[4] / button.centerX();   // the scale is written with two places only: take it from the shift
+        if (std::abs(size - m[0]) > 0.006f || std::abs(m[5] - button.centerY() * (1.0f - size)) > 0.6f) return -1.0f;
+        return size;
+    };
+    for (const bool reduced : { false, true }) {
+        AskBench s(reduced ? 5922 : 5921, "session_view", false);
+        AppSettings set = s.b.id.settings();
+        set.reduceMotion = reduced ? 1 : 2;
+        s.b.id.updateSettings(set);
+        openAsking(s);
+        s.type("Why?");
+        const UiRect send = *s.b.app->regionRect("ask_send");
+        const auto frames = [&](int n) {   // a sixtieth of a second each: the app counts no longer step
+            std::string last;
+            while (n-- > 0) last = s.b.frame(1.0 / 60.0);
+            return last;
+        };
+        TEST_ASSERT(s.b.click("ask_send"));
+        std::string ops = frames(4);
+        const float early = seenAt(ops, "Good to know").a, size = scaledBy(ops, send);
+        TEST_ASSERT(early > 0.3f && early < 1.0f && (reduced ? size == 1.0f : size > 0.95f && size < 1.0f));
+        ops = frames(8);   // 180 ms in all
+        TEST_ASSERT(seenAt(ops, "Good to know").a == 1.0f && scaledBy(ops, send) == 1.0f);
+        s.b.settle();
+        TEST_ASSERT(s.b.click("ask_later"));
+        ops = frames(4);
+        const float late = seenAt(ops, "Good to know").a;
+        TEST_ASSERT(late > 0.0f && late < 1.0f && !s.b.has("ask_ok") && (reduced ? scaledBy(ops, send) == 1.0f : scaledBy(ops, send) < 1.0f));
+        TEST_ASSERT(!seenAt(frames(4), "Good to know").found && (s.b.settle(), !s.b.app->wantsAnimationFrame()));   // gone after 120 ms
+    }
+}
+
 void testDeskpalMotion() {
     testWidening();
     testPanelUncovered();
@@ -626,4 +667,5 @@ void testDeskpalMotion() {
     testAroundTheBox();
     testChipAndLargeView();
     testNewPageFades();
+    testSendCardMotion();
 }

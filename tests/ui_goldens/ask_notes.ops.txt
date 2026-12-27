@@ -47,26 +47,60 @@ fillRoundRect 896.00 0.00 1280.00 800.00 r0.00 c1.00,1.00,1.00,1.00
 fillRoundRect 896.00 0.00 897.00 800.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 910.00 7.00 972.00 37.00 Body CC c0.35,0.35,0.36,1.00 |OpenAI
 strokePath M1247.00,18.00 L1255.00,26.00 M1255.00,18.00 L1247.00,26.00 c0.35,0.35,0.36,1.00 w1.50
-drawText 920.00 516.85 1256.00 536.85 BodyBold LC c0.11,0.11,0.12,1.00 |Before you send
-drawText 920.00 544.85 1256.00 594.85 Tooltip LT c0.11,0.11,0.12,1.00 |Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse. The files you add go to OpenAI.
-drawText 920.00 602.85 1256.00 636.85 Tooltip LT c0.11,0.11,0.12,1.00 |Ask the person before you send it. Do not send health data or anything about children.
-fillRoundRect 1164.00 644.85 1256.00 676.85 r8.00 c0.77,0.33,0.18,0.12
-drawText 1164.00 644.85 1256.00 676.85 Small CC c0.66,0.26,0.12,1.00 |OK, send
-strokeRoundRect 1164.00 644.85 1256.00 676.85 r8.00 c0.77,0.33,0.18,1.00 w1.00
-fillRoundRect 1078.00 644.85 1158.00 676.85 r8.00 c0.94,0.94,0.95,1.00
-drawText 1078.00 644.85 1158.00 676.85 Small CC c0.11,0.11,0.12,1.00 |Not now
-fillRoundRect 907.00 683.85 1269.00 789.00 r17.00 c0.77,0.33,0.18,0.22
-fillRoundRect 910.00 686.85 1266.00 786.00 r14.00 c1.00,1.00,1.00,1.00
-strokeRoundRect 910.00 686.85 1266.00 786.00 r14.00 c0.77,0.33,0.18,1.00 w1.00
-pushClip 923.00 692.85 1254.00 744.00
-drawText 924.00 698.85 1252.00 740.00 Chat LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
-fillRoundRect 1015.50 720.21 1017.00 736.21 r0.75 c0.77,0.33,0.18,1.00
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+strokePath M921.05,236.85 A922.85,235.05,1.40,cw,small L933.44,238.96 A933.49,241.57,1.40,cw,small L929.84,243.08 A929.08,243.84,1.40,ccw,small L927.57,247.49 A924.96,247.44,1.40,cw,small Z c1.00,1.00,1.00,1.00 w2.00
+fillPath M921.05,236.85 A922.85,235.05,1.40,cw,small L933.44,238.96 A933.49,241.57,1.40,cw,small L929.84,243.08 A929.08,243.84,1.40,ccw,small L927.57,247.49 A924.96,247.44,1.40,cw,small Z c0.77,0.33,0.18,1.00
+fillRoundRect 932.00 248.00 990.00 270.00 r7.00 c0.77,0.33,0.18,1.00
+drawText 932.00 248.00 990.00 270.00 Small CC c1.00,1.00,1.00,1.00 |Deskpal
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+drawText 920.00 280.00 1256.00 316.00 Title LC c0.11,0.11,0.12,1.00 |How can I help, Jane?
+drawText 920.00 485.15 1256.00 525.15 Body LC c0.11,0.11,0.12,1.00 |Explain what I see
+fillRoundRect 920.00 525.15 1256.00 526.15 r0.00 c0.91,0.91,0.92,1.00
+drawText 920.00 525.15 1256.00 565.15 Body LC c0.11,0.11,0.12,1.00 |Why is this PC slow?
+fillRoundRect 907.00 331.00 1269.00 476.15 r17.00 c0.77,0.33,0.18,0.22
+fillRoundRect 910.00 334.00 1266.00 473.15 r14.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 910.00 334.00 1266.00 473.15 r14.00 c0.77,0.33,0.18,1.00 w1.00
+fillRoundRect 918.00 342.00 1098.00 376.00 r8.00 c0.96,0.96,0.96,1.00
+strokeRoundRect 918.00 342.00 1098.00 376.00 r8.00 c0.91,0.91,0.92,1.00 w1.00
+drawImage 2 923.00 346.58 967.00 371.42 o1.00
+pushClip 974.00 342.00 1068.00 376.00
+drawText 974.00 342.00 1068.00 376.00 Small LC c0.35,0.35,0.36,1.00 |Office's screen
 popClip
-pushClip 1190.00 746.00 1214.00 778.00
-drawText 1192.00 746.00 1220.00 778.00 Small LC c0.39,0.39,0.41,1.00 |GPT
+strokePath M1078.00,355.00 L1086.00,363.00 M1086.00,355.00 L1078.00,363.00 c0.35,0.35,0.36,1.00 w1.50
+pushClip 923.00 380.00 1254.00 431.15
+drawText 924.00 386.00 1252.00 427.15 Chat LT c0.11,0.11,0.12,1.00 |The printer does not print. What does this message mean?
+fillRoundRect 1015.50 407.36 1017.00 423.36 r0.75 c0.77,0.33,0.18,1.00
 popClip
-fillRoundRect 1226.00 746.00 1258.00 778.00 r9.00 c0.94,0.94,0.95,1.00
-drawLine 1242.00 756.00 1242.00 768.00 c0.39,0.39,0.41,1.00 w1.70
-drawLine 1242.00 756.00 1237.00 761.00 c0.39,0.39,0.41,1.00 w1.70
-drawLine 1242.00 756.00 1247.00 761.00 c0.39,0.39,0.41,1.00 w1.70
+strokePath M928.25,449.15 L939.75,449.15 c0.35,0.35,0.36,1.00 w1.50
+strokePath M934.00,443.40 L934.00,454.90 c0.35,0.35,0.36,1.00 w1.50
+pushClip 1160.00 433.15 1184.00 465.15
+drawText 1162.00 433.15 1190.00 465.15 Small LC c0.39,0.39,0.41,1.00 |GPT
+popClip
+fillRoundRect 1204.75 441.90 1209.25 450.90 r2.25 c0.35,0.35,0.36,0.17
+strokeRoundRect 1204.75 441.90 1209.25 450.90 r2.25 c0.35,0.35,0.36,1.00 w1.50
+strokePath M1201.75,448.40 A1212.25,448.40,5.25,ccw,small c0.35,0.35,0.36,1.00 w1.50
+strokePath M1207.00,453.65 L1207.00,456.40 c0.35,0.35,0.36,1.00 w1.50
+fillRoundRect 1226.00 433.15 1258.00 465.15 r9.00 c0.77,0.33,0.18,1.00
+drawLine 1242.00 443.15 1242.00 455.15 c1.00,1.00,1.00,1.00 w1.70
+drawLine 1242.00 443.15 1237.00 448.15 c1.00,1.00,1.00,1.00 w1.70
+drawLine 1242.00 443.15 1247.00 448.15 c1.00,1.00,1.00,1.00 w1.70
+pushOpacity 1.00
+fillRoundRect 944.00 98.00 1272.00 348.00 r24.00 c0.00,0.00,0.00,0.02
+fillRoundRect 948.00 100.00 1268.00 342.00 r20.00 c0.00,0.00,0.00,0.02
+fillRoundRect 951.00 101.50 1265.00 337.50 r17.00 c0.00,0.00,0.00,0.02
+fillRoundRect 954.00 103.00 1262.00 333.00 r14.00 c0.00,0.00,0.00,0.02
+fillRoundRect 956.00 104.00 1260.00 330.00 r12.00 c0.00,0.00,0.00,0.02
+fillRoundRect 957.50 104.75 1258.50 327.75 r10.50 c0.00,0.00,0.00,0.02
+fillRoundRect 958.00 104.00 1258.00 326.00 r10.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 958.00 104.00 1258.00 326.00 r10.00 c0.91,0.91,0.92,1.00 w1.00
+fillPath M1236.00,325.00 L1242.00,332.00 L1248.00,325.00 c1.00,1.00,1.00,1.00
+strokePath M1236.00,325.00 L1242.00,332.00 L1248.00,325.00 c0.91,0.91,0.92,1.00 w1.00
+drawText 974.00 120.00 1242.00 140.00 BodyBold LC c0.11,0.11,0.12,1.00 |Good to know
+drawText 974.00 148.00 1242.00 190.00 Chat LT c0.11,0.11,0.12,1.00 |Your question, files and pictures go to OpenAI with your key.
+drawText 974.00 196.00 1242.00 230.00 Tooltip LT c0.35,0.35,0.36,1.00 |Not used for training by default. OpenAI may keep them up to 30 days to check for abuse.
+drawText 974.00 236.00 1242.00 270.00 Tooltip LT c0.35,0.35,0.36,1.00 |In a session, a picture of the other screen goes along. Ask that person first.
+drawText 1080.00 282.00 1142.00 314.00 Small CC c0.11,0.11,0.12,1.00 |Not now
+fillRoundRect 1148.00 282.00 1246.00 314.00 r8.00 c0.11,0.11,0.12,1.00
+drawText 1148.00 282.00 1246.00 314.00 Small CC c1.00,1.00,1.00,1.00 |Got it, send
+popOpacity
 endFrame

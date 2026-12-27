@@ -11,10 +11,6 @@ namespace cppdesk {
 
 namespace {
 
-uint8_t noteBit(ai::Maker maker, ai::Way way) {
-    return static_cast<uint8_t>(1 << (2 * static_cast<int>(maker) + static_cast<int>(way)));
-}
-
 // Text that may be a key, wiped when it goes
 struct WipedText {
     std::string s;
@@ -68,10 +64,9 @@ void AppUi::openAiSettings() {
     shell_->invalidate();
 }
 
-bool AppUi::aiNoteSeen(ai::Maker maker, ai::Way way) const { return (identity_.settings().aiNotesSeen & noteBit(maker, way)) != 0; }
-
-void AppUi::setAiNoteSeen(ai::Maker maker, ai::Way way) {
-    changeSettings([&](AppSettings& s) { s.aiNotesSeen |= noteBit(maker, way); });
+const char* AppUi::sentTo(ai::Maker maker) {
+    return maker == ai::Maker::OpenAI ? "Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI."
+                                      : "Your questions, and what you add to them, also pictures of the other screen, are sent to Anthropic, the maker of Claude.";
 }
 
 void AppUi::tickAi() {
@@ -368,6 +363,7 @@ void AppUi::drawSettingsAi(float x, float rx, float& y) {
     else if (setup.working && !aboutList) lines.push_back({ aiTesting_ ? "Testing the key..." : "One moment...", COL_TEXT_PRIMARY });
     else if (!setup.say.empty() && !aboutList) lines.push_back({ setup.say, setup.fail != ai::AiFail::None || !usable ? COL_DANGER_TEXT : COL_TEXT_PRIMARY });
     if (aiAccepted_ && aiKeyNote_.empty()) lines.push_back({ "The test only lists models, so it can't tell if there is credit.", COL_TEXT_PRIMARY });
+    lines.push_back({ sentTo(aiShown_), COL_TEXT_SECONDARY });
     // Anthropic has no spending limit for one key, only for a workspace
     lines.push_back({ claude ? "Make a key only for CppDesk, with an end date, in a workspace with a small spending limit."
                              : "Make a key only for CppDesk, with a small spending limit and an end date.", COL_TEXT_SECONDARY });

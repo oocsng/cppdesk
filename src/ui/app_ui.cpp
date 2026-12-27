@@ -11213,7 +11213,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
              "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last", "help", "help_none", "help_place", "help_dark",
              // Dark twins of the screens the redesign touched (light and dark are both first-class)
-             "ask_picture", "ask_notes", "ask_answer", "ask_error", "help_ask", "ask_picture_dark", "ask_answer_dark", "help_ask_dark",
+             "ask_picture", "ask_notes", "ask_answer", "ask_error", "help_ask", "ask_picture_dark", "ask_answer_dark", "help_ask_dark", "ask_notes_dark",
              "ask_plan", "ask_plan_limit", "ask_sign_in", "help_ask_plan", "ask_plan_dark", "ask_plan_limit_dark",
              "settings_claude_code", "settings_claude_code_on", "ask_claude_code", "ask_claude_code_again", "settings_claude_code_dark", "settings_claude_code_on_dark",
              "deskpal_home", "deskpal_home_dark", "deskpal_home_ready", "deskpal_home_ready_dark", "deskpal_session", "deskpal_session_dark",
@@ -11278,6 +11278,7 @@ void AppUi::applySnapshotState(const std::string& name) {
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     askTab_.clear();
+    sendCard_.reset();
     aiSwitchAsk_.reset();
     aiReplaceOk_.reset();
     ai_.reset();   // a state shows no AI unless it brings one

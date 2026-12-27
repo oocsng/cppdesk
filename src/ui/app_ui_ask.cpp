@@ -25,19 +25,7 @@ namespace {
 constexpr size_t kMaxAskTurns = 10, kMaxQuestion = 4000, kMaxQueue = 5;
 constexpr int kThumbSide = 264;
 const char* const kCheckLine = "AI answers can be wrong. Check before you act.";
-const char* const kPictureLine = "Ask the person before you send it. Do not send health data or anything about children.";
 const char* const kSpeechOff = "Voice typing is switched off in the Windows settings of this PC.";
-
-const char* noteFor(ai::Maker maker, ai::Way way) {
-    if (way == ai::Way::Key) {
-        return maker == ai::Maker::OpenAI
-            ? "Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse. The files you add go to OpenAI."
-            : "Sent to Anthropic with your key. Not used for training by default. Usually deleted within 30 days, longer if flagged. The files you add go to Anthropic.";
-    }
-    return maker == ai::Maker::OpenAI
-        ? "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan. The files you add go to OpenAI."
-        : "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years. The files you add go to Anthropic.";
-}
 
 bool blank(const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; }
 
@@ -220,20 +208,6 @@ bool AppUi::askHasFrame() const {
     return w > 0 && h > 0 && px.size() >= static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
 }
 
-std::vector<std::string> AppUi::askNotes(uint32_t key, const AskTalk& t) const {
-    std::vector<std::string> lines;
-    const ai::Maker maker = ai_->maker();
-    const ai::Way way = ai_->way();
-    if (!aiNoteSeen(maker, way)) lines.push_back(noteFor(maker, way));
-    const bool picture = key != kHelpTalk && ((t.screenOn && (askHasFrame() || !t.shot.pic.png.empty())) || !t.shot.pic.png.empty() ||
-                         std::any_of(t.turns.begin(), t.turns.end(), [](const AskTurn& a) { return !a.shot.pic.png.empty(); }));
-    if (picture && !identity_.settings().aiPictureNoteSeen) {
-        lines.push_back(kPictureLine);
-        if (way == ai::Way::Account) lines.push_back("For other people's screens an API key is the better choice.");
-    }
-    return lines;
-}
-
 void AppUi::cancelPendingSend(AskTalk& t) {
     if (!t.pendingSend) return;
     AskPending p = std::move(*t.pendingSend);
@@ -254,19 +228,17 @@ void AppUi::cancelPendingSend(AskTalk& t) {
 void AppUi::sendAsk(uint32_t key, bool again) {
     AskTalk& t = askTalk(key);
     shell_->invalidate();
-    t.speechNote = false;
+    if (sendCard_ && sendCard_->speech) sendCard_.reset();
     if (t.running || t.pendingSend || !aiReady()) return;
     const bool a = takeKeysOut(t.question), b = takeKeysOut(t.message);
     if (a || b) t.keyOut = true;
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
     if (again ? t.turns.empty() || !t.turns.back().unfinished
               : blank(t.question) || (t.details && t.detailsText.empty()) || ownReading || askMakingFor(t.number, false)) return;   // what is still to come would be missing
-    if (!askNotes(key, t).empty()) {
-        t.notes = true;
-        t.again = again;
+    if (!identity_.settings().aiNoteSeen) {
+        openSendCard(false, key, [this, key, again]() { sendAsk(key, again); });
         return;
     }
-    t.notes = false;
     t.say.clear();
     t.ownSay.clear();
     t.queueFull = false;
@@ -314,6 +286,10 @@ void AppUi::sumUpAsk(uint32_t key) {
     }
     if (ask.turns.empty()) return;
     ask.turns.emplace_back();   // sumUp ends with an empty-question turn
+    if (!identity_.settings().aiNoteSeen) {
+        openSendCard(false, key, [this, key]() { sumUpAsk(key); });
+        return;
+    }
     if (!ai_->ask(std::move(ask))) {
         t.say = "Another question is still being answered. Try again in a moment.";
         return;
@@ -503,6 +479,7 @@ void AppUi::sendNowFromQueue(uint32_t key, size_t index) {
 }
 
 void AppUi::sendNowFromBox(uint32_t key) {
+    if (sendCardPressed()) return;
     AskTalk& t = askTalk(key);
     if (!aiReady() || askLocked()) return;
     if (takeKeysOut(t.question) || takeKeysOut(t.message)) t.keyOut = true;
@@ -608,7 +585,7 @@ void AppUi::drainQueueToBox(AskTalk& t) {
 
 void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
     AskTalk& t = askTalk(key);
-    if (!aiReady()) {
+    if (!aiReady() || !identity_.settings().aiNoteSeen) {   // nothing is handed to the AI before the person agreed
         if (!p.again) {
             t.pendingSend = std::move(p);
             cancelPendingSend(t);
@@ -737,6 +714,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
 
 // Send comes to where Stop was the moment a question ends, and so does the keyboard
 void AppUi::sendTyped(uint32_t key) {
+    if (sendCardPressed()) return;
     AskTalk& t = askTalk(key);
     if (t.running || t.pendingSend) {
         enqueueAsk(key);
@@ -752,7 +730,9 @@ void AppUi::speakIntoBox() {
     planCardOpen_ = false;
     AskTalk& t = panelTalk();
     if (shell_->dictationOff()) t.speechSay = kSpeechOff;
-    else if (onWindowsShell() && !identity_.settings().aiSpeechNoteSeen) t.speechNote = true;   // the Mac asks by itself
+    else if (onWindowsShell() && !identity_.settings().aiSpeechNoteSeen) {   // the Mac asks by itself
+        openSendCard(true, panelKey(), [this]() { speakDue_ = true; });
+    }
     else speakDue_ = true;   // after the frame that draws the box with its caret
     shell_->invalidate();
 }
@@ -978,7 +958,9 @@ bool AppUi::askKey(uint16_t vk) {
     if (vk == VK_ESCAPE) {   // the innermost first: a menu, the notes, the session note, and then the page gets the keys
         guideKeyHeld_ = VK_ESCAPE;
         shell_->invalidate();
-        if (askMenuOpen_) {
+        if (sendCard_ && !sendCard_->closing) {
+            sendCard_->closing = true;
+        } else if (askMenuOpen_) {
             askMenuOpen_ = false;
             askTab_.clear();
         } else if (planCardOpen_ || hoveredWidgetId_ == "ask_plan_ring" || hoveredWidgetId_ == "ask_plan_card") {
@@ -990,8 +972,8 @@ bool AppUi::askKey(uint16_t vk) {
         } else if (!askLocked() && t.picViewOpen) {
             t.picViewOpen = false;
             t.picDrag = false;
-        } else if (!askLocked() && (t.notes || t.speechNote || t.noteOpen)) {
-            t.notes = t.speechNote = t.noteOpen = false;
+        } else if (!askLocked() && t.noteOpen) {
+            t.noteOpen = false;
         } else if (dismissAskPointOnEsc()) {
             return true;
         } else {
@@ -1001,7 +983,14 @@ bool AppUi::askKey(uint16_t vk) {
         focusPanel();
         return true;
     }
+    const bool card = sendCard_ && !sendCard_->closing;
+    const auto onCard = [](const std::string& id) { return id == "ask_ok" || id == "ask_later" || id == "ask_speech_go" || id == "ask_speech_later"; };
     if (vk == VK_RETURN && !askTab_.empty()) {
+        if (card && !onCard(askTab_) && !sendCard_->speech) {   // from Send or "Try again": Enter once more agrees, as on Send
+            guideKeyHeld_ = VK_RETURN;
+            sendCardPressed();
+            return true;
+        }
         const auto at = std::find_if(clickRegions_.begin(), clickRegions_.end(), [this](const ClickRegion& c) { return c.id == askTab_; });
         if (at == clickRegions_.end()) return false;
         const std::function<void()> press = at->onClick;
@@ -1018,9 +1007,9 @@ bool AppUi::askKey(uint16_t vk) {
         shell_->invalidate();
         return true;
     }
-    if (askMenuOpen_ ? vk != VK_TAB && vk != VK_UP && vk != VK_DOWN : vk != VK_TAB) return !askMenuOpen_ && !t.noteOpen && !t.notes && !askLocked() && askScroll(t, vk);
+    if (askMenuOpen_ ? vk != VK_TAB && vk != VK_UP && vk != VK_DOWN : vk != VK_TAB) return !askMenuOpen_ && !t.noteOpen && !askLocked() && askScroll(t, vk);
     std::vector<const ClickRegion*> stops;
-    for (const ClickRegion& c : clickRegions_) if (askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : c.id == "deskpal_edge" || (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || c.id.starts_with("queue_")) stops.push_back(&c);
+    for (const ClickRegion& c : clickRegions_) if (card ? onCard(c.id) : askMenuOpen_ ? c.id.starts_with("askm_") && !c.id.starts_with("askm_menu") : c.id == "deskpal_edge" || (c.id.starts_with("ask_") && c.id != "ask_pic_canvas") || c.id.starts_with("field_ask_") || c.id.starts_with("queue_")) stops.push_back(&c);
     if (stops.empty()) return true;
     const std::string here = !askTab_.empty() ? askTab_ : focusedField_ == FocusedField::AiQuestion ? "field_ask_question"
                            : focusedField_ == FocusedField::AiMessage ? "field_ask_message" : focusedField_ == FocusedField::AiNote ? "field_ask_note"
@@ -1525,16 +1514,6 @@ void AppUi::drawAskBox(const std::string& id, FocusedField field, const UiRect& 
     }, true });
 }
 
-float AppUi::drawAskNotes(const std::vector<std::string>& lines, const UiRect& area) {
-    float y = area.top;
-    for (const std::string& s : lines) {
-        const float h = canvas_->measureTextBlock(s, ui::FontRole::Tooltip, area.width()).y;
-        drawText(s, { area.left, y, area.right, y + h + 2.0f }, ui::FontRole::Tooltip, COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Top);
-        y += h + 10.0f;
-    }
-    return y;
-}
-
 AppUi::MenuEntry AppUi::askFixButton(AskFix fix) {
     if (fix == AskFix::Usage) return { "usage", "Manage usage", false, [this]() { openPlanUsage(); } };
     if (fix == AskFix::SignIn) return { "sign_in", "Sign in again", false, [this]() {
@@ -1982,8 +1961,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
     const bool busy = t.running || t.pendingSend.has_value();
     const bool showStop = busy && blank(t.question);
-    const bool canSend = !t.notes && aiReady() && !blank(t.question) && !ownReading && !waiting && (busy || !makingPart);
-    const bool open = !t.notes;   // composing the next (or queued) question stays open while an answer runs
+    const bool canSend = aiReady() && !blank(t.question) && !ownReading && !waiting && (busy || !makingPart);
     const bool hasScreenChip = key != kHelpTalk && (t.screenOn || makingPart);
 
     std::vector<std::pair<std::string, ui::Color>> hints;
@@ -1992,22 +1970,20 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (t.queueFull) hints.push_back({ "The queue is full.", COL_DANGER_TEXT });
     if (!t.speechSay.empty()) hints.push_back({ t.speechSay, COL_DANGER_TEXT });
     if (!t.ownSay.empty()) hints.push_back({ t.ownSay, COL_DANGER_TEXT });
-    if (open) {
-        if (t.noDetails) hints.push_back({ "That computer tells its details only to somebody who may control it.", COL_TEXT_PRIMARY });
-        if (t.details) hints.push_back({ waiting ? "Waiting for the other computer\xE2\x80\xA6" : t.detailsText, COL_TEXT_SECONDARY });
-        if (t.shot.black) hints.push_back({ "This picture is black. That screen may be off, locked or hidden.", COL_TEXT_PRIMARY });
-        if (t.shot.changed) hints.push_back({ "The screen has changed since.", COL_TEXT_PRIMARY });
-    }
+    if (t.noDetails) hints.push_back({ "That computer tells its details only to somebody who may control it.", COL_TEXT_PRIMARY });
+    if (t.details) hints.push_back({ waiting ? "Waiting for the other computer\xE2\x80\xA6" : t.detailsText, COL_TEXT_SECONDARY });
+    if (t.shot.black) hints.push_back({ "This picture is black. That screen may be off, locked or hidden.", COL_TEXT_PRIMARY });
+    if (t.shot.changed) hints.push_back({ "The screen has changed since.", COL_TEXT_PRIMARY });
     const auto high = [&](const std::string& s) { return canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y; };
-    const bool renew = open && !making && (t.shot.black || t.shot.changed);
+    const bool renew = !making && (t.shot.black || t.shot.changed);
     const float qCardH = 58.0f, qGap = 6.0f;
-    const float queueH = (!t.notes && !t.speechNote && !t.picViewOpen && !t.queue.empty()) ? static_cast<float>(t.queue.size()) * (qCardH + qGap) + 4.0f : 0.0f;
+    const float queueH = (!t.picViewOpen && !t.queue.empty()) ? static_cast<float>(t.queue.size()) * (qCardH + qGap) + 4.0f : 0.0f;
     float aboveH = (renew ? 34.0f : 0.0f) + queueH;
     for (const auto& [s, c] : hints) aboveH += high(s) + 5.0f;
 
     // The box: what goes along, the question, and the row with its buttons
     const UiRect across = { area.left + 14.0f, 0.0f, area.right - 14.0f, 0.0f };
-    const float chipH = (open && hasScreenChip) || (t.pendingSend && making) ? 40.0f : 0.0f;
+    const float chipH = hasScreenChip || (t.pendingSend && making) ? 40.0f : 0.0f;
     // Pictures as small pictures, files as chips, in rows; more than two rows scroll
     const float inner = across.width() - 16.0f, fileW = inner >= 308.0f ? std::floor((inner - 8.0f) * 0.5f) : inner;
     struct Spot { int row; float x, w; };
@@ -2023,7 +1999,7 @@ void AppUi::drawAskPage(const UiRect& area) {
         spots.push_back({ row, at, wide });
         at += wide + 8.0f;
     }
-    t.ownRows = open && !spots.empty() ? row + 1 : 0;
+    t.ownRows = !spots.empty() ? row + 1 : 0;
     t.ownShown = std::min(t.ownRows, area.height() >= 420.0f ? 2 : 1);
     if (askTab_.starts_with("ask_drop_own_")) {   // the one that Tab came to is in view
         const size_t i = static_cast<size_t>(std::atoi(askTab_.c_str() + 13));
@@ -2032,7 +2008,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     t.ownTop = std::clamp(t.ownTop, 0, std::max(0, t.ownRows - t.ownShown));
     t.ownArea = {};
     const float ownH = t.ownShown > 0 ? 56.0f * static_cast<float>(t.ownShown) + 2.0f : 0.0f;
-    const float messageH = open && t.messageOpen ? 68.0f : 0.0f, rowH = 40.0f;
+    const float messageH = t.messageOpen ? 68.0f : 0.0f, rowH = 40.0f;
     const float line = canvas_->measureTextBlock("Ag", ui::FontRole::Chat, 100.0f).y;
     const float most = std::max(line + 16.0f, std::min((area.bottom - panelTop()) / 3.0f, area.height() - 14.0f - aboveH - chipH - ownH - messageH - rowH - 70.0f));
     const float questionH = std::min(most, 16.0f + std::max(line, canvas_->measureTextBlock(t.question + (t.question.ends_with('\n') ? " " : ""), ui::FontRole::Chat, across.width() - 28.0f).y));
@@ -2040,7 +2016,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float boxNow = askEase("box", boxH, boxH, theme::motion::scroll.omega, 0.5f);   // it grows and shrinks smoothly
 
     // In the middle until there is a talk (or the large view is open), then at the bottom
-    const bool talking = !t.turns.empty() || !t.say.empty() || t.notes || t.speechNote || t.picViewOpen || !t.queue.empty();
+    const bool talking = !t.turns.empty() || !t.say.empty() || t.picViewOpen || !t.queue.empty();
     const float rowsH = talking ? 0.0f : drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - aboveH - boxH - 24.0f, true);
     const bool greets = kGreetingH + aboveH + boxH + 8.0f <= area.height();
     const float groupH = (greets ? kGreetingH : 0.0f) + aboveH + boxNow + rowsH + 12.0f;
@@ -2071,37 +2047,7 @@ void AppUi::drawAskPage(const UiRect& area) {
         return box.top - askEase(name, off, off - 24.0f, theme::motion::scroll.omega, 0.5f);
     };
     const float picT = std::clamp(askEase("pic", t.picViewOpen ? 1.0f : 0.0f, t.picViewOpen ? 1.0f : 0.0f, theme::motion::panel.omega, 0.002f), 0.0f, 1.0f);
-    if (t.notes || t.speechNote) {   // in place of everything but the question
-        const bool speech = !t.notes;
-        const std::vector<std::string> lines = speech ? std::vector<std::string>{ "Windows turns your speech into text. For that it may send the sound to Microsoft." } : askNotes(key, t);
-        askSoft("notes", [=, this]() {
-            float need = 28.0f + 40.0f;
-            for (const std::string& s : lines) need += canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y + 10.0f;
-            const float y = std::max(area.top, cy - need);
-            drawText(speech ? "Before you speak" : "Before you send", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-            const float by = std::min(drawAskNotes(lines, { x, y + 28.0f, rx, cy - 40.0f }), cy - 38.0f);
-            const UiRect ok = { rx - 92.0f, by, rx, by + 32.0f };
-            const std::string okId = speech ? "ask_speech_go" : "ask_ok";
-            std::function<void()> goOn = [this, key, picture = std::find(lines.begin(), lines.end(), kPictureLine) != lines.end()]() {
-                setAiNoteSeen(ai_->maker(), ai_->way());
-                if (picture) changeSettings([](AppSettings& s) { s.aiPictureNoteSeen = true; });
-                sendAsk(key, askTalk(key).again);
-                focusPanel();
-            };
-            if (speech) goOn = [this]() {
-                changeSettings([](AppSettings& s) { s.aiSpeechNoteSeen = true; });
-                panelTalk().speechNote = false;
-                focusPanel();
-                speakDue_ = true;
-            };
-            drawButton(okId, ok, speech ? "Go on" : "OK, send", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f, goOn, ui::FontRole::Small);
-            strokeRoundRect(getWidgetAnimRect(okId, ok), 8.0f, COL_PRIMARY_ACCENT, 1.0f);
-            drawButton(speech ? "ask_speech_later" : "ask_later", { rx - 178.0f, by, rx - 98.0f, by + 32.0f }, "Not now", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-                panelTalk().notes = panelTalk().speechNote = false;
-                focusPanel();
-            }, ui::FontRole::Small);
-        });
-    } else if (t.picViewOpen) {
+    if (t.picViewOpen) {
         askPicArea_ = { x, area.top + 4.0f, rx, std::max(area.top + 60.0f, cy - 8.0f) };
         drawAskPictureView(t, askPicArea_, picT);
     } else if (talking) {
@@ -2314,12 +2260,14 @@ void AppUi::drawAskPage(const UiRect& area) {
         }
     }
     if (model.empty()) model = "Model";
-    const bool mic = open && !t.speechNote && shell_->has(ui::Capability::Dictation);
+    const bool mic = shell_->has(ui::Capability::Dictation);
     const UiRect micR = { go.left - 34.0f, go.top, go.left - 4.0f, go.bottom };
     const auto planUsage = ai_ ? ai_->planUsage() : std::optional<ai::AiPlanUsage>{};
     const bool hasPlan = planUsage && !planUsage->limits.empty();
     planRingRect_ = {};
     planBoxTop_ = box.top;
+    askSendRect_ = go;
+    askMicRect_ = micR;
     if (hasPlan) {
         const ai::AiPlanUsage::Limit* worst = &planUsage->limits.front();
         for (const auto& lim : planUsage->limits) if (lim.percent > worst->percent) worst = &lim;
@@ -2410,6 +2358,151 @@ std::string AppUi::askFacts() const {
         all += "\n[" + p.id + "] " + p.title + ". " + p.how;
     }
     return out + "\nOn it now: " + here + "\nWhen a place below helps, write its name with the brackets, exactly as it stands. CppDesk puts a button there.\nPlaces:" + all;
+}
+
+// ---- The reminder at the button
+
+void AppUi::openSendCard(bool speech, uint32_t key, std::function<void()> go) {
+    if (sendCard_ && !sendCard_->closing && sendCard_->speech == speech) return;   // it stands there already
+    sendCard_ = SendCard{ speech, key, askTalk(key).number, ai_->maker(), ai_->way(), std::move(go) };
+    askMenuOpen_ = false;
+    planCardOpen_ = false;
+    shell_->invalidate();
+}
+
+bool AppUi::sendCardFits() {
+    const SendCard& c = *sendCard_;
+    return panelOpen_ && ai_ && !askLocked() && !someoneOnThisDesk() && !askOver() && !anyModalActive() && c.key == panelKey() &&
+           c.talk == askTalk(c.key).number && !askTalk(c.key).noteOpen && c.maker == ai_->maker() && c.way == ai_->way();
+}
+
+void AppUi::agreeSendCard() {
+    if (!sendCard_ || sendCard_->closing) return;
+    if (!sendCardFits()) {
+        sendCard_.reset();
+        return;
+    }
+    const auto go = sendCard_->go;
+    const bool speech = sendCard_->speech;
+    sendCard_->closing = true;
+    changeSettings([speech](AppSettings& s) { (speech ? s.aiSpeechNoteSeen : s.aiNoteSeen) = true; });
+    focusPanel();
+    go();
+}
+
+// Send or Enter once more agrees too, but never as the second half of a double click: the card has to have stood there
+bool AppUi::sendCardPressed() {
+    if (!sendCard_ || sendCard_->closing || sendCard_->speech) return false;
+    if (!sendCardFits()) {
+        sendCard_.reset();
+        return false;
+    }
+    if (sendCard_->t >= 1.0f && shell_->nowMs() - sendCard_->wholeMs >= 800) agreeSendCard();
+    shell_->invalidate();
+    return true;
+}
+
+void AppUi::drawSendCard(const UiRect& panel) {
+    if (!sendCard_) return;
+    if (!sendCardFits()) {
+        sendCard_.reset();
+        return;
+    }
+    SendCard& c = *sendCard_;
+    if (c.closing) {
+        c.t -= lastDt_ / 0.12f;
+        if (c.t <= 0.0f) {
+            sendCard_.reset();
+            return;
+        }
+        inlineAnimActive_ = true;
+    } else if (c.t < 1.0f) {
+        c.t = std::min(1.0f, c.t + lastDt_ / 0.18f);
+        if (c.t >= 1.0f) c.wholeMs = shell_->nowMs();
+        inlineAnimActive_ = true;
+    }
+    const UiRect at = c.speech ? askMicRect_ : askSendRect_;
+
+    std::vector<std::pair<std::string, ui::Color>> lines;
+    if (c.speech) {
+        lines.push_back({ "Windows turns your speech into text. For that it may send the sound to Microsoft.", COL_TEXT_PRIMARY });
+    } else {
+        const bool openAi = c.maker == ai::Maker::OpenAI;
+        if (c.way == ai::Way::Key) {
+            lines.push_back({ openAi ? "Your question, files and pictures go to OpenAI with your key." : "Your question, files and pictures go to Anthropic with your key.", COL_TEXT_PRIMARY });
+            lines.push_back({ openAi ? "Not used for training by default. OpenAI may keep them up to 30 days to check for abuse."
+                                     : "Not used for training by default. Usually deleted within 30 days, longer if flagged.", COL_TEXT_SECONDARY });
+        } else {
+            lines.push_back({ openAi ? "Your question, files and pictures go to OpenAI under your ChatGPT plan." : "Your question, files and pictures go to Anthropic through your own Claude Code.", COL_TEXT_PRIMARY });
+            lines.push_back({ openAi ? "They may be used for training unless you turn that off in ChatGPT, and they count against your plan."
+                                     : "On a personal plan your Claude setting decides if they may be used for training and kept up to 5 years.", COL_TEXT_SECONDARY });
+        }
+        lines.push_back({ "In a session, a picture of the other screen goes along. Ask that person first.", COL_TEXT_SECONDARY });
+    }
+
+    constexpr float kPad = 16.0f;
+    const float w = std::min(300.0f, at.right - panel.left - 14.0f), wide = w - 2.0f * kPad;
+    const auto font = [](size_t line) { return line == 0 ? ui::FontRole::Chat : ui::FontRole::Tooltip; };   // both wrap
+    std::vector<float> highs;
+    float words = 0.0f;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        highs.push_back(std::ceil(canvas_->measureTextBlock(lines[i].first, font(i), wide).y));
+        words += highs.back();
+    }
+    const float bottom = planBoxTop_ - 8.0f, count = static_cast<float>(lines.size());
+    // Closer together where the window is low: the words must not run under the buttons
+    const bool tight = kPad + 20.0f + words + 8.0f * count + 14.0f + 32.0f + 12.0f > bottom - panelTop() - 4.0f;
+    const float pad = tight ? 10.0f : kPad, gap = tight ? 4.0f : 8.0f, under = tight ? 10.0f : 12.0f;
+    const float h = pad + 20.0f + words + gap * count + (tight ? 6.0f : 14.0f) + 32.0f + under;
+    const UiRect card = { at.right - w, std::max(panelTop() + 4.0f, bottom - h), at.right, bottom };
+
+    const size_t regions = clickRegions_.size();
+    const auto send = std::find_if(clickRegions_.begin(), clickRegions_.end(), [](const ClickRegion& r) { return r.id == "ask_send"; });
+    const std::optional<ClickRegion> again = !c.speech && send != clickRegions_.end() ? std::optional<ClickRegion>(*send) : std::nullopt;
+    activeTooltips_.clear();
+    clickRegions_.push_back({ { 0.0f, 0.0f, frameWidth_, frameHeight_ }, "ask_card_scrim", [this]() {
+        if (sendCard_) sendCard_->closing = true;
+        shell_->invalidate();
+    }, false });
+    clickRegions_.push_back({ card, "ask_card", []() {}, false });
+    if (again) clickRegions_.push_back(*again);   // Send stays pressable
+
+    // It grows out of its button and goes back into it
+    const float rest = 1.0f - c.t, e = 1.0f - rest * rest * rest, size = reduceMotionActive() ? 1.0f : 0.95f + 0.05f * e;
+    const ui::Transform2D before = canvas_->transform();
+    if (size < 1.0f) canvas_->setTransform(ui::Transform2D::scale(size, size, at.centerX(), at.centerY()) * before);
+    canvas_->pushOpacity(e);
+    drawCardShadow(card, 10.0f, 1.0f);
+    fillRoundRect(card, 10.0f, COL_BG_CARD);
+    strokeRoundRect(card, 10.0f, COL_BORDER, 1.0f);
+    ui::Path tail;
+    tail.moveTo(at.centerX() - 6.0f, card.bottom - 1.0f);
+    tail.lineTo(at.centerX(), card.bottom + 6.0f);
+    tail.lineTo(at.centerX() + 6.0f, card.bottom - 1.0f);
+    canvas_->fillPath(tail, COL_BG_CARD);
+    canvas_->strokePath(tail, COL_BORDER, 1.0f);
+
+    float y = card.top + pad;
+    drawText("Good to know", { card.left + kPad, y, card.right - kPad, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    y += 20.0f;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        y += gap;
+        drawText(lines[i].first, { card.left + kPad, y, card.right - kPad, y + highs[i] + 2.0f }, font(i), lines[i].second, ui::HAlign::Leading, ui::VAlign::Top);
+        y += highs[i];
+    }
+
+    const std::string yes = c.speech ? "Got it, speak" : "Got it, send";
+    const float yesW = std::ceil(canvas_->measureTextWidth(yes, ui::FontRole::Small)) + 26.0f, noW = std::ceil(canvas_->measureTextWidth("Not now", ui::FontRole::Small)) + 20.0f;
+    const UiRect ok = { card.right - 12.0f - yesW, card.bottom - under - 32.0f, card.right - 12.0f, card.bottom - under };
+    const UiRect no = { ok.left - 6.0f - noW, ok.top, ok.left - 6.0f, ok.bottom };
+    drawButton(c.speech ? "ask_speech_later" : "ask_later", no, "Not now", withAlpha(COL_SEC_BTN_HV, 0.0f), COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+        if (sendCard_) sendCard_->closing = true;
+        focusPanel();
+    }, ui::FontRole::Small);
+    drawButton(c.speech ? "ask_speech_go" : "ask_ok", ok, yes, COL_TEXT_PRIMARY, withAlpha(COL_TEXT_PRIMARY, 0.86f), COL_BG_CARD, 8.0f, [this]() { agreeSendCard(); }, ui::FontRole::Small);
+    canvas_->popOpacity();
+    if (size < 1.0f) canvas_->setTransform(before);
+    if (c.closing) clickRegions_.resize(regions);   // what is leaving takes no press
 }
 
 // ---- Pictures of the states
@@ -2508,7 +2601,10 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                 a.askMenuVel_ = 0.0f;
             };
         } else if (name == "deskpal_speak_note") {
-            askTalk(sessionTabs_.activeTabId()).speechNote = true;
+            snapshotPerFrame_ = [](AppUi& a) {
+                a.openSendCard(true, a.panelKey(), []() {});
+                if (a.sendCard_) a.sendCard_->t = 1.0f;
+            };
         } else if (name == "deskpal_speak_off") {
             askTalk(sessionTabs_.activeTabId()).speechSay = kSpeechOff;
         } else if (name == "deskpal_queue") {
@@ -2644,9 +2740,10 @@ void AppUi::applyAskSnapshot(const std::string& name) {
         t.say = ai::sendAgainText("your Claude plan (pro), alex@example.com");
     } else if (name == "ask_notes") {
         t.question = question;
-        t.notes = true;
         snapshotPerFrame_ = [](AppUi& a) {
             if (AskTalk* s = a.sessionTalk(); s && s->shot.no == 0 && a.frameBufferW_ > 0) a.takeAskPicture(AskWhat::Screen, { 0.0f, 0.0f, 1.0f, 1.0f });
+            a.openSendCard(false, a.panelKey(), []() {});
+            if (a.sendCard_) a.sendCard_->t = 1.0f;
         };
     } else if (name == "ask_picture") {
         t.question = question;

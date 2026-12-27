@@ -23,10 +23,9 @@ void testAiChoicesAreKept() {
         std::filesystem::remove(id.configFilePath(), ec);
         id.loadOrCreate();
         AppSettings s = id.settings();
-        TEST_ASSERT(s.ai == cppdesk::ai::AiChoice{} && s.aiNotesSeen == 0 && !s.aiPictureNoteSeen && !s.aiPlanSaid);
+        TEST_ASSERT(s.ai == cppdesk::ai::AiChoice{} && !s.aiNoteSeen && !s.aiPlanSaid);
         s.ai = { Maker::Claude, Way::Account, "model-o\nwelcome_seen=0", "model-c", true, true, true, true, "model-p", "2.1.354", "opus" };
-        s.aiNotesSeen = 5;
-        s.aiPictureNoteSeen = s.aiPlanSaid = true;
+        s.aiNoteSeen = s.aiPlanSaid = true;
         id.updateSettings(s);
     }
     {
@@ -34,9 +33,9 @@ void testAiChoicesAreKept() {
         id.loadOrCreate();
         const AppSettings s = id.settings();
         TEST_ASSERT(s.ai.maker == Maker::Claude && s.ai.way == Way::Account && s.ai.claudeModel == "model-c" && s.ai.openAiModel.starts_with("model-o"));
-        TEST_ASSERT(s.ai.europe && s.ai.openAiKey && s.ai.claudeKey && s.ai.chatGpt && s.ai.planModel == "model-p" && s.ai.claudeCode == "2.1.354" && s.ai.claudeCodeModel == "opus" && s.aiNotesSeen == 5 && s.aiPictureNoteSeen && s.aiPlanSaid);
+        TEST_ASSERT(s.ai.europe && s.ai.openAiKey && s.ai.claudeKey && s.ai.chatGpt && s.ai.planModel == "model-p" && s.ai.claudeCode == "2.1.354" && s.ai.claudeCodeModel == "opus" && s.aiNoteSeen && s.aiPlanSaid);
         id.resetSettingsToDefault();   // the keys are still there, so where they are stays known; what was said is said again
-        TEST_ASSERT(id.settings().ai == s.ai && id.settings().aiNotesSeen == 0 && !id.settings().aiPictureNoteSeen && id.settings().aiPlanSaid);
+        TEST_ASSERT(id.settings().ai == s.ai && !id.settings().aiNoteSeen && id.settings().aiPlanSaid);
         std::filesystem::remove(id.configFilePath(), ec);
     }
 }
@@ -75,15 +74,6 @@ void testAiTick() {
 
     b.app->openAiSettings();
     TEST_ASSERT(b.app->activeTabForTest() == ActiveTab::Settings && drawsText(b.settle(), "Deskpal"));
-}
-
-void testAiNotesSeen() {
-    UiBench b(5603, "dashboard_light");
-    b.app->setAiNoteSeen(Maker::Claude, Way::Key);
-    for (Maker m : { Maker::OpenAI, Maker::Claude })
-        for (Way w : { Way::Key, Way::Account }) TEST_ASSERT(b.app->aiNoteSeen(m, w) == (m == Maker::Claude && w == Way::Key));
-    b.app->setAiNoteSeen(Maker::OpenAI, Way::Account);
-    TEST_ASSERT(b.app->aiNoteSeen(Maker::OpenAI, Way::Account) && b.app->aiNoteSeen(Maker::Claude, Way::Key) && !b.app->aiNoteSeen(Maker::OpenAI, Way::Key));
 }
 
 const std::string kClaudeKey = "sk-ant-api03-TEST_abcdef-0123456789", kOpenAiKey = "sk-proj-TESTabcdef0123456789";
@@ -1014,7 +1004,6 @@ void testAskAiSettings() {
     std::cout << "[ASK] The AI helper's settings, its key box, and visitors..." << std::endl;
     testAiChoicesAreKept();
     testAiTick();
-    testAiNotesSeen();
     testAiKeyBox();
     testAiKeyRefused();
     testAiKeyKeptAfterFailure();

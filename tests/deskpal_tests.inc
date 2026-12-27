@@ -506,8 +506,8 @@ void testDeskpalLooks() {
     {
         UiBench b(5821, "ask_notes");
         const std::string ops = b.settle();
-        const size_t nAt = ops.find("|Sent to OpenAI with your key.");
-        TEST_ASSERT(nAt != std::string::npos && ops.substr(ops.rfind('\n', nAt) + 1, nAt - ops.rfind('\n', nAt)).find(" Tooltip ") != std::string::npos);
+        const size_t nAt = ops.find("|Your question, files and pictures go to OpenAI with your key.");
+        TEST_ASSERT(nAt != std::string::npos && ops.substr(ops.rfind('\n', nAt) + 1, nAt - ops.rfind('\n', nAt)).find(" Chat ") != std::string::npos);
     }
 
     // 2. Greeting and "Choose who answers" are left-aligned at the panel's left text edge (contentWidth + 24)
@@ -576,7 +576,7 @@ void testDeskpalAutoScreen() {
         s.b.moveTo(448.0f, 422.0f);
         TEST_ASSERT(!s.ask("What is here?") && s.ai->asked.empty() && s.b.app->askPacksForTest() == 0);
         ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, kAskPictureNote) && s.b.has("ask_ok"));
+        TEST_ASSERT(drawsText(ops, kAskPictureLine) && s.b.has("ask_ok"));
         TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == 1 && s.b.app->askPacksForTest() == 1);
         const auto& t0 = s.ai->asked[0].turns[0];
         TEST_ASSERT(t0.picture && t0.picture->w == 1920 && t0.picture->h == 1080);
@@ -2508,7 +2508,7 @@ void testDeskpalMicButton() {
         AskBench s(5874, "session_view", false);   // the notes before the first question
         TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
         s.type("Hello");
-        TEST_ASSERT(s.click("ask_send") && s.b.has("ask_ok") && !s.b.has("ask_mic"));
+        TEST_ASSERT(s.click("ask_send") && s.b.has("ask_ok"));
     }
 }
 
@@ -2544,8 +2544,17 @@ void testDeskpalSpeechNotes() {
         unsee(s);
         TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_mic"));
         std::string ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, "Before you speak") && drawsPart(ops, "may send the sound") && drawsText(ops, "Go on") && drawsText(ops, "Not now"));
-        TEST_ASSERT(s.b.shell.dictations == 0 && !s.b.has("ask_mic"));
+        TEST_ASSERT(drawsText(ops, "Good to know") && drawsPart(ops, "may send the sound") && drawsText(ops, "Got it, speak") && drawsText(ops, "Not now"));
+        TEST_ASSERT(s.b.shell.dictations == 0 && s.b.has("ask_card"));
+        for (const ClickRegion& c : s.b.app->regionsForTest()) {   // the button under it: a click beside
+            if (c.id != "ask_mic") continue;
+            const float x = c.rect.centerX(), y = c.rect.centerY();
+            s.b.app->onMouseButton(MouseButtonId::Left, true, x, y);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+            break;
+        }
+        s.b.settle();
+        TEST_ASSERT(s.b.shell.dictations == 0 && !s.b.has("ask_speech_go") && s.click("ask_mic"));
         TEST_ASSERT(s.click("ask_speech_later") && s.b.shell.dictations == 0 && !drawsPart(s.b.settle(), "may send the sound") && !s.b.id.settings().aiSpeechNoteSeen);
         TEST_ASSERT(s.click("ask_mic") && s.b.has("ask_speech_go"));   // asked again
         tourKey(s.b, VK_ESCAPE);

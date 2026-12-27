@@ -122,6 +122,7 @@ void AppUi::closePanel() {
     panelOpen_ = false;
     askMenuOpen_ = false;
     planCardOpen_ = false;
+    sendCard_.reset();
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
@@ -313,8 +314,9 @@ float AppUi::drawStartRows(float x, float rx, float y, float bottom, bool measur
 // Nobody to ask yet
 void AppUi::drawAskChoice(const UiRect& area) {
     const float x = area.left + 24.0f, rx = area.right - 24.0f, choiceH = ai_ ? 134.0f : 0.0f;
-    const float rowsH = drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - choiceH - 24.0f, true);
-    float y = area.top + std::max(4.0f, std::floor((area.height() - kPanelBarH - kGreetingH - choiceH - rowsH) * 0.5f));
+    const float whoRoom = ai_ ? std::ceil(canvas_->measureTextBlock(sentTo(aiShown_), ui::FontRole::Tooltip, rx - x).y) + 6.0f : 0.0f;
+    const float rowsH = drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - choiceH - whoRoom - 24.0f, true);
+    float y = area.top + std::max(4.0f, std::floor((area.height() - kPanelBarH - kGreetingH - choiceH - whoRoom - rowsH) * 0.5f));
     y = drawGreeting(x, rx, y);
     if (ai_) {
         drawText("Choose who answers", { x, y, rx, y + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Leading);
@@ -327,11 +329,14 @@ void AppUi::drawAskChoice(const UiRect& area) {
             strokeRoundRect(getWidgetAnimRect(id, r), 9.0f, on ? COL_PRIMARY_ACCENT : COL_BORDER_ALT, 1.0f);
         };
         pick("ask_pick_claude", "Claude", ai::Maker::Claude, x);
-        pick("ask_pick_openai", "ChatGPT", ai::Maker::OpenAI, rx - half);
-        drawButton("ask_connect", { x, y + 76.0f, rx, y + 112.0f }, "Connect", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this]() {
+        pick("ask_pick_openai", "OpenAI", ai::Maker::OpenAI, rx - half);
+        const std::string who = sentTo(aiShown_);
+        const float whoH = std::ceil(canvas_->measureTextBlock(who, ui::FontRole::Tooltip, rx - x).y);
+        drawText(who, { x, y + 74.0f, rx, y + 76.0f + whoH }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Leading, ui::VAlign::Top);
+        drawButton("ask_connect", { x, y + 82.0f + whoH, rx, y + 118.0f + whoH }, "Connect", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this]() {
             askBeforeReplaceAi(aiShown_, std::nullopt, [this]() { openAiSettings(); });
         }, ui::FontRole::Body);
-        y += choiceH;
+        y += choiceH + whoH + 6.0f;
     }
     drawStartRows(x, rx, y, area.bottom - 8.0f, false);
 }
@@ -519,10 +524,13 @@ void AppUi::drawPanel(const UiRect& r) {
         drawPopoverMenu(items, right ? r.right - 12.0f : askMenuAt_.left, below ? askMenuAt_.bottom + 4.0f : askMenuAt_.top - 4.0f, right, askMenuOpen_, askMenuT_, frameWidth_, frameHeight_, "askm_menu");
     }
 
+    drawSendCard(r);
+
     if (askTab_.empty()) return;
     const auto at = std::find_if(clickRegions_.begin(), clickRegions_.end(), [this](const ClickRegion& c) { return c.id == askTab_; });
     if (at != clickRegions_.end()) {
-        strokeRoundRect(at->rect.inflate(2.0f, 2.0f), 9.0f, COL_BORDER_FOCUS, 2.0f);
+        const bool onCard = sendCard_ && (askTab_ == "ask_ok" || askTab_ == "ask_later" || askTab_ == "ask_speech_go" || askTab_ == "ask_speech_later");
+        strokeRoundRect(at->rect.inflate(2.0f, 2.0f), 9.0f, onCard ? COL_TEXT_PRIMARY : COL_BORDER_FOCUS, 2.0f);   // the card has no accent
     } else {   // it went away with what it did
         askTab_.clear();
         if (focusedField_ == FocusedField::None) focusPanel();

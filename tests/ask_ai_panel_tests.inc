@@ -109,8 +109,7 @@ struct AskBench {
     }
     static void sayAll(UiBench& b) {
         AppSettings s = b.id.settings();
-        s.aiNotesSeen = 15;
-        s.aiPictureNoteSeen = true;
+        s.aiNoteSeen = true;
         s.aiSpeechNoteSeen = true;
         b.id.updateSettings(s);
     }
@@ -172,9 +171,15 @@ bool askFromHelp(UiBench& b, const std::string& words) {
     return sent;
 }
 
-const char* const kAskPictureNote = "Ask the person before you send it. Do not send health data or anything about children.";
+const char* const kAskPictureLine = "In a session, a picture of the other screen goes along. Ask that person first.";
 const char* const kAskGuest = "Off while somebody is connected to this PC.";
 const char* const kAskKey = "sk-ant-api03-TESTTESTTESTTESTTESTTESTTESTTESTTESTTESTTESTTESTTEST";
+
+void unsee(AskBench& s) {   // as if the reminder was never agreed to
+    AppSettings a = s.b.id.settings();
+    a.aiNoteSeen = false;
+    s.b.id.updateSettings(a);
+}
 
 void testAskButton() {
     AskBench s(5702);
@@ -188,11 +193,11 @@ void testAskButton() {
 }
 
 void testAskFirstTime() {
-    const struct { Maker maker; Way way; const char* line; } ways[] = {
-        { Maker::OpenAI, Way::Key, "Sent to OpenAI with your key. Not used for training by default. OpenAI may keep it up to 30 days to check for abuse. The files you add go to OpenAI." },
-        { Maker::Claude, Way::Key, "Sent to Anthropic with your key. Not used for training by default. Usually deleted within 30 days, longer if flagged. The files you add go to Anthropic." },
-        { Maker::OpenAI, Way::Account, "Sent to OpenAI under your ChatGPT plan. It may be used for training unless you turn that off in ChatGPT, and it counts against your plan. The files you add go to OpenAI." },
-        { Maker::Claude, Way::Account, "Sent to Anthropic under your own Claude Code sign-in. On a personal plan your Claude setting decides if it may be used for training and kept up to 5 years. The files you add go to Anthropic." } };
+    const struct { Maker maker; Way way; const char* line; const char* more; } ways[] = {
+        { Maker::OpenAI, Way::Key, "Your question, files and pictures go to OpenAI with your key.", "Not used for training by default. OpenAI may keep them up to 30 days to check for abuse." },
+        { Maker::Claude, Way::Key, "Your question, files and pictures go to Anthropic with your key.", "Not used for training by default. Usually deleted within 30 days, longer if flagged." },
+        { Maker::OpenAI, Way::Account, "Your question, files and pictures go to OpenAI under your ChatGPT plan.", "They may be used for training unless you turn that off in ChatGPT, and they count against your plan." },
+        { Maker::Claude, Way::Account, "Your question, files and pictures go to Anthropic through your own Claude Code.", "On a personal plan your Claude setting decides if they may be used for training and kept up to 5 years." } };
     AskBench s(5703, "session_view", false);
     s.ai->offered = true;
     s.ai->chatGpt.state = cppdesk::ai::SignIn::Done;
@@ -200,23 +205,80 @@ void testAskFirstTime() {
     s.ai->chosen.claudeCode = "2.1.354";
     TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_drop_picture") && s.click("ask_send") && s.ai->asked.empty());   // nothing to ask
     size_t asked = 0;
-    for (const auto& w : ways) {
+    for (const auto& w : ways) {   // the words are those of the maker and way that are used now
         s.ai->chosen.maker = w.maker;
         s.ai->chosen.way = w.way;
+        unsee(s);
         TEST_ASSERT(!s.ask("What is this?") && s.ai->asked.size() == asked);
-        std::string ops = s.b.settle();
-        TEST_ASSERT(drawsText(ops, w.line) && !drawsPart(ops, kAskPictureNote));
-        TEST_ASSERT(s.click("ask_later") && s.ai->asked.size() == asked && s.click("ask_send"));   // not now, and again
+        const std::string ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, "Good to know") && drawsText(ops, w.line) && drawsText(ops, w.more) && drawsText(ops, kAskPictureLine) && drawsText(ops, "Got it, send"));
+        TEST_ASSERT(!drawsPart(ops, "health data") && !drawsPart(ops, "better choice"));
+        TEST_ASSERT(s.click("ask_later") && s.ai->asked.size() == asked && s.click("ask_send"));   // not now is not agreeing
         TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == ++asked);
         s.answer("One.");
-        TEST_ASSERT(s.ask("And this?"));   // said once
-        ++asked;
-        s.answer("Two.");
     }
-    TEST_ASSERT(addToAsk(s.b, "screen") && !s.ask("In the picture?"));   // the first picture, here with an account
-    const std::string ops = s.b.settle();
-    TEST_ASSERT(drawsText(ops, kAskPictureNote) && drawsText(ops, "For other people's screens an API key is the better choice.") && !drawsPart(ops, "Claude Code sign-in"));
-    TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == asked + 1 && s.ai->asked.back().turns.back().picture && s.b.id.settings().aiPictureNoteSeen);
+}
+
+// Once, before the first message ever: not again for a new talk, a picture, a waiting question or another AI
+void testAskNoteOnce() {
+    AskBench s(5959, "session_view", false);
+    TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_drop_picture") && !s.ask("One?"));
+    TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == 1 && s.b.id.settings().aiNoteSeen);
+    s.answer("A.");
+    TEST_ASSERT(s.click("ask_menu") && s.click("askm_new") && s.ask("A new talk?"));
+    s.answer("B.");
+    TEST_ASSERT(addToAsk(s.b, "screen") && s.ask("With the picture?") && s.ai->asked.back().turns.back().picture);
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("And one that waits?\r");
+    TEST_ASSERT(!s.b.has("ask_ok") && s.b.has("queue_now_0"));
+    s.answer("C.");
+    TEST_ASSERT(s.ai->asked.size() == 4);
+    s.answer("D.");
+    s.ai->chosen.maker = cppdesk::ai::Maker::Claude;
+    TEST_ASSERT(s.ask("Another AI?") && !s.b.has("ask_ok"));
+    s.answer("E.");
+    s.b.id.resetSettingsToDefault();   // "Reset all settings"
+    TEST_ASSERT(!s.ask("After the reset?") && s.b.has("ask_ok"));
+}
+
+// Nothing is handed to the AI without it, whatever way it takes
+void testAskNoteGuard() {
+    {   // it was waiting its turn
+        AskBench s(5954);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_drop_picture") && s.ask("One?") && s.click("field_ask_question"));
+        s.type("Two?\r");
+        unsee(s);
+        const std::string ops = s.answer("A.");
+        TEST_ASSERT(s.ai->asked.size() == 1 && !s.b.has("ask_ok") && !s.b.has("queue_now_0") && drawsText(ops, "Two?"));
+        TEST_ASSERT(s.click("ask_send") && s.b.has("ask_ok") && s.ai->asked.size() == 1);
+    }
+    {   // "Sum up this session" hands the talk over too
+        AskBench s(5955);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("One?"));
+        s.answer("A.");
+        unsee(s);
+        TEST_ASSERT(s.click("ask_menu") && s.click("askm_sum_up") && s.b.has("ask_ok") && s.ai->asked.size() == 1);
+        TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == 2 && s.ai->asked[1].sumUp);
+    }
+}
+
+// The "Choose who answers" page and Settings name who gets the data at the chosen maker, before any key is there
+void testAskWhoGetsIt() {
+    const struct { const char* pick; const char* sett; const char* line; } makers[] = {
+        { "ask_pick_openai", "sett_ai_openai", "Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI." },
+        { "ask_pick_claude", "sett_ai_claude", "Your questions, and what you add to them, also pictures of the other screen, are sent to Anthropic, the maker of Claude." } };
+    uint64_t instance = 5956;
+    for (const auto& m : makers) {
+        AskBench s(instance++);
+        s.ai->setups[0].saved = s.ai->setups[1].saved = false;
+        s.b.settle();
+        TEST_ASSERT(s.click("sess_deskpal") && s.click(m.pick));
+        std::string ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, m.line) && drawsText(ops, "OpenAI") && !drawsText(ops, "ChatGPT"));
+        TEST_ASSERT(s.click("ask_connect") && s.click(m.sett));
+        ops = s.b.settle();
+        TEST_ASSERT(drawsText(ops, m.line));
+    }
 }
 
 // The plan was chosen earlier and is not offered any more, so the key is used: the note about the key is the one that is due
@@ -224,16 +286,15 @@ void testAskNoteOfUsedWay() {
     for (const bool help : { false, true }) {
         AskBench s(5725, "session_view", false);
         s.ai->chosen.way = Way::Account;
-        s.b.app->setAiNoteSeen(Maker::OpenAI, Way::Account);
         if (help) {
             TEST_ASSERT(askFromHelp(s.b, "why so?") && s.ai->asked.empty());
         } else {
             TEST_ASSERT(s.click("sess_deskpal") && !s.ask("Why?"));
         }
         const std::string ops = s.b.settle();
-        TEST_ASSERT(drawsPart(ops, "Sent to OpenAI with your key.") && !drawsPart(ops, "ChatGPT plan"));
+        TEST_ASSERT(drawsPart(ops, "go to OpenAI with your key.") && !drawsPart(ops, "ChatGPT plan"));
         TEST_ASSERT(s.click("ask_ok") && s.ai->asked.size() == 1);
-        TEST_ASSERT(s.b.app->aiNoteSeen(Maker::OpenAI, Way::Key));
+        TEST_ASSERT(s.b.id.settings().aiNoteSeen);
     }
 }
 
@@ -772,7 +833,7 @@ void testAskGuest() {
     // Also under the first-time notes
     h.app->showGuestForTest("");
     AppSettings set = h.id.settings();
-    set.aiNotesSeen = 0;
+    set.aiNoteSeen = false;
     h.id.updateSettings(set);
     TEST_ASSERT(drawsPart(tick(), "private words") && h.click("ask_send") && !ai->busy);
     h.settle();
@@ -780,7 +841,9 @@ void testAskGuest() {
     h.app->showGuestForTest("Someone");
     TEST_ASSERT(!drawsPart(tick(), "private words") && !h.has("ask_ok"));
     h.app->showGuestForTest("");
-    TEST_ASSERT(drawsPart(tick(), "private words") && h.has("ask_ok"));
+    TEST_ASSERT(drawsPart(tick(), "private words") && !h.has("ask_ok") && h.click("ask_send") && !ai->busy);
+    h.settle();
+    TEST_ASSERT(h.has("ask_ok"));
 }
 
 // Mouse, wheel, keys and commands that reach the other computer within this time
@@ -1057,7 +1120,7 @@ void testAskInHelp() {
     b.app->onText("MARKTYPED");
     b.settle();
     TEST_ASSERT(askFromHelp(b, std::string("how do I send a file? ") + kAskKey) && ai->asked.empty());
-    TEST_ASSERT(drawsPart(b.settle(), "Sent to OpenAI with your key.") && b.click("ask_ok") && ai->asked.size() == 1);
+    TEST_ASSERT(drawsPart(b.settle(), "go to OpenAI with your key.") && b.click("ask_ok") && ai->asked.size() == 1);
     if (ai->asked.empty()) return;
     const cppdesk::ai::AiAsk sent = ai->asked[0];
     const std::string& facts = sent.appFacts;
@@ -1321,6 +1384,219 @@ void testAskPlanFits() {
     }
 }
 
+// The note before the first question: a small card at the Send button. Nothing goes before it is agreed to.
+void pressRegion(AskBench& s, const std::string& id) {   // what a click would do, also under the card
+    for (const ClickRegion& c : s.b.app->regionsForTest()) {
+        if (c.id != id) continue;
+        const std::function<void()> press = c.onClick;
+        press();
+        break;
+    }
+    s.b.settle();
+}
+
+bool askingCard(AskBench& s) {
+    return s.click("sess_deskpal") && s.click("field_ask_question") && (s.type("Why is it slow?"), s.click("ask_send")) && s.b.has("ask_ok") && s.ai->asked.empty();
+}
+
+void testAskNoteCard() {
+    const auto open = [](AskBench& s) { return s.b.has("ask_ok"); };
+    const auto kept = [](AskBench& s) {   // closed, nothing sent, the question still in the box
+        return !s.b.has("ask_ok") && s.ai->asked.empty() && !s.b.id.settings().aiNoteSeen && drawsText(s.b.settle(), "Why is it slow?");
+    };
+    {   // nothing by itself, and not the second half of a double click; Send again agrees once the card has stood there for 800 ms
+        AskBench s(5940, "session_view", false);
+        TEST_ASSERT(askingCard(s));
+        for (int i = 0; i < 5; ++i) s.tick();
+        TEST_ASSERT(open(s) && s.ai->asked.empty());
+    }
+    {
+        AskBench s(5941, "session_view", false);
+        TEST_ASSERT(askingCard(s) && s.click("ask_send") && open(s) && s.ai->asked.empty());   // double click
+        s.b.shell.clock += 799;
+        TEST_ASSERT(s.click("ask_send") && open(s) && s.ai->asked.empty());
+        s.b.shell.clock += 1;
+        TEST_ASSERT(s.click("ask_send") && !open(s) && s.ai->asked.size() == 1 && s.ai->asked[0].turns.back().question == "Why is it slow?");
+    }
+    {   // not while it is still growing, whatever time has gone by
+        AskBench s(5942, "session_view", false);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+        s.type("Why is it slow?");
+        TEST_ASSERT(s.b.click("ask_send"));
+        s.b.frame();
+        s.b.shell.clock += 5000;
+        TEST_ASSERT(s.b.click("ask_send") && s.ai->asked.empty());
+        s.b.settle();
+        TEST_ASSERT(open(s) && s.click("ask_send") && s.ai->asked.empty());   // and it counts from when it stands there
+    }
+    {   // a key held down agrees to nothing; let go and pressed again, it does
+        AskBench s(5943, "session_view", false);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+        s.type("Why is it slow?");
+        const auto down = [&] {
+            s.b.app->onKey({ VK_RETURN, 0, true, false });
+            s.b.app->onText("\r");
+            s.b.settle();
+        };
+        s.b.shell.held = { VK_RETURN };
+        down();
+        TEST_ASSERT(open(s) && s.ai->asked.empty());
+        for (int i = 0; i < 3; ++i) {
+            s.b.shell.clock += 5000;
+            down();
+        }
+        TEST_ASSERT(open(s) && s.ai->asked.empty());
+        s.b.shell.held.clear();
+        s.b.app->onKey({ VK_RETURN, 0, false, false });
+        s.type("\r");
+        TEST_ASSERT(!open(s) && s.ai->asked.size() == 1);
+    }
+    {   // Ctrl+Enter is Send too
+        AskBench s(5944, "session_view", false);
+        TEST_ASSERT(askingCard(s));
+        s.b.shell.clock += 800;
+        s.b.shell.held = { VK_CONTROL, VK_RETURN };
+        s.b.app->onKey({ VK_RETURN, 0, true, false });
+        s.b.settle();
+        TEST_ASSERT(!open(s) && s.ai->asked.size() == 1);
+    }
+    {   // "Not now", Esc and a click beside it send nothing; the next Send shows it again
+        AskBench s(5945, "session_view", false);
+        TEST_ASSERT(askingCard(s) && s.click("ask_later") && kept(s));
+        TEST_ASSERT(s.click("ask_send") && open(s));
+        tourKey(s.b, VK_ESCAPE);
+        s.b.settle();
+        TEST_ASSERT(kept(s) && s.b.has("field_ask_question"));
+        for (const float x : { 100.0f, s.b.app->contentWidth() + 8.0f }) {   // the other screen, and the panel's own edge
+            TEST_ASSERT(s.click("ask_send") && open(s));
+            s.b.app->onMouseButton(MouseButtonId::Left, true, x, 200.0f);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, x, 200.0f);
+            s.b.settle();
+            TEST_ASSERT(kept(s));
+        }
+        TEST_ASSERT(s.click("ask_send") && s.click("ask_card") && open(s) && s.ai->asked.empty());   // a click on it is not one beside it
+    }
+    {   // somebody connects
+        AskBench s(5946, "session_view", false);
+        TEST_ASSERT(askingCard(s));
+        s.b.app->showGuestForTest("Someone");
+        s.tick();
+        TEST_ASSERT(!open(s) && s.ai->asked.empty());
+        s.b.app->showGuestForTest("");
+        s.tick();
+        TEST_ASSERT(kept(s));
+    }
+    {   // another AI
+        AskBench s(5947, "session_view", false);
+        TEST_ASSERT(askingCard(s));
+        s.ai->chosen.maker = cppdesk::ai::Maker::Claude;
+        s.b.settle();
+        TEST_ASSERT(kept(s));
+    }
+    {   // the panel is closed
+        AskBench s(5948, "session_view", false);
+        TEST_ASSERT(askingCard(s));
+        s.b.app->togglePanel();
+        s.b.settle();
+        s.b.app->togglePanel();
+        s.b.settle();
+        TEST_ASSERT(kept(s));
+    }
+    {   // another tab, and back
+        AskBench s(5949, "session_tabs_3", false);
+        TEST_ASSERT(askingCard(s));
+        pressRegion(s, "tab_chip_1");
+        TEST_ASSERT(!open(s) && s.ai->asked.empty());
+        pressRegion(s, "tab_chip_3");
+        TEST_ASSERT(kept(s));
+    }
+    {   // "Try again" asks first too
+        AskBench s(5950);
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("Why is it slow?"));
+        s.ai->say("Half", true, cppdesk::ai::AiFail::Stopped, true);
+        s.tick();
+        unsee(s);
+        TEST_ASSERT(s.click("ask_again") && open(s) && s.ai->asked.size() == 1);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.click("ask_ok") && s.ai->asked.size() == 2);
+    }
+    {   // the keyboard alone: Tab reaches the two buttons and nothing under the card
+        AskBench s(5951, "session_view", false);
+        TEST_ASSERT(askingCard(s));
+        std::string stops;
+        for (int i = 0; i < 4; ++i) {
+            tourKey(s.b, VK_TAB);
+            s.b.settle();
+            stops += s.b.app->askFocusForTest() + " ";
+        }
+        TEST_ASSERT(stops == "ask_later ask_ok ask_later ask_ok ");
+        tourKey(s.b, VK_RETURN);
+        s.b.settle();
+        TEST_ASSERT(!open(s) && s.ai->asked.size() == 1);
+    }
+    {   // and from the Send button reached with Tab, Enter once more agrees
+        AskBench s(5952, "session_view", false);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("field_ask_question"));
+        s.type("Why is it slow?");
+        for (int i = 0; i < 16 && s.b.app->askFocusForTest() != "ask_send"; ++i) { tourKey(s.b, VK_TAB); s.b.settle(); }
+        tourKey(s.b, VK_RETURN);
+        s.b.settle();
+        TEST_ASSERT(open(s) && s.ai->asked.empty());
+        s.b.shell.clock += 800;
+        tourKey(s.b, VK_RETURN);
+        s.b.settle();
+        TEST_ASSERT(!open(s) && s.ai->asked.size() == 1);
+    }
+}
+
+// The card stays inside the panel, at its button, and moves nothing
+void testAskNoteCardPlace() {
+    const auto under = [](AskBench& s, const std::string& id) -> std::optional<UiRect> {   // regionRect says nothing of what the card covers
+        for (const ClickRegion& c : s.b.app->regionsForTest()) if (c.id == id) return c.rect;
+        return std::nullopt;
+    };
+    const auto lineWith = [](const std::string& ops, const std::string& text) {
+        const size_t at = ops.rfind("|" + text);
+        return at == std::string::npos ? std::string() : ops.substr(ops.rfind('\n', at) + 1, at - ops.rfind('\n', at));
+    };
+    const auto same = [](const UiRect& a, const UiRect& b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; };
+    const struct { float w, h; int panel; uint8_t text; } sizes[] = { { 1280, 800, 384, 1 }, { 1280, 800, 320, 1 }, { 900, 600, 384, 1 }, { 900, 600, 320, 3 } };
+    uint64_t instance = 5960;
+    for (const auto& z : sizes) {
+        for (const bool speech : { false, true }) {
+            AskBench s(instance++, "home_desks", false);
+            AppSettings a = s.b.id.settings();
+            a.deskpalPanelWidth = z.panel;
+            a.textSize = z.text;
+            s.b.id.updateSettings(a);
+            s.b.w = z.w;
+            s.b.h = z.h;
+            s.b.app->togglePanel();
+            s.b.settle();
+            TEST_ASSERT(s.click("field_ask_question"));
+            s.type("Why is it slow?");
+            const std::string before = s.b.settle();
+            const auto box = s.b.app->regionRect("field_ask_question");
+            TEST_ASSERT(box && s.click(speech ? "ask_mic" : "ask_send"));
+            const std::string ops = s.b.settle();
+            const auto card = s.b.app->regionRect("ask_card"), button = under(s, speech ? "ask_mic" : "ask_send"), now = under(s, "field_ask_question");
+            const auto ok = s.b.app->regionRect(speech ? "ask_speech_go" : "ask_ok"), no = s.b.app->regionRect(speech ? "ask_speech_later" : "ask_later");
+            TEST_ASSERT(card && button && now && ok && no);
+            if (!card || !button || !now || !ok || !no) continue;
+            TEST_ASSERT(card->width() <= 300.0f && card->left >= s.b.app->contentWidth() && card->right <= z.w && card->top >= 0.0f);
+            TEST_ASSERT(card->right == button->right && card->bottom <= box->top);
+            for (const UiRect& r : { *ok, *no }) TEST_ASSERT(r.left >= card->left && r.right <= card->right && r.top >= card->top && r.bottom <= card->bottom);
+            TEST_ASSERT(same(*now, *box) && drawsText(ops, "Good to know") && (speech || drawsText(ops, kAskPictureLine)));
+            if (!speech) {   // the last words end above the buttons
+                const std::string last = lineWith(ops, kAskPictureLine);
+                float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+                TEST_ASSERT(std::sscanf(last.c_str(), "drawText %f %f %f %f", &x0, &y0, &x1, &y1) == 4 && y1 <= ok->top + 1.0f);
+            }
+            TEST_ASSERT(!lineWith(before, "How can I").empty() && lineWith(ops, "How can I") == lineWith(before, "How can I"));   // the greeting stays, on one line or two
+        }
+    }
+}
+
 } // namespace
 
 void testAskAiPanel() {
@@ -1346,4 +1622,9 @@ void testAskAiPanel() {
     testAskPlanLimit();
     testAskSignInAgain();
     testAskPlanFits();
+    testAskNoteOnce();
+    testAskNoteCard();
+    testAskNoteGuard();
+    testAskWhoGetsIt();
+    testAskNoteCardPlace();
 }
