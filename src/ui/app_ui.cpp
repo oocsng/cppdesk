@@ -8152,7 +8152,13 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     float bw = std::min(std::max(toastWidth_, 220.0f), hiBw);
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
-    UiRect r = UiRect{ (width - bw) * 0.5f, height - bh - 22.0f, (width + bw) * 0.5f, height - 22.0f }.offset(0.0f, slideY);
+    float cx = width * 0.5f, lift = 0.0f;
+    if (drawerAnimT_ > 0.004f) {   // beside the open drawer, not on its message field
+        const float drawerW = drawerShown(width), beside = width - drawerW - 14.0f;
+        if (bw + 24.0f > beside) lift = 52.0f * drawerAnimT_;   // no room there: above its input row
+        else cx = std::min(width, beside + (drawerW + 24.0f) * (1.0f - drawerAnimT_)) * 0.5f;
+    }
+    UiRect r = UiRect{ cx - bw * 0.5f, height - bh - 22.0f - lift, cx + bw * 0.5f, height - 22.0f - lift }.offset(0.0f, slideY);
     if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { if (!toastAction_ || toastAction_->label != "Undo") toastExpireTick_ = 0; }, false });   // a click closes it, but an Undo is not lost
 
     canvas_->pushOpacity(alpha);
