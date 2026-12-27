@@ -977,6 +977,7 @@ void AppUi::askTick() {
     AskTalk* t = panelOpen_ && !askChoosing_ && panelKey() != kHelpTalk && !ended ? sessionTalk() : nullptr;
     const ViewerSessionStats stats = network_.viewerStats();
     if (t && t->details && t->detailsText.empty() && stats.state == ViewerConnectionState::Connected && (stats.grantedPermissions & PERM_INPUT) == 0) {   // it would never answer
+            shown.held = false;   // the ones behind it wait their turn again, also when Stop takes this one back
         t->details = false;
         t->noDetails = true;
         shell_->invalidate();
@@ -2191,12 +2192,22 @@ void AppUi::drawAskPage(const UiRect& area) {
             const float rowTop = card.bottom - 28.0f, rowBot = card.bottom - 5.0f;
             const ui::Color rankCol = i == 0 ? COL_TEXT_ACCENT : COL_TEXT_MUTED;
             // Small three-bar queue icon
-            const float ix = card.left + 12.0f, iy = (rowTop + rowBot) * 0.5f;
-            canvas_->drawLine(ix, iy - 3.5f, ix + 9.0f, iy - 3.5f, rankCol, 1.4f);
-            canvas_->drawLine(ix, iy, ix + 9.0f, iy, rankCol, 1.4f);
-            canvas_->drawLine(ix, iy + 3.5f, ix + 6.0f, iy + 3.5f, rankCol, 1.4f);
-
-            const std::string idx = std::to_string(i);
+            // One line, ending in three dots. Only these words and what is worked out here go into the drawing: the talk
+            // holds its pictures, and a copy of it in every frame for every card is slow
+            const float room = card.width() - 24.0f;
+            const bool cutShort = preview.size() > 600;   // more than a line ever holds
+            const auto clip = [&preview](size_t n) {
+                if (n >= preview.size()) return;
+                while (n > 0 && (static_cast<unsigned char>(preview[n]) & 0xC0) == 0x80) --n;
+                preview.resize(n);
+            };
+            clip(600);
+            const float wide = canvas_->measureTextWidth(preview, ui::FontRole::Body);
+            if (cutShort || wide > room) {
+                if (wide > room) clip(static_cast<size_t>(static_cast<float>(preview.size()) * std::min(1.0f, 1.2f * room / wide)) + 1);
+                while (!preview.empty() && canvas_->measureTextWidth(preview + "\xE2\x80\xA6", ui::FontRole::Body) > room) textinput::popLastCodePoint(preview);
+                preview += "\xE2\x80\xA6";
+            }
             const AskQueued& q = t.queue[i];
             // Which picture of the other screen goes with it, as sendQueuedItem will choose
             std::string goes;
@@ -2206,6 +2217,12 @@ void AppUi::drawAskPage(const UiRect& area) {
                 else if (askHasFrame()) goes = "A new picture of " + askName() + "'s screen goes along";
             }
             const size_t with = q.own.size();
+            const float ix = card.left + 12.0f, iy = (rowTop + rowBot) * 0.5f;
+            canvas_->drawLine(ix, iy - 3.5f, ix + 9.0f, iy - 3.5f, rankCol, 1.4f);
+            canvas_->drawLine(ix, iy, ix + 9.0f, iy, rankCol, 1.4f);
+            canvas_->drawLine(ix, iy + 3.5f, ix + 6.0f, iy + 3.5f, rankCol, 1.4f);
+
+            const std::string idx = std::to_string(i);
             std::string rank = kRanks[std::min<size_t>(i, 4)];
             const std::string shortRank = i == 0 ? "Next" : rank.substr(0, 3);
             if (with > 0) rank = shortRank + ", " + std::to_string(with) + (with == 1 ? " file" : " files");
