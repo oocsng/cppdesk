@@ -36,8 +36,88 @@ void testSafetyBuildList() {
 #endif
 }
 
+// Deflate blocks of nothing, ten bits each: the packed bytes are read and nothing comes out of them
+Bytes emptyBlocks(size_t bytes) {
+    Bytes out;
+    while (out.size() < bytes) out.insert(out.end(), { 0x02, 0x08, 0x20, 0x80, 0x00 });
+    out.insert(out.end(), { 0x03, 0x00 });
+    return out;
+}
+
+// One deflate block: head, then unit again and again up to about total bytes (copies from one unit back), then tail. Printable ASCII only.
+ZipPart packedRepeat(const std::string& name, const std::string& head, const std::string& unit, size_t total, const std::string& tail) {
+    std::string out;
+    uint32_t held = 0;
+    int count = 0;
+    const auto bits = [&](uint32_t v, int n) {
+        held |= v << count;
+        for (count += n; count >= 8; count -= 8, held >>= 8) out.push_back(static_cast<char>(held));
+    };
+    const auto code = [&](uint32_t c, int n) { for (int i = n - 1; i >= 0; --i) bits(c >> i & 1, 1); };
+    const auto literals = [&](const std::string& s) { for (const char c : s) code(0x30 + static_cast<unsigned char>(c), 8); };
+    const size_t back = unit.size(), copies = total / 258;
+    unsigned d = 0;
+    const auto more = [](unsigned c) { return c < 4 ? 0u : c / 2 - 1; };
+    const auto base = [&](unsigned c) { return c < 4 ? 1 + c : 1 + ((2 + c % 2) << more(c)); };
+    while (d < 29 && base(d + 1) <= back) ++d;
+    bits(3, 3);   // the last block, with the fixed codes
+    literals(head);
+    literals(unit);
+    for (size_t i = 0; i < copies; ++i) {
+        code(0xC5, 8);   // 258 bytes
+        code(d, 5);
+        bits(static_cast<uint32_t>(back - base(d)), static_cast<int>(more(d)));
+    }
+    literals(tail);
+    code(0, 7);
+    bits(0, 7);
+    return { name, out, 8, 0, static_cast<int64_t>(head.size() + back + copies * 258 + tail.size()) };
+}
+
+// A2: what a prepared Office file of 300 KB can ask of the reader
+void testSafetyOfficeTime() {
+    const auto times = [](const std::string& value, size_t n) {
+        std::string out;
+        out.reserve(value.size() * n);
+        for (size_t i = 0; i < n; ++i) out += value;
+        return out;
+    };
+    const auto excel = [](const std::string& sheets, const std::string& rels, const std::string& shared, const std::string& sheet) {
+        return zipOf({ { "xl/workbook.xml", "<workbook><sheets>" + sheets + "</sheets></workbook>" }, { "xl/_rels/workbook.xml.rels", "<Relationships>" + rels + "</Relationships>" },
+                       { "xl/sharedStrings.xml", "<sst>" + shared + "</sst>" }, { "xl/worksheets/s.xml", "<worksheet>" + sheet + "</worksheet>" } });
+    };
+    const std::string one = "<sheet name=\"a\" r:id=\"r1\"/>", toSheet = "<Relationship Id=\"r1\" Target=\"worksheets/s.xml\"/>", cell = "<c t=\"s\"><v>0</v></c>";
+    std::string rels;
+    for (int i = 2; rels.size() < 300'000; ++i) rels += "<Relationship Id=\"r" + std::to_string(i) + "\" Target=\"worksheets/s.xml\"/>";
+    // Deflated, a long shared string and very many rows that never close fit into a few KB
+    const Bytes longRows = zipOf({ { "xl/workbook.xml", "<workbook><sheets>" + one + "</sheets></workbook>" }, { "xl/_rels/workbook.xml.rels", "<Relationships>" + toSheet + "</Relationships>" },
+                                   packedRepeat("xl/sharedStrings.xml", "<sst><si><t>", "y", 400'000, "</t></si></sst>"),
+                                   packedRepeat("xl/worksheets/s.xml", "<worksheet>", "<row>" + cell, 1'000'000, "</worksheet>") });
+    Bytes empties = emptyBlocks(10'000);
+    std::vector<ZipPart> again = { { "xl/workbook.xml", "<workbook><sheets>" + times(one, 2000) + "</sheets></workbook>" },
+                                   { "xl/_rels/workbook.xml.rels", "<Relationships>" + toSheet + "</Relationships>" },
+                                   { "xl/worksheets/s.xml", std::string(empties.begin(), empties.end()), 8, 0, 0 } };
+    const std::pair<const char*, Bytes> files[] = {
+        { "attributes without a space", excel("<sheet " + times("a=\"\"", 75'000) + "/>", toSheet, "", "") },
+        { "many shared strings", excel(one, toSheet, times("<si><t>ab</t></si>", 16'000), "<row>" + times(cell, 500) + "</row>") },
+        { "many relationships", excel(one, toSheet + rels, "", "<row>" + cell + "</row>") },
+        { "a long string in rows that never close", longRows },
+        { "one sheet listed many times", zipOf(again) },
+        { "many ampersands", zipOf({ { "word/document.xml", wordDoc(std::string(300'000, '&')) } }) },
+        { "tags that never close", zipOf({ { "word/document.xml", "<w:p>" + times("<!--x", 60'000) } }) },
+        { "text full of almost keys", bytesOf(times("sk-", 100'000)) },
+        { "a key, a full stop and a long word", bytesOf("sk-ant-" "api03-abcdefghijklmnopqrstuvwxyz." + std::string(300'000, 'a')) },
+    };
+    for (const auto& [what, bytes] : files) {
+        const long long ms = safetyMs([&] { attach(bytes, "file.xlsx"); });
+        if (ms >= 200) std::cerr << "  got: " << what << " took " << ms << " ms\n";
+        TEST_ASSERT(ms < 200);
+    }
+}
+
 }   // namespace
 
 void testDeskpalSafety() {
     testSafetyBuildList();
+    testSafetyOfficeTime();
 }
