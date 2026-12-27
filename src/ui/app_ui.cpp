@@ -3240,7 +3240,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
 
         // Voice Intercom Live In-Canvas Pill (Feature 4)
-        if (isFullscreen_ && network_.isVoiceIntercomActive()) {
+        if (isFullscreen_ && (snapshotSessionBusy_ || network_.isVoiceIntercomActive())) {   // as in the bar
             float topY = sessionRecorder_.isRecording()
                 ? (renderedCanvasRect_.top + 16.0f + 32.0f + 8.0f)
                 : (renderedCanvasRect_.top + 16.0f);
@@ -3265,6 +3265,14 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
             std::string icomText = isMuted ? "Microphone off" : "Microphone on";
             UiRect icomTextRect = { icomPill.left + 28.0f, icomPill.top, icomPill.right - 30.0f, icomPill.bottom };
             drawText(icomText, icomTextRect, ui::FontRole::Small, rgba(255, 255, 255, 0.95f), ui::HAlign::Leading);
+            if (isMuted) {   // only dictation mutes it, and there is no bar here to unmute it
+                const UiRect words = { icomPill.left, icomPill.top, icomPill.right - 30.0f, icomPill.bottom };
+                clickRegions_.push_back({ words, "icom_pill_mic", [this]() {
+                    network_.setVoiceIntercomMicMuted(false);
+                    shell_->invalidate();
+                } });
+                activeTooltips_.push_back({ words, "Turn the microphone on", "icom_pill_mic" });
+            }
 
             // Interactive stop / dismiss button on pill
             UiRect icomStopBtn = { icomPill.right - 26.0f, icomPill.top + 4.0f, icomPill.right - 6.0f, icomPill.bottom - 4.0f };
@@ -8944,8 +8952,9 @@ void AppUi::onCharInput(char16_t ch) {
             copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {
-        // Dictation brings line breaks with no Enter key held: a new line in the question, never a send
-        const bool dictated = focusedField_ == FocusedField::AiQuestion && shell_->has(ui::Capability::Dictation) && !shell_->isKeyDown(VK_RETURN);
+        // Dictation brings line breaks with no Enter key held: a new line in the question, never a send or a command that runs
+        const bool dictated = (focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::ChatInput || focusedField_ == FocusedField::TerminalInput)
+                              && shell_->has(ui::Capability::Dictation) && !shell_->isKeyDown(VK_RETURN);
         if (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword) {
             if (activeTab_ == ActiveTab::Dashboard) connectFromHomeBar();
             else initiateConnection();
@@ -8960,9 +8969,9 @@ void AppUi::onCharInput(char16_t ch) {
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {
-            sendChatFromInput();
+            if (!dictated) sendChatFromInput();
         } else if (focusedField_ == FocusedField::TerminalInput) {
-            sendTerminalFromInput();
+            if (!dictated) sendTerminalFromInput();
         } else if (focusedField_ == FocusedField::AiMark) {
             focusedField_ = FocusedField::None;
             askTab_ = "ask_pic_done";
@@ -11167,6 +11176,7 @@ AppUi::~AppUi() {
     fleet_.closeAll();
     for (auto& j : askMakingJobs_) if (j.done.valid()) j.done.wait();
     askMakingJobs_.clear();
+    for (auto& r : askOwnReading_) *r.stop = true;
     for (auto& r : askOwnReading_) if (r.done.valid()) r.done.wait();
     askOwnReading_.clear();
 }
@@ -11649,7 +11659,8 @@ void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, f
         return;
     }
     if (placeOpen()) leavePlace();
-    if (panelOpen_ && dropX >= contentWidth() && dropY >= panelTop()) {
+    // The whole panel, its top strip too; while it moves, what is to be seen of it and what it will take
+    if (dropX >= std::min(contentWidth(), besideWidth())) {
         if (!askLocked() && askSet() && !askOver()) {
             const uint32_t key = panelKey();
             askTalk(key).ownSay.clear();

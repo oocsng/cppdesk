@@ -864,6 +864,7 @@ void fixL_CallerNotLetIn() {
         AppUi app(host.id, *host.net, shell, "");
         app.restoreFromTray(NotificationType::ChatMessage);
         app.onText("private");
+        shell.held = { VK_RETURN };
         app.onText("\r");
         TEST_ASSERT(drawK(app).find("|Not sent. Accept the connection first.") != std::string::npos);
     }

@@ -183,6 +183,18 @@ bool tooLong(const AiTurn& turn) {
     return over(turn.question) || over(turn.untrusted);
 }
 
+// Why what goes along is too much. A PDF cannot be made smaller, so the largest one is named.
+std::string tooBigSay(const AiAsk& ask) {
+    const AiFile* largest = nullptr;
+    for (const SentTurn& t : sentTurns(ask))
+        for (const AiFile* f : t.pdfs)
+            if (!largest || f->pdf->size() > largest->pdf->size()) largest = f;
+    if (!largest) return "There are too many pictures or files, or they are too big together, so nothing was sent. Take one away.";
+    const std::vector<AiFile>& now = ask.turns.back().files;
+    const bool inBox = std::any_of(now.begin(), now.end(), [&](const AiFile& f) { return &f == largest; });
+    return largest->name + " is too big to go with the rest, so nothing was sent. " + (inBox ? "Take it away." : "Start a new chat to leave it out.");
+}
+
 bool tooManyPictures(const AiAsk& ask, size_t maxBytes) {
     size_t bytes = 0;
     for (const SentTurn& t : sentTurns(ask)) {
@@ -623,7 +635,7 @@ public:
             u.talk = ask.talk;
             u.done = true;
             u.fail = AiFail::TooLong;
-            u.say = longText ? failText(u.fail, maker) : "There are too many pictures or files, or they are too big together, so nothing was sent. Take one away.";
+            u.say = longText ? failText(u.fail, maker) : detail::tooBigSay(ask);
             updates_.push_back(std::move(u));
             return true;
         }

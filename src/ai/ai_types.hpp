@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -57,6 +58,12 @@ struct AiPoint {
     bool operator==(const AiPoint&) const = default;
 };
 
+namespace detail {
+// Set by a thread that reads a file: true ends the reading, whose result nobody wants any more
+inline thread_local const std::atomic<bool>* readStop = nullptr;
+inline bool readStopped() { return readStop && readStop->load(std::memory_order_relaxed); }
+}
+
 struct AiPicture {
     std::vector<uint8_t> png;   // sent as it is
     int w = 0, h = 0;
@@ -64,7 +71,8 @@ struct AiPicture {
 
 constexpr size_t kMaxOwnPictures = 4;
 constexpr size_t kMaxAttachments = 10;   // pictures and files of a question together
-constexpr size_t kMaxPictureBytes = 16'000'000;   // PNG, of all pictures that go with a question
+constexpr size_t kScreenRoom = 1'600'000;   // the picture of the screen can always be made to fit in this
+constexpr size_t kMaxPictureBytes = 16'000'000 + kScreenRoom;   // of all pictures and PDFs of a question: a PDF of 16 MB and the screen
 constexpr size_t kMaxPictureBytesOfClaudeCode = 7'000'000;   // it reads 10 MB in all, and base64 makes a third more of them
 constexpr size_t maxPictureBytes(Maker maker, Way way) { return maker == Maker::Claude && way == Way::Account ? kMaxPictureBytesOfClaudeCode : kMaxPictureBytes; }
 

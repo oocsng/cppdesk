@@ -305,6 +305,11 @@ void AppUi::sumUpAsk(uint32_t key) {
     askTab_.clear();
 }
 
+// The large picture is open, and what would go with this question is not what it shows
+bool AppUi::askHeld(const AskTalk& t, const AskQueued& q) {
+    return t.picViewOpen && q.screenOn && (t.picDrag || t.shot.hidden.empty() || t.shot.pic.png.empty());
+}
+
 void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     AskTalk& t = askTalk(key);
     if (t.running || t.pendingSend || !aiReady() || askLocked()) return;
@@ -329,6 +334,12 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     const size_t allBytes = ai::maxPictureBytes(ai_->maker(), ai_->way());
     size_t fileBytes = 0;
     for (const AskOwnPic& o : p.own) fileBytes += (o.file.pdf ? o.file.pdf->size() : 0) + o.file.text.size() * 3 / 4;
+    // A question without files of its own takes those of the last one that had some along
+    if (p.own.empty()) {
+        const auto had = std::find_if(t.turns.rbegin(), t.turns.rend(), [](const AskTurn& a) { return !a.own.empty(); });
+        if (had != t.turns.rend())
+            for (const AskOwnPic& o : had->own) fileBytes += (o.file.pdf ? o.file.pdf->size() : 0) + o.file.text.size() * 3 / 4 + o.pic.png.size();
+    }
     const size_t maxBytes = fileBytes < allBytes ? allBytes - fileBytes : allBytes;
     auto finishOrShrink = [&](AskShot readyShot) {
         size_t bytes = readyShot.pic.png.size();
@@ -504,6 +515,10 @@ void AppUi::sendNowFromBox(uint32_t key) {
     t.queueFull = false;
     t.ownSay.clear();
     shell_->invalidate();
+    if (askHeld(t, q)) {   // it goes first, once the large picture is closed
+        t.queue.push_front(std::move(q));
+        return;
+    }
     if (t.pendingSend) {
         AskPending old = std::move(*t.pendingSend);
         t.pendingSend.reset();
@@ -564,17 +579,31 @@ void AppUi::drainQueueToBox(AskTalk& t) {
         if (!combined.empty()) combined += "\n";
         combined += s;
     };
+    std::vector<AskOwnPic> files;
+    const auto take = [&](std::vector<AskOwnPic>& from) {
+        for (AskOwnPic& o : from) files.push_back(std::move(o));
+    };
     if (t.pendingSend && !t.pendingSend->again) {
         add(t.pendingSend->question);
+        take(t.pendingSend->own);
         t.pendingSend.reset();
         cancelAskMaking(t.number, true);
     }
     if (t.sendNow) {
         add(t.sendNow->question);
+        take(t.sendNow->own);
         t.sendNow.reset();
     }
-    for (const AskQueued& q : t.queue) add(q.question);
+    for (AskQueued& q : t.queue) {
+        add(q.question);
+        take(q.own);
+    }
     t.queue.clear();
+    for (AskOwnPic& o : files) {
+        const auto pictures = std::count_if(t.own.begin(), t.own.end(), [](const AskOwnPic& a) { return a.picture(); });
+        if (t.own.size() >= ai::kMaxAttachments || (o.picture() && static_cast<size_t>(pictures) >= ai::kMaxOwnPictures)) t.ownSay = "Add your files again.";
+        else t.own.push_back(std::move(o));
+    }
     t.queueFull = false;
     if (!blank(t.question)) add(t.question);
     if (!combined.empty()) {
@@ -592,6 +621,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         }
         return;
     }
+    t.held = false;
     AskTurn turn;
     if (p.again) {
         if (t.turns.empty() || !t.turns.back().unfinished) return;
@@ -656,6 +686,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         o.file.text = {};
         o.file.pdf.reset();
     }
+    turn.maker = ai_->maker();
     t.turns.push_back(std::move(turn));
     if (t.turns.size() > kMaxAskTurns) t.turns.erase(t.turns.begin());
 
@@ -839,12 +870,18 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
         AskQueued next = std::move(*t.sendNow);
         t.sendNow.reset();
         if (u.fail == ai::AiFail::Stopped) t.say.clear();
-        if (!askLocked() && (at->first == kHelpTalk || !askEnded())) sendQueuedItem(at->first, std::move(next));
+        if (askHeld(t, next)) {
+            t.queue.push_front(std::move(next));
+            t.held = true;
+        } else if (!askLocked() && (at->first == kHelpTalk || !askEnded())) {
+            sendQueuedItem(at->first, std::move(next));
+        }
         return;
     }
     if (u.fail == ai::AiFail::None) {
         // Next queued question goes only after an answer that ended well, while this talk is shown in the open panel
-        if (!t.queue.empty() && panelOpen_ && !askLocked() && at->first == panelKey() && (at->first == kHelpTalk || !askEnded())) {
+        if (t.picViewOpen) t.held = !t.queue.empty();
+        else if (!t.queue.empty() && panelOpen_ && !askLocked() && at->first == panelKey() && (at->first == kHelpTalk || !askEnded())) {
             AskQueued next = std::move(t.queue.front());
             t.queue.pop_front();
             t.queueFull = false;
@@ -893,6 +930,17 @@ void AppUi::askTick() {
     }
     for (uint32_t key : gone) dropTalk(key);
     for (auto& [key, words] : keepWords) askTalk(key).question = std::move(words);
+
+    // What waited for the large picture goes when that is closed
+    if (const auto at = askTalks_.find(panelKey()); at != askTalks_.end()) {
+        AskTalk& shown = at->second;
+        if (shown.held && !shown.picViewOpen && !shown.running && !shown.pendingSend && !shown.queue.empty() && panelOpen_ && aiReady() && !askLocked() && (at->first == kHelpTalk || !ended)) {
+            AskQueued next = std::move(shown.queue.front());
+            shown.queue.pop_front();
+            shown.queueFull = false;
+            sendQueuedItem(at->first, std::move(next));
+        }
+    }
 
     AskTalk* t = panelOpen_ && !askChoosing_ && panelKey() != kHelpTalk && !ended ? sessionTalk() : nullptr;
     const ViewerSessionStats stats = network_.viewerStats();
@@ -1236,7 +1284,13 @@ void AppUi::startOwnRead(AskTalk& t, AskOwnPic slot, bool fromClipboard, std::fu
     const uint32_t no = slot.no;
     t.own.push_back(std::move(slot));
     t.ownTop = static_cast<int>(ai::kMaxAttachments);   // the newest one shows
-    askOwnReading_.push_back({ t.number, no, fromClipboard, std::async(std::launch::async, std::move(read)) });
+    auto stop = std::make_shared<std::atomic<bool>>(false);
+    askOwnReading_.push_back({ t.number, no, fromClipboard, stop, std::async(std::launch::async, [stop, read = std::move(read)] {
+        ai::detail::readStop = stop.get();
+        auto result = read();
+        ai::detail::readStop = nullptr;
+        return result;
+    }) });
     if (snapshotFrozen_) {
         askOwnReading_.back().done.wait();
         askOwnPictureRead();
@@ -1255,7 +1309,7 @@ void AppUi::addOwnPictureFile(uint32_t key, const std::string& path) {
     slot.no = ++askShots_;
     slot.reading = true;
     slot.file = { ai::FileKind::Text, ai::cleanName(path) };   // what it is shows once it has been read
-    const size_t maxPdf = ai_ && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account ? ai::kMaxPictureBytesOfClaudeCode : ai::kMaxPdf;
+    const size_t maxPdf = ai_ && ai_->maker() == ai::Maker::Claude && ai_->way() == ai::Way::Account ? ai::kMaxPictureBytesOfClaudeCode - ai::kScreenRoom : ai::kMaxPdf;
     const uint32_t no = slot.no;
     startOwnRead(t, std::move(slot), false, [path, no, maxPdf] { return readOwnFile(path, no, maxPdf); });
 }
@@ -1293,6 +1347,10 @@ void AppUi::addOwnPictureClipboard(uint32_t key) {
 void AppUi::askOwnPictureRead() {
     for (auto it = askOwnReading_.begin(); it != askOwnReading_.end();) {
         if (!it->done.valid() || it->done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            const bool wanted = std::any_of(askTalks_.begin(), askTalks_.end(), [&](const auto& k) {
+                return k.second.number == it->talk && std::any_of(k.second.own.begin(), k.second.own.end(), [&](const AskOwnPic& o) { return o.no == it->no; });
+            });
+            if (!wanted) *it->stop = true;
             ++it;
             continue;
         }

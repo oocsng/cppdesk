@@ -250,7 +250,13 @@ bool AppUi::askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> tar
             if (!same && ai_->connected(m, w)) removed.push_back(describe(m, w));
         }
     }
-    if (removed.empty()) {
+    // A talk is not tied to who answered it, also after Disconnect: its newest answer says where it has been
+    const bool carried = std::any_of(askTalks_.begin(), askTalks_.end(), [targetMaker](const auto& k) {
+        const auto& turns = k.second.turns;
+        const auto had = std::find_if(turns.rbegin(), turns.rend(), [](const AskTurn& a) { return !a.answer.empty(); });
+        return had != turns.rend() && had->maker != targetMaker;
+    });
+    if (removed.empty() && !carried) {
         go();
         return false;
     }
@@ -262,11 +268,13 @@ bool AppUi::askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> tar
     const char* newName = targetMaker == ai::Maker::OpenAI
         ? "ChatGPT"
         : (targetWay == ai::Way::Account ? "Claude Code" : "Claude");
-    std::string words = std::string("CppDesk uses one AI at a time. When ") + newName + " works, " + oldList +
-                        (removed.size() > 1 ? " are" : " is") + " removed from this PC.";
-    // A talk is not tied to who answered it
-    if (std::any_of(askTalks_.begin(), askTalks_.end(), [](const auto& k) { return !k.second.turns.empty(); }))
-        words += " Your open chat goes to the new AI with your next question. Choose New chat first if you do not want that.";
+    std::string words;
+    if (!removed.empty())
+        words = std::string("CppDesk uses one AI at a time. When ") + newName + " works, " + oldList + (removed.size() > 1 ? " are" : " is") + " removed from this PC.";
+    if (std::any_of(askTalks_.begin(), askTalks_.end(), [](const auto& k) { return !k.second.turns.empty(); })) {
+        if (!words.empty()) words += " ";
+        words += "Your open chat goes to the new AI with your next question. Choose New chat first if you do not want that.";
+    }
     focusedField_ = FocusedField::None;
     aiSwitchAsk_ = AiSwitchAsk{ words, [this, targetMaker, targetWay, act = std::move(go)]() {
         aiReplaceOk_ = { targetMaker, targetWay };

@@ -149,7 +149,7 @@ void testAttachNamesAndLimits() {
     const ai::Attachment a = attach(pdf, "a.bin");
     TEST_ASSERT(a.why.empty() && a.file.kind == ai::FileKind::Pdf && a.file.pdf && *a.file.pdf == pdf && a.file.text.empty());
     pdf.resize(ai::kMaxPdf + 1, ' ');
-    TEST_ASSERT(attach(pdf, "big.pdf").why == "big.pdf is too large. A PDF can be at most 20 MB.");
+    TEST_ASSERT(attach(pdf, "big.pdf").why == "big.pdf is too large. A PDF can be at most 16 MB.");
     TEST_ASSERT(attach(Bytes(pdf.begin(), pdf.begin() + 7'000'001), "code.pdf", ai::kMaxPictureBytesOfClaudeCode).why == "code.pdf is too large. Claude Code takes a PDF of at most 7 MB.");
     TEST_ASSERT(attach(Bytes(ai::kMaxFile + 1, 'a'), "huge.txt").why == "huge.txt is too large. A file can be at most 30 MB.");
 }
@@ -227,7 +227,7 @@ void testAttachSending() {
                 ai::readJson(sent.back().files[1])->at("text").text.size() == 99998 && ai::readJson(sent.back().files[2])->at("text").text == "short");
     // The byte budget counts the PDFs, and there are at most 10 attachments
     ai::AiAsk big = aiQuestion("?");
-    big.turns.back().files = { aiPdf("a.pdf", 8'000'000), aiPdf("b.pdf", 8'000'000) };
+    big.turns.back().files = { aiPdf("a.pdf", 8'800'000), aiPdf("b.pdf", 8'800'000) };
     TEST_ASSERT(!tooManyPictures(big));
     big.turns.back().own = { ownPicture("x") };
     TEST_ASSERT(tooManyPictures(big));
@@ -356,6 +356,8 @@ void testAttachUi() {
     fs::remove_all(dir, ec);
 }
 
+void testDeskpalSafety();   // deskpal_safety_tests.inc
+
 void testDeskpalFiles() {
     testAttachFuzzWrapper();
     testAttachSending();
@@ -366,4 +368,5 @@ void testDeskpalFiles() {
     testAttachText();
     testAttachNamesAndLimits();
     testAttachPictures();
+    testDeskpalSafety();
 }

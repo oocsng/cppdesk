@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <string_view>
+#include <utility>
 
 namespace cppdesk::ai {
 
@@ -49,6 +50,7 @@ bool inflateRaw(const uint8_t* in, size_t n, std::vector<uint8_t>& out, size_t m
         return 0u;
     };
     for (bool last = false; !last;) {
+        if (readStopped()) return false;
         last = bits(1) != 0;
         const unsigned kind = bits(2);
         if (!ok || kind == 3) return false;
@@ -89,7 +91,7 @@ bool inflateRaw(const uint8_t* in, size_t n, std::vector<uint8_t>& out, size_t m
         const Codes lit = codes(lengths.data(), literals), dist = codes(lengths.data() + literals, distances);
         for (;;) {
             const unsigned s = read(lit);
-            if (!ok) return false;
+            if (!ok || readStopped()) return false;
             if (s == 256) break;
             if (s < 256) {
                 if (out.size() == maxOut) return false;
@@ -161,7 +163,8 @@ public:
     std::string read(const std::string& name) {
         const auto it = entries_.find(name);
         if (it == entries_.end()) return no(OfficeFail::Broken);
-        const Entry& e = it->second;
+        Entry& e = it->second;
+        if (std::exchange(e.read, true)) return no(OfficeFail::Broken);   // no real file asks twice, and a list of sheets could ask 2000 times
         if (e.flags & 1) return no(OfficeFail::Password);
         if (e.size > kMaxUnpacked - unpacked_) return no(OfficeFail::TooLarge);
         if (e.size > std::max<size_t>(size_t(e.packed) * kMaxRatio, 64 * 1024)) return no(OfficeFail::TooLarge);   // a small entry may be all blanks
@@ -175,7 +178,7 @@ public:
     OfficeFail fail() const { return fail_; }
 
 private:
-    struct Entry { uint16_t flags = 0, method = 0; uint32_t packed = 0, size = 0; size_t at = 0; };
+    struct Entry { uint16_t flags = 0, method = 0; uint32_t packed = 0, size = 0; size_t at = 0; bool read = false; };
     uint16_t u16(size_t at) const { return static_cast<uint16_t>(file_[at] | file_[at + 1] << 8); }
     uint32_t u32(size_t at) const { return uint32_t(u16(at)) | uint32_t(u16(at + 2)) << 16; }
     std::string no(OfficeFail why) {
@@ -202,7 +205,7 @@ public:
     explicit Xml(std::string_view s) : s_(s) {}
 
     bool next(std::string_view& text, Tag& tag) {
-        for (;;) {
+        while (!detail::readStopped()) {
             const size_t open = s_.find('<', at_);
             if (open == std::string_view::npos) return false;
             text = s_.substr(at_, open - at_);
@@ -227,6 +230,7 @@ public:
             tag.name = colon == std::string_view::npos ? tag.full : tag.full.substr(colon + 1);
             return true;
         }
+        return false;
     }
 
 private:
@@ -271,11 +275,11 @@ void addText(std::string& out, std::string_view raw) {
 }
 
 std::string attribute(std::string_view all, std::string_view name) {
-    for (size_t at = 0; (at = all.find('=', at)) != std::string_view::npos;) {
+    for (size_t at = 0, begin = 0; (at = all.find('=', at)) != std::string_view::npos;) {   // begin: never back over an earlier one
         size_t before = at;
-        while (before > 0 && all[before - 1] == ' ') --before;
+        while (before > begin && all[before - 1] == ' ') --before;
         size_t from = before;
-        while (from > 0 && std::string_view(" \t\r\n").find(all[from - 1]) == std::string_view::npos) --from;
+        while (from > begin && std::string_view(" \t\r\n").find(all[from - 1]) == std::string_view::npos) --from;
         size_t open = at + 1;
         while (open < all.size() && all[open] == ' ') ++open;
         if (open >= all.size() || (all[open] != '"' && all[open] != '\'')) return {};
@@ -286,7 +290,7 @@ std::string attribute(std::string_view all, std::string_view name) {
             addText(out, all.substr(open + 1, close - open - 1));
             return out;
         }
-        at = close + 1;
+        at = begin = close + 1;
     }
     return {};
 }
@@ -387,7 +391,7 @@ std::string excel(Zip& zip, size_t maxBytes) {
         size_t column = 0, next = 0;   // next: the column after the last cell of the row, from 0
         while (out.size() + row.size() <= maxBytes && xml.next(text, tag)) {
             if (tag.name == "row") {
-                if (tag.closes && !row.empty()) out += row + "\n";
+                if (!row.empty()) out += row + "\n";   // also of a row that never closed, or it is made again and again
                 row.clear();
                 next = 0;
             } else if (tag.name == "c" && !tag.closes) {

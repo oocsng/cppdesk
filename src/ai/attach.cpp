@@ -131,7 +131,7 @@ Attachment readAttachment(const std::vector<uint8_t>& bytes, const std::string& 
         if (begins(bytes, "%PDF-")) {
             const size_t most = std::min(maxPdf, kMaxPdf);
             if (bytes.size() > most) return refuse(n + (most < kMaxPdf ? " is too large. Claude Code takes a PDF of at most " + std::to_string(most / 1'000'000) + " MB."
-                                                                       : " is too large. A PDF can be at most 20 MB."));
+                                                                       : " is too large. A PDF can be at most 16 MB."));
             a.file.kind = FileKind::Pdf;
             a.file.pdf = std::make_shared<const std::vector<uint8_t>>(bytes);
             return a;
