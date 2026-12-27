@@ -9381,6 +9381,16 @@ public:
     bool widens = false;   // whether the window can get wider or narrower now
     std::vector<float> widened;
     bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
+    bool stretches = false;   // whether the right edge can be moved step by step now
+    std::vector<float> stretched;
+    std::function<void(float)> onStretch;
+    bool canStretchWindow(float) const override { return stretches; }
+    bool stretchWindow(float dips) override {
+        if (!stretches) return false;
+        stretched.push_back(dips);
+        if (onStretch) onStretch(dips);
+        return true;
+    }
     bool dictate = true, voiceOff = false;                // the system has dictation; switched off for this PC
     ui::Dictation dictation = ui::Dictation::Started;     // what startDictation() gives
     int dictations = 0;                                   // calls of it
@@ -13472,6 +13482,7 @@ void testOsAssignedPorts() {
 #include "deskpal_window_tests.inc"
 #include "ask_ai_claude_code_ui_tests.inc"
 #include "deskpal_tests.inc"
+#include "deskpal_motion_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14368,6 +14379,7 @@ int main(int argc, char** argv) {
         testAskAiPanel(); std::cout << "Ask AI panel tests done\n" << std::flush;
         testDeskpalWindow(); std::cout << "Deskpal window and picture tests done\n" << std::flush;
         testDeskpal(); std::cout << "Deskpal tests done\n" << std::flush;
+        testDeskpalMotion(); std::cout << "Deskpal motion tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;

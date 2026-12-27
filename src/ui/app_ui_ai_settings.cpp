@@ -62,7 +62,7 @@ void AppUi::openAiSettings() {
     if (showFileDrawer_ && drawerTab_ == DrawerTab::Diagnostics) network_.setDiagnosticsActive(false);
     showFileDrawer_ = false;   // it would lie over the page
     switchTab(ActiveTab::Settings);
-    if (panelOpen_ && contentWidth() < 640.0f) closePanel();
+    if (panelOpen_ && besideWidth() < 640.0f) closePanel();
     focusedField_ = FocusedField::None;
     openSettingsPage(SettingsPage::AiHelper);
     shell_->invalidate();

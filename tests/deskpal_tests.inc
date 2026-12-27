@@ -30,7 +30,9 @@ void testDeskpalPlace() {
     // Closing gives the width back. Where the window cannot do it now (it was maximized), it is done when it can.
     b.shell.widens = false;
     b.app->togglePanel();
-    TEST_ASSERT(!b.app->panelOpen() && b.app->contentWidth() == 1280.0f && b.shell.widened.back() == -384.0f);
+    TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
+    b.settle();
+    TEST_ASSERT(b.app->contentWidth() == 1280.0f);
     b.shell.widens = true;
     b.app->onTick();
     const size_t calls = b.shell.widened.size();

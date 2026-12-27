@@ -269,6 +269,12 @@ public:
         }
     }
     bool widenWindow(float dips) override { return w_.hwnd_ && w_.widenWindow(dips); }
+    bool canStretchWindow(float dips) const override { return w_.hwnd_ && w_.widenWindow(dips, true, true); }
+    bool stretchWindow(float dips) override {
+        if (!w_.hwnd_) return false;
+        DwmFlush();   // just after the screen has put a picture together: the new edge is painted before it does so again
+        return w_.widenWindow(dips, true);
+    }
     std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     bool windowMaximized() const override { return w_.hwnd_ && IsZoomed(w_.hwnd_); }
     // Voice typing (Win+H). The registry is only read.
@@ -1250,7 +1256,7 @@ bool CppDeskWindow::setFullscreenWindow(bool on) {
 
 
 
-bool CppDeskWindow::widenWindow(float dips) {
+bool CppDeskWindow::widenWindow(float dips, bool rightEdgeOnly, bool justAsk) {
     // Snapped to a side or a corner. Windows 10 1903 and later say so
     static const auto isArranged = reinterpret_cast<BOOL(WINAPI*)(HWND)>(
         reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged")));
@@ -1265,6 +1271,8 @@ bool CppDeskWindow::widenWindow(float dips) {
     const auto to = ui::widened(WinShell::toRect(seen), WinShell::toRect(mi.rcWork), static_cast<float>(dipToPx(dips, dpi_)),
                                 static_cast<float>(dipToPx(kMinWidthDips, dpi_) - unseen));
     if (!to) return false;
+    if (rightEdgeOnly && (static_cast<int>(to->left) != seen.left || static_cast<int>(to->right - to->left) != seen.right - seen.left + dipToPx(dips, dpi_))) return false;
+    if (justAsk) return true;
     const int x = outer.left + static_cast<int>(to->left) - seen.left, width = static_cast<int>(to->right - to->left) + unseen;
     const auto place = [&](int left, int w) {
         RECT now{};

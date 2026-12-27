@@ -2050,6 +2050,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
         }
         ai_ = std::move(service);
         panelOpen_ = true;
+        panelT_ = 1.0f;
         focusedField_ = name == "deskpal_home" || name == "deskpal_locked" || name == "deskpal_one_ai" ? FocusedField::None : FocusedField::AiQuestion;
         if (name == "deskpal_plan_45" || name == "deskpal_plan_92") {
             planCardOpen_ = true;
@@ -2173,6 +2174,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                                "Check without changing anything: open Services and look for \"Print Spooler\". It should say Running.\n\n"
                                "If it does not, choose Start there. This only starts the service again; documents that were waiting may print twice.";
     panelOpen_ = true;
+    panelT_ = 1.0f;
     focusedField_ = FocusedField::AiQuestion;
     if (name.starts_with("help_")) {
         activeTab_ = ActiveTab::Dashboard;

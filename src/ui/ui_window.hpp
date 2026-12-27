@@ -97,7 +97,8 @@ private:
     bool loadAppIconPixels(std::vector<uint8_t>& bgra, int& width, int& height);
     void onDropFiles(HDROP hDrop);
     bool setFullscreenWindow(bool on);
-    bool widenWindow(float dips);
+    // rightEdgeOnly: false unless exactly the right edge can move by that much; justAsk: nothing is changed
+    bool widenWindow(float dips, bool rightEdgeOnly = false, bool justAsk = false);
     // The title bar is gone: the page starts at the top edge and AppUi says which part of it is what
     bool ownFrame() const { return (GetWindowLongPtrW(hwnd_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION; }   // not in full screen
     void extendPageOverTitleBar(NCCALCSIZE_PARAMS& frame) const;

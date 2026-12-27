@@ -48,9 +48,40 @@ float AppUi::desiredPanelWidth() const {
     return (w >= 320 && w <= 560) ? static_cast<float>(w) : kPanelWDefault;
 }
 
-float AppUi::panelWidth() const { return std::min(desiredPanelWidth(), frameWidth_ * 0.48f); }
+// While the window's edge moves, the panel is as wide as it will be once the window is
+float AppUi::panelWidth() const { return std::min(desiredPanelWidth(), (frameWidth_ + (panelGlides_ ? panelGivenW_ - panelStretched_ : 0.0f)) * 0.48f); }
 
-float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - panelWidth() : frameWidth_; }
+float AppUi::panelShown() const {
+    if (panelGlides_) return panelStretched_ + std::round((panelWidth() - panelGivenW_) * panelT_);   // the second part: its edge was dragged
+    return panelT_ >= 1.0f ? panelWidth() : std::round(panelWidth() * panelT_);
+}
+
+float AppUi::contentWidth() const { return frameWidth_ - panelShown(); }
+
+float AppUi::besideWidth() const { return !panelOpen_ ? frameWidth_ : panelGlides_ ? contentWidth() : frameWidth_ - panelWidth(); }
+
+// Where the window can, its right edge moves with the panel; else the content gives way as it comes
+bool AppUi::stepPanel(float dt) {
+    if (!UiPlatform::stepMotion(panelT_, panelVel_, panelOpen_ ? 1.0f : 0.0f, theme::motion::panel.omega, theme::motion::panel.zeta, dt, 0.002f, reduceMotionActive())) return false;
+    if (!panelGlides_) return true;
+    const float scale = shell_->dpiScale();
+    const float want = panelT_ >= 1.0f ? panelGivenW_ : std::round(panelGivenW_ * panelT_ * scale) / scale;
+    if (const float by = want - panelStretched_; by != 0.0f) {
+        if (shell_->stretchWindow(by)) {
+            panelStretched_ = want;
+            frameWidth_ += by;
+        } else {   // maximized or snapped meanwhile: what it has added is what is given back
+            panelGlides_ = false;
+            panelGivenW_ = panelStretched_;
+            panelWide_ = panelStretched_ > 0.0f;
+            if (!panelOpen_) giveBackPanelWidth();
+            return true;
+        }
+    }
+    if (panelT_ >= 1.0f) panelGlides_ = false;
+    else if (panelT_ <= 0.0f) panelGlides_ = panelWide_ = false;
+    return true;
+}
 
 void AppUi::commitPanelDrag() {
     if (!draggingPanelEdge_) return;
@@ -70,18 +101,28 @@ void AppUi::closePanel() {
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
-    if (panelWide_) {
-        if (shell_->widenWindow(-panelGivenW_)) {
-            panelWide_ = false;
-            panelCloseDeferred_ = false;
-        } else if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
-            panelWide_ = false;   // already at minimum normal width
-            panelCloseDeferred_ = false;
+    if (!panelGlides_ && panelWide_) {   // while it glides, it simply turns around
+        if (panelT_ >= 1.0f && !reduceMotionActive() && shell_->canStretchWindow(-panelGivenW_)) {
+            panelGlides_ = true;
+            panelStretched_ = panelGivenW_;
         } else {
-            panelCloseDeferred_ = true;
+            giveBackPanelWidth();
         }
     }
     shell_->invalidate();
+}
+
+void AppUi::giveBackPanelWidth() {
+    if (!panelWide_) return;
+    if (shell_->widenWindow(-panelGivenW_)) {
+        panelWide_ = false;
+        panelCloseDeferred_ = false;
+    } else if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
+        panelWide_ = false;   // already at minimum normal width
+        panelCloseDeferred_ = false;
+    } else {
+        panelCloseDeferred_ = true;
+    }
 }
 
 // The window gets wider by the panel where it can, so the content keeps its size; else the content gives way
@@ -98,8 +139,14 @@ void AppUi::togglePanel() {
     if (ai_) ai_->readPlanUsage();
     askDownOf_ = 0;   // the box is simply where it belongs
     const float w = desiredPanelWidth();
-    const bool grew = !panelWide_ && (panelWide_ = shell_->widenWindow(w));
-    if (grew) {
+    bool grew = false;
+    if (!panelWide_ && panelT_ == 0.0f && !reduceMotionActive() && shell_->canStretchWindow(w)) {
+        grew = panelWide_ = panelGlides_ = true;
+        panelGivenW_ = std::round(w * shell_->dpiScale()) / shell_->dpiScale();   // whole pixels, so that exactly this comes back
+        panelStretched_ = 0.0f;
+        panelWideW_ = frameWidth_ + panelGivenW_;
+    } else if (!panelWide_ && (panelWide_ = shell_->widenWindow(w))) {
+        grew = true;
         panelWideW_ = frameWidth_;
         panelGivenW_ = w;
     }
@@ -115,7 +162,7 @@ void AppUi::togglePanel() {
 
 // Also from onTick: a maximized or snapped window gives the width back once it is normal again, not when resized narrower
 void AppUi::givePanelWidth() {
-    if (!panelWide_ || panelOpen_) return;
+    if (!panelWide_ || panelOpen_ || panelGlides_) return;
     if (panelCloseDeferred_ && frameWidth_ < panelWideW_ - 1.0f) return;
     if (shell_->widenWindow(-panelGivenW_)) {
         panelWide_ = false;
