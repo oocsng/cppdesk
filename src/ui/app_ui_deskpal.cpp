@@ -449,7 +449,7 @@ void AppUi::drawPanel(const UiRect& r) {
         const std::string sig = std::to_string(shown.number) + (shown.noteOpen ? "n" : "") + std::to_string(static_cast<int>(ai_->maker())) + std::to_string(static_cast<int>(ai_->way()));
         if (panelT_ < 1.0f) {   // coming with the panel, nothing of its own
             askPageSig_.clear();
-            askSoft_.clear();
+            askDownOf_ = 0;
         }
         if (sig != askPageSig_) askPageT_ = askPageSig_.empty() ? 1.0f : 0.0f;
         askPageSig_ = sig;

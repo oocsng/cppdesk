@@ -1700,9 +1700,16 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
             const UiRect r = { view.left, y, view.right, y + full };
             if (!grown) canvas_->pushClip({ view.left, y, view.right, y + h + 2.0f });
             if (fade < 1.0f && !blank(under)) words(under, r, COL_TEXT_PRIMARY, ui::FontRole::Chat);
-            if (fade < 1.0f) canvas_->pushOpacity(fade);
+            const bool fading = fade < 1.0f;
+            if (fading) {   // from the last old line on: painted twice, the lines above would look bold
+                if (!blank(under)) canvas_->pushClip({ r.left, y + std::max(0.0f, high(under, w, ui::FontRole::Chat) - high("Ag", w, ui::FontRole::Chat)), r.right, r.bottom + 2.0f });
+                canvas_->pushOpacity(fade);
+            }
             words(shown, r, COL_TEXT_PRIMARY, ui::FontRole::Chat);
-            if (fade < 1.0f) canvas_->popOpacity();
+            if (fading) {
+                canvas_->popOpacity();
+                if (!blank(under)) canvas_->popClip();
+            }
             if (!grown) canvas_->popClip();
             y += h + 10.0f;
         }
@@ -1715,7 +1722,8 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
         if (writing) {
             // "Looking at ..." comes in, and gives way to the first words
             const bool none = blank(shown);
-            const float in = std::clamp(askEase("think" + id, 1.0f, 0.0f, theme::motion::standard.omega), 0.0f, 1.0f);
+            // not before the bubble is there: they would cross
+            const float in = std::clamp(askEase("think" + id, fly < 0.95f ? 0.0f : 1.0f, 0.0f, theme::motion::standard.omega), 0.0f, 1.0f);
             const float gone = std::clamp(askEase("thought" + id, none ? 0.0f : 1.0f, none ? 0.0f : 1.0f, theme::motion::menu.omega), 0.0f, 1.0f);
             const auto tag = [&]() { drawPointerTag(view.left + 2.0f, answerTop, a.picW > 0 ? "Looking at " + shorten(askName(), 24) : "Answering", 1.0f); };
             if (gone <= 0.0f) {

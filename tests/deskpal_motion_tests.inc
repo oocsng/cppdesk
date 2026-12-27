@@ -345,6 +345,48 @@ size_t opsCount(const std::string& ops, const std::string& part) {
     return n;
 }
 
+void testWhatStripsShowed() {
+    // The panel coming in: what is in it is simply there
+    AskBench a(5920);
+    TEST_ASSERT(a.b.click("sess_deskpal"));
+    a.b.frame();
+    TEST_ASSERT(seenAt(a.b.frame(), "Office's screen").a == 1.0f);
+
+    // "Looking at" waits for the bubble to arrive, so that they do not cross
+    TEST_ASSERT(a.click("field_ask_question"));
+    a.type("Why?");
+    TEST_ASSERT(a.b.click("ask_send"));
+    Drawn tag;
+    for (int i = 0; i < 4; ++i) {
+        tag = seenAt(a.b.frame(), "Looking at");
+        TEST_ASSERT(!tag.found || tag.a == 0.0f);
+    }
+    TEST_ASSERT(seenAt(a.b.settle(), "Looking at").a == 1.0f);
+
+    // While new words fade in, the lines before them are painted once
+    a.ai->say(wordsOf(0, 90));
+    a.b.app->onTick();
+    bool seen = false, twice = false;
+    for (int i = 0; i < 30; ++i) {
+        std::istringstream in(a.b.frame());
+        float clip = -1.0f;
+        bool faded = false, lower = false;
+        int drawn = 0;
+        for (std::string line; std::getline(in, line);) {
+            float l = 0, t = 0, r = 0, b = 0, o = 0;
+            if (std::sscanf(line.c_str(), "pushClip %f %f %f %f", &l, &t, &r, &b) == 4) clip = t;
+            else if (std::sscanf(line.c_str(), "pushOpacity %f", &o) == 1) faded = o < 1.0f;
+            else if (line == "popOpacity") faded = false;
+            else if (line.starts_with("drawText ") && line.find("|w100 ") != std::string::npos && std::sscanf(line.c_str(), "drawText %f %f %f %f", &l, &t, &r, &b) == 4) {
+                ++drawn;
+                if (drawn == 2 && faded) lower = clip > t + 1.0f, seen = true;
+            }
+        }
+        if (drawn == 2 && seen && !lower && i > 6) twice = true;
+    }
+    TEST_ASSERT(seen && !twice);
+}
+
 void testAroundTheBox() {
     AskBench s(5917);
     openAsking(s);
@@ -446,6 +488,7 @@ void testDeskpalMotion() {
     testViewFollowsTheEnd();
     testNamesDoNotFlash();
     testTalkReducedMotion();
+    testWhatStripsShowed();
     testAroundTheBox();
     testChipAndLargeView();
     testNewPageFades();
