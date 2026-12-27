@@ -48,9 +48,27 @@ float AppUi::desiredPanelWidth() const {
     return (w >= 320 && w <= 560) ? static_cast<float>(w) : kPanelWDefault;
 }
 
+// While the window's edge moves, the panel is as wide as it will be once the window is
 float AppUi::panelWidth() const { return std::min(desiredPanelWidth(), frameWidth_ * 0.48f); }
 
-float AppUi::contentWidth() const { return panelOpen_ ? frameWidth_ - panelWidth() : frameWidth_; }
+// The room the panel takes from the content. In a window that got wider for it, that room is there from the first frame
+float AppUi::panelShown() const {
+    if (panelT_ >= 1.0f || (panelWide_ && !panelCloseDeferred_ && (panelOpen_ || panelT_ > 0.0f))) return panelWidth();
+    return std::round(panelWidth() * panelT_);
+}
+
+float AppUi::contentWidth() const { return frameWidth_ - panelShown(); }
+
+float AppUi::besideWidth() const { return panelOpen_ ? frameWidth_ - panelWidth() : frameWidth_; }
+
+// The panel slides in and out. A window that got wider for it gets narrow again once it is out of sight
+bool AppUi::stepPanel(float dt) {
+    const bool moving = UiPlatform::stepMotion(panelT_, panelVel_, panelOpen_ ? 1.0f : 0.0f, theme::motion::panel.omega, theme::motion::panel.zeta, dt, 0.002f, reduceMotionActive());
+    if (panelOpen_ || std::round(panelWidth() * panelT_) > 0.0f || !panelWide_ || panelCloseDeferred_) return moving;
+    const float by = panelGivenW_;
+    if (giveBackPanelWidth()) frameWidth_ -= by;   // this frame already fits the window
+    return true;
+}
 
 void AppUi::commitPanelDrag() {
     if (!draggingPanelEdge_) return;
@@ -70,18 +88,23 @@ void AppUi::closePanel() {
     askMenuT_ = askMenuVel_ = 0.0f;
     askDownOf_ = 0;
     if (had) leavePanel();   // not a box out of sight
-    if (panelWide_) {
-        if (shell_->widenWindow(-panelGivenW_)) {
-            panelWide_ = false;
-            panelCloseDeferred_ = false;
-        } else if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
-            panelWide_ = false;   // already at minimum normal width
-            panelCloseDeferred_ = false;
-        } else {
-            panelCloseDeferred_ = true;
-        }
-    }
     shell_->invalidate();
+}
+
+bool AppUi::giveBackPanelWidth() {
+    if (!panelWide_) return false;
+    if (shell_->widenWindow(-panelGivenW_)) {
+        panelWide_ = false;
+        panelCloseDeferred_ = false;
+        return true;
+    }
+    if (frameWidth_ <= 901.0f && !shell_->windowMaximized()) {
+        panelWide_ = false;   // already at minimum normal width
+        panelCloseDeferred_ = false;
+    } else {
+        panelCloseDeferred_ = true;
+    }
+    return false;
 }
 
 // The window gets wider by the panel where it can, so the content keeps its size; else the content gives way
@@ -115,7 +138,7 @@ void AppUi::togglePanel() {
 
 // Also from onTick: a maximized or snapped window gives the width back once it is normal again, not when resized narrower
 void AppUi::givePanelWidth() {
-    if (!panelWide_ || panelOpen_) return;
+    if (!panelWide_ || panelOpen_ || panelT_ > 0.0f) return;
     if (panelCloseDeferred_ && frameWidth_ < panelWideW_ - 1.0f) return;
     if (shell_->widenWindow(-panelGivenW_)) {
         panelWide_ = false;
@@ -397,7 +420,20 @@ void AppUi::drawPanel(const UiRect& r) {
     } else if (!set) {
         drawAskChoice(area);
     } else {
-        drawAskPage(area);
+        // Another talk, the note editor or another AI: the new page fades in, the old one has gone
+        AskTalk& shown = askTalk(panelKey());
+        const std::string sig = std::to_string(shown.number) + (shown.noteOpen ? "n" : "") + std::to_string(static_cast<int>(ai_->maker())) + std::to_string(static_cast<int>(ai_->way()));
+        if (panelT_ < 1.0f) {   // coming with the panel, nothing of its own
+            askPageSig_.clear();
+            askDownOf_ = 0;
+        }
+        if (sig != askPageSig_) askPageT_ = askPageSig_.empty() ? 1.0f : 0.0f;
+        askPageSig_ = sig;
+        if (askPageT_ < 1.0f) {
+            askPageT_ = std::min(1.0f, askPageT_ + lastDt_ / (reduceMotionActive() ? 0.1f : 0.15f));
+            inlineAnimActive_ = true;
+        }
+        drawFaded(askPageT_, askPageT_ >= 0.5f, [&]() { drawAskPage(area); });
     }
     for (auto it = askImages_.begin(); it != askImages_.end();) {   // what is not on the page any more
         if (!it->second.second) releaseImage(it->second.first);

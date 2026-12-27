@@ -30,7 +30,10 @@ void testDeskpalPlace() {
     // Closing gives the width back. Where the window cannot do it now (it was maximized), it is done when it can.
     b.shell.widens = false;
     b.app->togglePanel();
-    TEST_ASSERT(!b.app->panelOpen() && b.app->contentWidth() == 1280.0f && b.shell.widened.back() == -384.0f);
+    b.settle();
+    TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
+    b.settle();
+    TEST_ASSERT(b.app->contentWidth() == 1280.0f);
     b.shell.widens = true;
     b.app->onTick();
     const size_t calls = b.shell.widened.size();
@@ -1453,6 +1456,7 @@ void testDeskpalBoxDeferredWidth() {
         b.shell.widens = false;
         b.settle();
         b.app->togglePanel();
+        b.settle();
         const size_t atClose = b.shell.widened.size();
         TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
         // User resizes normal window narrower than the widened size (1100)
@@ -1478,6 +1482,7 @@ void testDeskpalBoxDeferredWidth() {
         b.shell.widens = false;
         b.settle();
         b.app->togglePanel();
+        b.settle();
         const size_t atClose = b.shell.widened.size();
         TEST_ASSERT(b.shell.widened.back() == -384.0f);
         b.app->onTick();
@@ -2324,12 +2329,15 @@ void testDeskpalPanelEdgeDrag() {
 
         // Closing after dragging still gives back the exact width that the window gave on open (384, NOT 560!)
         b.app->togglePanel();
+        b.settle();
         TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -384.0f);
 
         // Re-opening now asks for the saved width (560) and closing gives back -560
         b.app->togglePanel();
+        b.settle();
         TEST_ASSERT(b.app->panelOpen() && b.shell.widened.back() == 560.0f);
         b.app->togglePanel();
+        b.settle();
         TEST_ASSERT(!b.app->panelOpen() && b.shell.widened.back() == -560.0f);
     }
 }

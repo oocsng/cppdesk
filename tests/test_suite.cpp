@@ -13473,6 +13473,7 @@ void testOsAssignedPorts() {
 #include "deskpal_window_tests.inc"
 #include "ask_ai_claude_code_ui_tests.inc"
 #include "deskpal_tests.inc"
+#include "deskpal_motion_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -14369,6 +14370,7 @@ int main(int argc, char** argv) {
         testAskAiPanel(); std::cout << "Ask AI panel tests done\n" << std::flush;
         testDeskpalWindow(); std::cout << "Deskpal window and picture tests done\n" << std::flush;
         testDeskpal(); std::cout << "Deskpal tests done\n" << std::flush;
+        testDeskpalMotion(); std::cout << "Deskpal motion tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
