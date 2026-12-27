@@ -356,6 +356,8 @@ void testAttachUi() {
     fs::remove_all(dir, ec);
 }
 
+void testDeskpalSafety();   // deskpal_safety_tests.inc
+
 void testDeskpalFiles() {
     testAttachFuzzWrapper();
     testAttachSending();
@@ -366,4 +368,5 @@ void testDeskpalFiles() {
     testAttachText();
     testAttachNamesAndLimits();
     testAttachPictures();
+    testDeskpalSafety();
 }
