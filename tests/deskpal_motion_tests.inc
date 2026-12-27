@@ -316,6 +316,126 @@ void testTalkReducedMotion() {
     TEST_ASSERT(seenAt(ops, "w100").text.size() >= wordsOf(0, 90).size() && seenAt(ops, "Copy").a == 1.0f && s.b.has("ask_copy_0"));
 }
 
+// The top of the question's box
+float boxTop(const std::string& ops) {
+    float top = -1.0f;
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {
+        float l = 0, t = 0, r = 0, b = 0;
+        if (line.find(" r14.00 ") != std::string::npos && std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f", &l, &t, &r, &b) == 4) top = t;
+    }
+    return top;
+}
+
+// The widest picture drawn inside the panel
+float picWidth(const std::string& ops) {
+    float wide = 0.0f;
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {
+        int id = 0;
+        float l = 0, t = 0, r = 0, b = 0;
+        if (std::sscanf(line.c_str(), "drawImage %d %f %f %f %f", &id, &l, &t, &r, &b) == 5 && l >= 880.0f) wide = std::max(wide, r - l);
+    }
+    return wide;
+}
+
+size_t opsCount(const std::string& ops, const std::string& part) {
+    size_t n = 0;
+    for (size_t at = ops.find(part); at != std::string::npos; at = ops.find(part, at + 1)) ++n;
+    return n;
+}
+
+void testAroundTheBox() {
+    AskBench s(5917);
+    openAsking(s);
+    const float low = boxTop(s.b.settle());
+    s.b.app->onText("This is a question that is long enough to need several lines in the box, so that the box grows by them, and then some more words.");
+    const float first = boxTop(s.b.frame()), grown = boxTop(s.b.settle());
+    TEST_ASSERT(grown < low - 8.0f && first < low && first > grown + 1.0f);   // the box grows smoothly; in the middle, both ways
+    TEST_ASSERT(s.b.click("ask_send"));
+    s.answer("Done.");
+    const float rest = boxTop(s.b.settle());
+    s.b.app->onText("And another question that is long enough to need several lines in the box, so that the box grows by them once more.");
+    const float tall = boxTop(s.b.settle());
+    TEST_ASSERT(tall < rest - 20.0f && s.b.click("ask_send"));
+    std::string ops = s.b.frame();
+    const size_t during = opsCount(ops, "drawLine ");
+    TEST_ASSERT(boxTop(ops) > tall + 1.0f && boxTop(ops) < rest - 1.0f);   // and shrinks
+    TEST_ASSERT(boxTop(s.b.settle()) == rest);
+    TEST_ASSERT(s.b.has("ask_stop") && during >= opsCount(s.b.settle(), "drawLine ") + 3);   // Send goes as Stop comes
+
+    // Queue cards come, go and close the gap
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("Alpha queued\r");
+    s.b.app->onText("Beta queued");
+    s.b.shell.held.insert(VK_RETURN);
+    s.b.app->onText("\r");
+    s.b.shell.held.erase(VK_RETURN);
+    s.b.app->onKey({ VK_RETURN, 0, false, false });
+    Drawn came = seenAt(s.b.frame(), "Beta queued");
+    TEST_ASSERT(came.found && came.a < 1.0f);
+    const float alpha = seenAt(s.b.settle(), "Alpha queued").y;
+    TEST_ASSERT(s.b.click("queue_remove_1"));
+    ops = s.b.frame();
+    const Drawn moving = seenAt(ops, "Alpha queued"), going = seenAt(ops, "Beta queued");
+    TEST_ASSERT(std::abs(moving.y - alpha) < 30.0f && going.found && going.a < 1.0f && !s.b.has("queue_remove_1"));
+    ops = s.b.settle();
+    TEST_ASSERT(seenAt(ops, "Alpha queued").y > alpha + 40.0f && !seenAt(ops, "Beta queued").found);
+
+    // A hint comes softly
+    TEST_ASSERT(s.click("queue_remove_0") && s.click("field_ask_question"));
+    s.b.app->onText(std::string("my key ") + kAskKey);
+    s.b.shell.held.insert(VK_RETURN);
+    s.b.app->onText("\r");
+    s.b.shell.held.erase(VK_RETURN);
+    s.b.app->onKey({ VK_RETURN, 0, false, false });
+    came = seenAt(s.b.frame(), "A key was taken out");
+    TEST_ASSERT(came.found && came.a < 1.0f);
+    TEST_ASSERT(seenAt(s.b.settle(), "A key was taken out").a == 1.0f);
+    motionFrames(s.b);
+    TEST_ASSERT(!s.b.app->wantsAnimationFrame());
+}
+
+void testChipAndLargeView() {
+    AskBench s(5918);
+    openAsking(s);
+    TEST_ASSERT(s.b.has("ask_open_picture") && s.b.click("ask_open_picture"));
+    const float opening = picWidth(s.b.frame()), full = picWidth(s.b.settle());
+    TEST_ASSERT(full > 250.0f && opening > 0.0f && opening < full - 20.0f);   // out of the small picture
+    TEST_ASSERT(s.b.click("ask_pic_done"));
+    const float closing = picWidth(s.b.frame());
+    TEST_ASSERT(closing > 60.0f && closing < full + 1.0f && !s.b.has("ask_pic_canvas"));   // and back into it
+    TEST_ASSERT(picWidth(s.b.settle()) < 60.0f);
+    motionFrames(s.b);
+    TEST_ASSERT(!s.b.app->wantsAnimationFrame());
+
+    TEST_ASSERT(s.b.click("ask_drop_picture"));
+    const std::string ops = s.b.frame();
+    const Drawn gone = seenAt(ops, "Office's screen");
+    TEST_ASSERT(gone.found && gone.a > 0.0f && gone.a < 1.0f && picWidth(ops) == 0.0f);   // the picture itself is gone at once
+    TEST_ASSERT(!seenAt(s.b.settle(), "Office's screen").found);
+}
+
+void testNewPageFades() {
+    AskBench s(5919);
+    openAsking(s);
+    TEST_ASSERT(s.ask("Old question"));
+    s.answer("Old answer.");
+    TEST_ASSERT(s.click("ask_menu") && s.b.click("askm_new"));
+    std::string ops = s.b.frame();
+    const Drawn fresh = seenAt(ops, "How can I help");
+    TEST_ASSERT(fresh.found && fresh.a < 1.0f && !seenAt(ops, "Old question").found);   // the old one goes at once
+    const Drawn there = seenAt(s.b.settle(), "How can I help");
+    TEST_ASSERT(there.a == 1.0f && there.y == fresh.y);   // no movement
+
+    s.ai->chosen.maker = cppdesk::ai::Maker::Claude;
+    const Drawn other = seenAt(s.b.frame(), "How can I help");
+    TEST_ASSERT(other.found && other.a < 1.0f);
+    TEST_ASSERT(seenAt(s.b.settle(), "How can I help").a == 1.0f);
+    motionFrames(s.b);
+    TEST_ASSERT(!s.b.app->wantsAnimationFrame());
+}
+
 void testDeskpalMotion() {
     testPanelSlides();
     testPanelMovesTheWindow();
@@ -326,4 +446,7 @@ void testDeskpalMotion() {
     testViewFollowsTheEnd();
     testNamesDoNotFlash();
     testTalkReducedMotion();
+    testAroundTheBox();
+    testChipAndLargeView();
+    testNewPageFades();
 }

@@ -1282,6 +1282,17 @@ private:
     float                   askAfter_ = 0.0f;            // seconds since the answer was all there
     float                   askShift_ = 0.0f, askShiftVel_ = 0.0f;   // how far the talk is still drawn from where it belongs
     float                   askGreetTop_ = 0.0f, askRowsTop_ = 0.0f, askRowsH_ = 0.0f;   // the greeting, for while it fades
+    // What comes and goes softly. fn draws at a fixed place and keeps what it needs, so that it can fade out when it is no more.
+    // Never a picture: what was taken away is not drawn any more
+    struct AskSoft { std::function<void()> draw; float a = 0.0f, vel = 0.0f; uint32_t frame = 0; };
+    std::map<std::string, AskSoft> askSoft_;
+    float askSoft(const std::string& key, std::function<void()> fn);   // how far it has come
+    void  drawSoftGone();
+    void  drawFaded(float a, bool pressable, const std::function<void()>& fn);
+    uint32_t                askCards_ = 0;
+    UiRect                  askThumb_{}, askPicArea_{};  // the small picture in the chip, and where the large view was
+    std::string             askPageSig_;                 // which page is shown: another one fades in
+    float                   askPageT_ = 1.0f;
     std::function<void()>   askOnTop_;                   // what is on its way over the box
     float drawAskQuestion(const AskTurn& a, const UiRect& view, float y, bool draw, ui::Point* words = nullptr);
     // fn draws; at p < 1 it is faded in and risen so far, and below half of it nothing in it acts
@@ -1336,7 +1347,7 @@ private:
     void openAskPicture();
     void rebuildAskShot(AskTalk& t);
     void refreshAskPicture(AskTalk& t);
-    void drawAskPictureView(AskTalk& t, const UiRect& area);
+    void drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool leaving = false);
     bool askPictureMouse(MouseButtonId btn, bool down, float x, float y);
     bool askPictureMove(float x, float y);
     void askPictureMade();

@@ -444,7 +444,20 @@ void AppUi::drawPanel(const UiRect& r) {
     } else if (!set) {
         drawAskChoice(area);
     } else {
-        drawAskPage(area);
+        // Another talk, the note editor or another AI: the new page fades in, the old one has gone
+        AskTalk& shown = askTalk(panelKey());
+        const std::string sig = std::to_string(shown.number) + (shown.noteOpen ? "n" : "") + std::to_string(static_cast<int>(ai_->maker())) + std::to_string(static_cast<int>(ai_->way()));
+        if (panelT_ < 1.0f) {   // coming with the panel, nothing of its own
+            askPageSig_.clear();
+            askSoft_.clear();
+        }
+        if (sig != askPageSig_) askPageT_ = askPageSig_.empty() ? 1.0f : 0.0f;
+        askPageSig_ = sig;
+        if (askPageT_ < 1.0f) {
+            askPageT_ = std::min(1.0f, askPageT_ + lastDt_ / (reduceMotionActive() ? 0.1f : 0.15f));
+            inlineAnimActive_ = true;
+        }
+        drawFaded(askPageT_, askPageT_ >= 0.5f, [&]() { drawAskPage(area); });
     }
     for (auto it = askImages_.begin(); it != askImages_.end();) {   // what is not on the page any more
         if (!it->second.second) releaseImage(it->second.first);

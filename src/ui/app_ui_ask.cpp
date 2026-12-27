@@ -1511,6 +1511,47 @@ void AppUi::drawRising(float p, const std::function<void()>& fn) {
     }
 }
 
+void AppUi::drawFaded(float a, bool pressable, const std::function<void()>& fn) {
+    if (a >= 1.0f) {
+        fn();
+        return;
+    }
+    const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
+    canvas_->pushOpacity(std::max(0.0f, a));
+    fn();
+    canvas_->popOpacity();
+    if (!pressable) {   // a press must not land on what is only just appearing, or on what is leaving
+        clickRegions_.resize(regions);
+        activeTooltips_.resize(tips);
+    }
+}
+
+float AppUi::askSoft(const std::string& key, std::function<void()> fn) {
+    const auto [it, added] = askSoft_.try_emplace(key);
+    AskSoft& s = it->second;
+    if (added) s.a = askFresh_ ? 1.0f : 0.0f;
+    s.frame = askEaseFrame_;
+    if (UiPlatform::stepMotion(s.a, s.vel, 1.0f, theme::motion::standard.omega, 1.0f, lastDt_, 0.004f, reduceMotionActive())) inlineAnimActive_ = true;
+    s.draw = std::move(fn);
+    drawFaded(s.a, s.a >= 0.5f, s.draw);
+    return std::clamp(s.a, 0.0f, 1.0f);
+}
+
+void AppUi::drawSoftGone() {
+    for (auto it = askSoft_.begin(); it != askSoft_.end();) {
+        AskSoft& s = it->second;
+        if (s.frame != askEaseFrame_) {
+            if (UiPlatform::stepMotion(s.a, s.vel, 0.0f, theme::motion::standard.omega, 1.0f, lastDt_, 0.01f, reduceMotionActive())) inlineAnimActive_ = true;
+            if (s.a <= 0.01f) {
+                it = askSoft_.erase(it);
+                continue;
+            }
+            drawFaded(s.a, false, s.draw);
+        }
+        ++it;
+    }
+}
+
 // The question of a turn from y down: what went along, and its bubble. draw false: only where it ends and where the words start
 float AppUi::drawAskQuestion(const AskTurn& a, const UiRect& view, float y, bool draw, ui::Point* words) {
     const float w = view.width();
@@ -1815,6 +1856,7 @@ void AppUi::drawAskPage(const UiRect& area) {
         askShift_ = askShiftVel_ = 0.0f;
         askRevealOld_ = askRevealNew_ = std::string::npos;
         askAfter_ = 1.0f;
+        askSoft_.clear();
     }
     if (panelField()) {   // the box of this talk, not one that only another has
         if (t.noteOpen) focusedField_ = FocusedField::AiNote;
@@ -1823,6 +1865,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     }
 
     if (t.noteOpen) {
+        askSoft_.clear();   // another page
         const float y = area.top + 4.0f;
         drawText("Session note", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
         drawText(t.summingUp && t.running ? "Writing the note\xE2\x80\xA6" : "Yours to change. It is kept nowhere: copy it when it is done.",
@@ -1878,14 +1921,15 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float most = std::max(line + 16.0f, std::min((area.bottom - panelTop()) / 3.0f, area.height() - 14.0f - aboveH - chipH - ownH - messageH - rowH - 70.0f));
     const float questionH = std::min(most, 16.0f + std::max(line, canvas_->measureTextBlock(t.question + (t.question.ends_with('\n') ? " " : ""), ui::FontRole::Chat, across.width() - 28.0f).y));
     const float boxH = 4.0f + chipH + ownH + messageH + questionH + rowH;
+    const float boxNow = askEase("box", boxH, boxH, theme::motion::scroll.omega, 0.5f);   // it grows and shrinks smoothly
 
     // In the middle until there is a talk (or the large view is open), then at the bottom
     const bool talking = !t.turns.empty() || !t.say.empty() || t.notes || t.speechNote || t.picViewOpen || !t.queue.empty();
     const float rowsH = talking ? 0.0f : drawStartRows(x, rx, 0.0f, area.height() - kGreetingH - aboveH - boxH - 24.0f, true);
     const bool greets = kGreetingH + aboveH + boxH + 8.0f <= area.height();
-    const float groupH = (greets ? kGreetingH : 0.0f) + aboveH + boxH + rowsH + 12.0f;
+    const float groupH = (greets ? kGreetingH : 0.0f) + aboveH + boxNow + rowsH + 12.0f;
     const float groupTop = area.top + std::max(0.0f, std::floor((area.height() - 44.0f - groupH) * 0.5f));
-    const float midTop = std::min(groupTop + (greets ? kGreetingH : 0.0f) + aboveH, bottom - boxH), lowTop = bottom - boxH;
+    const float midTop = std::min(groupTop + (greets ? kGreetingH : 0.0f) + aboveH, bottom - boxNow), lowTop = bottom - boxNow;
     if (askDownOf_ != t.number || reduceMotionActive()) {   // another talk is simply there
         askDownT_ = talking ? 1.0f : 0.0f;
         askDownVel_ = 0.0f;
@@ -1901,39 +1945,49 @@ void AppUi::drawAskPage(const UiRect& area) {
     // The greeting fades away as the box goes down
     const float hello = std::clamp(askEase("hello", talking ? 0.0f : 1.0f, talking ? 0.0f : 1.0f, theme::motion::standard.omega), 0.0f, 1.0f);
     const float top = std::floor(askMidTop_ + (lowTop - askMidTop_) * askDownT_);
-    const UiRect box = { across.left, askDownT_ >= 1.0f ? lowTop : top, across.right, (askDownT_ >= 1.0f ? lowTop : top) + boxH };
+    const UiRect box = { across.left, askDownT_ >= 1.0f ? lowTop : top, across.right, (askDownT_ >= 1.0f ? lowTop : top) + boxNow };
 
     float cy = box.top - aboveH - 2.0f;
+    const float aboveNow = askEase("above", aboveH, aboveH, theme::motion::scroll.omega, 0.5f);
+    // Where one of the things above the box is drawn on its way to y; a new one comes up from the box
+    const auto rise = [&](const std::string& name, float y) {
+        const float off = box.top - y;
+        return box.top - askEase(name, off, off - 24.0f, theme::motion::scroll.omega, 0.5f);
+    };
+    const float picT = std::clamp(askEase("pic", t.picViewOpen ? 1.0f : 0.0f, t.picViewOpen ? 1.0f : 0.0f, theme::motion::panel.omega, 0.002f), 0.0f, 1.0f);
     if (t.notes || t.speechNote) {   // in place of everything but the question
         const bool speech = !t.notes;
         const std::vector<std::string> lines = speech ? std::vector<std::string>{ "Windows turns your speech into text. For that it may send the sound to Microsoft." } : askNotes(key, t);
-        float need = 28.0f + 40.0f;
-        for (const std::string& s : lines) need += high(s) + 10.0f;
-        const float y = std::max(area.top, cy - need);
-        drawText(speech ? "Before you speak" : "Before you send", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
-        const float by = std::min(drawAskNotes(lines, { x, y + 28.0f, rx, cy - 40.0f }), cy - 38.0f);
-        const UiRect ok = { rx - 92.0f, by, rx, by + 32.0f };
-        const std::string okId = speech ? "ask_speech_go" : "ask_ok";
-        std::function<void()> goOn = [this, key, picture = std::find(lines.begin(), lines.end(), kPictureLine) != lines.end()]() {
-            setAiNoteSeen(ai_->maker(), ai_->way());
-            if (picture) changeSettings([](AppSettings& s) { s.aiPictureNoteSeen = true; });
-            sendAsk(key, askTalk(key).again);
-            focusPanel();
-        };
-        if (speech) goOn = [this]() {
-            changeSettings([](AppSettings& s) { s.aiSpeechNoteSeen = true; });
-            panelTalk().speechNote = false;
-            focusPanel();
-            speakDue_ = true;
-        };
-        drawButton(okId, ok, speech ? "Go on" : "OK, send", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f, goOn, ui::FontRole::Small);
-        strokeRoundRect(getWidgetAnimRect(okId, ok), 8.0f, COL_PRIMARY_ACCENT, 1.0f);
-        drawButton(speech ? "ask_speech_later" : "ask_later", { rx - 178.0f, by, rx - 98.0f, by + 32.0f }, "Not now", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
-            panelTalk().notes = panelTalk().speechNote = false;
-            focusPanel();
-        }, ui::FontRole::Small);
+        askSoft("notes", [=, this]() {
+            float need = 28.0f + 40.0f;
+            for (const std::string& s : lines) need += canvas_->measureTextBlock(s, ui::FontRole::Tooltip, rx - x).y + 10.0f;
+            const float y = std::max(area.top, cy - need);
+            drawText(speech ? "Before you speak" : "Before you send", { x, y, rx, y + 20.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+            const float by = std::min(drawAskNotes(lines, { x, y + 28.0f, rx, cy - 40.0f }), cy - 38.0f);
+            const UiRect ok = { rx - 92.0f, by, rx, by + 32.0f };
+            const std::string okId = speech ? "ask_speech_go" : "ask_ok";
+            std::function<void()> goOn = [this, key, picture = std::find(lines.begin(), lines.end(), kPictureLine) != lines.end()]() {
+                setAiNoteSeen(ai_->maker(), ai_->way());
+                if (picture) changeSettings([](AppSettings& s) { s.aiPictureNoteSeen = true; });
+                sendAsk(key, askTalk(key).again);
+                focusPanel();
+            };
+            if (speech) goOn = [this]() {
+                changeSettings([](AppSettings& s) { s.aiSpeechNoteSeen = true; });
+                panelTalk().speechNote = false;
+                focusPanel();
+                speakDue_ = true;
+            };
+            drawButton(okId, ok, speech ? "Go on" : "OK, send", withAlpha(COL_PRIMARY_ACCENT, 0.12f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 8.0f, goOn, ui::FontRole::Small);
+            strokeRoundRect(getWidgetAnimRect(okId, ok), 8.0f, COL_PRIMARY_ACCENT, 1.0f);
+            drawButton(speech ? "ask_speech_later" : "ask_later", { rx - 178.0f, by, rx - 98.0f, by + 32.0f }, "Not now", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 8.0f, [this]() {
+                panelTalk().notes = panelTalk().speechNote = false;
+                focusPanel();
+            }, ui::FontRole::Small);
+        });
     } else if (t.picViewOpen) {
-        drawAskPictureView(t, { x, area.top + 4.0f, rx, std::max(area.top + 60.0f, cy - 8.0f) });
+        askPicArea_ = { x, area.top + 4.0f, rx, std::max(area.top + 60.0f, cy - 8.0f) };
+        drawAskPictureView(t, askPicArea_, picT);
     } else if (talking) {
         if (hello > 0.01f) {
             const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
@@ -1944,8 +1998,8 @@ void AppUi::drawAskPage(const UiRect& area) {
             clickRegions_.resize(regions);   // what is leaving takes no press
             activeTooltips_.resize(tips);
         }
-        const UiRect view = { x, area.top + 4.0f, rx, std::max(area.top + 5.0f, lowTop - aboveH - 10.0f) };   // the box is on its way there
-        canvas_->pushClip({ view.left, view.top, view.right + 14.0f, std::min(view.bottom, cy - 4.0f) });
+        const UiRect view = { x, area.top + 4.0f, rx, std::max(area.top + 5.0f, lowTop - aboveNow - 10.0f) };   // the box is on its way there
+        canvas_->pushClip({ view.left, view.top, view.right + 14.0f, std::min(view.bottom, box.top - aboveNow - 6.0f) });
         drawAskTalk(t, key, view);
         if (t.maxScroll > 0.5f) {
             const float h = std::max(24.0f, view.height() * view.height() / (view.height() + t.maxScroll)), at = view.top + (view.height() - h) * t.scroll / t.maxScroll;
@@ -1961,12 +2015,16 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (queueH > 0.0f) {
         static const char* const kRanks[5] = { "Next in queue", "2nd in queue", "3rd in queue", "4th in queue", "5th in queue" };
         for (size_t i = 0; i < t.queue.size(); ++i) {
-            const UiRect card = { across.left, cy, across.right, cy + qCardH };
-            fillRoundRect(card, 10.0f, COL_BG_CARD);
-            strokeRoundRect(card, 10.0f, COL_BORDER, 1.0f);
+            if (!t.queue[i].no) t.queue[i].no = ++askCards_;
+            const std::string soft = "q" + std::to_string(t.queue[i].no);
+            const float cardTop = rise(soft, cy);
+            const UiRect card = { across.left, cardTop, across.right, cardTop + qCardH };
             t.queue[i].from = ui::Point{ card.left + 12.0f, card.top + 7.0f };
             std::string preview = t.queue[i].question;
             std::replace(preview.begin(), preview.end(), '\n', ' ');
+            askSoft(soft, [=, this]() {
+            fillRoundRect(card, 10.0f, COL_BG_CARD);
+            strokeRoundRect(card, 10.0f, COL_BORDER, 1.0f);
             canvas_->pushClip({ card.left + 12.0f, card.top + 6.0f, card.right - 12.0f, card.top + 28.0f });
             drawText(preview, { card.left + 12.0f, card.top + 6.0f, card.right - 12.0f, card.top + 28.0f }, ui::FontRole::Body, COL_TEXT_PRIMARY);
             canvas_->popClip();
@@ -2003,13 +2061,17 @@ void AppUi::drawAskPage(const UiRect& area) {
             drawButton("queue_now_" + idx, nowR, "Send now", withAlpha(COL_PRIMARY_ACCENT, 0.10f), withAlpha(COL_PRIMARY_ACCENT, 0.18f), COL_TEXT_ACCENT, 6.0f,
                        [this, key, i]() { sendNowFromQueue(key, i); }, ui::FontRole::Small);
             strokeRoundRect(getWidgetAnimRect("queue_now_" + idx, nowR), 6.0f, COL_PRIMARY_ACCENT, 1.0f);
+            });
             cy += qCardH + qGap;
         }
         cy += 4.0f;
     }
     for (const auto& [s, c] : hints) {
         const float h = high(s);
-        drawText(s, { x, cy, rx, cy + h + 2.0f }, ui::FontRole::Tooltip, c, ui::HAlign::Leading, ui::VAlign::Top);
+        const UiRect r = { x, rise("h:" + s, cy), rx, 0.0f };
+        askSoft("h:" + s, [this, text = s, colour = c, at = UiRect{ r.left, r.top, r.right, r.top + h + 2.0f }]() {
+            drawText(text, at, ui::FontRole::Tooltip, colour, ui::HAlign::Leading, ui::VAlign::Top);
+        });
         cy += h + 5.0f;
     }
     if (renew) drawButton("ask_new_picture", { x, cy, x + 104.0f, cy + 26.0f }, "New picture", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
@@ -2019,7 +2081,10 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (focused) fillRoundRect(box.inflate(3.0f, 3.0f), 17.0f, withAlpha(COL_PRIMARY_ACCENT, 0.22f));
     fillRoundRect(box, 14.0f, COL_BG_INPUT_FOCUS);
     strokeRoundRect(box, 14.0f, focused ? COL_BORDER_FOCUS : COL_BORDER_ALT, 1.0f);
-    float y = box.top + 4.0f;
+    const bool sizing = boxNow != boxH;
+    const size_t boxRegions = clickRegions_.size();
+    if (sizing) canvas_->pushClip(box);
+    float y = box.bottom - boxH + 4.0f;
     if (chipH > 0.0f) {
         const AskShot* shot = !t.shot.small.empty() ? &t.shot : (!t.lastShot.small.empty() && t.shot.what != AskWhat::Part ? &t.lastShot : &t.shot);
         const ui::ImageId* small = making ? nullptr : askSmall(*shot);
@@ -2030,23 +2095,28 @@ void AppUi::drawAskPage(const UiRect& area) {
         const std::string name = making ? "Taking the picture\xE2\x80\xA6" : (t.shot.what == AskWhat::Part ? "Part of " : "") + askName() + "'s screen";
         const float tw = std::min(full, std::ceil(canvas_->measureTextWidth(name, ui::FontRole::Small)) + 4.0f);
         const UiRect chip = { left, y + 4.0f, tx + tw + (making ? 10.0f : 30.0f), y + 38.0f };
-        fillRoundRect(chip, 8.0f, COL_BG_SUBTLE);
-        strokeRoundRect(chip, 8.0f, COL_BORDER, 1.0f);
+        const UiRect mini = { left + 6.0f, chip.centerY() - iconH * 0.5f, left + 6.0f + iconW, chip.centerY() + iconH * 0.5f };
+        const UiRect thumb = small ? UiRect{ left + 5.0f, chip.centerY() - ih * 0.5f, left + 5.0f + iw, chip.centerY() + ih * 0.5f } : mini;
+        const float here = askSoft("chip", [this, chip]() {
+            fillRoundRect(chip, 8.0f, COL_BG_SUBTLE);
+            strokeRoundRect(chip, 8.0f, COL_BORDER, 1.0f);
+        });
         if (!making) {
+            askThumb_ = thumb;
             drawButton("ask_open_picture", { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, "", { 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f,
                        [this]() { openAskPicture(); });
         }
-        if (small) {
-            canvas_->drawImage(*small, { left + 5.0f, chip.centerY() - ih * 0.5f, left + 5.0f + iw, chip.centerY() + ih * 0.5f }, 1.0f);
-        } else if (!making) {
-            const UiRect mini = { left + 6.0f, chip.centerY() - iconH * 0.5f, left + 6.0f + iconW, chip.centerY() + iconH * 0.5f };
-            fillRoundRect(mini, 3.0f, COL_BG_MAIN);
-            strokeRoundRect(mini, 3.0f, COL_BORDER_ALT, 1.0f);
-            drawIcon(UiIcon::Monitor, mini.centerX(), mini.centerY(), COL_TEXT_SECONDARY, 0.72f);
-        }
-        canvas_->pushClip({ tx, chip.top, tx + tw, chip.bottom });
-        drawText(name, { tx, chip.top, tx + tw, chip.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-        canvas_->popClip();
+        if (small) canvas_->drawImage(*small, thumb, here);
+        askSoft("chip_name", [=, this, pictured = small != nullptr]() {
+            if (!pictured && !making) {
+                fillRoundRect(mini, 3.0f, COL_BG_MAIN);
+                strokeRoundRect(mini, 3.0f, COL_BORDER_ALT, 1.0f);
+                drawIcon(UiIcon::Monitor, mini.centerX(), mini.centerY(), COL_TEXT_SECONDARY, 0.72f);
+            }
+            canvas_->pushClip({ tx, chip.top, tx + tw, chip.bottom });
+            drawText(name, { tx, chip.top, tx + tw, chip.bottom }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+            canvas_->popClip();
+        });
         if (!making) drawButton("ask_drop_picture", { chip.right - 28.0f, chip.top + 4.0f, chip.right - 4.0f, chip.bottom - 4.0f }, "\xC3\x97", { 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 7.0f, [this]() { askTextOnly(); });
         y += chipH;
     }
@@ -2056,16 +2126,18 @@ void AppUi::drawAskPage(const UiRect& area) {
         for (size_t i = 0; i < t.own.size(); ++i) {
             const AskOwnPic& o = t.own[i];
             if (ox + thumbW > box.right - 8.0f) break;
-            const UiRect r = { ox, y + 6.0f, ox + thumbW, y + 6.0f + thumbH };
-            fillRoundRect(r, 8.0f, COL_BG_SUBTLE);
+            const std::string soft = "own" + std::to_string(o.no);
+            const float at = box.left + askEase(soft + "x", ox - box.left, ox - box.left, theme::motion::scroll.omega, 0.5f);   // closes the gap
+            const UiRect r = { at, y + 6.0f, at + thumbW, y + 6.0f + thumbH };
+            const float here = askSoft(soft, [this, r]() { fillRoundRect(r, 8.0f, COL_BG_SUBTLE); });
             if (o.reading) {
                 drawText("Reading", r, ui::FontRole::Tooltip, COL_TEXT_SECONDARY, ui::HAlign::Center, ui::VAlign::Center);
             } else if (const ui::ImageId* img = askSmallOwn(o)) {
                 const float s = std::min((thumbW - 4.0f) / static_cast<float>(o.smallW), (thumbH - 4.0f) / static_cast<float>(o.smallH));
                 const float iw = static_cast<float>(o.smallW) * s, ih = static_cast<float>(o.smallH) * s;
-                canvas_->drawImage(*img, { r.centerX() - iw * 0.5f, r.centerY() - ih * 0.5f, r.centerX() + iw * 0.5f, r.centerY() + ih * 0.5f }, 1.0f);
+                canvas_->drawImage(*img, { r.centerX() - iw * 0.5f, r.centerY() - ih * 0.5f, r.centerX() + iw * 0.5f, r.centerY() + ih * 0.5f }, here);
             }
-            strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f);
+            drawFaded(here, true, [&]() { strokeRoundRect(r, 8.0f, COL_BORDER, 1.0f); });
             const UiRect xBtn = { r.right - 18.0f, r.top - 4.0f, r.right + 2.0f, r.top + 16.0f };
             drawButton("ask_drop_own_" + std::to_string(i), xBtn, "\xC3\x97", COL_BG_CARD, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 9.0f, [this, key, no = o.no]() {
                 AskTalk& talk = askTalk(key);
@@ -2154,21 +2226,38 @@ void AppUi::drawAskPage(const UiRect& area) {
         drawIcon(UiIcon::Mic, micR.centerX(), micR.centerY(), COL_TEXT_SECONDARY);
         activeTooltips_.push_back({ micR, "Speak", "ask_mic" });
     }
+    const auto arrow = [&](ui::Color c) {
+        canvas_->drawLine(go.centerX(), go.centerY() - 6.0f, go.centerX(), go.centerY() + 6.0f, c, 1.7f);
+        canvas_->drawLine(go.centerX(), go.centerY() - 6.0f, go.centerX() - 5.0f, go.centerY() - 1.0f, c, 1.7f);
+        canvas_->drawLine(go.centerX(), go.centerY() - 6.0f, go.centerX() + 5.0f, go.centerY() - 1.0f, c, 1.7f);
+    };
+    const auto square = [&]() { fillRoundRect({ go.centerX() - 5.0f, go.centerY() - 5.0f, go.centerX() + 5.0f, go.centerY() + 5.0f }, 2.0f, COL_TEXT_ON_ACCENT); };
+    const float stops = std::clamp(askEase("stop", showStop ? 1.0f : 0.0f, showStop ? 1.0f : 0.0f, theme::motion::menu.omega), 0.0f, 1.0f);
     if (showStop) {
         drawButton("ask_stop", go, "", COL_PRIMARY_ACCENT, COL_PRIMARY_ACCENT_HV, COL_TEXT_ON_ACCENT, 9.0f, [this, key]() {
             const AskTalk& talk = askTalk(key);
             if (talk.pendingSend || shell_->nowMs() - talk.sentMs >= 500) stopAsk(key);   // not the second half of a double click on Send
         });
-        fillRoundRect({ go.centerX() - 5.0f, go.centerY() - 5.0f, go.centerX() + 5.0f, go.centerY() + 5.0f }, 2.0f, COL_TEXT_ON_ACCENT);
+        square();
         activeTooltips_.push_back({ go, "Stop", "ask_stop" });
     } else {
         drawButton("ask_send", go, "", canSend ? COL_PRIMARY_ACCENT : COL_SEC_BTN_BG, canSend ? COL_PRIMARY_ACCENT_HV : COL_SEC_BTN_BG, COL_TEXT_ON_ACCENT, 9.0f, [this, key]() { sendTyped(key); });
-        const ui::Color c = canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED;
-        canvas_->drawLine(go.centerX(), go.centerY() - 6.0f, go.centerX(), go.centerY() + 6.0f, c, 1.7f);
-        canvas_->drawLine(go.centerX(), go.centerY() - 6.0f, go.centerX() - 5.0f, go.centerY() - 1.0f, c, 1.7f);
-        canvas_->drawLine(go.centerX(), go.centerY() - 6.0f, go.centerX() + 5.0f, go.centerY() - 1.0f, c, 1.7f);
+        arrow(canSend ? COL_TEXT_ON_ACCENT : COL_TEXT_MUTED);
         activeTooltips_.push_back({ go, "Send", "ask_send" });
     }
+    if (const float other = showStop ? 1.0f - stops : stops; other > 0.004f) {   // the one that goes, over the one that comes
+        canvas_->pushOpacity(other);
+        fillRoundRect(go, 9.0f, COL_PRIMARY_ACCENT);
+        if (showStop) arrow(COL_TEXT_ON_ACCENT); else square();
+        canvas_->popOpacity();
+    }
+    if (sizing) {
+        canvas_->popClip();
+        for (size_t i = boxRegions; i < clickRegions_.size(); ++i) clickRegions_[i].rect.top = std::max(clickRegions_[i].rect.top, box.top);
+    }
+    drawSoftGone();
+    // Back into the small picture it came from, if that is still this one
+    if (!t.picViewOpen && picT > 0.004f && askLargeImage_.valid() && askLargeNo_ == t.shot.no && !t.shot.large.empty()) drawAskPictureView(t, askPicArea_, picT, true);
     if (askOnTop_) askOnTop_();
 }
 
@@ -2363,6 +2452,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                                "If it does not, choose Start there. This only starts the service again; documents that were waiting may print twice.";
     panelOpen_ = true;
     panelT_ = 1.0f;
+    askPageSig_.clear();
     focusedField_ = FocusedField::AiQuestion;
     if (name.starts_with("help_")) {
         activeTab_ = ActiveTab::Dashboard;

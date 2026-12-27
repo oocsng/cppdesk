@@ -81,10 +81,10 @@ void AppUi::openAskPicture() {
     shell_->invalidate();
 }
 
-void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
+void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool leaving) {   // open: 0 the small picture, 1 here
     const float x = area.left, rx = area.right, w = std::max(40.0f, rx - x);
     float y = area.top;
-    drawText(askShotName(t.shot), { x, y, rx, y + 22.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
+    if (!leaving) drawText(askShotName(t.shot), { x, y, rx, y + 22.0f }, ui::FontRole::BodyBold, COL_TEXT_PRIMARY);
     y += 28.0f;
 
     // Measure bottom controls so the picture gets all remaining height without overlapping
@@ -129,10 +129,14 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
         const float iw = std::floor(static_cast<float>(t.shot.largeW) * sc);
         const float ih = std::floor(static_cast<float>(t.shot.largeH) * sc);
         const float il = std::floor(x + (w - iw) * 0.5f);
-        const UiRect img = { il, y, il + iw, y + ih };
-        t.picViewRect = img;
+        UiRect img = { il, y, il + iw, y + ih };
+        if (open < 1.0f) {
+            const auto to = [open](float a, float b) { return a + (b - a) * open; };
+            img = { to(askThumb_.left, img.left), to(askThumb_.top, img.top), to(askThumb_.right, img.right), to(askThumb_.bottom, img.bottom) };
+        }
+        t.picViewRect = leaving ? UiRect{} : img;
         if (askLargeImage_.valid()) canvas_->drawImage(askLargeImage_, img, 1.0f);
-        clickRegions_.push_back({ img, "ask_pic_canvas", []() {}, false });
+        if (!leaving) clickRegions_.push_back({ img, "ask_pic_canvas", []() {}, false });
 
         const UiRect& p = t.shot.part;
         const float pw = std::max(1.0e-6f, p.width()), ph = std::max(1.0e-6f, p.height());
@@ -192,6 +196,7 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area) {
         strokeRoundRect(img, 0.0f, COL_BORDER_ALT, 1.0f);
         y = img.bottom + 10.0f;
     }
+    if (leaving) return;
 
     if (t.picNewConfirm) {
         const std::string warn = "This shows the hidden parts again.";
