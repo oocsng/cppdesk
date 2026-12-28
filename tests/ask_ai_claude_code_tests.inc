@@ -73,6 +73,7 @@ using CodePlay = std::map<std::string, std::string>;
 
 const char* const kCodeAccount = R"({"email":"me@example.com","subscriptionType":"pro","tokenSource":"claude.ai","apiProvider":"firstParty"})";
 const char* const kCodeDone = R"({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"RAW"})";
+const char* const kCodeCredits = "Your plan's limit is reached, so Claude Code now uses paid credits. Nothing was sent yet. Press Send again to go on.";
 const char* const kCodeHeldDone = R"({"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":null,"num_turns":0})";
 
 int playClaudeCode(int argc, char** argv) {
@@ -499,7 +500,9 @@ void testCodeFaults() {
     // After the plan's limit it would go on for money: that is shown before the next question
     TEST_ASSERT(fail({ { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } }) == AiFail::None);
     const size_t before = d.questions();
-    TEST_ASSERT(fail({}) == AiFail::SendAgain && d.questions() == before && d.ai->claudeCode().who.find("paid credits") != std::string::npos && fail({}) == AiFail::None && fail({}) == AiFail::None);
+    const auto stopped = d.ask(aiQuestion("?"));
+    TEST_ASSERT(stopped.fail == AiFail::SendAgain && stopped.say == kCodeCredits && d.questions() == before && d.ai->claudeCode().who.find("paid credits") != std::string::npos);
+    TEST_ASSERT(fail({}) == AiFail::None && fail({ { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } }) == AiFail::None && fail({}) == AiFail::None);   // told once
 }
 
 // The other computer's screen and the earlier talk go as a message that asks nothing
@@ -550,30 +553,35 @@ void testCodeBroken() {
 void testCodeAccount() {
     CodeDesk d;
     TEST_ASSERT(d.turnOn().on);
-    // After a restart, and when it is another account than the one that was shown, nothing is sent before the person saw whose it is
+    // After a restart no account is known: the question goes straight on, and Settings shows whose it was
     d.start(d.ai->choice());
+    TEST_ASSERT(d.ai->claudeCode().who.empty());
     auto u = d.ask(aiQuestion("private"));
-    TEST_ASSERT(u.fail == AiFail::SendAgain && !u.unfinished && u.say.find("me@example.com") != std::string::npos && d.questions() == 1 && d.file("in").find("private") == std::string::npos);
-    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    TEST_ASSERT(u.fail == AiFail::None && d.file("in").find("private") != std::string::npos && d.ai->claudeCode().who.find("me@example.com") != std::string::npos);
+    // Another account than the one known: nothing is sent before the person saw whose it is
+    const auto another = [](const ai::AiUpdate& stop, const char* word) {
+        return stop.fail == AiFail::SendAgain && !stop.unfinished && stop.say.starts_with("Claude Code now uses another account: ") && stop.say.find(word) != std::string::npos &&
+               stop.say.ends_with(". Nothing was sent yet. Press Send again to go on.");
+    };
     for (const auto& [account, key, word] : { std::tuple{ R"({"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"})", "ANTHROPIC_API_KEY", "API key" }, std::tuple{ R"({"apiProvider":"bedrock"})", "none", "bedrock" },
                                               std::tuple{ R"({"email":"other@example.com"})", "none", "other@example.com" } }) {
         d.play({ { "account", account }, { "init", R"({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"claude_code_version":"2.1.354","apiKeySource":")" + std::string(key) + "\"}" } });
         const size_t before = d.questions();
         u = d.ask(aiQuestion("private"));
-        TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find(word) != std::string::npos && d.questions() == before && d.file("in").find("private") == std::string::npos);
+        TEST_ASSERT(another(u, word) && d.questions() == before && d.file("in").find("private") == std::string::npos);
         TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None && d.questions() == before + 1);
     }
-    // Updated and signed in with another account in one step, or updated while CppDesk was closed: the check itself shows nobody anything
+    // Updated and signed in with another account in one step
     const std::string other = R"({"email":"work@example.com","subscriptionType":"team"})";
     d.play({ { "version", "2.1.355" }, { "account", other } });
     u = d.ask(aiQuestion("private"));
-    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && u.say.find("If another address or rules are set in Claude Code,") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.355");
+    TEST_ASSERT(another(u, "work@example.com") && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.355");
     TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    // Updated while CppDesk was closed: nobody is known, so the check leads straight to the question
     d.start(d.ai->choice());
     d.play({ { "version", "2.1.356" }, { "account", other } });
     u = d.ask(aiQuestion("private"));
-    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && d.file("in").find("private") == std::string::npos && d.ai->choice().claudeCode == "2.1.356");
-    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
+    TEST_ASSERT(u.fail == AiFail::None && d.file("in").find("private") != std::string::npos && d.ai->choice().claudeCode == "2.1.356" && d.ai->claudeCode().who.find("work@example.com") != std::string::npos);
 #if !defined(_WIN32)   // on Windows it is gone at once, so there is no such moment to hit
     {   // Stopped while the program with the new account is ending: the person never saw the words, so they are said at the next question
         CodeDesk slow;
@@ -588,20 +596,24 @@ void testCodeAccount() {
         slow.ai->takeUpdates();
         slow.play({ { "account", other } });
         u = slow.ask(aiQuestion("private"));
-        TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("work@example.com") != std::string::npos && slow.file("in").find("private") == std::string::npos);
+        TEST_ASSERT(another(u, "work@example.com") && slow.file("in").find("private") == std::string::npos);
     }
 #endif
     // Credits that the check of an update hears of are shown too, and belong to that account only
     d.play({ { "version", "2.1.357" }, { "account", other }, { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } });
     u = d.ask(aiQuestion("private"));
-    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("paid credits") != std::string::npos && d.file("in").find("private") == std::string::npos);
+    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say == kCodeCredits && d.file("in").find("private") == std::string::npos);
     TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None && d.ai->claudeCode().who.find("paid credits") != std::string::npos);
     d.play({ { "version", "2.1.357" } });
     u = d.ask(aiQuestion("?"));
-    TEST_ASSERT(u.fail == AiFail::SendAgain && u.say.find("paid credits") == std::string::npos && d.ai->claudeCode().who.find("me@example.com") != std::string::npos && d.ai->claudeCode().who.find("paid credits") == std::string::npos);
+    TEST_ASSERT(another(u, "me@example.com") && u.say.find("paid credits") == std::string::npos && d.ai->claudeCode().who.find("me@example.com") != std::string::npos && d.ai->claudeCode().who.find("paid credits") == std::string::npos);
     d.play({ { "version", "2.1.357" }, { "account", other } });
     d.ai->claudeCodeOff();
     TEST_ASSERT(d.turnOn().who.find("paid credits") == std::string::npos);
+    // Account and credits changed together: the account's words, with the credits in them, and one stop only
+    d.play({ { "version", "2.1.358" }, { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } });
+    TEST_ASSERT(another(d.ask(aiQuestion("private")), "me@example.com, with paid credits after its limit") && d.ask(aiQuestion("?")).fail == AiFail::None);
+    d.play({ { "version", "2.1.358" } });
 
     // An update is checked first, with a question that is not the person's
     d.play({ { "version", "2.1.360" } });
@@ -1027,7 +1039,7 @@ void testCodePlanUsageForgetting() {
         TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);
         TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 99.0f; }));
     }
-    // Restart with codeWho_ empty: /usage runs without setting codeWho_; SendAgain still fires; same account keeps, different account clears
+    // Restart with codeWho_ empty: /usage runs without setting codeWho_; the question sets it; same account keeps, different account clears
     {
         CodeDesk d({ { "assistant", kPlanUsageLine } });
         TEST_ASSERT(d.turnOn().on);
@@ -1038,7 +1050,7 @@ void testCodePlanUsageForgetting() {
         TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f; }));
         TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
         TEST_ASSERT(d.ai->claudeCode().who.empty());
-        TEST_ASSERT(d.ask(aiQuestion("private")).fail == AiFail::SendAgain && d.file("in").find("private") == std::string::npos);
+        TEST_ASSERT(d.ask(aiQuestion("private")).fail == AiFail::None);
         TEST_ASSERT(d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f);
 
         d.start(saved);
@@ -1046,7 +1058,7 @@ void testCodePlanUsageForgetting() {
         TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
         TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
         d.play({ { "account", R"({"email":"other@example.com","subscriptionType":"team"})" } });
-        TEST_ASSERT(d.ask(aiQuestion("private")).fail == AiFail::SendAgain && !d.ai->planUsage().has_value());
+        TEST_ASSERT(d.ask(aiQuestion("private")).fail == AiFail::None && !d.ai->planUsage().has_value());
     }
     // Closing CppDesk during reading ends the program and its child
     {

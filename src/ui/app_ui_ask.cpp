@@ -311,6 +311,7 @@ void AppUi::sumUpAsk(uint32_t key) {
     }
     if (!ai_->ask(std::move(ask))) {
         t.say = "Another question is still being answered. Try again in a moment.";
+        t.sayPlain = false;
         return;
     }
     t.running = true;
@@ -753,6 +754,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
     if (!ai_->ask(std::move(ask))) {
         takeBack(t);
         t.say = "Another question is still being answered. Try again in a moment.";
+        t.sayPlain = false;
         return;
     }
     t.running = true;
@@ -877,6 +879,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
         if (u.fail != ai::AiFail::None && !u.unfinished) {
             t.noteOpen = false;
             if (u.fail != ai::AiFail::Stopped) t.say = u.say;
+            t.sayPlain = u.fail == ai::AiFail::SendAgain;
         }
         return;
     }
@@ -930,6 +933,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
     }
     if (u.fail == ai::AiFail::Stopped && !u.unfinished) return;
     t.say = u.say;
+    t.sayPlain = u.fail == ai::AiFail::SendAgain;
     if (u.fail == ai::AiFail::Stopped) return;   // it was read up to here
     t.fix = u.fail == ai::AiFail::Program ? AskFix::Settings : u.fail == ai::AiFail::SignInAgain ? AskFix::SignIn : u.fail == ai::AiFail::PlanLimit ? AskFix::Usage
           : u.fail == ai::AiFail::KeyWrong || u.fail == ai::AiFail::KeyNoRight || u.fail == ai::AiFail::ModelGone || u.fail == ai::AiFail::NotAvailable ? AskFix::Settings : AskFix::None;
@@ -2000,7 +2004,7 @@ void AppUi::drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view) {
     if (!t.say.empty() && (t.turns.empty() || !t.turns.back().unfinished)) {
         if (t.scroll >= kAskToEnd) t.scroll = y - start;   // from its first line on, when it is longer than the view
         const float h = high(t.say, w);
-        words(t.say, { view.left, y, view.right, y + h }, COL_DANGER_TEXT);
+        words(t.say, { view.left, y, view.right, y + h }, t.sayPlain ? COL_TEXT_PRIMARY : COL_DANGER_TEXT);
         y += h + 8.0f;
     }
     if (t.fix != AskFix::None) {
@@ -2891,6 +2895,7 @@ void AppUi::applyAskSnapshot(const std::string& name) {
     } else if (name == "ask_claude_code_again") {
         t.question = question;
         t.say = ai::sendAgainText("your Claude plan (pro), alex@example.com");
+        t.sayPlain = true;
     } else if (name == "ask_notes") {
         t.question = question;
         snapshotPerFrame_ = [](AppUi& a) {

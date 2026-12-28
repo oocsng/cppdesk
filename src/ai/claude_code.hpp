@@ -26,10 +26,11 @@ struct ClaudeCodeRun {
     bool credits = false;          // the plan's limit is near, and questions go on after it for money
 };
 
-// One start of the program. seen: the account the person was shown; checked: the version that passed the check.
+// One start of the program. seen: the account last known, if any; checked: the version that passed the check.
 // Without them it is the check itself, so ask must not hold anything of the person. onBody gets lines for AnswerReader.
 struct ClaudeCodeSeen {
     std::string who, checked;
+    bool tellCredits = false;   // that it goes on for money now: stop so the person hears it first
 };
 ClaudeCodeRun runClaudeCode(const ClaudeCodeSetup& setup, const std::filesystem::path& folder, const AiAsk& ask, const std::string& model,
                             Effort effort, const ClaudeCodeSeen* seen, const std::function<void(std::string_view)>& onBody, const std::atomic<bool>& stop);

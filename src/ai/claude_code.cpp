@@ -755,7 +755,6 @@ struct RunSpec {
     Effort effort = Effort::Low;
     bool disableSlash = true;
     bool shortTimeout = false;     // true: startSeconds for the whole run
-    bool requireKnownWho = true;   // false: allow seen->who empty (fixed /usage start)
     const ClaudeCodeSeen* seen = nullptr;
     std::function<void(const std::string&, const std::optional<Json>&, const std::string&, ClaudeCodeRun&)> onLine;
 };
@@ -871,7 +870,7 @@ ClaudeCodeRun runProgram(const ClaudeCodeSetup& setup, const fs::path& folder, c
                     run.otherVersion = true;
                     return trouble("");
                 }
-                if (spec.seen && (spec.requireKnownWho || !spec.seen->who.empty()) && spec.seen->who != run.who) {
+                if (spec.seen && ((!spec.seen->who.empty() && spec.seen->who != run.who) || spec.seen->tellCredits)) {
                     run.fail = AiFail::SendAgain;
                     return run;
                 }
@@ -943,7 +942,6 @@ ClaudeCodePlanUsage runClaudeCodePlanUsage(const ClaudeCodeSetup& setup, const f
     spec.effort = Effort::Low;
     spec.disableSlash = false;
     spec.shortTimeout = true;
-    spec.requireKnownWho = false;
     spec.seen = &seen;
     spec.onLine = [&](const std::string&, const std::optional<Json>& json, const std::string& type, ClaudeCodeRun&) {
         if (!json) return;

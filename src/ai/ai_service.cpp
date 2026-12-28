@@ -843,6 +843,7 @@ private:
         if (choice_.maker == Maker::Claude) choice_.way = Way::Key;
         codeWho_.clear();
         codeCredits_.clear();
+        creditsUntold_ = false;
         forgetPlanUsage();
     }
     bool hasPendingQuestionOrCheck() const {
@@ -1064,7 +1065,7 @@ private:
         ClaudeCodeSeen seen;
         {
             std::lock_guard<std::mutex> lk(mu_);
-            seen = { codeWho_, choice_.claudeCode };
+            seen = { codeWho_, choice_.claudeCode, creditsUntold_ };
         }
         const auto [pw, ph] = sentPictureSize(ask);
         AnswerReader reader(Maker::Claude, Way::Account, pw, ph);
@@ -1080,7 +1081,7 @@ private:
         return u;
     }
     void nowCredits(const ClaudeCodeRun& run) {   // with mu_ held. The person sees it before the next question goes out
-        if (run.credits && std::exchange(codeCredits_, run.who) != run.who) codeWho_.clear();
+        if (run.credits && std::exchange(codeCredits_, run.who) != run.who) creditsUntold_ = true;
     }
     std::string whoWithCredits(const std::string& who) const { return !who.empty() && who == codeCredits_ ? who + ", with paid credits after its limit" : who; }
 
@@ -1106,6 +1107,7 @@ private:
             if (u.fail == AiFail::None && !job.stop->asked) {
                 choice_.claudeCode = run.version;
                 setCodeWho(run.who);   // Settings shows it now
+                creditsUntold_ = false;
                 choice_.maker = Maker::Claude;
                 choice_.way = Way::Account;
                 takeAway(std::pair(Maker::Claude, Way::Account));
@@ -1193,8 +1195,11 @@ private:
             std::lock_guard<std::mutex> lk(mu_);
             nowCredits(run);
             if (u.fail == AiFail::SendAgain && !job.stop->asked) {   // stopped: tell() drops the words, so the person did not see it
+                u.say = !codeWho_.empty() && codeWho_ != run.who ? sendAgainText(whoWithCredits(run.who)) : kPaidCreditsNow;
                 setCodeWho(run.who);
-                u.say = sendAgainText(whoWithCredits(run.who));
+                creditsUntold_ = false;
+            } else if (run.fail == AiFail::None && codeWho_.empty() && !run.who.empty() && !job.stop->asked) {
+                setCodeWho(run.who);   // Settings shows it now
             }
             readPlan = u.fail == AiFail::None && !job.stop->asked && planUsageWanted_;
         }
@@ -1599,8 +1604,9 @@ private:
     std::deque<Job> jobs_;
     AiChoice choice_;
     One ones_[4];   // the keys, the ChatGPT account, and Claude Code
-    std::string codeWho_;       // whose account Claude Code uses, as the person was shown it since CppDesk was started
+    std::string codeWho_;       // whose account Claude Code uses, as last seen since CppDesk was started; another one stops a question
     std::string codeCredits_;   // the account that goes on for money after its limit
+    bool creditsUntold_ = false;   // the next question stops and says so
     bool planUsageWanted_ = false;
     std::optional<AiPlanUsage> planUsage_;
     std::optional<int64_t> planAt_, planLastTry_;
@@ -1631,7 +1637,7 @@ std::unique_ptr<AiService> makeAiService(std::unique_ptr<HttpsClient> client, Ai
 } // namespace detail
 
 std::string sendAgainText(const std::string& who) {
-    return "Nothing was sent yet. Claude Code uses " + who + ". If another address or rules are set in Claude Code, they hold here too, and others may see your questions. Press Send again if that is right.";
+    return "Claude Code now uses another account: " + who + ". Nothing was sent yet. Press Send again to go on.";
 }
 
 std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::path keys) {

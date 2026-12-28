@@ -1237,6 +1237,7 @@ private:
         int                  dragSend = 0;               // Enter (1) or Ctrl+Enter (2) while a part was dragged: goes when that is let go
         bool                 noDetails = false;          // the other computer does not tell them
         std::string          say;                        // what went wrong last
+        bool                 sayPlain = false;           // it is no fault: not in the colour of one
         AskFix               fix = AskFix::None;         // and what puts it right
         bool                 noteOpen = false;
         std::string          speechSay;                  // why it did not start; gone with the next key or click

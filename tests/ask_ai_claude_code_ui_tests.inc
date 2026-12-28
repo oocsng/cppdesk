@@ -133,10 +133,16 @@ void testCodeAsks() {
         s.ai->say("", true, AiFail::SendAgain);
         ops = s.tick();
         TEST_ASSERT(!s.ai->busy && drawsPart(ops, "Nothing was sent yet") && drawsPart(ops, "why so?"));
+        const auto colour = [](const std::string& drawn, const char* words) {   // of the drawText that has them
+            const size_t at = drawn.find(words), from = drawn.rfind("drawText", at), c = drawn.find(" c", from);
+            return at == std::string::npos ? std::string() : drawn.substr(c, drawn.find(" |", c) - c);
+        };
+        const std::string calm = colour(ops, "Nothing was sent yet");
         TEST_ASSERT(!s.b.has("ask_sign_in") && !s.b.has("ask_usage"));
         TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 2 && s.ai->asked.back().turns.back().question == "why so?");
         s.ai->say("", true, AiFail::Program);
-        s.tick();
+        ops = s.tick();
+        TEST_ASSERT(!calm.empty() && !colour(ops, "Claude Code on this PC cannot be used").empty() && colour(ops, "Claude Code on this PC cannot be used") != calm);   // it is no error
         TEST_ASSERT(s.click("ask_settings") && s.b.app->activeTabForTest() == ActiveTab::Settings && s.ai->did.empty());   // no sign-in is started
     }
 }

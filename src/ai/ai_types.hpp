@@ -97,7 +97,7 @@ struct AiTurn {
 };
 
 // NotAccepted: the maker refuses this request, whatever is in it. TooLong: not sent, the question or its text is over the limit.
-// Program: Claude Code on this PC cannot be used; say has the reason. SendAgain: not sent, the person sees first whose account it uses.
+// Program: Claude Code on this PC cannot be used; say has the reason. SendAgain: not sent, the person hears first that the account changed or goes on for money.
 enum class AiFail : uint8_t { None, KeyWrong, KeyNoRight, NoCredit, SpendLimit, TooFast, PlanLimit, SignInAgain, NotAvailable, ModelGone,
                               Refused, CutOff, NoNetwork, Certificate, Stopped, Broken, NoLibrary, Busy, Proxy, NotAccepted, TooLong, Program, SendAgain };
 

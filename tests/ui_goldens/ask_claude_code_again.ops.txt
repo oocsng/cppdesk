@@ -48,7 +48,7 @@ fillRoundRect 896.00 0.00 897.00 800.00 r0.00 c0.91,0.91,0.92,1.00
 drawText 910.00 7.00 972.00 37.00 Body CC c0.35,0.35,0.36,1.00 |Claude
 strokePath M1247.00,18.00 L1255.00,26.00 M1255.00,18.00 L1247.00,26.00 c0.35,0.35,0.36,1.00 w1.50
 pushClip 920.00 48.00 1270.00 636.85
-drawText 920.00 48.00 1256.00 114.00 Tooltip LT c0.75,0.22,0.20,1.00 |Nothing was sent yet. Claude Code uses your Claude plan (pro), alex@example.com. If another address or rules are set in Claude Code, they hold here too, and others may see your questions. Press Send again if that is right.
+drawText 920.00 48.00 1256.00 98.00 Tooltip LT c0.11,0.11,0.12,1.00 |Claude Code now uses another account: your Claude plan (pro), alex@example.com. Nothing was sent yet. Press Send again to go on.
 popClip
 fillRoundRect 907.00 643.85 1269.00 789.00 r17.00 c0.77,0.33,0.18,0.22
 fillRoundRect 910.00 646.85 1266.00 786.00 r14.00 c1.00,1.00,1.00,1.00
