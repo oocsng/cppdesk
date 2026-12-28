@@ -262,6 +262,30 @@ void testDeskpalMenus() {
     TEST_ASSERT(s.click("ask_menu") || s.b.has("ask_connect"));
 }
 
+// A thing with a check mark under + goes away by the same item, and its words with it
+void testDeskpalPlusOff() {
+    AskBench s(5908);
+    const auto pick = [&](const char* id) { TEST_ASSERT(s.click("ask_plus") && s.click(id)); };
+    TEST_ASSERT(s.click("sess_deskpal"));
+    pick("askm_message");
+    s.type("old words");
+    pick("askm_message");
+    TEST_ASSERT(!s.b.has("field_ask_message"));
+    s.type("Why?");   // the cursor is in the question
+    TEST_ASSERT(s.click("ask_send") && s.ai->asked.size() == 1 && s.ai->asked.back().turns.back().question == "Why?");
+    TEST_ASSERT(s.ai->asked.back().turns.back().untrusted.empty());
+    s.answer("So.");
+    pick("askm_message");
+    TEST_ASSERT(s.b.has("field_ask_message") && !drawsPart(s.tick(), "old words"));
+
+    TEST_ASSERT(s.b.has("ask_drop_picture"));
+    pick("askm_screen");
+    TEST_ASSERT(!s.b.has("ask_drop_picture") && s.ask("And?") && !s.ai->asked.back().turns.back().picture);
+    s.answer("So.");
+    pick("askm_screen");
+    TEST_ASSERT(s.b.has("ask_drop_picture"));
+}
+
 // In the middle before the first question, at the bottom after it; at once with Reduce motion
 void testDeskpalBox() {
     for (const bool reduce : { false, true }) {
@@ -2731,6 +2755,7 @@ void testDeskpal() {
     testDeskpalCheck();
     testDeskpalPlace();
     testDeskpalPicture();
+    testDeskpalPlusOff();
     testDeskpalButtons();
     testDeskpalGreeting();
     testDeskpalTalks();

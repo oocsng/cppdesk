@@ -404,15 +404,20 @@ std::vector<AppUi::MenuEntry> AppUi::askMenuItems() {
         const AskTalk& t = panelTalk();
         if (panelKey() != kHelpTalk) {
             items.push_back({ "askm_part", "Choose a part of the screen", false, [this]() { startChoosing(); } });
-            items.push_back({ "askm_screen", askName() + "'s screen", false, [this]() {
+            // A thing with a check mark goes away by the same item
+            const bool screen = t.screenOn && t.shot.what != AskWhat::Part;
+            items.push_back({ "askm_screen", askName() + "'s screen", false, [this, screen]() {
+                if (screen) return askTextOnly();
                 AskTalk& talk = panelTalk();
                 talk.screenOn = true;
                 if (talk.shot.hidden.empty()) talk.shot = {};
                 shell_->invalidate();
-            }, {}, t.screenOn && t.shot.what != AskWhat::Part });
+            }, {}, screen });
             items.push_back({ "askm_message", "A message from that PC", false, [this]() {
-                panelTalk().messageOpen = true;
-                focusedField_ = FocusedField::AiMessage;
+                AskTalk& talk = panelTalk();
+                talk.messageOpen = !talk.messageOpen;
+                if (!talk.messageOpen) talk.message.clear();   // it does not go along
+                focusedField_ = talk.messageOpen ? FocusedField::AiMessage : FocusedField::AiQuestion;
                 askTab_.clear();
             }, {}, t.messageOpen });
             items.push_back({ "askm_details", "Its system, memory, disk and uptime", false, [this]() { askDetails(!panelTalk().details); }, {}, t.details });
