@@ -187,7 +187,6 @@ void testCodeAgainFits() {
                 TEST_ASSERT(s.ask("And before?"));
                 s.ai->say(longText(), true);
                 draw();
-                TEST_ASSERT(addToAsk(s.b, "screen"));
             }
             TEST_ASSERT(s.ask("why so?"));
             s.ai->say("", true, AiFail::SendAgain);

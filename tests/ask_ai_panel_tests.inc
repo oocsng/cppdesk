@@ -227,7 +227,7 @@ void testAskNoteOnce() {
     s.answer("A.");
     TEST_ASSERT(s.click("ask_menu") && s.click("askm_new") && s.ask("A new talk?"));
     s.answer("B.");
-    TEST_ASSERT(addToAsk(s.b, "screen") && s.ask("With the picture?") && s.ai->asked.back().turns.back().picture);
+    TEST_ASSERT(s.ask("With the picture?") && s.ai->asked.back().turns.back().picture);
     TEST_ASSERT(s.click("field_ask_question"));
     s.type("And one that waits?\r");
     TEST_ASSERT(!s.b.has("ask_ok") && s.b.has("queue_now_0"));
@@ -511,7 +511,7 @@ void testAskKeyboard() {
         s.b.settle();
         TEST_ASSERT(s.b.app->askFocusForTest() == "askm_screen");
     }
-    TEST_ASSERT(picked(s.b) && s.ai->asked.size() == 1);
+    TEST_ASSERT(!s.b.has("ask_drop_picture") && s.ai->asked.size() == 1);   // it was checked: now it is off
     s.click("sess_more");
     TEST_ASSERT(s.click("island_help_btn") && drawsText(s.b.settle(), "Ctrl + Alt + C") && !drawsText(s.b.settle(), "Ctrl + Alt + A"));
 }
@@ -607,7 +607,7 @@ void testAskLongAnswer() {
 // What could be lost, sent twice or sent without being seen
 void testAskKeepsWhatWasWritten() {
     AskBench s(5715);
-    TEST_ASSERT(s.click("sess_deskpal") && addToAsk(s.b, "screen") && s.ask("What is this?"));
+    TEST_ASSERT(s.click("sess_deskpal") && s.ask("What is this?"));
     s.ai->say("It is ");
     s.ai->say("", true, AiFail::NoNetwork, true);
     s.tick();
@@ -670,7 +670,7 @@ void testAskKeepsWhatWasWritten() {
     s.b.app->onKey(KeyEvent{ VK_RETURN, 0, false, false });
 
     // The cross drops the screen picture for this talk
-    TEST_ASSERT(addToAsk(s.b, "screen") && s.click("ask_send"));
+    TEST_ASSERT(s.click("ask_send"));
     s.answer("Yes.");
     TEST_ASSERT(!drawsText(s.b.settle(), "The last picture goes along again.") && s.click("ask_drop_picture"));
     ops = s.b.settle();
@@ -792,7 +792,7 @@ void testAskGuest() {
     TEST_ASSERT(s.click("ai_visit_close"));   // they could use mouse and keyboard; the ones after them cannot
 
     // They connect and the answer comes in the same moment: it is there when they have left. Note and picture are locked too.
-    TEST_ASSERT(addToAsk(s.b, "screen") && s.ask("And now?"));
+    TEST_ASSERT(s.ask("And now?"));
     s.ai->say("A late answer.", true);
     s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD);
     ops = s.tick();
@@ -804,7 +804,7 @@ void testAskGuest() {
     TEST_ASSERT(drawsText(ops, kAskGuest) && !drawsPart(ops, "A late answer.") && !s.b.has("field_ask_note"));
     s.b.app->showGuestForTest("");
     TEST_ASSERT(drawsPart(s.tick(), "A late answer.") && s.b.has("field_ask_note"));
-    TEST_ASSERT(s.click("ask_note_back") && addToAsk(s.b, "screen") && picked(s.b));   // a picture that was not sent yet
+    TEST_ASSERT(s.click("ask_note_back") && picked(s.b));   // a picture that was not sent yet
     s.b.app->showGuestForTest("Someone", PERM_CLIPBOARD);
     TEST_ASSERT(!drawsPart(s.tick(), "'s screen") && !s.b.app->askImageForTest());
     s.b.app->showGuestForTest("");
@@ -1277,7 +1277,7 @@ void testAskWhoAnswers() {
 void testAskPlanLimit() {
     AskBench s(5721);
     usePlan(*s.ai);
-    TEST_ASSERT(s.click("sess_deskpal") && addToAsk(s.b, "screen") && s.ask("What is this?"));
+    TEST_ASSERT(s.click("sess_deskpal") && s.ask("What is this?"));
     s.ai->say("", true, AiFail::PlanLimit);
     std::string ops = s.tick();
     TEST_ASSERT(drawsPart(ops, "A limit of your plan") && drawsText(ops, "What is this?") && picked(s.b) && !s.b.has("ask_settings"));
@@ -1299,9 +1299,7 @@ void testAskSignInAgain() {
         s.b.id.updateSettings(set);
         TEST_ASSERT(s.click("sess_deskpal") && s.ask("First?"));
         s.answer("One.");
-        if (picture) {
-            TEST_ASSERT(addToAsk(s.b, "screen"));
-        } else {
+        if (!picture) {
             TEST_ASSERT(s.click("ask_drop_picture") && addToAsk(s.b, "message"));
             s.type("Error 42");
         }
@@ -1372,7 +1370,7 @@ void testAskPlanFits() {
             for (int f = 0; f < 90; ++f) s.b.app->render(wide, 900.0f, 600.0f, 1.0 / 60.0);
             return wide.serialize();
         };
-        TEST_ASSERT(s.click("sess_deskpal") && addToAsk(s.b, "screen") && s.ask("What is this?"));
+        TEST_ASSERT(s.click("sess_deskpal") && s.ask("What is this?"));
         if (fail == AiFail::SignInAgain) s.ai->chatGpt = {};
         s.ai->say(fail == AiFail::None ? longText() : "", true, fail);
         draw();
