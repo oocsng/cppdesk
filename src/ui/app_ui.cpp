@@ -11276,7 +11276,7 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "deskpal_files", "deskpal_files_dark", "deskpal_files_sent", "deskpal_files_sent_dark", "deskpal_files_narrow", "deskpal_files_narrow_dark",
              "deskpal_large_view", "deskpal_large_view_dark", "deskpal_next_questions", "deskpal_next_questions_dark",
              "deskpal_one_ai", "deskpal_one_ai_dark",
-             "deskpal_point", "deskpal_point_dark", "deskpal_mark_spot", "deskpal_mark_spot_dark",
+             "deskpal_point", "deskpal_point_dark", "deskpal_mark_spot", "deskpal_mark_spot_dark", "deskpal_spot_chip", "deskpal_spot_chip_dark",
              "deskpal_plan_45", "deskpal_plan_45_dark", "deskpal_plan_92", "deskpal_plan_92_dark",
              "deskpal_width_320", "deskpal_width_320_dark", "deskpal_width_560", "deskpal_width_560_dark",
              "deskpal_hidden_side", "deskpal_hidden_side_dark", "deskpal_fullscreen", "deskpal_fullscreen_dark", "deskpal_locked", "deskpal_locked_dark",

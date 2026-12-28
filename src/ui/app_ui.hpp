@@ -1119,6 +1119,7 @@ private:
     struct AskMark {
         UiRect               box{};                      // 0..1 of the WHOLE source picture
         std::string          note;                       // up to 200 bytes
+        uint32_t             on = 0;                     // no of the picture it stood on when it went with a question
     };
     struct AskShot {                                     // a picture that goes, or went, with a question
         AskWhat              what = AskWhat::Text;       // Text: there is none
@@ -1177,6 +1178,7 @@ private:
         uint32_t    no = 0;                              // in its talk, from 1
         std::optional<AskPoint> point;                   // one place named by the AI, on this side only
         std::optional<ai::AiPoint> mark;                 // in pixels of shot.pic; next question only
+        AskShot     back;                                // a marked picture, whole, until it is answered: it returns with the question
         ai::Maker   maker{};                             // who it was sent to
     };
     struct AskPending {                                  // a question waiting for its screen picture to be packed
@@ -1185,6 +1187,7 @@ private:
         bool        keyOut = false;
         std::optional<ui::Point> mouseNorm;
         std::optional<AskMark> mark;
+        AskShot     back;                                // the marked picture, for a question that comes back into the box
         std::vector<AskOwnPic> own;
         std::vector<uint8_t> frameBgra;                  // whole remote frame at send time, for point change check
         int         frameW = 0, frameH = 0;
@@ -1344,6 +1347,8 @@ private:
     void drainQueueToBox(AskTalk& t);
     void finishSendAsk(uint32_t key, AskPending p, AskShot shot);
     void cancelPendingSend(AskTalk& t);
+    void markBack(AskTalk& t, AskShot&& shot, const std::optional<AskMark>& mark);
+    void drawAskSpot(const UiRect& pic, const AskShot& s);
     bool askHasFrame() const;
     void sendTyped(uint32_t key);                        // Send, or Enter in the box
     void speakIntoBox();                                 // the microphone beside Send

@@ -2254,6 +2254,278 @@ void testDeskpalMarkSpot() {
     for (const auto& t : s.ai->asked[1].turns) TEST_ASSERT(!t.mark.has_value());
 }
 
+// A connected session: there the picture for a question is made beside the window, so it can be held
+struct SpotSession : UiSession {
+    FakeAiService* ai;
+    explicit SpotSession(uint64_t instance) : UiSession(instance), ai(giveAi(b)) {
+        ai->setups[0].saved = true;
+        AskBench::sayAll(b);
+        b.settle();
+    }
+    bool click(const std::string& id) {
+        const bool hit = b.click(id);
+        b.settle();
+        return hit;
+    }
+    void type(const std::string& text) {
+        b.app->onText(text);
+        b.settle();
+    }
+};
+
+// A session with the panel, and marking a spot in its large view
+template <class Session>
+struct SpotBench {
+    Session s;
+    explicit SpotBench(uint64_t instance) : s(instance) {}
+    UiRect rect(const char* id) { return s.b.app->regionRect(id).value_or(UiRect{}); }
+    void frame(uint8_t green) {
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 180, green, 40), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+    }
+    void drag(const UiRect& on, float u0, float v0, float u1, float v1) {
+        const float x0 = on.left + u0 * on.width(), y0 = on.top + v0 * on.height(), x1 = on.left + u1 * on.width(), y1 = on.top + v1 * on.height();
+        s.b.app->onMouseButton(MouseButtonId::Left, true, x0, y0);
+        s.b.moveTo(x1, y1);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, x1, y1);
+        s.b.settle();
+    }
+    void mark(float u0, float v0, float u1, float v1, const char* note = "") {
+        TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_mark"));
+        drag(rect("ask_pic_canvas"), u0, v0, u1, v1);
+        if (*note) s.b.app->onText(note);
+        TEST_ASSERT(s.click("ask_pic_done"));
+    }
+    bool marked() { return drawsPart(s.b.settle(), "spot marked"); }
+    bool send(const char* question) {
+        TEST_ASSERT(s.click("field_ask_question"));
+        if (*question) s.type(question);
+        return s.click("ask_send");
+    }
+    bool sent(size_t n) { return fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() >= n; }, 5000) && s.ai->asked.size() == n; }
+    // The last question took the picture it was marked on (green 100, not a newer one) and the spot in its place
+    bool took(float u, uint8_t green = 100) {
+        const ai::AiTurn& t = s.ai->asked.back().turns.back();
+        if (!t.picture || !t.mark) return false;
+        std::string why;
+        std::vector<uint8_t> px;
+        const ai::AiPicture p = ai::readPicture(t.picture->png, 4096, why, &px);
+        return px.size() >= 4 && px[1] == green && std::abs(static_cast<float>(t.mark->x) / static_cast<float>(p.w) - u) < 0.02f;
+    }
+};
+
+// A marked spot is seen at the question, in the sent question and on the waiting card, and it goes on the picture it was marked on
+void testDeskpalSpotShown() {
+    // The boxes drawn inside r by one command; tail: the pen, to pick them
+    const auto inside = [](const std::string& ops, const std::string& command, const UiRect& r, const char* tail = "") {
+        std::vector<UiRect> out;
+        std::istringstream in(ops);
+        for (std::string l; std::getline(in, l);) {
+            UiRect b{};
+            if (!l.starts_with(command + " ") || l.find(tail) == std::string::npos) continue;
+            const char* numbers = l.c_str() + command.size();
+            if (std::sscanf(numbers, command == "drawImage" ? "%*d %f %f %f %f" : "%f %f %f %f", &b.left, &b.top, &b.right, &b.bottom) == 4 &&
+                b.left >= r.left - 0.1f && b.top >= r.top - 0.1f && b.right <= r.right + 0.1f && b.bottom <= r.bottom + 0.1f)
+                out.push_back(b);
+        }
+        return out;
+    };
+    const char* const kSpot = "c0.77,0.33,0.18,1.00 w1.50";
+    const UiRect all{ 0.0f, 0.0f, 4000.0f, 4000.0f };
+    SpotBench<AskBench> m(59501);
+    AskBench& s = m.s;
+    const auto frame = [&](uint8_t green) { m.frame(green); };
+    const auto rect = [&](const char* id) { return m.rect(id); };
+    const auto drag = [&](const UiRect& on, float u0, float v0, float u1, float v1) { m.drag(on, u0, v0, u1, v1); };
+    const auto mark = [&](float u0, float v0, float u1, float v1, const char* note) { m.mark(u0, v0, u1, v1, note); };
+    const auto over = [&](const char* id) {
+        const UiRect r = rect(id);
+        s.b.moveTo(r.centerX(), r.centerY());
+        const std::string ops = s.b.settle();
+        s.b.moveTo(1.0f, 1.0f);
+        s.b.settle();
+        return ops;
+    };
+    // The chip's picture has the outline at (u, v) of it, seen and inside it
+    const auto outlined = [&](float u, float v) {
+        const std::string ops = s.b.settle();
+        const UiRect chip = rect("ask_open_picture");
+        const auto pictures = inside(ops, "drawImage", chip), spots = inside(ops, "strokeRoundRect", chip, kSpot);
+        if (pictures.size() != 1 || spots.size() != 1) return false;
+        const UiRect &p = pictures[0], &m = spots[0];
+        return m.width() >= 5.9f && m.height() >= 4.9f && m.left >= p.left - 0.1f && m.right <= p.right + 0.1f && m.top >= p.top - 0.1f && m.bottom <= p.bottom + 0.1f &&
+               std::abs((m.centerX() - p.left) / p.width() - u) < 0.1f && std::abs((m.centerY() - p.top) / p.height() - v) < 0.12f;
+    };
+    const auto plain = [&] {
+        const std::string ops = s.b.settle();
+        return !drawsPart(ops, "spot marked") && inside(ops, "strokeRoundRect", rect("ask_open_picture"), kSpot).empty();
+    };
+
+    frame(100);
+    TEST_ASSERT(s.click("sess_deskpal") && plain());
+    mark(0.5f, 0.5f, 0.75f, 0.75f, "what is this");
+    TEST_ASSERT(drawsText(s.b.settle(), "Office's screen, spot marked") && outlined(0.625f, 0.625f));
+    TEST_ASSERT(drawsText(over("ask_open_picture"), "Your spot: \"what is this\""));
+    TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_undo") && s.click("ask_pic_done") && plain());
+
+    mark(0.95f, 0.95f, 0.99f, 0.99f, "");   // tiny, in the corner
+    TEST_ASSERT(outlined(0.91f, 0.9f) && drawsText(over("ask_open_picture"), "Your marked spot goes with the question"));
+    TEST_ASSERT(s.click("ask_drop_picture") && s.click("ask_plus") && s.click("askm_screen") && plain());
+
+    // A spot that a hidden box covers does not go along, so nothing says it does
+    mark(0.3f, 0.3f, 0.4f, 0.4f, "");
+    TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_hide"));
+    drag(rect("ask_pic_canvas"), 0.2f, 0.2f, 0.5f, 0.5f);
+    TEST_ASSERT(s.click("ask_pic_done") && plain());
+    TEST_ASSERT(s.click("ask_drop_picture") && s.click("ask_plus") && s.click("askm_screen"));
+
+    // Sent: the picture it was marked on, not the newer one, with the spot's place and words
+    mark(0.5f, 0.5f, 0.75f, 0.75f, "what is this");
+    frame(220);
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("Why?");
+    TEST_ASSERT(s.click("ask_send") && fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 1; }, 3000));
+    if (s.ai->asked.size() != 1) return;
+    const ai::AiTurn& sent = s.ai->asked[0].turns.back();
+    TEST_ASSERT(sent.picture && sent.mark && sent.mark->label == "what is this" && std::abs(sent.mark->x - 400) <= 2 && std::abs(sent.mark->y - 300) <= 2 &&
+                std::abs(sent.mark->w - 200) <= 3 && std::abs(sent.mark->h - 150) <= 3);
+    if (sent.picture) {
+        std::string why;
+        std::vector<uint8_t> px;
+        ai::readPicture(sent.picture->png, 4096, why, &px);
+        TEST_ASSERT(px.size() == 800 * 600 * 4 && px[1] == 100);
+    }
+    std::string ops = s.tick();
+    TEST_ASSERT(!drawsPart(ops, "spot marked") && inside(ops, "strokeRoundRect", all, kSpot).size() == 1);   // in the sent question
+
+    // Waiting: the card shows it too
+    mark(0.1f, 0.1f, 0.4f, 0.4f, "");
+    TEST_ASSERT(s.click("field_ask_question"));
+    s.type("And here?");
+    TEST_ASSERT(s.click("ask_send") && s.b.has("queue_screen_0"));
+    ops = s.b.settle();
+    TEST_ASSERT(inside(ops, "strokeRoundRect", rect("queue_screen_0"), kSpot).size() == 1);
+    TEST_ASSERT(drawsPart(over("queue_screen_0"), "with your marked spot"));
+    s.ai->say("So.", true);
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return s.ai->asked.size() == 2; }, 3000));
+    TEST_ASSERT(s.ai->asked.size() == 2 && s.ai->asked[1].turns.back().mark);
+    s.answer("Done.");
+
+    // A part, and a long name: the words about the spot stay whole, the name is cut
+    TEST_ASSERT(s.click("ask_plus") && s.click("askm_part"));
+    drag(s.b.app->renderedCanvasRectForTest(), 0.2f, 0.2f, 0.6f, 0.6f);
+    TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askMakingForTest(); }, 3000));
+    mark(0.5f, 0.5f, 0.75f, 0.75f, "");
+    TEST_ASSERT(drawsText(s.b.settle(), "Part of Office's screen, spot marked") && outlined(0.625f, 0.625f));
+    s.b.app->renameTabForTest("A very long name of the computer in the back office upstairs");
+    ops = s.b.settle();
+    const size_t tail = ops.find("\xE2\x80\xA6's screen, spot marked\n");
+    TEST_ASSERT(tail != std::string::npos);
+    if (tail != std::string::npos) {
+        const size_t from = ops.rfind('\n', tail) + 1;
+        TEST_ASSERT(ops.substr(from, tail - from).find("|Part of A very") != std::string::npos);
+    }
+}
+
+// A marked spot comes back with the question, on the same picture: after no answer, after Edit, after Stop
+void testDeskpalSpotComesBack() {
+    {   // no answer came
+        SpotBench<AskBench> m(59502);
+        AskBench& s = m.s;
+        m.frame(100);
+        TEST_ASSERT(s.click("sess_deskpal"));
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f, "what is this");
+        m.frame(220);
+        TEST_ASSERT(m.send("Why?") && m.sent(1) && !m.marked());
+        s.ai->say("", true, AiFail::SendAgain);
+        s.tick();
+        TEST_ASSERT(m.marked());
+        TEST_ASSERT(s.click("ask_open_picture") && s.b.has("field_ask_mark") && drawsPart(s.b.settle(), "what is this") && s.click("ask_pic_undo") && !s.b.has("field_ask_mark") && s.click("ask_pic_done") && !m.marked());
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f, "again");
+        TEST_ASSERT(m.send("") && m.sent(2) && m.took(0.5f, 220));   // taken off with Undo: that one was a new picture
+        s.ai->say("", true, AiFail::NoNetwork);
+        s.tick();
+        TEST_ASSERT(m.marked() && m.send("") && m.sent(3) && m.took(0.5f, 220));
+        s.answer("So.");
+        TEST_ASSERT(!m.marked());
+
+        // Taken away with x while it waited for the answer: it stays away
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f);
+        TEST_ASSERT(m.send("Gone?") && m.sent(4) && s.click("ask_drop_picture"));
+        s.ai->say("", true, AiFail::NoNetwork);
+        s.tick();
+        TEST_ASSERT(!m.marked() && !s.b.has("ask_drop_picture"));
+    }
+    {   // with a hidden part the picture never leaves the box: Edit puts the spot back onto it
+        SpotBench<AskBench> m(59505);
+        AskBench& s = m.s;
+        m.frame(100);
+        TEST_ASSERT(s.click("sess_deskpal") && s.click("ask_open_picture"));
+        m.drag(m.rect("ask_pic_canvas"), 0.05f, 0.05f, 0.2f, 0.2f);
+        TEST_ASSERT(s.click("ask_pic_done") && m.send("First?") && m.sent(1));
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f);
+        TEST_ASSERT(m.send("Marked?") && !m.marked() && s.click("queue_edit_0") && m.marked());
+    }
+    {   // Edit on the waiting card
+        SpotBench<AskBench> m(59503);
+        AskBench& s = m.s;
+        m.frame(100);
+        TEST_ASSERT(s.click("sess_deskpal") && m.send("First?") && m.sent(1));
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f, "what is this");
+        TEST_ASSERT(m.send("Marked?") && !m.marked() && s.click("queue_edit_0") && m.marked());
+        TEST_ASSERT(s.click("ask_open_picture") && s.b.has("field_ask_mark") && drawsPart(s.b.settle(), "what is this") && s.click("ask_pic_done"));
+        // Another spot was marked in the meantime: that one stays
+        TEST_ASSERT(m.send(""));
+        m.mark(0.1f, 0.1f, 0.3f, 0.3f, "mine");
+        TEST_ASSERT(s.click("queue_edit_0") && m.marked());
+        m.frame(220);
+        s.answer("So.");
+        TEST_ASSERT(m.send("") && m.sent(2) && s.ai->asked.back().turns.back().mark && s.ai->asked.back().turns.back().mark->label == "mine");
+        // Another picture was chosen in the meantime: that one stays
+        s.answer("And.");
+        TEST_ASSERT(m.send("Third?") && m.sent(3));
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f);
+        TEST_ASSERT(m.send("Again?") && s.click("ask_open_picture") && s.click("ask_pic_done") && s.click("queue_edit_0") && !m.marked());
+    }
+    {   // Stop while the picture is made smaller to fit beside large files
+        SpotBench<SpotSession> m(59504);
+        SpotSession& s = m.s;
+        s.ai->codeOffered = true;
+        s.ai->chosen.maker = ai::Maker::Claude;
+        s.ai->chosen.way = ai::Way::Account;
+        s.ai->chosen.claudeCode = "2.1.354";
+        m.frame(100);
+        TEST_ASSERT(s.click("sess_deskpal"));
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "cppdesk_spot_59504";
+        std::filesystem::create_directories(dir);
+        std::vector<std::string> files;
+        for (int k = 0; k < 2; ++k) {
+            std::vector<uint8_t> noisy(1568u * 1200u * 4u);
+            std::mt19937 rng(100u + static_cast<uint32_t>(k));
+            for (uint8_t& v : noisy) v = static_cast<uint8_t>(rng());
+            const ai::AiPicture p = ai::makePicture(noisy.data(), 1568, 1200, { 0.0f, 0.0f, 1.0f, 1.0f }, 1568);
+            const std::filesystem::path fp = dir / ("big_" + std::to_string(k) + ".png");
+            std::ofstream(fp, std::ios::binary).write(reinterpret_cast<const char*>(p.png.data()), static_cast<std::streamsize>(p.png.size()));
+            files.push_back(fp.string());
+        }
+        s.b.app->onFilesDropped(files, 1100.0f, 400.0f);
+        TEST_ASSERT(fixHWait([&] { s.b.app->onTick(); return !s.b.app->askOwnReadingForTest(); }, 5000));
+        s.b.settle();
+        m.mark(0.5f, 0.5f, 0.75f, 0.75f, "what is this");
+        std::atomic<bool> go{ false };
+        s.b.app->setAskMakingHookForTest([&go] { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
+        TEST_ASSERT(m.send("Stopped?") && s.b.app->askMakingForTest() && !m.marked() && s.click("ask_stop") && m.marked());
+        go = true;
+        s.b.app->setAskMakingHookForTest({});
+        TEST_ASSERT(s.click("ask_open_picture") && s.b.has("field_ask_mark") && s.click("ask_pic_done"));
+        m.frame(220);
+        TEST_ASSERT(m.send("") && m.sent(1) && s.ai->asked.back().turns.back().question == "Stopped?" && m.took(0.5f));
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 // Box 4: dragging the panel's edge (320..560, <=48% window, settings persistence & validation, keyboard +/-16, window width return)
 void testDeskpalPanelEdgeDrag() {
     // 1. Settings persistence and broken values (-1, 0, 99999, text, missing) fall back to 384
@@ -2785,6 +3057,8 @@ void testDeskpal() {
     testDeskpalSendPackingNeverLost();
     testDeskpalPointOverlay();
     testDeskpalMarkSpot();
+    testDeskpalSpotShown();
+    testDeskpalSpotComesBack();
     testDeskpalPanelEdgeDrag();
     testDeskpalPlanRing();
     testDeskpalDictationGate();

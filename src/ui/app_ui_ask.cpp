@@ -63,6 +63,14 @@ bool putBack(std::string& box, std::string old, size_t maxLen) {
     return old.size() > maxLen;
 }
 
+// Under a hidden box altogether: the spot does not go along
+bool spotHidden(const UiRect& spot, const std::vector<UiRect>& hidden) {
+    const float l = std::min(spot.left, spot.right), r = std::max(spot.left, spot.right), t = std::min(spot.top, spot.bottom), b = std::max(spot.top, spot.bottom);
+    return std::any_of(hidden.begin(), hidden.end(), [&](const UiRect& h) {
+        return std::min(h.left, h.right) <= l && std::max(h.left, h.right) >= r && std::min(h.top, h.bottom) <= t && std::max(h.top, h.bottom) >= b;
+    });
+}
+
 bool takeKeysOut(std::string& s) {
     std::string clean = withoutKeys(s);
     if (clean == s) return false;
@@ -240,6 +248,20 @@ void AppUi::cancelPendingSend(AskTalk& t) {
         t.detailsText = std::move(p.details);
     }
     giveBackFiles(t, p.own);
+    markBack(t, std::move(p.back), p.mark);
+}
+
+// A marked spot comes back to the box on the picture it was marked on. What was chosen there since stays.
+void AppUi::markBack(AskTalk& t, AskShot&& shot, const std::optional<AskMark>& mark) {
+    if (!mark || !t.screenOn || t.shot.mark) return;
+    if (!shot.pic.png.empty()) {
+        if (t.shot.what != AskWhat::Text) return;
+        t.shot = std::move(shot);
+    } else if (t.shot.no != mark->on) {   // with hidden parts the picture never left the box
+        return;
+    }
+    t.shot.mark = mark;
+    t.picUndoMark.push_back(true);
 }
 
 void AppUi::sendAsk(uint32_t key, bool again) {
@@ -276,6 +298,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     if (t.details) q.detailsText = t.detailsText;
     q.screenOn = key != kHelpTalk && t.screenOn;
     q.mark = std::exchange(t.shot.mark, std::nullopt);
+    if (q.mark) q.mark->on = t.shot.no;
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
     const bool c = q.mark && takeKeysOut(q.mark->note);
     if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
@@ -414,7 +437,9 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
             p.frameW = q.shot.sourceW;
             p.frameH = q.shot.sourceH;
         }
-        finishOrShrink(q.shot.forTurn());
+        AskShot ready = q.shot.forTurn();
+        if (p.mark) p.back = std::move(q.shot);
+        finishOrShrink(std::move(ready));
         return;
     }
     if (t.shot.hidden.empty()) t.shot = {};
@@ -482,6 +507,7 @@ void AppUi::enqueueAsk(uint32_t key) {
     q.detailsText = std::exchange(t.detailsText, {});
     q.screenOn = key != kHelpTalk && t.screenOn;
     q.mark = std::exchange(t.shot.mark, std::nullopt);
+    if (q.mark) q.mark->on = t.shot.no;
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
     if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
@@ -551,6 +577,7 @@ void AppUi::sendNowFromBox(uint32_t key) {
     q.detailsText = std::exchange(t.detailsText, {});
     q.screenOn = key != kHelpTalk && t.screenOn;
     q.mark = std::exchange(t.shot.mark, std::nullopt);
+    if (q.mark) q.mark->on = t.shot.no;
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
     if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
     q.own = std::exchange(t.own, {});
@@ -588,7 +615,7 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
     if (blank(t.question)) {
         t.question = std::move(q.question);
         if (key != kHelpTalk) t.screenOn = q.screenOn;
-        if (q.shot.what == AskWhat::Part && t.shot.hidden.empty()) t.shot = std::move(q.shot);
+        if (q.shot.what == AskWhat::Part && t.shot.hidden.empty() && (!q.mark || t.shot.what == AskWhat::Text)) t.shot = std::move(q.shot);
     } else if (putBack(t.question, std::move(q.question), kMaxQuestion)) {
         t.joinCut = true;
     }
@@ -603,6 +630,7 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
         else if (o.picture() && static_cast<size_t>(std::count_if(t.own.begin(), t.own.end(), [](const AskOwnPic& a) { return a.picture(); })) >= ai::kMaxOwnPictures) t.ownSay = "At most 4 pictures.";
         else t.own.push_back(std::move(o));
     }
+    markBack(t, std::move(q.shot), q.mark);
     focusPanel();
     shell_->invalidate();
 }
@@ -686,13 +714,8 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         if (!turn.shot.pic.png.empty() && p.mark) {
             const UiRect m = { std::min(p.mark->box.left, p.mark->box.right), std::min(p.mark->box.top, p.mark->box.bottom),
                                std::max(p.mark->box.left, p.mark->box.right), std::max(p.mark->box.top, p.mark->box.bottom) };
-            // A hidden box wins where both lie: omit mark if wholly covered by a hidden box
-            const bool whollyHidden = std::any_of(turn.shot.hidden.begin(), turn.shot.hidden.end(), [&](const UiRect& hb) {
-                const float hl = std::min(hb.left, hb.right), hr = std::max(hb.left, hb.right);
-                const float ht = std::min(hb.top, hb.bottom), hbot = std::max(hb.top, hb.bottom);
-                return hl <= m.left && hr >= m.right && ht <= m.top && hbot >= m.bottom;
-            });
-            if (!whollyHidden) {
+            // A hidden box wins where both lie
+            if (!spotHidden(m, turn.shot.hidden)) {
                 const float pw = std::max(1.0e-6f, turn.shot.part.right - turn.shot.part.left);
                 const float ph = std::max(1.0e-6f, turn.shot.part.bottom - turn.shot.part.top);
                 const float u0 = std::clamp((m.left - turn.shot.part.left) / pw, 0.0f, 1.0f);
@@ -707,12 +730,17 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
                     std::string note = p.mark->note;
                     takeKeysOut(note);
                     turn.mark = ai::AiPoint{ x0, y0, x1 - x0, y1 - y0, ai::cleanText(note, 200) };
+                    turn.shot.mark = p.mark;   // to be seen on its small picture
+                    turn.back = std::move(p.back);
                 }
             }
         }
     }
     turn.no = ++t.asked;
-    for (AskTurn& old : t.turns) old.mark.reset();   // a marked spot goes with the next question only
+    for (AskTurn& old : t.turns) {   // a marked spot goes with the next question only
+        old.mark.reset();
+        old.back = {};
+    }
     if (!turn.shot.pic.png.empty()) for (AskTurn& old : t.turns) old.shot.pic = {};   // only the newest picture goes again; the small one stays to be seen
     // Only the newest own pictures and files go again; what their chips show stays
     if (!turn.own.empty()) for (AskTurn& old : t.turns) for (AskOwnPic& o : old.own) {
@@ -832,7 +860,11 @@ void AppUi::takeBack(AskTalk& t) {
     t.question = std::move(last.question);
     t.message = std::move(last.message);
     t.messageOpen = !t.message.empty();
-    if (last.shot.what == AskWhat::Part) t.shot = std::move(last.shot);
+    markBack(t, std::move(last.back), last.shot.mark);
+    if (last.shot.what == AskWhat::Part && t.shot.what == AskWhat::Text) {
+        t.shot = std::move(last.shot);
+        t.shot.mark.reset();
+    }
     t.own = std::move(last.own);
     if (!last.details.empty()) {
         t.details = true;
@@ -895,6 +927,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
             if (t.next.size() < 2 && !blank(q)) t.next.push_back(q);
         }
         if (u.point) acceptAskPoint(at->first, t, last, *u.point);
+        last.back = {};
         if (ai_) ai_->readPlanUsage();
     }
     t.runningFrameBgra.clear();
@@ -1270,7 +1303,8 @@ void AppUi::askTextOnly() {
     cancelAskMaking(t->number, false);
     t->shot = {};
     t->lastShot = {};
-    for (AskTurn& a : t->turns) a.shot.pic = {};
+    for (AskTurn& a : t->turns) a.shot.pic = {}, a.back = {};
+    if (t->pendingSend) t->pendingSend->back = {};
     // Nor with what already waits to be sent: it was asked while the screen went along
     const auto off = [](AskQueued& q) {
         q.screenOn = false;
@@ -1637,6 +1671,19 @@ const ui::ImageId* AppUi::askSmall(const AskShot& s) {
     return image.valid() ? &image : nullptr;
 }
 
+// A marked spot on the small picture of its shot: at its place, big enough to be seen, and inside it
+void AppUi::drawAskSpot(const UiRect& pic, const AskShot& s) {
+    const auto along = [](float a, float b, float from, float part, float at, float size, float least) {
+        const float u0 = std::clamp((std::min(a, b) - from) / std::max(1.0e-6f, part), 0.0f, 1.0f), u1 = std::clamp((std::max(a, b) - from) / std::max(1.0e-6f, part), 0.0f, 1.0f);
+        const float len = std::clamp((u1 - u0) * size, std::min(least, size), size);
+        return std::pair{ std::clamp(at + (u0 + u1) * 0.5f * size - len * 0.5f, at, std::max(at, at + size - len)), len };
+    };
+    const UiRect& m = s.mark->box;
+    const auto [x, w] = along(m.left, m.right, s.part.left, s.part.width(), pic.left, pic.width(), 6.0f);
+    const auto [y, h] = along(m.top, m.bottom, s.part.top, s.part.height(), pic.top, pic.height(), 5.0f);
+    strokeRoundRect({ x, y, x + w, y + h }, 1.0f, COL_PRIMARY_ACCENT, 1.5f);
+}
+
 std::string AppUi::askShotName(const AskShot& s) const { return (s.what == AskWhat::Part ? "Part of " : "") + askName() + "'s screen"; }
 
 float AppUi::askEase(const std::string& key, float to, float from, float omega, float eps) {
@@ -1723,6 +1770,7 @@ float AppUi::drawAskQuestion(const AskTurn& a, const UiRect& view, float y, bool
         if (const ui::ImageId* small = draw ? askSmall(a.shot) : nullptr) {
             canvas_->drawImage(*small, { r.left, r.top, r.right, r.bottom }, 1.0f);
             strokeRoundRect(r, 3.0f, COL_BORDER_ALT, 1.0f);
+            if (a.shot.mark) drawAskSpot(r, a.shot);
         }
         y = r.bottom + 4.0f;
     }
@@ -2221,6 +2269,8 @@ void AppUi::drawAskPage(const UiRect& area) {
                 else if (askHasFrame()) goes = "A new picture of " + askName() + "'s screen goes along";
             }
             const size_t with = q.own.size();
+            const bool spot = !goes.empty() && q.mark && !spotHidden(q.mark->box, t.shot.hidden);
+            if (spot) goes += ", with your marked spot";
             askSoft(soft, [=, this]() {
             fillRoundRect(card, 10.0f, COL_BG_CARD);
             strokeRoundRect(card, 10.0f, COL_BORDER, 1.0f);
@@ -2258,6 +2308,7 @@ void AppUi::drawAskPage(const UiRect& area) {
                 const float at = std::min(textL + std::ceil(canvas_->measureTextWidth(rank, ui::FontRole::Small)) + 4.0f, room + 2.0f);
                 const UiRect sign = { at, rowTop, at + 16.0f, rowBot };
                 drawIcon(UiIcon::Monitor, sign.centerX(), sign.centerY(), rankCol, 0.72f);
+                if (spot) strokeRoundRect({ sign.centerX() - 1.0f, sign.centerY() - 2.0f, sign.centerX() + 5.0f, sign.centerY() + 3.0f }, 1.0f, COL_PRIMARY_ACCENT, 1.5f);
                 clickRegions_.push_back({ sign, "queue_screen_" + idx, []() {}, false });
                 activeTooltips_.push_back({ sign, goes, "queue_screen_" + idx });
             }
@@ -2305,7 +2356,16 @@ void AppUi::drawAskPage(const UiRect& area) {
         const float s = small ? std::min(44.0f / static_cast<float>(shot->smallW), 26.0f / static_cast<float>(shot->smallH)) : 0.0f;
         const float iw = small ? static_cast<float>(shot->smallW) * s : iconW, ih = small ? static_cast<float>(shot->smallH) * s : iconH;
         const float left = box.left + 14.0f, tx = left + (making ? 10.0f : iw + 12.0f), full = box.right - 8.0f - (making ? 10.0f : 30.0f) - tx;
-        const std::string name = making ? "Taking the picture\xE2\x80\xA6" : (t.shot.what == AskWhat::Part ? "Part of " : "") + askName() + "'s screen";
+        const bool spot = !making && shot == &t.shot && t.shot.mark && !spotHidden(t.shot.mark->box, t.shot.hidden);
+        const std::string before = t.shot.what == AskWhat::Part ? "Part of " : "", after = spot ? "'s screen, spot marked" : "'s screen";
+        std::string name = making ? "Taking the picture\xE2\x80\xA6" : before + askName() + after;
+        // The words about the spot stay whole: in a narrow panel the computer's name gives way
+        const auto tooWide = [&](const std::string& words) { return canvas_->measureTextWidth(words, ui::FontRole::Small) + 4.0f > full; };
+        if (spot && tooWide(name)) {
+            std::string who = askName();
+            while (!who.empty() && tooWide(before + who + "\xE2\x80\xA6" + after)) textinput::popLastCodePoint(who);
+            name = before + who + "\xE2\x80\xA6" + after;
+        }
         const float tw = std::min(full, std::ceil(canvas_->measureTextWidth(name, ui::FontRole::Small)) + 4.0f);
         const UiRect chip = { left, y + 4.0f, tx + tw + (making ? 10.0f : 30.0f), y + 38.0f };
         const UiRect mini = { left + 6.0f, chip.centerY() - iconH * 0.5f, left + 6.0f + iconW, chip.centerY() + iconH * 0.5f };
@@ -2318,10 +2378,13 @@ void AppUi::drawAskPage(const UiRect& area) {
             askThumb_ = thumb;
             drawButton("ask_open_picture", { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, "", { 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_SECONDARY, 8.0f,
                        [this]() { openAskPicture(); });
-            if (t.shot.hidden.empty() && t.shot.what != AskWhat::Part && !t.shot.mark)
-                activeTooltips_.push_back({ { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, "A new picture of this screen goes with each question", "ask_open_picture" });
+            std::string tip;
+            if (spot) tip = t.shot.mark->note.empty() ? "Your marked spot goes with the question" : "Your spot: \"" + t.shot.mark->note + "\"";
+            else if (t.shot.hidden.empty() && t.shot.what != AskWhat::Part && !t.shot.mark) tip = "A new picture of this screen goes with each question";
+            if (!tip.empty()) activeTooltips_.push_back({ { chip.left, chip.top, chip.right - 28.0f, chip.bottom }, tip, "ask_open_picture" });
         }
         if (small) canvas_->drawImage(*small, thumb, here);
+        if (small && spot) drawFaded(here, true, [&]() { drawAskSpot(thumb, t.shot); });
         askSoft("chip_name", [=, this, pictured = small != nullptr]() {
             if (!pictured && !making) {
                 fillRoundRect(mini, 3.0f, COL_BG_MAIN);
@@ -2747,6 +2810,14 @@ void AppUi::applyAskSnapshot(const std::string& name) {
                     s->shot.mark = AskMark{ { 0.08f, 0.12f, 0.44f, 0.34f }, "What does this mean?" };
                     s->shot.hidden.push_back({ 0.42f, 0.50f, 0.78f, 0.78f });
                     a.rebuildAskShot(*s);
+                }
+            };
+        } else if (name == "deskpal_spot_chip") {
+            snapshotPerFrame_ = [](AppUi& a) {
+                if (AskTalk* s = a.sessionTalk(); s && !s->shot.mark && a.frameBufferW_ > 0) {
+                    a.openAskPicture();
+                    s->shot.mark = AskMark{ { 0.08f, 0.12f, 0.44f, 0.34f }, "What does this mean?" };
+                    s->picViewOpen = false;
                 }
             };
         } else if (name == "deskpal_menu_maker" || name == "deskpal_menu_plus" || name == "deskpal_menu_model") {
