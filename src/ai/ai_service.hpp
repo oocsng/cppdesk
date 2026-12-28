@@ -110,6 +110,7 @@ std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::pat
 // The one table of words for what went wrong. waitSeconds: from the maker, 0 when it did not say.
 // code: the maker's own name for the fault, for a report; shown only when it looks like one.
 std::string failText(AiFail fail, Maker maker, int waitSeconds = 0, const std::string& code = {});
+std::string codeReport(const std::string& code);       // " (code)", or nothing when it does not look like a maker's name for a fault
 std::string sendAgainText(const std::string& who);   // SendAgain, when it is known whose account Claude Code uses
 
 } // namespace cppdesk::ai

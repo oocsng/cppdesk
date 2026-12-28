@@ -1,5 +1,7 @@
 #include "claude_code.hpp"
 
+#include "ai_service.hpp"
+
 #include "chatgpt_login.hpp"
 #include "plan_usage.hpp"
 
@@ -613,7 +615,7 @@ void readEvent(const Json& line, Reply& reply) {
         const Json& event = line.at("event");
         const std::string& what = event.at("type").text;
         if (what == "message_stop" || what == "error") return;   // "assistant" and "result" say how it ended
-        if (what == "message_start" && std::exchange(reply.started, true)) return reply.end(AiFail::Broken);
+        if (what == "message_start" && std::exchange(reply.started, true)) return end(AiFail::Broken, "two_answers");
         claudeApi().readEvent(event, reply);
     } else if (type == "assistant") {
         const std::string& error = line.at("error").text;
@@ -653,6 +655,7 @@ std::string claudeCodeText(AiFail fail, const std::string& code) {
     if (code == "billing_error") return "Anthropic reports a problem with the payment for the account that Claude Code uses. Look at the account there.";
     if (code == "cloud_credential_error") return "Claude Code's sign-in at your cloud account has ended. Sign in there again. Then try again.";
     if (fail == AiFail::TooFast) return "A limit of the account that Claude Code uses is reached. Type /usage in Claude Code to see when it ends.";
+    if (fail == AiFail::Broken) return "Claude Code sent an answer that CppDesk cannot use. Try again later." + codeReport(code);
     return {};
 }
 
@@ -816,6 +819,7 @@ ClaudeCodeRun runProgram(const ClaudeCodeSetup& setup, const fs::path& folder, c
     const Env env = envFor(folder);
     Program program;
     if (!program.start(exe, argsFor(folder, spec.model, spec.effort, spec.disableSlash), env, work)) return trouble("Claude Code could not be started. Open it yourself to see if it works.");
+    bool heldSent = spec.body.find("\"shouldQuery\":false") != std::string::npos;   // that message gets a result of its own, before the question
     program.write("{\"type\":\"control_request\",\"request_id\":\"cppdesk-1\",\"request\":{\"subtype\":\"initialize\"}}\n", false);
 
     int startSeconds = kStartSeconds;
@@ -885,6 +889,14 @@ ClaudeCodeRun runProgram(const ClaudeCodeSetup& setup, const fs::path& folder, c
                     at = At::Answering;
                     continue;
                 }
+            }
+            if (heldSent && type == "stream_event" && json->at("event").at("type").text == "message_start") heldSent = false;
+            // The end of the held message alone: the question's own start comes next, and is checked again
+            if (heldSent && at == At::Answering && type == "result" && json->at("subtype").text == "success" && !json->at("is_error").yes &&
+                json->at("num_turns").kind == Json::Kind::Number && json->at("num_turns").number == 0 && json->at("result").kind == Json::Kind::Text && json->at("result").text.empty()) {
+                heldSent = false;
+                at = At::Asked;
+                continue;
             }
             spec.onLine(one, json, type, run);
             if (type == "result") {

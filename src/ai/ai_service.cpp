@@ -279,7 +279,10 @@ std::vector<SentTurn> sentTurns(const AiAsk& ask) {
 void AnswerReader::event(std::string_view data) {
     const auto json = readJson(data);
     anyEvent_ = true;
-    if (!json) return reply_.end(AiFail::Broken);
+    if (!json) {
+        reply_.code = "no_json";
+        return reply_.end(AiFail::Broken);
+    }
     makerApi(maker_, way_).readEvent(*json, reply_);
 }
 
@@ -393,8 +396,14 @@ AiUpdate AnswerReader::finish(const HttpResult& result) {
         if (reply_.ended && reply_.fail == AiFail::None) u.moreText = takeClean(true);
         if (reply_.ended) u.fail = reply_.fail;
         else if (result.error == NetError::None && !anyEvent_) u.fail = AiFail::Broken;   // a page of something in between
-        else u.fail = failOf(result.error);
-        if (u.fail == AiFail::None && !shown_) u.fail = AiFail::Broken;
+        else {
+            u.fail = failOf(result.error);
+            if (result.error == NetError::TooLarge) reply_.code = "incomplete";   // ended in the middle, or said too much
+        }
+        if (u.fail == AiFail::None && !shown_) {
+            u.fail = AiFail::Broken;
+            reply_.code = "no_text";
+        }
         u.unfinished = u.fail != AiFail::None && u.fail != AiFail::Refused && shown_;
         if (u.fail == AiFail::None) {
             u.next = std::move(next_);
@@ -976,7 +985,7 @@ private:
             if (planStop_ == job.stop) planStop_ = nullptr;
             return;
         }
-        if (job.kind == Job::Check) return checked(job, AiFail::Broken, failText(AiFail::Broken, Maker::Claude));
+        if (job.kind == Job::Check) return checked(job, AiFail::Broken, claudeCodeText(AiFail::Broken, {}));
         if (job.way == Way::Account && job.kind != Job::Ask && job.kind != Job::List) {
             std::lock_guard<std::mutex> lk(mu_);
             if (job.kind != Job::Fetch || signIn_ == job.run) endSignIn(failText(AiFail::Broken, Maker::OpenAI));
@@ -986,7 +995,7 @@ private:
         AiUpdate u;
         u.done = true;
         u.fail = AiFail::Broken;
-        u.say = failText(u.fail, job.maker);
+        u.say = job.maker == Maker::Claude && job.way == Way::Account ? claudeCodeText(u.fail, {}) : failText(u.fail, job.maker);
         tell(job, std::move(u));
     }
 
@@ -1629,15 +1638,18 @@ std::unique_ptr<AiService> systemAiService(AiChoice choice, std::filesystem::pat
     return detail::makeAiService(systemHttpsClient(), std::move(choice), std::move(keys));
 }
 
+std::string codeReport(const std::string& code) {
+    const bool isCode = !code.empty() && code.size() <= 40 && !looksLikeApiKey(code) &&
+                        std::all_of(code.begin(), code.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; });
+    return isCode ? " (" + code + ")" : std::string();
+}
+
 std::string failText(AiFail fail, Maker maker, int waitSeconds, const std::string& code) {
     const std::string who = maker == Maker::OpenAI ? "OpenAI" : "Anthropic";
     std::string wait = " Try again in a moment.";
     if (waitSeconds > 90) wait = " Try again in about " + std::to_string((waitSeconds + 59) / 60) + " minutes.";
     else if (waitSeconds > 0) wait = " Try again in " + std::to_string(waitSeconds) + " seconds.";
-    std::string report;
-    const bool isCode = !code.empty() && code.size() <= 40 && !looksLikeApiKey(code) &&
-                        std::all_of(code.begin(), code.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; });
-    if (isCode) report = " (" + code + ")";
+    const std::string report = codeReport(code);
     if (fail == AiFail::NotAccepted && code == "pdf") return "The AI could not read this PDF. It may have more than 100 pages, have a password or be damaged.";
     switch (fail) {
         case AiFail::None: return "";

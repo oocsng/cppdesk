@@ -271,16 +271,16 @@ void testAiAnswers() {
         TEST_ASSERT(aiRead(m, crlf, 5).text == text);
 
         const std::string some = head + aiPiece(m, "one ") + aiPiece(m, "two ") + aiPiece(m, "three ");
-        const auto fails = [&](const AiRead& r, AiFail fail, bool unfinished) {
-            return r.last.done && r.last.fail == fail && r.last.unfinished == unfinished && r.last.say == ai::failText(fail, m);
+        const auto fails = [&](const AiRead& r, AiFail fail, bool unfinished, const char* code = "") {
+            return r.last.done && r.last.fail == fail && r.last.unfinished == unfinished && r.last.say == ai::failText(fail, m, 0, code);
         };
         TEST_ASSERT(fails(aiRead(m, "<html><body>Please sign in to this network</body></html>"), AiFail::Broken, false));
-        TEST_ASSERT(fails(aiRead(m, ""), AiFail::Broken, false) && fails(aiRead(m, head + aiEnd(m)), AiFail::Broken, false));
+        TEST_ASSERT(fails(aiRead(m, ""), AiFail::Broken, false) && fails(aiRead(m, head + aiEnd(m)), AiFail::Broken, false, "no_text"));
         TEST_ASSERT(fails(aiRead(m, some), AiFail::NoNetwork, true) && aiRead(m, some).text == "one two three ");   // no end event
         TEST_ASSERT(fails(aiRead(m, some + aiPiece(m, "four").substr(0, 60), 9), AiFail::NoNetwork, true));
         TEST_ASSERT(fails(aiRead(m, some, 50, 200, ai::NetError::TimedOut), AiFail::NoNetwork, true));             // the PC went to sleep
         TEST_ASSERT(fails(aiRead(m, head), AiFail::NoNetwork, false));
-        TEST_ASSERT(fails(aiRead(m, some + aiSse("{\"type\":")), AiFail::Broken, true));
+        TEST_ASSERT(fails(aiRead(m, some + aiSse("{\"type\":")), AiFail::Broken, true, "no_json"));
         TEST_ASSERT(fails(aiRead(m, some + aiEnd(m, m == AiMaker::OpenAI ? "content_filter" : "refusal")), AiFail::Refused, false));
         if (m == AiMaker::OpenAI) TEST_ASSERT(fails(aiRead(m, some + aiSse("{\"type\":\"response.refusal.delta\",\"delta\":\"I\"}")), AiFail::Refused, false));
         TEST_ASSERT(fails(aiRead(m, some + aiEnd(m, m == AiMaker::OpenAI ? "max_output_tokens" : "max_tokens")), AiFail::CutOff, true));

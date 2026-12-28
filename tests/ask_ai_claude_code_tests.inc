@@ -73,6 +73,7 @@ using CodePlay = std::map<std::string, std::string>;
 
 const char* const kCodeAccount = R"({"email":"me@example.com","subscriptionType":"pro","tokenSource":"claude.ai","apiProvider":"firstParty"})";
 const char* const kCodeDone = R"({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"RAW"})";
+const char* const kCodeHeldDone = R"({"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":null,"num_turns":0})";
 
 int playClaudeCode(int argc, char** argv) {
     const std::filesystem::path dir = codeOwnPath().parent_path();
@@ -128,7 +129,7 @@ int playClaudeCode(int argc, char** argv) {
 #endif
     }
     const std::string version = how("version", "2.1.354");
-    size_t questions = 0;
+    size_t questions = 0, held = 0;
     bool isUsage = false;
     if (how("reads", "") == "nothing") std::this_thread::sleep_for(std::chrono::seconds(60));
     for (std::string line; std::getline(std::cin, line);) {
@@ -149,12 +150,22 @@ int playClaudeCode(int argc, char** argv) {
                 const auto& source = block.at("source");
                 if (block.at("type").text == "document" && (source.at("type").text != "base64" || source.at("media_type").text != "application/pdf" || source.at("data").text.empty())) return 3;
             }
+        } else if (j->at("type").text == "user") {
+            ++held;
         }
     }
     if (questions == 0) return 0;
     codeAppend(dir / "asked", "x");
     if (how("before", "") != "") tell(play["before"]);
-    tell(how("init", R"({"type":"system","subtype":"init","apiKeySource":"none","tools":[],"mcp_servers":[],"claude_code_version":")" + version + "\"}"));
+    const std::string init = how("init", R"({"type":"system","subtype":"init","apiKeySource":"none","tools":[],"mcp_servers":[],"claude_code_version":")" + version + "\"}");
+    tell(init);
+    // As 2.1.358 does: a message that asks nothing gets a result of its own at once, and only then the question gets its own start
+    if (held > 0 && how("held", "") != "silent") {
+        for (size_t i = 0; i < held; ++i) tell(how("held_done", kCodeHeldDone));
+        if (how("held_twice", "") != "") tell(kCodeHeldDone);
+        tell(how("init_again", init));
+        tell(R"({"type":"system","subtype":"status","status":"requesting"})");
+    }
     if (how("hang_usage", "") != "" && isUsage) std::this_thread::sleep_for(std::chrono::seconds(60));
     if (how("cutoff", "") != "") { std::cout << play["cutoff"] << std::flush; return 0; }
     if (how("hugeline", "") != "") { std::cout << "{\"type\":\"assistant\",\"x\":\"" << std::string(9 * 1024 * 1024, 'a') << "\"}\n" << std::flush; }
@@ -163,9 +174,9 @@ int playClaudeCode(int argc, char** argv) {
     const auto text = [&](const std::string& t) { event(R"({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":)" + ai::jsonText(t) + "}}"); };
     if (how("limit", "") != "") tell(play["limit"]);
     event(R"({"type":"message_start","message":{"usage":{"input_tokens":12}}})");
-    text("The first half, ");
+    if (how("silent_answer", "") == "") text("The first half, ");
     if (how("hang", "") == "answer") std::this_thread::sleep_for(std::chrono::seconds(60));
-    text(how("answer", "and the second."));
+    if (how("silent_answer", "") == "") text(how("answer", "and the second."));
     event(R"({"type":"message_delta","delta":{"stop_reason":")" + how("stop_reason", "end_turn") + R"("},"usage":{"output_tokens":7}})");
     event(R"({"type":"message_stop"})");
     if (how("again", "") != "") event(R"({"type":"message_start","message":{"usage":{"input_tokens":12}}})");
@@ -489,6 +500,51 @@ void testCodeFaults() {
     TEST_ASSERT(fail({ { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } }) == AiFail::None);
     const size_t before = d.questions();
     TEST_ASSERT(fail({}) == AiFail::SendAgain && d.questions() == before && d.ai->claudeCode().who.find("paid credits") != std::string::npos && fail({}) == AiFail::None && fail({}) == AiFail::None);
+}
+
+// The other computer's screen and the earlier talk go as a message that asks nothing
+void testCodeHeld() {
+    CodeDesk d;
+    TEST_ASSERT(d.turnOn().on);
+    ai::AiAsk a = aiQuestion("What is on the screen?", ai::Subject::OtherComputer);
+    a.turns.back().picture = ai::AiPicture{ { 'n', 'e', 'w' }, 4, 4 };
+    const auto ask = [&](const CodePlay& how, std::string* text = nullptr) {
+        d.play(how);
+        return d.ask(a, text);
+    };
+    for (const CodePlay& how : { CodePlay{}, CodePlay{ { "held", "silent" } } }) {
+        std::string text;
+        TEST_ASSERT(ask(how, &text).fail == AiFail::None && text == "The first half, and the second.");
+    }
+    // The second start is checked as the first
+    const std::string start = R"({"type":"system","subtype":"init","mcp_servers":[],)";
+    for (const std::string& rest : { std::string(R"("tools":["Bash"],"apiKeySource":"none","claude_code_version":"2.1.354"})"), std::string(R"("tools":[],"apiKeySource":"OTHER","claude_code_version":"2.1.354"})"),
+                                     std::string(R"("tools":[],"apiKeySource":"none","claude_code_version":"2.1.9"})") })
+        TEST_ASSERT(ask({ { "init_again", start + rest } }).fail == AiFail::Program);
+    // One empty result of no turns is left out, nothing else
+    TEST_ASSERT(ask({ { "held_twice", "1" } }).fail == AiFail::Broken);
+    TEST_ASSERT(ask({ { "held_done", R"({"type":"result","subtype":"success","is_error":true,"result":"","num_turns":0})" } }).fail == AiFail::Broken);
+    TEST_ASSERT(ask({ { "held_done", R"({"type":"result","subtype":"success","is_error":false,"result":"","num_turns":1})" } }).fail == AiFail::Broken);
+    TEST_ASSERT(ask({ { "held", "silent" }, { "done", kCodeHeldDone } }).fail == AiFail::None);   // the answer had begun
+    d.play({ { "done", kCodeHeldDone }, { "answer", "" } });
+    TEST_ASSERT(d.ask(aiQuestion("?")).fail == AiFail::None);   // nothing was held, so this result is the end
+}
+
+// A fault of the answer says which one it was, and whose program it came from
+void testCodeBroken() {
+    CodeDesk d;
+    TEST_ASSERT(d.turnOn().on);
+    const auto says = [&](const CodePlay& how, const char* code) {
+        d.play(how);
+        const auto u = d.ask(aiQuestion("?"));
+        return u.fail == AiFail::Broken && u.say == "Claude Code sent an answer that CppDesk cannot use. Try again later. (" + std::string(code) + ")";
+    };
+    TEST_ASSERT(says({ { "assistant", "no JSON" } }, "no_json"));
+    TEST_ASSERT(says({ { "again", "1" } }, "two_answers"));
+    TEST_ASSERT(says({ { "done", "" } }, "incomplete"));
+    TEST_ASSERT(says({ { "hugeline", "1" } }, "incomplete"));
+    TEST_ASSERT(says({ { "cutoff", R"({"type":"assist)" } }, "incomplete"));
+    TEST_ASSERT(says({ { "silent_answer", "1" } }, "no_text"));
 }
 
 void testCodeAccount() {
@@ -1052,6 +1108,8 @@ void testAskAiClaudeCode() {
     testCodeAsAdmin();
     testCodeAddress();
     testCodeFaults();
+    testCodeHeld();
+    testCodeBroken();
     testCodeAccount();
     testCodeEnds();
     testCodePlanUsageJson();
