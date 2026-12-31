@@ -370,7 +370,7 @@ void testCodeWorkFolder() {
 }
 
 void testCodeQuestion() {
-    CodeDesk d({ { "answer", "and " + kAiKey + " here." } });
+    CodeDesk d(CodePlay{ { "answer", "and " + kAiKey + " here." } });
     TEST_ASSERT(d.turnOn().on);
     ai::AiAsk a = aiQuestion("/help @C:\\Users\\me\\secret.txt why?", ai::Subject::OtherComputer);
     a.turns.insert(a.turns.begin(), ai::AiTurn{ "Before?", "an older text", std::nullopt, "Before." });
@@ -444,7 +444,7 @@ void testCodeWrongStart() {
     d.start({});
     TEST_ASSERT(d.turnOn().fail == AiFail::Program && d.ai->claudeCode().say.find("not found in its usual places") != std::string::npos && d.starts() == 0);
     // It answers, and does not let CppDesk in: that is not the same as too old
-    CodeDesk no({ { "refuses", R"({"type":"control_response","response":{"subtype":"error","request_id":"cppdesk-1","error":"RAW"}})" } });
+    CodeDesk no(CodePlay{ { "refuses", R"({"type":"control_response","response":{"subtype":"error","request_id":"cppdesk-1","error":"RAW"}})" } });
     const AiClaudeCode code = no.turnOn();
     TEST_ASSERT(!code.on && code.fail == AiFail::Program && code.say.find("too old") == std::string::npos && code.say.find("refused") != std::string::npos && code.say.find("RAW") == std::string::npos && no.questions() == 0);
 }
@@ -659,7 +659,7 @@ void testCodeEnds() {
         TEST_ASSERT(d.running() == 0);
     }
     {
-        CodeDesk d({ { "child", "1" } });   // its answer is there, but what it started is not at its end
+        CodeDesk d(CodePlay{ { "child", "1" } });   // its answer is there, but what it started is not at its end
         TEST_ASSERT(d.turnOn().on && aiWait([&] { return d.running() == 0; }, 3000));
         d.play({ { "hang", "start" } });
         TEST_ASSERT(d.ai->checkClaudeCode() && aiWait([&] { return d.running() == 1; }) && !d.ai->checkClaudeCode());
@@ -783,7 +783,7 @@ void testCodePlanUsageJson() {
 
 void testCodePlanUsageStart() {
     ai::detail::planUsageClockAdvanceForTest = 0;
-    CodeDesk d({ { "assistant", kPlanUsageLine } });
+    CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
     TEST_ASSERT(d.turnOn().on && !d.ai->planUsage().has_value());
 
     // Without readPlanUsage() ever called, a finished answer starts nothing extra and keeps --disable-slash-commands
@@ -878,7 +878,7 @@ void testCodePlanUsageCases() {
     }
     // Not active: Claude Code off, OpenAI chosen, admin, blocked -> nothing starts
     {
-        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
         d.ai->readPlanUsage();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         TEST_ASSERT(d.starts() == 0 && !d.ai->planUsage().has_value());
@@ -898,7 +898,7 @@ void testCodePlanUsageCases() {
 
 void testCodePlanUsageTiming() {
     ai::detail::planUsageClockAdvanceForTest = 0;
-    CodeDesk d({ { "assistant", kPlanUsageLine } });
+    CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
     TEST_ASSERT(d.turnOn().on);
     const size_t afterOn = d.starts();
 
@@ -986,7 +986,7 @@ void testCodePlanUsageForgetting() {
     ai::detail::planUsageClockAdvanceForTest = 0;
     // disconnect() clears at once, and disconnect() during reading stops program and discards late answer
     {
-        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
         TEST_ASSERT(d.turnOn().on);
         d.ai->readPlanUsage();
         TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
@@ -1002,7 +1002,7 @@ void testCodePlanUsageForgetting() {
     }
     // Another AI taking its place (choose() to OpenAI) clears at once
     {
-        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
         TEST_ASSERT(d.turnOn().on);
         d.ai->readPlanUsage();
         TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
@@ -1014,7 +1014,7 @@ void testCodePlanUsageForgetting() {
     }
     // Another account (codeWho_ changes) clears at once; mismatched account during /usage is ignored; flag stays for next answer
     {
-        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
         TEST_ASSERT(d.turnOn().on);
         d.ai->readPlanUsage();
         TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value() && d.ai->planUsage()->limits[0].percent == 70.0f; }));
@@ -1041,7 +1041,7 @@ void testCodePlanUsageForgetting() {
     }
     // Restart with codeWho_ empty: /usage runs without setting codeWho_; the question sets it; same account keeps, different account clears
     {
-        CodeDesk d({ { "assistant", kPlanUsageLine } });
+        CodeDesk d(CodePlay{ { "assistant", kPlanUsageLine } });
         TEST_ASSERT(d.turnOn().on);
         const auto saved = d.ai->choice();
         d.start(saved);
