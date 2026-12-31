@@ -297,7 +297,9 @@ void testSetCodeAskedAgainUnseen() {
     b.settle();
     b.app->onText("654321");
     TEST_ASSERT(host.waitFor(PacketType::TOTP_VERIFY, 3000));
+    const auto left = std::chrono::steady_clock::now();   // that desk answers nothing any more: leaving does not wait for it
     b.net->disconnectViewer();
+    TEST_ASSERT(std::chrono::steady_clock::now() - left < std::chrono::seconds(5));
 }
 
 void testSetTryAgain() {
@@ -427,6 +429,7 @@ void testSetWindowTitles() {
 }
 
 void testSetCodeSendsItself() {
+    const QolClipboard clipboard;   // before the login begins, which waits only so long
     SetLockedHost host(5613, true);
     UiBench b(5614);
     b.net->setClipboardSyncEnabled(false);
@@ -449,11 +452,8 @@ void testSetCodeSendsItself() {
         TEST_ASSERT(drawsText(b.settle(), "Incorrect code. Try again."));
     }
     TEST_ASSERT(wrong > 0);
-    {
-        const QolClipboard clipboard;
-        ClipboardManager::setClipboardUtf8(right.substr(0, 3) + " " + right.substr(3));
-        b.app->onText("\x16");
-    }
+    ClipboardManager::setClipboardUtf8(right.substr(0, 3) + " " + right.substr(3));
+    b.app->onText("\x16");
     TEST_ASSERT(SetLockedHost::waitFor(b, ViewerConnectionState::Connected));   // three tries are all it allows
     b.net->disconnectViewer();
 }
