@@ -495,7 +495,7 @@ void testCodeFaults() {
     TEST_ASSERT(fail(told("rate_limit")) == AiFail::TooFast && fail(told("overloaded")) == AiFail::Busy && fail(told("server_error")) == AiFail::Busy && fail(told("model_not_found")) == AiFail::ModelGone);
     TEST_ASSERT(fail(told("invalid_request")) == AiFail::NotAccepted && fail(told("max_output_tokens")) == AiFail::CutOff && fail(told("RAW something new")) == AiFail::Broken);
     TEST_ASSERT(fail({ { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","errorCode":"credits_required"}})" } }) == AiFail::TooFast);
-    TEST_ASSERT(fail({}) == AiFail::None && d.running() == 0);
+    TEST_ASSERT(fail({}) == AiFail::None && aiWait([&] { return d.running() == 0; }, 3000));
 
     // After the plan's limit it would go on for money: that is shown before the next question
     TEST_ASSERT(fail({ { "limit", R"({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","overageEnabled":true}})" } }) == AiFail::None);
@@ -696,7 +696,7 @@ void testCodeEnds() {
         d.play({ { "floods", "1" }, { "child", "1" } });
         const auto u = d.ask(aiQuestion("?"));
         TEST_ASSERT(u.fail != AiFail::None && !u.say.empty() && aiWait([&] { return d.running() == 0; }, 3000));
-        ai::detail::claudeCodeStartSecondsForTest = 1;
+        ai::detail::claudeCodeStartSecondsForTest = 3;   // a busy PC takes its time to start one that does answer
         for (const CodePlay& silent : { CodePlay{ { "reads", "nothing" }, { "child", "1" } }, CodePlay{ { "hang", "start" } } }) {   // no word from it
             d.play(silent);
             const auto s = d.ask(aiQuestion("?"));

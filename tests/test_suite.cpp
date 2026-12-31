@@ -150,11 +150,18 @@ int g_failed = 0;
 // Windows names the station after the logon, so test programs that run side by side get the same one: they take turns.
 struct PrivateClipboard {
 #if defined(_WIN32)
+    const ULONGLONG asked = GetTickCount64();
     HANDLE turn = CreateMutexW(nullptr, FALSE, L"Local\\CppDeskTestClipboard");
     DWORD waited = WaitForSingleObject(turn, INFINITE);
     HWINSTA was = GetProcessWindowStation(), own = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
     PrivateClipboard() {
         if (!own || !SetProcessWindowStation(own)) throw std::runtime_error("no window station for the clipboard tests");
+        // The station and what was copied there live on while any program still has it open
+        if (OpenClipboard(nullptr)) {
+            EmptyClipboard();
+            CloseClipboard();
+        }
+        std::fprintf(stderr, "[CLIPBOARD] waited %llu ms\n", GetTickCount64() - asked);   // scripts/dev/test.py reads it; some tests keep std::cout
     }
     ~PrivateClipboard() {
         SetProcessWindowStation(was);
