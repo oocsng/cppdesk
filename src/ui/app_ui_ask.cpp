@@ -724,6 +724,16 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         t.turns.pop_back();
         turn.answer.clear();
         turn.unfinished = false;
+        if (t.screenOn && !turn.shot.pic.png.empty() && turn.shot.sourceBgra) {   // what was hidden since is hidden in it too
+            AskShot s = turn.shot;
+            alsoHide(s, t.shot.hidden);
+            if (s.hidden.size() != turn.shot.hidden.size()) {
+                const int side = std::max(turn.shot.pic.w, turn.shot.pic.h);   // it fitted beside the files at this size
+                if (std::max(s.pic.w, s.pic.h) > side)
+                    s.pic = ai::makePicture(s.sourceBgra->data(), s.sourceW, s.sourceH, s.part, side, nullptr, s.hidden);
+                turn.shot = std::move(s);
+            }
+        }
     } else {
         turn.question = std::move(p.question);
         turn.message = std::move(p.message);
@@ -769,10 +779,16 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
             }
         }
     }
+    if (!p.again && !turn.shot.pic.png.empty() && !p.frameBgra.empty()) {   // until it is answered, for "Try again"
+        turn.shot.sourceBgra = std::make_shared<const std::vector<uint8_t>>(p.frameBgra);
+        turn.shot.sourceW = p.frameW;
+        turn.shot.sourceH = p.frameH;
+    }
     turn.no = ++t.asked;
     for (AskTurn& old : t.turns) {   // a marked spot goes with the next question only
         old.mark.reset();
         old.back = {};
+        old.shot.sourceBgra.reset();
     }
     if (!turn.shot.pic.png.empty()) for (AskTurn& old : t.turns) old.shot.pic = {};   // only the newest picture goes again; the small one stays to be seen
     // Only the newest own pictures and files go again; what their chips show stays
@@ -957,6 +973,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
         }
         if (u.point) acceptAskPoint(at->first, t, last, *u.point);
         last.back = {};
+    last.shot.sourceBgra.reset();
         if (ai_) ai_->readPlanUsage();
     }
     t.runningFrameBgra.clear();

@@ -124,6 +124,7 @@ struct MixRun {
     void step(int op) {
         const auto before = b.app->askPeekForTest();
         for (const std::string& q : words(before.oldest)) old.insert(q);
+        const size_t sent = ai->asked.size();
         switch (op) {
         case 0: frame(); tick(); break;
         case 1: case 2: case 21: {
@@ -179,6 +180,10 @@ struct MixRun {
         }
         made();
         const auto p = b.app->askPeekForTest();
+        // "Try again" gets the boxes the box has now
+        if (op == 18 && before.on && ai->asked.size() > sent)
+            for (const std::string& q : words(ai->asked.back().turns.back().question)) if (const auto k = seen.find(q); k != seen.end())
+                for (const UiRect& box : before.hidden) if (!holds(k->second.hidden, box)) k->second.hidden.push_back(box);
         if (ai->busy && !p.anyRunning) { fault = "the fake is busy, no talk is"; return; }
         // A box made now is added to everything that waits
         for (const UiRect& box : p.hidden) if (op == 4 && !holds(before.hidden, box))

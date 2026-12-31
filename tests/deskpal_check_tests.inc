@@ -1333,6 +1333,41 @@ void testCheckDoubleClickNewPicture() {
     }
 }
 
+// B2 of the fifth look: "Try again" paints what was hidden since on its picture too
+void testCheckTryAgainHidden() {
+    // 0 whole screen, 1 a part, 2 a part with a spot, 3 nothing hidden since, 4 screen crossed off
+    for (int how = 0; how < 5; ++how) {
+        AskBench s(6170 + how);
+        checkFrame(s);
+        if (how == 1 || how == 2) checkPick(s, 350.0f, 350.0f);
+        if (how == 2) {
+            TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_mark"));
+            checkDrag(s);
+            TEST_ASSERT(s.click("ask_pic_done"));
+        }
+        TEST_ASSERT(s.ask("why?"));
+        const ai::AiPicture first = *s.ai->asked.back().turns.back().picture;
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.b.app->onText("x");   // so that the failed question stays in the talk
+        s.ai->say("", true, ai::AiFail::NoNetwork);
+        s.tick();
+        if (how != 3) {
+            TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_hide"));
+            checkDrag(s);
+            TEST_ASSERT(s.click("ask_pic_done"));
+        }
+        if (how == 4) TEST_ASSERT(s.click("ask_drop_picture"));
+        TEST_ASSERT(s.click("ask_again") && s.ai->asked.size() == 2);
+        if (s.ai->asked.size() != 2) continue;
+        const auto& sent = s.ai->asked.back().turns.back();
+        const bool right = how == 4 ? !sent.picture
+                         : how == 3 ? sent.picture && sent.picture->png == first.png
+                                    : sent.picture && sent.picture->w == first.w && checkGrey(sent.picture) && sent.mark.has_value() == (how == 2);
+        if (!right) std::cerr << "  got: try again, how " << how << "\n";
+        TEST_ASSERT(right);
+    }
+}
+
 // C2: Send does not look ready while the part is packed, also while an answer is written
 void testCheckSendWhilePacking() {
     CheckSession s(6147);
@@ -1489,6 +1524,7 @@ void testDeskpalCheck() {
     testCheckNewPictureAsks();
     testCheckSendWhilePacking();
     testCheckDoubleClickNewPicture();
+    testCheckTryAgainHidden();
     testCheckWaitingKeepsBoxes();
         testCheckWaitingLeavesChoice();
         testCheckPartStillPacking();
