@@ -312,6 +312,7 @@ public:
         UiRect shown{ 0.0f, 0.0f, 1.0f, 1.0f };           // of the whole screen, 0..1
         std::vector<UiRect> hidden;
         std::string box, waiting, mine, firstCard, all;   // mine: every word of this talk that is not in the box
+        std::string oldest;                               // the questions of a full talk that the history limit drops next
     };
     AskPeek askPeekForTest() const {
         AskPeek p;
@@ -322,6 +323,7 @@ public:
             if (t.sendNow) p.all += t.sendNow->question + ";";
             if (t.pendingSend) p.all += t.pendingSend->question + ";";
             for (const AskTurn& a : t.turns) p.all += a.question + ";";
+            for (size_t i = 0; i < 2 && t.turns.size() >= 9; ++i) p.oldest += t.turns[i].question + " ";   // one step adds two at most; a talk holds ten
         }
         const auto at = askTalks_.find(panelKey());
         if (at == askTalks_.end()) return p;

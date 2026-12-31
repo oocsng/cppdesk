@@ -30,7 +30,7 @@ struct MixRun {
     int W = 800, H = 600;
     std::function<void(int)> goTo;   // to the other computer's tab; only with two of them
     std::map<std::string, MixSeen> seen;
-    std::set<std::string> removed, answered;
+    std::set<std::string> removed, answered, old;   // old: may leave the talk, which holds only so many
     int asked = 0, frames = 0, tab = 0;
     size_t looked = 0;
     std::string fault;
@@ -118,11 +118,12 @@ struct MixRun {
         const std::string all = b.app->askPeekForTest().all;
         std::string went;
         for (const auto& a : ai->asked) went += a.turns.back().question + ";";
-        for (const auto& [q, e] : seen) if (!removed.contains(q) && all.find(q) == std::string::npos && went.find(q) == std::string::npos) { fault = q + " is lost"; return; }
+        for (const auto& [q, e] : seen) if (!removed.contains(q) && !old.contains(q) && all.find(q) == std::string::npos && went.find(q) == std::string::npos) { fault = q + " is lost"; return; }
     }
 
     void step(int op) {
         const auto before = b.app->askPeekForTest();
+        for (const std::string& q : words(before.oldest)) old.insert(q);
         switch (op) {
         case 0: frame(); tick(); break;
         case 1: case 2: case 21: {
