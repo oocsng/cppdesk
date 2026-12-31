@@ -186,6 +186,8 @@ public:
     // Windows still draws a window after it has closed (165 ms measured) or changed size (300 ms). On a busy PC the
     // compositor can stand still for 2.4 s and draws all that afterwards, so only the time it works counts.
     static constexpr uint64_t kLingerMs = 400;
+    // A window that goes to the tray is hidden as it minimizes, and then Windows draws it flying for longer (490 ms measured)
+    static constexpr uint64_t kTrayFlightMs = 600;
 
     explicit WindowWatch(const PrivacyCloakManager& cloak) : cloak_(cloak) {
         thread_ = std::thread([this] { run(); });
@@ -243,12 +245,15 @@ private:
     }
 
     // The clock's time until which what has just changed may still be drawn
-    uint64_t linger() {
+    uint64_t linger(uint64_t ms = kLingerMs) {
         std::lock_guard<std::mutex> lock(mutex_);
-        lingerEnd_ = composed_ + kLingerMs;
+        const uint64_t end = composed_ + ms;
+        lingerEnd_ = std::max<uint64_t>(lingerEnd_, end);   // a longer one may be running
         lingers_.notify_one();
-        return lingerEnd_;
+        return end;
     }
+
+    void fly(uint64_t ms = kLingerMs) { flightEnd_ = std::max(flightEnd_, linger(ms)); }
 
     void runClock() {
         using namespace std::chrono;
@@ -294,7 +299,9 @@ private:
             past_.push_back({ hwnd, was.rect, linger() });
         }
         // Windows draws it flying to or from the taskbar, or sliding in with its desktop
-        if (was.state != State::Gone && is.state != State::Gone && is.state != was.state) flightEnd_ = linger();
+        if (was.state != State::Gone && is.state != State::Gone && is.state != was.state) fly();
+        // Hidden and still minimized
+        if (was.state != State::Gone && is.state == State::Gone && IsIconic(hwnd)) fly(kTrayFlightMs);
         if (is.state == State::Gone) windows_.erase(known);
         else windows_[hwnd] = is;
     }
@@ -346,7 +353,7 @@ private:
         const auto onEvent = [](HWINEVENTHOOK, DWORD event, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
             // The window may be hidden again by now, and then its state says nothing about the flight
             if (event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND) {
-                if (current_->windows_.contains(hwnd) || current_->matches(hwnd)) current_->flightEnd_ = current_->linger();
+                if (current_->windows_.contains(hwnd) || current_->matches(hwnd)) current_->fly();
             }
             if (hwnd && object == OBJID_WINDOW && child == CHILDID_SELF && (current_->windows_.contains(hwnd) || GetAncestor(hwnd, GA_ROOT) == hwnd)) current_->look(hwnd);
         };
