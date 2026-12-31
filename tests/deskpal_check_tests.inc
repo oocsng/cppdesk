@@ -1176,6 +1176,21 @@ void testCheckPartComesBack() {
     }
 }
 
+// C1: black screen: the chip shows the sign, not the picture of before
+void testCheckBlackChip() {
+    AskBench s(6130);
+    checkFrame(s);
+    TEST_ASSERT(s.ask("first"));
+    s.ai->say("A.", true);
+    s.tick();
+    TEST_ASSERT(s.b.app->askChipPixelForTest() != 0);
+    s.b.net->injectViewerFrameForTest(flat(800, 600, 0, 0, 0), 800, 600);
+    s.b.app->onFrameReady();
+    s.tick();
+    s.tick();
+    TEST_ASSERT(s.b.app->askChipPixelForTest() == 0);
+}
+
 // Another tab is in use while the part is being packed, and a part is chosen there too
 void testCheckPartOtherTab() {
     UiBench b(6140);
@@ -1260,6 +1275,7 @@ void testDeskpalCheck() {
         testCheckWaitingLeavesChoice();
         testCheckPartStillPacking();
         testCheckPartComesBack();
+        testCheckBlackChip();
         testCheckPartOtherTab();
         testCheckSettingsRoom();
         testCheckCardWidths();

@@ -1701,7 +1701,7 @@ const AppUi::AskShot* AppUi::askLiveShot(uint32_t key) {
             ++askLiveMade_;
         }
     }
-    return askLive_.small.empty() ? nullptr : &askLive_;
+    return &askLive_;   // empty for a black screen: the sign, never the picture of before
 }
 
 // The small picture of a shot; kept from frame to frame while it is on the page
