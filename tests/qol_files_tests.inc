@@ -281,7 +281,12 @@ void testQolOtherDesk() {
     TEST_ASSERT(tickUntil([&] { return b.has("fm_r_row_0"); }));
     b.click("side_scrim");
     b.settle();
-    TEST_ASSERT(connected(other) && tickUntil([&] { return b.has("fm_r_row_0"); }));
+    const bool there = connected(other), listed = there && tickUntil([&] { return b.has("fm_r_row_0"); });
+    if (!listed) {
+        const auto now = b.net->viewerStats();
+        std::cerr << "  got: " << (there ? "connected" : "not connected") << ", state " << static_cast<int>(now.state) << " \"" << now.statusMessage << "\", page:\n" << b.settle() << "\n";
+    }
+    TEST_ASSERT(listed);
     other.net->stop();   // it ends by itself
     TEST_ASSERT(tickUntil([&] { return !b.has("fm_r_row_0"); }));
 }

@@ -264,8 +264,8 @@ void testRecorderSizeLimitK(const std::filesystem::path& dir) {
     int newFiles = 0;
     for (int i = 0; i < 60; ++i) {
         newFiles += rec.pushFrame(busyFrameK(128, 96, i).data(), 128, 96);
-        now += 100;                                                  // each picture stays for three frames
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));   // the file is written in the background
+        now += 100;                                                   // each picture stays for three frames
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));   // the file is written in the background, on a slow PC as well
     }
     TEST_ASSERT(rec.isRecording());
     TEST_ASSERT(!rec.writeFailed());

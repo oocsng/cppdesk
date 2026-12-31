@@ -85,7 +85,7 @@ CppDesk never changes from one maker to the other by itself.
 
 ## How long the makers keep it
 
-This is what the makers' public pages said on **26 December 2026**. They can change them, and a contract of your company with a maker may say something else. CppDesk has no control over this.
+This is what the makers' public pages said on **31 December 2026**. They can change them, and a contract of your company with a maker may say something else. CppDesk has no control over this.
 
 **OpenAI key**
 

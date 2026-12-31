@@ -207,7 +207,12 @@ void testSafetyStopReading() {
                     fixHWait([&] { h.b.app->onTick(); return !h.b.app->askOwnReadingForTest(); }, 30'000);
                 }
             });
-            const long long most = close || path.ends_with(".jpg") ? 300 : 1000;
+#if defined(__SANITIZE_ADDRESS__)
+            constexpr int kSlower = 5;
+#else
+            constexpr int kSlower = 1;
+#endif
+            const long long most = (close || path.ends_with(".jpg") ? 300 : 1000) * kSlower;
             if (ms >= most) std::cerr << "  got: " << (close ? "closing" : "taking the chip away") << " took " << ms << " ms\n";
             TEST_ASSERT(ms < most);
         }
