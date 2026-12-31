@@ -1074,6 +1074,45 @@ void testCheckWaitingLeavesChoice() {
     }
 }
 
+// B1: Enter and "Send now" while the chosen part is still being packed: nothing goes, nothing is lost
+void testCheckPartStillPacking() {
+    for (const bool sendNow : { false, true }) {
+        CheckSession s(6110 + sendNow);
+        checkEnter(s.b, "first");
+        checkMade(s);
+        s.b.app->onText("about this");
+        s.b.settle();
+        s.hold = true;
+        TEST_ASSERT(addToAsk(s.b, "part"));
+        const UiRect on = s.b.app->renderedCanvasRectForTest();
+        const float x = on.left + on.width() * 0.4f, y = on.top + on.height() * 0.4f;
+        s.b.app->onMouseButton(MouseButtonId::Left, true, on.left + on.width() * 0.1f, on.top + on.height() * 0.1f);
+        s.b.moveTo(x, y);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+        s.b.settle();
+        TEST_ASSERT(s.b.click("field_ask_question"));
+        const auto go = [&] {
+            if (!sendNow) return checkEnter(s.b, "");
+            s.b.shell.held = { VK_CONTROL, VK_RETURN };
+            s.b.app->onText("\r");
+            s.b.shell.held.clear();
+            s.b.app->onKey({ VK_RETURN, 0, false, false });
+            s.b.settle();
+        };
+        go();
+        TEST_ASSERT(s.ai->asked.size() == 1 && s.ai->stopped.empty() && !s.b.has("queue_edit_0") && drawsText(s.b.settle(), "about this"));
+        s.hold = false;
+        checkMade(s);
+        go();
+        s.ai->say(sendNow ? "" : "A.", true, sendNow ? ai::AiFail::Stopped : ai::AiFail::None);
+        checkMade(s);
+        TEST_ASSERT(s.ai->asked.size() == 2);
+        if (s.ai->asked.size() != 2) continue;
+        const auto& sent = s.ai->asked.back().turns.back();
+        TEST_ASSERT(sent.question == "about this" && sent.picture && sent.picture->w < 400);
+    }
+}
+
 // B2: the part of a waiting question comes back into the box with its words
 void testCheckPartComesBack() {
     for (int how = 0; how < 6; ++how) {   // one waiting; two; "Send now"; a part in the box already; screen off; a looked-at picture in the box
@@ -1219,6 +1258,7 @@ void testCheckPartOtherTab() {
 
 void testDeskpalCheck() {
         testCheckWaitingLeavesChoice();
+        testCheckPartStillPacking();
         testCheckPartComesBack();
         testCheckPartOtherTab();
         testCheckSettingsRoom();

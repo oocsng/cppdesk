@@ -498,7 +498,7 @@ void AppUi::enqueueAsk(uint32_t key) {
     if (!aiReady() || askLocked()) return;
     if (takeKeysOut(t.question) || takeKeysOut(t.message)) t.keyOut = true;
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
-    if (blank(t.question) || ownReading || (t.details && t.detailsText.empty())) return;
+    if (blank(t.question) || ownReading || (t.details && t.detailsText.empty()) || askMakingFor(t.number, false)) return;
     if (t.queue.size() >= kMaxQueue) {
         t.queueFull = true;
         return;
@@ -564,7 +564,7 @@ void AppUi::sendNowFromBox(uint32_t key) {
     }
     if (takeKeysOut(t.question) || takeKeysOut(t.message)) t.keyOut = true;
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
-    if (blank(t.question) || ownReading || (t.details && t.detailsText.empty())) return;
+    if (blank(t.question) || ownReading || (t.details && t.detailsText.empty()) || askMakingFor(t.number, false)) return;
     if (!t.running && !t.pendingSend) {
         sendAsk(key);
         return;
