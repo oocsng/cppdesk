@@ -1,4 +1,4 @@
-// Deskpal safety: fixes from the big check before 1.2.1. Uses the desks and fakes of the files before it.
+// Deskpal safety: fixes from the big check before 1.3.0. Uses the desks and fakes of the files before it.
 
 namespace {
 
