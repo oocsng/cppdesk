@@ -902,7 +902,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
                     // Clear handshake timeout once connected; AES-256-GCM cipher is already active.
                     setSocketTimeoutMs(toWinSock(vSock), 0);
-                    setSocketSendTimeoutMs(toWinSock(vSock), 10000);
+                    setSocketSendTimeoutMs(toWinSock(vSock), static_cast<int>(viewerSendTimeoutMs_.load()));
 
                     // Before "Connected" shows: what is typed from then on is for this host
                     setNotesDesk(SessionTarget::Viewer, remoteId,
@@ -1062,7 +1062,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     sendViewerEncryptedPacket(PacketType::PING, 0, &pp, sizeof(pp));
                 }
 
-                if (now - lastClipboardTick >= 1000) {
+                if (now - lastClipboardTick >= viewerClipboardLookMs_.load()) {
                     lastClipboardTick = now;
                     std::string newClip;
                     if (clipboardSyncEnabled_.load() && clipboardManager_.pollLocalChange(newClip) &&

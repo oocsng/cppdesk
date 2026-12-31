@@ -636,7 +636,7 @@ void askAiSessionRules(NetworkEngine& net, FixHWire& wire, const std::string& be
     auto arrives = [&wire](const std::string& text) {
         return wire.waitFor(PacketType::CLIPBOARD_TEXT, 4000, [&](const std::vector<uint8_t>& p) { return ByteReader(p).readString() == text; });
     };
-    auto quiet = [&wire] { return !wire.waitFor(PacketType::CLIPBOARD_TEXT, 1800); };   // the loops look every 400 and 1000 ms
+    auto quiet = [&wire] { return !wire.waitFor(PacketType::CLIPBOARD_TEXT, 500); };   // the loops look every 100 ms here
     ClipboardManager& clip = net.clipboardManager();
 
     TEST_ASSERT(quiet());
@@ -685,7 +685,7 @@ void askAiSessionRules(NetworkEngine& net, FixHWire& wire, const std::string& be
 
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "cppdesk_ask_ai_session.txt";
     fixIMakeFile(file, 5);
-    auto noFiles = [&wire] { return !wire.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800); };
+    auto noFiles = [&wire] { return !wire.waitFor(PacketType::CLIPBOARD_FILE_LIST, 500); };
     net.setClipboardSyncEnabled(false);
     TEST_ASSERT(fixICopyFile(file.wstring()));
     TEST_ASSERT(!net.offerClipboardFilesNow());   // sharing is off: the other side could not fetch them
@@ -724,6 +724,7 @@ void askAiSessionRules(NetworkEngine& net, FixHWire& wire, const std::string& be
 void testAskAi_Sessions() {
     FixHHost me(4981);
     NetworkEngine& net = *me.net;
+    net.setClipboardLookForTest(100);
     net.setHostIdleTimeoutForTest(120000);
     net.setClipboardSyncEnabled(true);
     TEST_ASSERT(net.start());
@@ -736,7 +737,7 @@ void testAskAi_Sessions() {
     net.updateHostSessionPermissions(PERM_ALL & ~PERM_CLIPBOARD);
     TEST_ASSERT(fixICopyText("while it was not allowed"));
     net.updateHostSessionPermissions(PERM_ALL);
-    TEST_ASSERT(!viewer.waitFor(PacketType::CLIPBOARD_TEXT, 1800));
+    TEST_ASSERT(!viewer.waitFor(PacketType::CLIPBOARD_TEXT, 500));
     viewer.close();
     TEST_ASSERT(fixIWait([&] { return net.hostSessionSlotFreeForTest() && history() == 0; }, 5000));
 
@@ -747,11 +748,11 @@ void testAskAi_Sessions() {
     TEST_ASSERT(fixICopyFile(old.wstring()));
     FixHWire next;
     TEST_ASSERT(next.loginAsViewer(net.hostListenPort()));
-    TEST_ASSERT(!next.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800));
+    TEST_ASSERT(!next.waitFor(PacketType::CLIPBOARD_FILE_LIST, 500));
     net.updateHostSessionPermissions(PERM_ALL & ~PERM_CLIPBOARD);
     TEST_ASSERT(!net.offerClipboardFilesNow());
     net.updateHostSessionPermissions(PERM_ALL);
-    TEST_ASSERT(!next.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800));
+    TEST_ASSERT(!next.waitFor(PacketType::CLIPBOARD_FILE_LIST, 500));
     next.close();
     TEST_ASSERT(fixIWait([&] { return net.hostSessionSlotFreeForTest(); }, 5000));
     std::filesystem::remove(old);
@@ -769,7 +770,7 @@ void testAskAi_Sessions() {
         TEST_ASSERT(net.connectToRemote("127.0.0.1:" + std::to_string(there.port), "pw"));
         const uintptr_t s = there.accept(8000);
         TEST_ASSERT(s != ~uintptr_t(0) && viewed.loginAsHost(s, 500000025ULL, AuthResultCode::Accepted, mode, digest));
-        TEST_ASSERT(!viewed.waitFor(PacketType::CLIPBOARD_FILE_LIST, 1800));
+        TEST_ASSERT(!viewed.waitFor(PacketType::CLIPBOARD_FILE_LIST, 500));
         TEST_ASSERT(net.viewerStats().state == ViewerConnectionState::Connected);
         net.disconnectViewer();
         std::filesystem::remove(other);
@@ -793,7 +794,7 @@ void testAskAi_Sessions() {
         TEST_ASSERT(fixIWait([&] { return net.viewerStats().state == ViewerConnectionState::Connected; }, 8000));
     };
     drop("");
-    TEST_ASSERT(!host.waitFor(PacketType::CLIPBOARD_TEXT, 1800));   // what was old stays old
+    TEST_ASSERT(!host.waitFor(PacketType::CLIPBOARD_TEXT, 500));   // what was old stays old
     drop("copied while the link was down");
     TEST_ASSERT(host.waitFor(PacketType::CLIPBOARD_TEXT, 4000, [](const std::vector<uint8_t>& p) {
         return ByteReader(p).readString() == "copied while the link was down";
@@ -815,7 +816,7 @@ void testAskAi_Sessions() {
         net.disconnectViewer();
     });
     TEST_ASSERT(net.hostSessionStatus().active);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1800));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
     TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "nothing arrived");
 #endif
     net.disconnectViewer();

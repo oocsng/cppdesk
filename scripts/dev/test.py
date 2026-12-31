@@ -104,7 +104,7 @@ def main(args):
     (OUT / "results.json").write_text(json.dumps(results, indent=0))
     longest = max(results, key=lambda r: r["time"])
     print(f"{len(results)} of {len(units)} tests in {side:.1f} s ({at_once} at once; the longest {longest['time']:.1f} s: {longest['unit']}), "
-          f"checks passed: {sum(r['passed'] for r in results)}, failed tests: {len(bad)}, result: not run: {len(not_run)}, "
+          f"checks passed: {sum(r['passed'] for r in results)}, failed tests: {len(bad)}, not run: {len(not_run)}, "
           f"result: {'RED' if bad else 'INCOMPLETE' if not_run else 'GREEN'}")
     return 1 if bad or not_run else 0
 

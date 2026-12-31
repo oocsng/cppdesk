@@ -2304,8 +2304,8 @@ void testNativeClipboardFileTransfer() {
         traversalFiles.push_back({ 2, L"..", 1024, FILE_ATTRIBUTE_NORMAL });
         traversalFiles.push_back({ 3, L"", 1024, FILE_ATTRIBUTE_NORMAL });
 
-        auto noopSend = [](PacketType, const std::vector<uint8_t>&) { return true; };
-        mgr.handleRemoteFileList(303, traversalFiles, noopSend);
+        auto noSend = [](PacketType, const std::vector<uint8_t>&) { return false; };   // so a fetch ends at once
+        mgr.handleRemoteFileList(303, traversalFiles, noSend);
 
         // File 0: path("../../evil_payload.exe").filename() -> "evil_payload.exe"
         TEST_ASSERT(mgr.activeFileName() == "evil_payload.exe");

@@ -400,6 +400,7 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
     NetworkEngine hostNet(hostId), viewerNet(viewerId);
     hostNet.fileTransferManager().setReceiveDirectory((base / "h_in").string());
     viewerNet.fileTransferManager().setReceiveDirectory((base / "v_in").string());
+    hostNet.setHostSendTimeoutForTest(2500);
     TEST_ASSERT(hostNet.start() && viewerNet.start());
     FixILink link(hostId.listenPort());
     auto connected = [&] {
@@ -414,7 +415,7 @@ void testFixesI_Sessions(const std::filesystem::path& base) {
         link.msPer64K = 40;
         const uint32_t id = hostNet.sendFile((base / "big.bin").string(), FileOfferTarget::DefaultDownloads, 0.0f, 0.0f, SessionTarget::Host);
         TEST_ASSERT(id != 0);
-        const bool dropped = fixIWait([&] { return !hostNet.hostSessionStatus().active; }, 15000);
+        const bool dropped = fixIWait([&] { return !hostNet.hostSessionStatus().active; }, 4000);   // longer than the send timeout
         TEST_ASSERT(!dropped);
         link.msPer64K = 0;
         TEST_ASSERT(fixIWait([&] { return fs::exists(base / "v_in" / "big.bin"); }, 60000));
@@ -670,6 +671,16 @@ void testFixesI_LongClipboard(const std::filesystem::path& base) {
     hostId.setUnattendedPassword("FixI#2026pass");
     {
         NetworkEngine hostNet(hostId), viewerNet(viewerId);
+#if defined(__APPLE__)
+        constexpr int faster = 1;   // it shows only every few seconds that a slow link still takes data
+#else
+        constexpr int faster = 8;   // than in the app: the link and the times that belong to it
+#endif
+        for (NetworkEngine* net : { &hostNet, &viewerNet }) {
+            net->setHostSendTimeoutForTest(10000 / faster);
+            net->setViewerSendTimeoutForTest(10000 / faster);
+            net->setClipboardLookForTest(100);
+        }
         TEST_ASSERT(copy("before connecting"));
         TEST_ASSERT(hostNet.start() && viewerNet.start());
         FixILink link(hostId.listenPort(), 64 * 1024);
@@ -678,14 +689,14 @@ void testFixesI_LongClipboard(const std::filesystem::path& base) {
         };
         TEST_ASSERT(viewerNet.connectToRemote(link.address(), "FixI#2026pass"));
         TEST_ASSERT(fixIWait(connected, 15000));
-        link.msPer64K = 2000;   // about 32 KB/s: a megabyte takes well over the 10 s send timeout
+        link.msPer64K = 2000 / faster;   // in the app's time about 32 KB/s: a megabyte takes well over the 10 s send timeout
         // Both engines read this machine's one clipboard: the receiver has sync off until the clipboard holds
         // something else, so the text can only come back over the link.
         // A text still on its way would overwrite the next copy: it lands while neither side applies anything.
         auto settle = [&] {
             hostNet.setClipboardSyncEnabled(false);
             viewerNet.setClipboardSyncEnabled(false);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+            std::this_thread::sleep_for(std::chrono::milliseconds(faster == 1 ? 2000 : 500));
         };
         char fill = 'h';
         for (auto [from, to] : { std::pair{ &hostNet, &viewerNet }, std::pair{ &viewerNet, &hostNet } }) {
@@ -774,7 +785,8 @@ void testFixesI_LongClipboardPieces() {
     FixHHost host(4977);
     NetworkEngine& net = *host.net;
     net.setHostIdleTimeoutForTest(120000);
-    net.setHostLoopHookForTest([] { std::this_thread::sleep_for(std::chrono::milliseconds(450)); });   // a look at the clipboard every turn
+    net.setClipboardLookForTest(100);
+    net.setHostLoopHookForTest([] { std::this_thread::sleep_for(std::chrono::milliseconds(120)); });   // a look at the clipboard every turn
     TEST_ASSERT(net.start());
     FixHWire v;
     TEST_ASSERT(v.loginAsViewer(net.hostListenPort()));
@@ -786,7 +798,7 @@ void testFixesI_LongClipboardPieces() {
         return n;
     };
     auto begins = [&](char c) { return fixICopyText(longText(c)) && v.waitFor(PacketType::CLIPBOARD_TEXT, 5000); };
-    auto givenUp = [&] { pieces(1500); return pieces(1500) == 0; };   // the rest would take seven seconds
+    auto givenUp = [&] { pieces(500); return pieces(500) == 0; };   // the rest would take two seconds
 
     net.setClipboardSyncEnabled(true);
     TEST_ASSERT(begins('p'));
@@ -808,13 +820,13 @@ void testFixesI_LongClipboardPieces() {
     net.setClipboardSyncEnabled(false);
     TEST_ASSERT(givenUp());
     net.setClipboardSyncEnabled(true);
-    TEST_ASSERT(pieces(1500) == 0);
+    TEST_ASSERT(pieces(500) == 0);
 
     TEST_ASSERT(begins('s'));
     net.updateHostSessionPermissions(PERM_ALL & ~PERM_CLIPBOARD);
     TEST_ASSERT(givenUp());
     net.updateHostSessionPermissions(PERM_ALL);
-    TEST_ASSERT(pieces(1500) == 0);
+    TEST_ASSERT(pieces(500) == 0);
 
     TEST_ASSERT(begins('u'));   // text copied on the other desk meanwhile is newer too
     ByteWriter theirs;
