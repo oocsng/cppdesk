@@ -324,7 +324,7 @@ struct FpsHiddenWindow {
                 case Does::GoesToTray:   // two steps at once, there and back
                     ShowWindow(hidden, SW_SHOWMINNOACTIVE);
                     ShowWindow(hidden, i % 2 ? SW_HIDE : SW_SHOWNOACTIVATE);
-                    rest(500);
+                    rest(900);   // pictures are kept back for 600 ms after each
                     break;
                 case Does::ChangesTitle:   // shows its secret only while the title says so
                     fill(RGB(0, 0, 0));
