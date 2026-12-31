@@ -973,7 +973,7 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
         }
         if (u.point) acceptAskPoint(at->first, t, last, *u.point);
         last.back = {};
-    last.shot.sourceBgra.reset();
+        last.shot.sourceBgra.reset();
         if (ai_) ai_->readPlanUsage();
     }
     t.runningFrameBgra.clear();
