@@ -147,8 +147,11 @@ int g_failed = 0;
 
 // Windows: while it lives, this program has a clipboard of its own (every window station has one), so a test that copies
 // does not touch what the user has copied. GDI screen capture gets no picture meanwhile. Elsewhere it does nothing.
+// Windows names the station after the logon, so test programs that run side by side get the same one: they take turns.
 struct PrivateClipboard {
 #if defined(_WIN32)
+    HANDLE turn = CreateMutexW(nullptr, FALSE, L"Local\\CppDeskTestClipboard");
+    DWORD waited = WaitForSingleObject(turn, INFINITE);
     HWINSTA was = GetProcessWindowStation(), own = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
     PrivateClipboard() {
         if (!own || !SetProcessWindowStation(own)) throw std::runtime_error("no window station for the clipboard tests");
@@ -156,6 +159,8 @@ struct PrivateClipboard {
     ~PrivateClipboard() {
         SetProcessWindowStation(was);
         CloseWindowStation(own);
+        ReleaseMutex(turn);
+        CloseHandle(turn);
     }
 #else
     PrivateClipboard() {}

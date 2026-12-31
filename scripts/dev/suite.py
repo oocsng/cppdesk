@@ -22,7 +22,7 @@ TYPE = re.compile(r"^(?:struct|class|enum class|enum|union)\s+(\w+)[^;]*\{\s*$")
 DATA = re.compile(r"^(?:static |inline )?(?:const|constexpr)\b[^(){]*?(\w+)\s*(?:\[\w*\])?\s*=?\s*\{\s*$")
 DECL = re.compile(r"^(?:static )?[A-Za-z_][\w:<>&*, ]*[ &*](\w+)\([^{]*\);")
 VAR = re.compile(r"^(?!using|extern|namespace|struct|class|enum|typedef|static|const|template|return)[\w:<>, ]+ \w+(?: = [^{]*)?;")
-CALL = re.compile(r"^    ([\w:]+)\((.*)\);\s*$")
+CALL = re.compile(r"^\s+([\w:]+)\((.*)\);\s*$")
 
 STEP = """
 #include <string>
@@ -189,7 +189,7 @@ def generate(root, out_dir):
                 steps = steps_of(p)
                 if p.asserts: put(f'#line {p.lines[0][1]} "{(tests / p.lines[0][0]).as_posix()}"')
                 for k, (f, n, t) in enumerate(p.lines):
-                    put(re.sub(r"^    ", f'    if (DevStep devStep{{"{steps[k][0]}"}}) ', t) if k in steps else t, (f, n))
+                    put(re.sub(r"^\s+", f'    if (DevStep devStep{{"{steps[k][0]}"}}) ', t) if k in steps else t, (f, n))
                 if p.asserts: put(f"#line {len(text) + 2} \"{out_name}\"")
             elif p[2] in SHARED:
                 pass

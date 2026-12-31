@@ -1,0 +1,120 @@
+"""Runs the tests of the program that build.py made, many at once: python scripts/dev/test.py [group or group/test ...]
+(default: all). P=<n>: how many at once. --keep: keep the folders of the runs.
+
+Every test runs in a process of its own with a folder of its own for its temporary files and for what CppDesk keeps for the user
+(Windows builds the paths of AppData and the desktop from USERPROFILE), so none sees another's files or the user's.
+A test that did not run, ended in an error, ran out of time or counted no checks is a failure.
+While a Windows dialog darkens the screen the testFps tests cannot run: they are listed as not run, and the result is not GREEN.
+"""
+import contextlib, ctypes, json, os, re, shutil, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "build" / "dev"
+RUN = OUT / "run"
+TIMES = OUT / "times.json"
+EXE = Path(os.environ.get("EXE", OUT / "DevSuite.exe"))
+LIMIT = 900   # seconds for one test
+
+
+LANES = {"testFps": threading.Lock()}   # groups whose tests take turns: they look at one place of the screen
+
+
+def screen_covered():
+    """The tests of screen capture read colours off the screen. Windows darkens it for a question such as the firewall's."""
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)        # until this program ends it stays on
+    dim = ctypes.windll.user32.FindWindowW("Shell_SystemDim", None)
+    return bool(dim and ctypes.windll.user32.IsWindowVisible(dim))
+
+
+def windows_path(p):
+    return str(p).replace("/", "\\")
+
+
+def cpu_seconds(process):
+    t = [ctypes.c_ulonglong() for _ in range(4)]
+    ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(process._handle)), *map(ctypes.byref, t))
+    return (t[2].value + t[3].value) / 1e7
+
+
+def run(unit, keep=False):
+    home = RUN / unit.replace("/", "-").replace("#", "-")
+    tmp = home / "tmp"
+    for d in (tmp, home / "AppData/Roaming", home / "AppData/Local", home / "Desktop"): d.mkdir(parents=True)
+    env = {**os.environ, "PATH": f"C:\\msys64\\ucrt64\\bin;{os.environ['PATH']}", "TEMP": windows_path(tmp), "TMP": windows_path(tmp),
+           "USERPROFILE": windows_path(home), "APPDATA": windows_path(home / "AppData/Roaming"), "LOCALAPPDATA": windows_path(home / "AppData/Local")}
+    log = RUN / (home.name + ".log")
+    lane = LANES.get(unit.split("/")[0]) or contextlib.nullcontext()
+    with lane, open(log, "wb") as f:
+        start = time.time()
+        p = subprocess.Popen([str(EXE), unit], cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f)
+        try:
+            code = p.wait(LIMIT)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            p.wait(); code = "too long"
+        took = time.time() - start
+    cpu = cpu_seconds(p)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"Assertions Passed: (\d+) \| Failed: (\d+)", text)
+    passed = int(m[1]) if m else 0
+    if not keep: shutil.rmtree(home, ignore_errors=True)
+    return {"unit": unit, "ok": code == 0 and passed > 0 and m[2] == "0", "code": code, "passed": passed, "time": took, "cpu": cpu, "log": str(log)}
+
+
+def report(r):
+    text = Path(r["log"]).read_text(encoding="utf-8", errors="replace")
+    lines = [l for l in text.split("\n") if re.search(r"\[FAIL\]|EXCEPTION|golden mismatch|got:", l)]
+    print(f"FAILED {r['unit']} (exit {r['code']}, {r['passed']} checks passed): {r['log']}")
+    print("".join(f"    {l.strip()}\n" for l in lines[:8]), end="", flush=True)
+
+
+def main(args):
+    keep = "--keep" in args
+    args = [a for a in args if a != "--keep"]
+    every = (OUT / "parts/units.txt").read_text().split()
+    units = [u for u in every if not args or any(u == a or u.startswith(a + "/") for a in args)]
+    wrong = [a for a in args if not any(u == a or u.startswith(a + "/") for u in every)]
+    if wrong or not units: sys.exit(f"no such test: {' '.join(wrong)}")
+    times = json.loads(TIMES.read_text()) if TIMES.exists() else {}
+    units.sort(key=lambda u: -times.get(u, 1e9))        # the longest first, the unknown before them
+    shutil.rmtree(RUN, ignore_errors=True)
+    RUN.mkdir(parents=True)
+    not_run = [u for u in units if u.split("/")[0] == "testFps"] if screen_covered() else []
+    for u in not_run:
+        units.remove(u)
+        print(f"NOT RUN {u}: the screen is covered by a Windows question (the firewall's about a new program?)")
+    if not units: return 1
+    at_once = int(os.environ.get("P", 24))
+    start = time.time()
+    with ThreadPoolExecutor(at_once) as pool:
+        results = []
+        for r in pool.map(lambda u: run(u, keep), units):
+            results.append(r)
+            if not r["ok"]: report(r)
+    side = time.time() - start
+    bad = [r for r in results if not r["ok"]]
+    for r in bad:                                       # it stays a failure; this says of which kind
+        again = run_alone(r["unit"])
+        print(f"{r['unit']}: {'passes alone, so another test or the load gets in its way' if again['ok'] else 'fails alone too'}")
+    for r in results:
+        if r["ok"]: times[r["unit"]] = round(r["time"], 2)
+    TIMES.write_text(json.dumps(times, indent=0, sort_keys=True))
+    (OUT / "results.json").write_text(json.dumps(results, indent=0))
+    longest = max(results, key=lambda r: r["time"])
+    print(f"{len(results)} of {len(units)} tests in {side:.1f} s ({at_once} at once; the longest {longest['time']:.1f} s: {longest['unit']}), "
+          f"checks passed: {sum(r['passed'] for r in results)}, failed tests: {len(bad)}, result: not run: {len(not_run)}, "
+          f"result: {'RED' if bad else 'INCOMPLETE' if not_run else 'GREEN'}")
+    return 1 if bad or not_run else 0
+
+
+def run_alone(unit):
+    shutil.rmtree(RUN / unit.replace("/", "-").replace("#", "-"), ignore_errors=True)
+    log = RUN / (unit.replace("/", "-").replace("#", "-") + ".log")
+    log.replace(log.with_suffix(".first.log"))
+    return run(unit)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
