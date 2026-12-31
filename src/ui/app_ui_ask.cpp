@@ -1217,9 +1217,9 @@ void AppUi::cancelAskMaking(uint64_t talk, bool forSend) {
 }
 
 void AppUi::startAskMaking(uint64_t talk, bool forSend, std::future<AskPrepared> next) {
-    // Only supersede another job of the same kind (and for sends, only of the same talk) so a pending send is never abandoned.
+    // Only supersede another job of the same kind and talk: neither a pending send nor another talk's part is abandoned.
     for (AskMakingJob& j : askMakingJobs_) {
-        if (!j.cancelled && j.forSend == forSend && (!forSend || j.talk == talk)) j.cancelled = true;
+        if (!j.cancelled && j.forSend == forSend && j.talk == talk) j.cancelled = true;
     }
     askMakingJobs_.push_back({ talk, forSend, false, std::move(next) });
     if (snapshotFrozen_) {
@@ -1301,7 +1301,8 @@ void AppUi::askPictureMade() {
             continue;
         }
         at->second.shot = {};
-        if (at->first != sessionTabs_.activeTabId()) continue;   // left in the meantime, as with an answer
+        // Left in the meantime, as with an answer. A chosen part stays: without it the whole screen would go.
+        if (at->first != sessionTabs_.activeTabId() && shot.what != AskWhat::Part) continue;
         if (shot.pic.png.empty()) {
             showToast("Couldn't take a picture of the screen", true);
             continue;

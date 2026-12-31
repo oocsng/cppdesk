@@ -1137,9 +1137,90 @@ void testCheckPartComesBack() {
     }
 }
 
+// Another tab is in use while the part is being packed, and a part is chosen there too
+void testCheckPartOtherTab() {
+    UiBench b(6140);
+    b.net->setClipboardSyncEnabled(false);
+    TEST_ASSERT(b.net->startViewerOnly());
+    FakeAiService* ai = giveAi(b);
+    ai->setups[0].saved = true;
+    AskBench::sayAll(b);
+    PairingKey first, second;
+    TEST_ASSERT(first.generate() && second.generate());
+    FixHListener la, lb;
+    FixHWire ha, hb;
+    uint8_t mode = 0;
+    std::string digest;
+    const auto serve = [&](const FixHListener& l, FixHWire& host, const PairingKey& key) {
+        host.hostKey = &key;
+        const uintptr_t s = l.accept(15000);
+        const bool in = s != ~uintptr_t(0) && host.loginAsHost(s, &l == &la ? 500000041ULL : 500000042ULL, AuthResultCode::Accepted, mode, digest) &&
+                        fixHWait([&] { return b.net->viewerStats().state == ViewerConnectionState::Connected; }, 5000);
+        b.app->onTick();
+        b.settle();
+        if (in && !b.has("sess_more")) {   // it offers to pair with them
+            tourKey(b, VK_ESCAPE);
+            b.settle();
+        }
+        b.net->injectViewerFrameForTest(flat(640, 360, 80, 110, 140), 640, 360);
+        b.app->onFrameReady();
+        b.settle();
+        if (!b.has("field_ask_question")) b.click("sess_deskpal");
+        b.settle();
+        return in;
+    };
+    std::atomic<bool> hold{ false };
+    b.app->setAskMakingHookForTest([&hold] { while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
+    const auto pick = [&] {
+        TEST_ASSERT(addToAsk(b, "part"));
+        const UiRect on = b.app->renderedCanvasRectForTest();
+        const float x = on.left + on.width() * 0.4f, y = on.top + on.height() * 0.4f;
+        b.app->onMouseButton(MouseButtonId::Left, true, on.left + on.width() * 0.1f, on.top + on.height() * 0.1f);
+        b.moveTo(x, y);
+        b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+        b.settle();
+    };
+    const auto made = [&] {
+        TEST_ASSERT(fixHWait([&] { b.app->onTick(); return !b.app->askMakingForTest(); }, 3000));
+        b.app->onTick();
+        b.settle();
+    };
+    const auto send = [&](const char* words) {
+        const size_t before = ai->asked.size();
+        b.click("field_ask_question");
+        b.shell.clock += 1000;
+        checkEnter(b, words);
+        made();
+        const bool part = ai->asked.size() == before + 1 && ai->asked.back().turns.back().picture && ai->asked.back().turns.back().picture->w < 400;
+        ai->say("A.", true);
+        b.app->onTick();
+        b.settle();
+        return part;
+    };
+    b.app->connectTo("127.0.0.1:" + std::to_string(la.port));
+    TEST_ASSERT(serve(la, ha, first));
+    b.app->connectTo("127.0.0.1:" + std::to_string(lb.port));
+    TEST_ASSERT(serve(lb, hb, second));
+    TEST_ASSERT(b.click("tab_chip_1"));
+    TEST_ASSERT(serve(la, ha, first));
+    hold = true;
+    pick();
+    TEST_ASSERT(b.app->askMakingForTest() && b.click("tab_chip_2"));
+    TEST_ASSERT(serve(lb, hb, second));
+    pick();
+    hold = false;
+    made();
+    TEST_ASSERT(send("about B"));
+    TEST_ASSERT(b.click("tab_chip_1"));
+    TEST_ASSERT(serve(la, ha, first));
+    TEST_ASSERT(send("about A"));
+    b.net->disconnectViewer();
+}
+
 void testDeskpalCheck() {
         testCheckWaitingLeavesChoice();
         testCheckPartComesBack();
+        testCheckPartOtherTab();
         testCheckSettingsRoom();
         testCheckCardWidths();
         testCheckDrawerWidth();
