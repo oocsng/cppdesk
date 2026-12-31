@@ -1278,6 +1278,61 @@ void testCheckNewPictureAsks() {
     }
 }
 
+// B1 of the fifth look: a double click on "New picture" beside the box never says yes to its own question
+void testCheckDoubleClickNewPicture() {
+    uint64_t instance = 6160;
+    for (const auto& [w, h] : { std::pair{ 1280.0f, 720.0f }, std::pair{ 1366.0f, 728.0f }, std::pair{ 1280.0f, 800.0f } }) {
+        for (int earlier = 0; earlier < 2; ++earlier) {
+            AskBench s(instance++);
+            s.b.w = w;
+            s.b.h = h;
+            const auto screen = [&](uint8_t green) {   // 16:9, as most: the large picture is low enough for its row to meet the button
+                s.b.net->injectViewerFrameForTest(flat(1920, 1080, 180, green, 40), 1920, 1080);
+                s.b.app->onFrameReady();
+                s.b.settle();
+            };
+            checkFrame(s);
+            screen(100);
+            if (earlier) {
+                TEST_ASSERT(s.ask("first"));
+                s.answer("A.");
+            }
+            TEST_ASSERT(s.click("ask_open_picture"));
+            checkDrag(s);
+            TEST_ASSERT(s.click("ask_pic_done"));
+            s.tick();
+            s.tick();
+            screen(200);
+            for (int i = 0; i < 4; ++i) s.tick();
+            const auto press = [&](float x, float y) {
+                s.b.moveTo(x, y);
+                s.b.app->onMouseButton(MouseButtonId::Left, true, x, y);
+                s.b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+            };
+            bool kept = true;
+            for (const int ms : { 0, 150, 300, 400, 500 }) {
+                for (const float at : { 0.02f, 0.3f, 0.5f, 0.65f, 0.8f, 0.98f }) {
+                    const auto r = s.b.app->regionRect("ask_new_picture");
+                    TEST_ASSERT(r.has_value());
+                    if (!r || !kept) break;
+                    const float x = r->left + r->width() * at, y = r->centerY();
+                    press(x, y);
+                    for (int t = 0; t < ms; t += 20) { s.b.frame(0.02); s.b.shell.clock += 20; }
+                    if (ms == 0) s.b.frame(0.0);
+                    press(x, y);
+                    s.b.settle();
+                    kept = s.b.app->askPeekForTest().grey;
+                    if (!kept) std::cerr << "  got: yes by itself at " << w << "x" << h << ", " << ms << " ms, " << at << " of the button, earlier " << earlier << "\n";
+                    if (s.b.has("ask_pic_new_cancel")) s.click("ask_pic_new_cancel");
+                    if (s.b.has("ask_pic_done")) s.click("ask_pic_done");
+                    s.b.shell.clock += 2000;
+                }
+            }
+            TEST_ASSERT(kept);
+        }
+    }
+}
+
 // C2: Send does not look ready while the part is packed, also while an answer is written
 void testCheckSendWhilePacking() {
     CheckSession s(6147);
@@ -1433,6 +1488,7 @@ void testCheckPartOtherTab() {
 void testDeskpalCheck() {
     testCheckNewPictureAsks();
     testCheckSendWhilePacking();
+    testCheckDoubleClickNewPicture();
     testCheckWaitingKeepsBoxes();
         testCheckWaitingLeavesChoice();
         testCheckPartStillPacking();

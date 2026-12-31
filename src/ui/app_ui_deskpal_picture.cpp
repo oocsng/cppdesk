@@ -237,7 +237,7 @@ void AppUi::drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool 
         const float msgH = std::ceil(canvas_->measureTextBlock(warn, ui::FontRole::Tooltip, w).y);
         drawText(warn, { x, y, rx, y + msgH + 2.0f }, ui::FontRole::Tooltip, COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Top);
         y += msgH + 8.0f;
-        const float cw = std::ceil(canvas_->measureTextWidth("Cancel", ui::FontRole::Small)) + 20.0f;
+        const float cw = std::max(104.0f, std::ceil(canvas_->measureTextWidth("Cancel", ui::FontRole::Small)) + 20.0f);   // under the whole button that asked: a double click never says yes
         const float nw = std::ceil(canvas_->measureTextWidth("New picture", ui::FontRole::Small)) + 20.0f;
         drawButton("ask_pic_new_cancel", { x, y, x + cw, y + btnH }, "Cancel", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this]() {
             if (AskTalk* talk = sessionTalk()) talk->picNewConfirm = false;
