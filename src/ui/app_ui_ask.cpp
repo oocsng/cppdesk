@@ -1295,7 +1295,7 @@ void AppUi::askPictureMade() {
             if (prepared.ownPics.size() == p.own.size()) {
                 for (size_t i = 0; i < p.own.size(); ++i) p.own[i].pic = std::move(prepared.ownPics[i]);
             }
-            if (shot.pic.png.empty() || shot.black) shot = {};
+            if (shot.pic.png.empty() || shot.black || !t.screenOn) shot = {};
             else if (shot.what == AskWhat::Screen && shot.hidden.empty()) t.lastShot = shot;
             finishSendAsk(at->first, std::move(p), std::move(shot));
             continue;

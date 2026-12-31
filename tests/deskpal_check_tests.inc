@@ -1191,6 +1191,25 @@ void testCheckBlackChip() {
     TEST_ASSERT(s.b.app->askChipPixelForTest() == 0);
 }
 
+// C2: the screen switched off while a question is being packed
+void testCheckScreenOffWhilePacking() {
+    CheckSession s(6131);
+    s.hold = true;
+    checkEnter(s.b, "first");
+    TEST_ASSERT(s.b.app->askMakingForTest() && addToAsk(s.b, "screen"));
+    s.hold = false;
+    checkMade(s);
+    TEST_ASSERT(s.ai->asked.size() == 1 && !s.ai->asked.back().turns.back().picture);
+    s.ai->say("A.", true);
+    checkMade(s);
+    s.b.shell.clock += 1000;
+    TEST_ASSERT(s.b.click("field_ask_question"));
+    checkEnter(s.b, "second");
+    checkMade(s);
+    TEST_ASSERT(s.ai->asked.size() == 2);
+    for (const auto& turn : s.ai->asked.back().turns) TEST_ASSERT(!turn.picture);
+}
+
 // Another tab is in use while the part is being packed, and a part is chosen there too
 void testCheckPartOtherTab() {
     UiBench b(6140);
@@ -1276,6 +1295,7 @@ void testDeskpalCheck() {
         testCheckPartStillPacking();
         testCheckPartComesBack();
         testCheckBlackChip();
+        testCheckScreenOffWhilePacking();
         testCheckPartOtherTab();
         testCheckSettingsRoom();
         testCheckCardWidths();
