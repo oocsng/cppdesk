@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # ScreenCaptureKit (macOS host capture) needs 12.3; must be set before project().
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.3" CACHE STRING "")
-project(CppDesk VERSION 1.2.0 LANGUAGES C CXX)
+project(CppDesk VERSION 1.3.0 LANGUAGES C CXX)
 if(NOT MSVC)
     enable_language(ASM)
 endif()
@@ -15,8 +15,23 @@ set(CORE_SOURCES
     src/core/crypto_identity.cpp
     src/core/cpace.cpp
     src/core/profile.cpp
+    src/core/secret_text.cpp
     src/core/totp_manager.cpp
     src/core/qr_matrix.cpp
+    src/ai/secret_store.cpp
+    src/ai/https_client.cpp
+    src/ai/ai_service.cpp
+    src/ai/attach.cpp
+    src/ai/chatgpt_login.cpp
+    src/ai/claude_api.cpp
+    src/ai/claude_code.cpp
+    src/ai/effort.cpp
+    src/ai/json_text.cpp
+    src/ai/openai_api.cpp
+    src/ai/office.cpp
+    src/ai/openai_plan.cpp
+    src/ai/picture.cpp
+    src/ai/plan_usage.cpp
     src/net/network_engine.cpp
     src/net/network_relay.cpp
     src/net/network_host_session.cpp
@@ -56,6 +71,14 @@ set(CORE_SOURCES
     src/ui/ui_platform.cpp
     src/ui/recording_canvas.cpp
     src/ui/app_ui.cpp
+    src/ui/app_ui_help.cpp
+    src/ui/help_places.cpp
+    src/ui/app_ui_ai_settings.cpp
+    src/ui/app_ui_ai_account.cpp
+    src/ui/app_ui_ask.cpp
+    src/ui/app_ui_deskpal.cpp
+    src/ui/app_ui_deskpal_picture.cpp
+    src/ui/app_ui_deskpal_point.cpp
     src/ui/theme.cpp
     src/ui/glide.cpp
 )
@@ -118,6 +141,7 @@ if(WIN32)
         oleaut32
         uuid
         shlwapi
+        windowscodecs
         comdlg32
         gdi32
         user32
@@ -125,6 +149,8 @@ if(WIN32)
         advapi32
         winmm
         winhttp
+        wintrust
+        version
         psapi
         runtimeobject
         ${LIB_ZSTD}
@@ -142,6 +168,7 @@ elseif(APPLE)
         src/control/mac_clipboard.mm
         src/capture/mac_screen_capture.mm
         src/control/mac_permissions.mm
+        src/ai/https_client_mac.mm
     )
 
     # Prefer static zstd so the macOS app bundle has no Homebrew runtime dependency.
@@ -193,6 +220,9 @@ elseif(UNIX AND NOT APPLE)
     pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
     # The desktop portals are reached over D-Bus with GDBus; gio-unix carries the file descriptor of the video connection.
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+    # Static and not exported: the AppImage would carry an old libcrypto.so.3, and the system's libcurl (loaded at run time, see
+    # src/ai/https_client.cpp) does not load beside one that is older than its own.
+    set(OPENSSL_USE_STATIC_LIBS ON)
     find_package(OpenSSL REQUIRED)
     find_library(LIB_ZSTD zstd REQUIRED)
     find_library(LIB_XTST Xtst)
@@ -229,6 +259,7 @@ elseif(UNIX AND NOT APPLE)
     set(PLATFORM_LIBS
         ${LIB_ZSTD}
         OpenSSL::Crypto
+        -Wl,--exclude-libs,libcrypto.a
         PkgConfig::CAIRO
         PkgConfig::PANGOCAIRO
         PkgConfig::FONTCONFIG
@@ -287,7 +318,7 @@ if(UNIX)
 endif()
 if(APPLE)
     # AppKit code is written for ARC.
-    set_source_files_properties(src/ui/ui_window_mac.mm src/control/mac_clipboard.mm src/capture/mac_screen_capture.mm src/control/mac_permissions.mm tests/mac_test_driver.mm
+    set_source_files_properties(src/ui/ui_window_mac.mm src/control/mac_clipboard.mm src/capture/mac_screen_capture.mm src/control/mac_permissions.mm src/ai/https_client_mac.mm tests/mac_test_driver.mm
         PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
@@ -318,7 +349,8 @@ elseif(UNIX AND NOT APPLE)
 endif()
 if(TARGET CppDeskTests)
     # The UI goldens live in the source tree; CMake builds run the tests from the build directory.
-    target_compile_definitions(CppDeskTests PRIVATE CPPDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    # CPPDESK_TESTS: the AI helper's requests go to a server of the test's own, never to a maker (src/ai/https_client.hpp).
+    target_compile_definitions(CppDeskTests PRIVATE CPPDESK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" CPPDESK_TESTS)
 endif()
 
 # Fuzzer for the parsers of untrusted input (tests/fuzz_packets.cpp)
@@ -330,6 +362,30 @@ if(CPPDESK_FUZZ)
         src/core/totp_manager.cpp
         src/net/updater.cpp
         src/net/linux_updater.cpp
+        src/core/secret_text.cpp
+        src/ai/ai_service.cpp
+        src/ai/attach.cpp
+        src/ai/chatgpt_login.cpp
+        src/ai/claude_api.cpp
+        src/ai/claude_code.cpp
+        src/ai/effort.cpp
+        src/ai/https_client.cpp
+        src/ai/json_text.cpp
+        src/ai/openai_api.cpp
+        src/ai/office.cpp
+        src/ai/openai_plan.cpp
+        src/ai/picture.cpp
+        src/ai/plan_usage.cpp
+        src/ai/secret_store.cpp
+        src/capture/privacy_cloak_manager.cpp
+        src/capture/screen_capture.cpp
+        src/capture/virtual_display_manager.cpp
+        src/capture/wayland_helpers.cpp
+        src/capture/wayland_pipewire.cpp
+        src/capture/wayland_portal.cpp
+        src/capture/wayland_share.cpp
+        src/control/input_injector.cpp
+        src/simd/simd_fallback.cpp
         tests/fuzz_packets.cpp
     )
     target_compile_options(CppDeskFuzz PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
@@ -354,7 +410,9 @@ elseif(APPLE)
         src/ui/ui_window_mac.mm
         ${APP_ICON_CPP}
         src/main.cpp
+        assets/licenses/OpenSSL-LICENSE.txt   # it is built in
     )
+    set_source_files_properties(assets/licenses/OpenSSL-LICENSE.txt PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(CppDesk PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "CppDesk"
         MACOSX_BUNDLE_BUNDLE_IDENTIFIER "com.oocsng.cppdesk"
@@ -381,7 +439,8 @@ elseif(UNIX AND NOT APPLE)
     install(PROGRAMS $<TARGET_FILE:CppDesk> DESTINATION bin RENAME cppdesk)
     install(FILES platform/linux/cppdesk.desktop DESTINATION share/applications)
     install(FILES assets/icon.png DESTINATION share/icons/hicolor/256x256/apps RENAME cppdesk.png)
-    install(FILES assets/fonts/Inter-LICENSE.txt DESTINATION share/doc/cppdesk)   # for the built-in font
+    # For the built-in font and the built-in OpenSSL
+    install(FILES assets/fonts/Inter-LICENSE.txt assets/licenses/OpenSSL-LICENSE.txt DESTINATION share/doc/cppdesk)
 
     set(CPACK_GENERATOR DEB)
     set(CPACK_PACKAGE_NAME cppdesk)
@@ -391,7 +450,7 @@ elseif(UNIX AND NOT APPLE)
     set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
     set(CPACK_DEBIAN_PACKAGE_SECTION net)
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "zenity | kdialog, xdg-utils, libnotify-bin, fonts-noto-cjk, fonts-noto-color-emoji")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "zenity | kdialog, xdg-utils, libcurl4t64 | libcurl4, libnotify-bin, fonts-noto-cjk, fonts-noto-color-emoji")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     include(CPack)
 endif()

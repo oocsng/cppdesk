@@ -51,8 +51,23 @@ $CoreSources = @(
 "src/capture/mac_frame.cpp",
 "src/capture/wayland_helpers.cpp",
 "src/ui/host_permissions.cpp",
+    "src/core/secret_text.cpp",
     "src/core/totp_manager.cpp",
     "src/core/qr_matrix.cpp",
+    "src/ai/secret_store.cpp",
+    "src/ai/https_client.cpp",
+    "src/ai/ai_service.cpp",
+    "src/ai/attach.cpp",
+    "src/ai/chatgpt_login.cpp",
+    "src/ai/claude_api.cpp",
+    "src/ai/claude_code.cpp",
+    "src/ai/effort.cpp",
+    "src/ai/json_text.cpp",
+    "src/ai/office.cpp",
+    "src/ai/openai_api.cpp",
+    "src/ai/openai_plan.cpp",
+    "src/ai/picture.cpp",
+    "src/ai/plan_usage.cpp",
     "src/capture/session_rewind_buffer.cpp",
     "src/capture/privacy_cloak_manager.cpp",
     "src/control/scratchpad_manager.cpp",
@@ -60,6 +75,14 @@ $CoreSources = @(
     "src/ui/ui_platform.cpp",
     "src/ui/recording_canvas.cpp",
     "src/ui/app_ui.cpp",
+    "src/ui/app_ui_help.cpp",
+    "src/ui/help_places.cpp",
+    "src/ui/app_ui_ai_settings.cpp",
+    "src/ui/app_ui_ai_account.cpp",
+    "src/ui/app_ui_ask.cpp",
+    "src/ui/app_ui_deskpal.cpp",
+    "src/ui/app_ui_deskpal_picture.cpp",
+    "src/ui/app_ui_deskpal_point.cpp",
     "src/ui/canvas_d2d.cpp",
     "src/ui/theme.cpp",
     "src/ui/glide.cpp"
@@ -112,6 +135,8 @@ $Libs = @(
     "-ladvapi32",
     "-lwinmm",
     "-lwinhttp",
+    "-lwintrust",
+    "-lversion",
     "-lpsapi",
     "-lruntimeobject"
 )
@@ -163,7 +188,7 @@ if ($hasDotnetSdk -and ($BuildRelay -or $Test -or $Benchmark)) {
 
 if ($Test) {
     Write-Host "[3/3] Compiling and running CppDeskTests.exe..." -ForegroundColor Cyan
-    & $Gpp @CommonFlags @TestSources -o "CppDeskTests.exe" @Libs
+    & $Gpp @CommonFlags -DCPPDESK_TESTS @TestSources -o "CppDeskTests.exe" @Libs
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to compile CppDeskTests.exe"
     }

@@ -21,9 +21,12 @@
 #include "host_permissions.hpp"
 #include "../net/updater.hpp"
 #include "glide.hpp"
+#include "../ai/ai_service.hpp"
 
 #include <string>
+#include <tuple>
 #include <vector>
+#include <deque>
 #include <array>
 #include <map>
 #include <unordered_map>
@@ -62,7 +65,7 @@ enum class ActiveTab : uint8_t {
     Fleet         = 3     // "Group control": a grid of paired PCs
 };
 
-enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide };
+enum class SettingsPage : uint8_t { General, PictureSound, Access, Network, Glide, AiHelper };
 
 enum class FocusedField : uint8_t {
     None            = 0,
@@ -98,7 +101,13 @@ enum class FocusedField : uint8_t {
     FileBrowserRemotePath = 31,
     FileBrowserNewDir  = 32,
     FileBrowserRename  = 33,
-    DisplayName        = 34
+    DisplayName        = 34,
+    HelpSearch         = 35,
+    AiKey              = 36,   // has no text buffer: see aiKeyChar
+    AiQuestion         = 37,
+    AiMessage          = 38,
+    AiNote             = 39,
+    AiMark             = 40
 };
 
 enum class DrawerTab : uint8_t {
@@ -112,6 +121,9 @@ enum class DrawerTab : uint8_t {
     FileManager      = 7
 };
 
+struct HelpPlace;   // help_places.hpp
+ui::Path softShape(const std::vector<ui::Point>& pts, float radius);   // a shape with round corners
+
 // UiRect is provided by ui_platform.hpp (using UiRect = UiPlatformRect;)
 
 // The "Group control" grid: count 16:9 tiles in ceil(sqrt(count)) columns, centred in area.
@@ -123,6 +135,14 @@ int fleetTileAt(const std::vector<UiRect>& tiles, float x, float y);
 bool frameRateLow(float fps, uint8_t chosen);
 // 0:42, 12:05, 1:03:20
 std::string formatElapsed(uint64_t ms);
+
+// Deskpal pointing: maps a sent-picture box through its part to the whole screen, then to the rendered canvas.
+UiRect mapAiPointToWholeNorm(const ai::AiPoint& pt, int picW, int picH, const UiRect& part);
+UiRect mapWholeNormToCanvas(const UiRect& wholeNorm, const UiRect& renderedCanvas);
+bool rectsTouch(const UiRect& a, const UiRect& b);
+std::vector<uint8_t> sampleBgraRect(const std::vector<uint8_t>& bgra, int w, int h, const UiRect& normRect);
+bool sampleChanged(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b);
+std::string formatPlanResetLocal(int64_t resetsAt, int64_t nowSec = 0);
 
 struct ClickRegion {
     UiRect                rect;
@@ -218,6 +238,37 @@ public:
     UiRect tourOpeningForTest() const { return tourOpening(tourPos_); }
     UiRect tourBoxForTest() const { return tourBox(tourPos_); }
 
+    // "Find in CppDesk": the search box, and one place framed with the tour's box.
+    void openHelp();
+    void showPlace(const std::string& id);   // a HelpPlace; an unknown id does nothing
+
+    // The AI helper (app_ui_ai_settings.cpp). Without a service the app shows nothing of it.
+    void setAiService(std::unique_ptr<ai::AiService> service);
+    bool aiReady() const;                    // set up, and nobody is connected to this PC
+    void openAiSettings();
+
+    const std::string& askFocusForTest() const { return askTab_; }
+    float askViewForTest() { return panelTalk().viewH; }
+    float askScrollForTest() { return panelTalk().scroll; }
+    bool askImageForTest() const { return !askImages_.empty(); }
+    bool askMakingForTest() const {
+        return std::any_of(askMakingJobs_.begin(), askMakingJobs_.end(), [](const AskMakingJob& j) { return !j.cancelled && j.done.valid(); });
+    }
+    size_t askMakingOldCountForTest() const {
+        return static_cast<size_t>(std::count_if(askMakingJobs_.begin(), askMakingJobs_.end(), [](const AskMakingJob& j) { return j.cancelled && j.done.valid(); }));
+    }
+    void setAskMakingHookForTest(std::function<void()> fn) { askMakingHookForTest_ = std::move(fn); }
+    bool askOwnReadingForTest() const { return !askOwnReading_.empty(); }
+    uint32_t askPacksForTest() const { return askPacks_; }
+    uint32_t askChipPixelForTest() const { return askChipPixel_; }   // 0xRRGGBB in the middle of the small picture; 0: the sign
+    uint32_t askLiveMadeForTest() const { return askLiveMade_; }
+    std::optional<UiRect> askPointRectForTest() const { return lastPointOutline_; }
+    UiRect renderedCanvasRectForTest() const { return renderedCanvasRect_; }
+    UiRect stageRectForTest() const { return stageRect_; }
+    void setScaleModeForTest(ScaleMode m) { scaleMode_ = m; }
+    void setShowTotpModalForTest(bool on) { showTotpModal_ = on; totpModalAnimT_ = on ? 1.0f : 0.0f; }
+    void renameTabForTest(const std::string& title) { sessionTabs_.activeTab()->title = title; }
+
     // Tray and notifications.
     void setNotificationManager(std::unique_ptr<NotificationManager> mgr) { notificationMgr_ = std::move(mgr); }
     NotificationManager* notifications() const { return notificationMgr_.get(); }
@@ -240,13 +291,73 @@ public:
     const std::string& terminalTextForTest() const { return terminalInputText_; }
     bool isGlidingForTest() const { return glide_ && glide_->inside; }
     ActiveTab activeTabForTest() const { return activeTab_; }
+    // Deskpal: the panel right of everything else, the same at home and in a session
+    void togglePanel();
+    bool panelOpen() const { return panelOpen_; }
+    void openPanelWith(const std::string& words);        // in its box, added to what is there; nothing is sent
+    float contentWidth() const;   // what is left of the window beside the panel
+    float drawerShown(float width) const;   // the drawer's width in a content area that wide
+    float besideWidth() const;    // the same once the panel has arrived or gone
+    void settlePanel();           // before the window is closed, minimized, maximized or dragged: the motion ends now
+
     const std::vector<ClickRegion>& regionsForTest() const { return clickRegions_; }
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
-    void showGuestForTest(const std::string& name) {
+    // What the Deskpal of the computer in use shows, and every word it still holds
+    struct AskPeek {
+        bool on = false, part = false, grey = false, spot = false, view = false, running = false, anyRunning = false, pending = false, now = false;
+        int queue = 0;
+        uint8_t frame = 0;                                // the red of the box's frozen frame
+        UiRect shown{ 0.0f, 0.0f, 1.0f, 1.0f };           // of the whole screen, 0..1
+        std::vector<UiRect> hidden;
+        std::string box, waiting, mine, firstCard, all;   // mine: every word of this talk that is not in the box
+        std::string oldest;                               // the questions of a full talk that the history limit drops next
+    };
+    AskPeek askPeekForTest() const {
+        AskPeek p;
+        for (const auto& [key, t] : askTalks_) {
+            p.anyRunning |= t.running;
+            p.all += t.question + ";";
+            for (const AskQueued& q : t.queue) p.all += q.question + ";";
+            if (t.sendNow) p.all += t.sendNow->question + ";";
+            if (t.pendingSend) p.all += t.pendingSend->question + ";";
+            for (const AskTurn& a : t.turns) p.all += a.question + ";";
+            for (size_t i = 0; i < 2 && t.turns.size() >= 9; ++i) p.oldest += t.turns[i].question + " ";   // one step adds two at most; a talk holds ten
+        }
+        const auto at = askTalks_.find(panelKey());
+        if (at == askTalks_.end()) return p;
+        const AskTalk& t = at->second;
+        p.on = t.screenOn;
+        p.part = t.shot.what == AskWhat::Part;
+        p.grey = !t.shot.hidden.empty();
+        p.spot = t.shot.mark.has_value();
+        p.view = t.picViewOpen;
+        p.running = t.running;
+        p.pending = t.pendingSend.has_value();
+        p.now = t.sendNow.has_value();
+        p.queue = static_cast<int>(t.queue.size());
+        if (p.spot && t.shot.sourceBgra) p.frame = (*t.shot.sourceBgra)[2];
+        if (p.part) p.shown = t.shot.part;
+        p.hidden = t.shot.hidden;
+        p.box = t.question;
+        for (const AskQueued& q : t.queue) p.waiting += q.question + " ";
+        if (t.sendNow) p.waiting += t.sendNow->question;
+        p.mine = p.waiting + " ";
+        if (t.pendingSend) p.mine += t.pendingSend->question + " ";
+        for (const AskTurn& a : t.turns) p.mine += a.question + " ";
+        if (!t.queue.empty()) p.firstCard = t.queue.front().question;
+        return p;
+    }
+    bool clipboardHeldForTest() const { return aiClipHold_.has_value(); }
+    const std::string& keyOffClipboardForTest() const { return aiKeyHash_; }
+    static bool takeOffClipboardForTest(const std::string& text) { return takeOffClipboard(text); }
+    void showViewerStateForTest(ViewerConnectionState state) { snapshotViewerState_ = state; }
+    void showGuestForTest(const std::string& name, uint8_t permissions = PERM_ALL, bool paired = false) {   // no name: they left
         snapshotHostStatus_.emplace();
-        snapshotHostStatus_->active = true;
+        snapshotHostStatus_->active = !name.empty();
+        snapshotHostStatus_->permissions = permissions;
+        snapshotHostStatus_->paired = paired;
         snapshotHostStatus_->viewerHostname = name;
     }
 
@@ -254,10 +365,10 @@ private:
     // WinShell implements services that need the UI state (update download, service actions).
     friend class WinShell;
 
-    void drawFrame(float width, float height);   // twice while a theme spreads: see render
+    void drawFrame(float frameWidth, float height);   // twice while a theme spreads: see render
     struct DipSize { float width; float height; };
-    // Size of the frame being drawn, in DIPs.
-    DipSize clientSizeDips() const { return { frameWidth_, frameHeight_ }; }
+    // Size of the frame being drawn, in DIPs, without the panel.
+    DipSize clientSizeDips() const { return { contentWidth(), frameHeight_ }; }
     // Physical DPI the shell reports, for converting remote pixels to DIPs.
     unsigned uiDpi() const;
 
@@ -265,6 +376,40 @@ private:
     uint64_t                restDrawnMs_ = 0;          // when onTick last asked for a frame
     float                   frameWidth_ = 1280.0f;      // size of the last rendered frame, in DIPs
     float                   frameHeight_ = 800.0f;
+    bool                    panelOpen_ = false;
+    bool                    panelWide_ = false;         // the window got wider for the panel, and has not given it back
+    bool                    panelCloseDeferred_ = false; // close happened while maximized/snapped; wait for normal size
+    float                   panelT_ = 0.0f, panelVel_ = 0.0f;   // how far the panel has come out, 0 to 1
+    bool                    panelGlides_ = false;        // the window's edge moves with it
+    float                   panelStretched_ = 0.0f;      // what that edge has added so far
+    void placeStretch();
+    float buttonsBeside() const;                         // room the window's own buttons take from the content's top right
+    float panelShown() const;                            // how much of the panel is in view
+    bool stepPanel(float dt);                            // true while it moves
+    float                   panelWideW_ = 0.0f;         // normal widened width observed after opening the panel
+    float                   panelGivenW_ = 384.0f;      // exact width the window gave on open, returned on close even after dragging
+    bool                    draggingPanelEdge_ = false;
+    float                   panelDragW_ = 384.0f;
+    float desiredPanelWidth() const;
+    float panelWidth() const;
+    void commitPanelDrag();
+    void closePanel();
+    bool giveBackPanelWidth();                           // at once, or later from a maximized window
+    void givePanelWidth();
+    void drawPanel(const UiRect& r);
+    float panelTop() const;                             // under the window's own buttons, where the app draws them
+    bool panelField() const;                            // one of its boxes has the keyboard
+    bool panelFocus() const;                            // the keyboard is in it, in a box or with Tab
+    void focusPanel();
+    void leavePanel();                                  // the page has the keyboard again
+    void drawPointerTag(float x, float y, const std::string& tag, float scale);
+    void drawDeskpalButton(const std::string& id, const UiRect& r, bool words);
+    static constexpr float kGreetingH = 100.0f, kPanelRowH = 40.0f;
+    static constexpr float kSettingsBeside = 800.0f;   // what Settings needs beside the panel, else the panel closes
+    float drawGreeting(float x, float rx, float y);
+    void drawPanelRow(const std::string& id, const UiRect& r, const std::string& words, bool first, const char* does, std::function<void()> act);
+    float drawStartRows(float x, float rx, float y, float bottom, bool measure);   // returns where they end
+    void drawAskChoice(const UiRect& area);
     bool                    snapshotFrozen_ = false;    // a snapshot state holds animation time still
     std::function<void(AppUi&)> snapshotPerFrame_;      // a snapshot state's per-frame override
 
@@ -355,16 +500,19 @@ private:
     void saveDeskEdit();
     void refreshNearby();
     void drawHomeMenu(float winW, float winH);
-    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; };
+    struct MenuEntry { std::string id, label; bool danger = false; std::function<void()> act; std::string group = {}; bool checked = false; std::string groupTip = {}; };
+    static std::string roundTokens(uint64_t n);   // as a person reads it: "46,000"
+    static constexpr const char* kTokensTip = "Tokens are pieces of words. The maker counts them for the bill.";
     void drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, int active);
     void drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
-                         bool& open, float animT, float winW, float winH, const std::string& idPrefix);
+                         bool& open, float animT, float winW, float winH, const std::string& idPrefix, float above = -1.0f);
     void drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats);
     void buildSessionMenu(const ViewerSessionStats& stats);
     void sendSystemAction(SystemActionType action, const char* sent);   // refused where the host cannot do it
     void togglePrivacyScreen();
     void drawSessionState(const UiRect& stage, const ViewerSessionStats& stats, float t, float overPicture, bool active);
     void endSession();
+    void sendClipboard();
     void drawRemoteSessionView(const UiRect& bounds, float alpha = 1.0f);
     void drawSettingsView(const UiRect& bounds, float alpha = 1.0f);
     void drawGlideSettings(float cx, float crx, float& cy);
@@ -388,6 +536,7 @@ private:
     void drawSettingsPictureSound(float x, float rx, float& y);
     void drawSettingsAccess(float x, float rx, float& y);
     void drawSettingsNetwork(float x, float rx, float& y);
+    void drawSettingsAi(float x, float rx, float& y);
     void saveNetworkSettings();
     void saveWindowTitles();
     void commitDisplayName();                       // normalises displayNameEdit_ and saves it when it changed
@@ -442,8 +591,20 @@ private:
     void drawTour(float width, float height);
     void drawTourSample(const UiRect& bounds);
     void drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live);
+    void closeHelp();
+    void openGuide();
+    void helpKey(uint16_t vk);
+    void drawHelp(float width, float height, float progress);
+    bool liveSession() const { return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0; }
+    bool offered(const HelpPlace& p) const;              // false: what it shows is not there on this system
+    std::vector<const HelpPlace*> placesFor(const std::string& words) const;
+    ActiveTab tabOf(const HelpPlace& p) const;            // the page "Show me" goes to
+    const char* wouldEnd(const HelpPlace& p) const;       // what going there would cost, or null
+    bool placeOpen() const { return tourStep_ >= 0 && helpPlace_ && !tourSample_; }   // a place whose control can be used
+    void leavePlace();
     bool guiding() const { return showWelcome_ || tourStep_ >= 0; }   // the welcome card or the tour has the window to itself
     bool sessionRunning() const;                    // in either direction
+    bool answerNeeded() const;
     bool guideMustWait() const;                     // a session, or something that needs an answer
     bool homeFree() const;   // Home, with no dialog, menu or panel open
     bool homeIdle() const;
@@ -944,8 +1105,408 @@ private:
         SettingsPage page = SettingsPage::General;
         FocusedField focus = FocusedField::None;
         float settingsScroll = 0.0f, sideScroll = 0.0f;
-        bool drawer = false, gridSelect = false;
+        bool drawer = false, gridSelect = false, panelOpen = false;
     } tourReturn_;
+
+    // The AI helper
+    std::unique_ptr<ai::AiService> ai_;
+    void tickAi();                                       // from onTick
+    void onAiUpdate(const ai::AiUpdate& u);              // a piece of an answer, for the talk it names
+    bool aiPageOpen() const { return ai_ && activeTab_ == ActiveTab::Settings && settingsPage_ == SettingsPage::AiHelper; }
+    void holdClipboard(bool hold);
+    void keepOffClipboard(const std::string& text);      // this text is never sent
+    static bool takeOffClipboard(const std::string& text);   // false: it may still be there
+    void aiKeyChar(char16_t ch);                         // the key box: only a paste gets in, and nothing out
+    void pasteAiKey();
+    void testAiKey();
+    void forgetAiKey();                                  // the one in the box, and what was said about it
+    void showAiMaker(ai::Maker maker);
+    bool askBeforeReplaceAi(ai::Maker targetMaker, std::optional<ai::Way> targetWay, std::function<void()> go);
+    void drawAiSwitchModal(float width, float height);
+    void drawAiVisitCard(float width, float height);
+    SettingRow aiModelRow(std::string ai::AiChoice::* mine);
+    void startChatGpt(bool another);                     // app_ui_ai_account.cpp
+    void openPlanUsage();
+    SettingRow aiLinesRow(std::vector<std::pair<std::string, ui::Color>> lines, float width);
+    void drawChatGptAccount(float x, float rx, float& y);
+    void drawClaudeCode(float x, float rx, float& y);
+    bool planWindowOpen() const;                         // "You're using your ChatGPT plan", once
+    void closePlanWindow();
+    void drawPlanWindow(float width, float height);
+    ai::Secret              aiKey_;                      // pasted; stays until it was accepted, because a maker shows a key once
+    ai::Maker               aiShown_ = ai::Maker::OpenAI;   // the maker on the page; the one in use once it has a key
+    bool                    aiEurope_ = false;           // for the key in the box, else for the one that is saved
+    bool                    aiTesting_ = false;          // the key in the box is being tested
+    bool                    aiWorking_ = false;          // the service was at work for this maker at the last tick
+    bool                    aiPasted_ = false;           // and was not tested yet: what is said about its paste stays
+    bool                    aiAccepted_ = false;         // it was, since the page or its maker was opened
+    bool                    aiListed_ = false;           // the models were asked for since their menu was opened
+    bool                    aiListSaid_[2] = {};         // by maker: what the service says is about that, not about a key
+    std::string             aiKeyNote_;                  // about the last paste
+    bool                    aiKeyNoteBad_ = false;
+    std::string             aiKeyHash_;                  // SHA-256 of the last key that was on the clipboard
+    bool                    aiPageWasOpen_ = false;
+    std::optional<ClipboardManager::Pause> aiClipHold_;  // while there is one, no copied text goes to or comes from any session
+    uint64_t                aiClipLookMs_ = 0;
+    int                     aiClipUnread_ = 0;           // looks in a row that found it busy
+    bool                    aiVisitorHadInput_ = false;  // this visit: not paired, and may use mouse and keyboard
+    bool                    aiVisitorHadFiles_ = false;  // this visit: not paired, and may send and get files
+    bool                    aiVisitCard_ = false;
+    bool                    aiVisitFilesOnly_ = false;   // what the card is about: nobody had mouse and keyboard
+    struct AiSwitchAsk {
+        std::string           words;
+        std::function<void()> go;
+        bool                  focusGo = false;   // Cancel has focus at first; Tab / Shift+Tab switch between Cancel and Go on
+    };
+    std::optional<AiSwitchAsk> aiSwitchAsk_;
+    std::optional<std::pair<ai::Maker, std::optional<ai::Way>>> aiReplaceOk_;   // already confirmed for this target
+
+    // Asking (app_ui_ask.cpp): a talk for each session tab, and one for Help. A talk is only ever found by its tab, so an
+    // answer cannot show up in another session.
+    enum class AskWhat : uint8_t { Part, Screen, Text };
+    struct AskMark {
+        UiRect               box{};                      // 0..1 of the WHOLE source picture
+        std::string          note;                       // up to 200 bytes
+        uint32_t             on = 0;                     // no of the picture it stood on when it went with a question
+    };
+    struct AskShot {                                     // a picture that goes, or went, with a question
+        AskWhat              what = AskWhat::Text;       // Text: there is none
+        UiRect               part{};                     // of the whole picture, 0..1
+        ai::AiPicture        pic;
+        std::vector<uint8_t> small;                      // BGRA, to show which picture it is; stays when pic is gone
+        int                  smallW = 0, smallH = 0;
+        std::vector<uint8_t> sample;                     // what the screen looked like there
+        uint32_t             no = 0;
+        bool                 black = false, changed = false;
+        std::vector<UiRect>  hidden;                     // 0..1 of the WHOLE source picture, painted over in makePicture
+        std::optional<AskMark> mark;                     // at most one marked spot; goes with the next question only
+        std::shared_ptr<const std::vector<uint8_t>> sourceBgra;   // frozen whole frame to paint from; waiting questions share it
+        int                  sourceW = 0, sourceH = 0;
+        std::vector<uint8_t> large;                      // BGRA for the large view
+        int                  largeW = 0, largeH = 0;
+        bool chosen() const { return what == AskWhat::Part || !hidden.empty() || mark.has_value(); }   // by the person
+        AskShot forTurn() const {
+            AskShot s;
+            s.what = what; s.part = part; s.pic = pic; s.small = small;
+            s.smallW = smallW; s.smallH = smallH; s.sample = sample;
+            s.no = no; s.black = black; s.changed = changed; s.hidden = hidden;
+            return s;
+        }
+    };
+    struct AskOwnPic {
+        uint32_t             no = 0;
+        bool                 reading = false;
+        ai::AiPicture        pic;
+        std::vector<uint8_t> small;
+        int                  smallW = 0, smallH = 0;
+        ai::AiFile           file{ ai::FileKind::Picture };   // not a picture: its name and what goes to the AI
+        size_t               size = 0, chars = 0;             // of the file; of its text
+        bool                 cut = false, keyOut = false;     // only the beginning of its text goes; a key was taken out
+        bool picture() const { return file.kind == ai::FileKind::Picture; }
+    };
+    struct AskOwnRead {
+        uint64_t talk = 0;
+        uint32_t no = 0;
+        bool     fromClipboard = false;
+        std::shared_ptr<std::atomic<bool>> stop;         // the chip was taken away, the talk ended, or CppDesk closes
+        std::future<std::pair<AskOwnPic, std::string>> done;
+    };
+    struct AskPoint {
+        ai::AiPoint          point;
+        UiRect               wholeNorm{};
+        std::vector<uint8_t> sample;                     // askSample of wholeNorm at send time
+        bool                 changed = false;
+    };
+    struct AskTurn {
+        std::string question, message, details, answer;
+        AskShot     shot;                                // the picture itself only of the newest one
+        int         picW = 0, picH = 0;
+        std::optional<std::pair<int, int>> mouse;        // in pixels of shot.pic
+        std::vector<AskOwnPic> own;
+        bool        unfinished = false;
+        uint32_t    no = 0;                              // in its talk, from 1
+        std::optional<AskPoint> point;                   // one place named by the AI, on this side only
+        std::optional<ai::AiPoint> mark;                 // in pixels of shot.pic; next question only
+        AskShot     back;                                // a marked picture, whole, until it is answered: it returns with the question
+        ai::Maker   maker{};                             // who it was sent to
+    };
+    struct AskPending {                                  // a question waiting for its screen picture to be packed
+        std::string question, message, details;
+        bool        again = false;
+        bool        keyOut = false;
+        std::optional<ui::Point> mouseNorm;
+        std::optional<AskMark> mark;
+        AskShot     back;                                // the marked picture, for a question that comes back into the box
+        std::vector<AskOwnPic> own;
+        std::vector<uint8_t> frameBgra;                  // whole remote frame at send time, for point change check
+        int         frameW = 0, frameH = 0;
+        std::optional<ui::Point> from;                   // where its words stood: the bubble comes from there
+    };
+    struct AskQueued {                                   // a question waiting in the queue above the box
+        std::string question, message, detailsText;
+        bool        messageOpen = false, details = false, screenOn = false;
+        AskShot     shot;                                // what was chosen or hidden when it was asked; else the whole screen is taken when it goes
+        std::optional<AskMark> mark;
+        std::vector<AskOwnPic> own;
+        uint32_t    no = 0;                              // of its card, once it was drawn
+        std::optional<ui::Point> from;                   // where the card's words stood
+    };
+    enum class AskFix : uint8_t { None, Settings, SignIn, Usage };
+    struct AskTalk {
+        uint64_t             number = 0;                 // for the service; never used twice
+        std::vector<AskTurn> turns;
+        bool                 running = false, stopping = false, summingUp = false;
+        bool                 screenOn = true;            // in a session: the other screen goes along by itself until crossed off
+        std::string          question, message;          // in the boxes
+        AskShot              shot;                       // a chosen part or prepared picture
+        AskShot              lastShot;                   // the last packed whole screen, for the small preview
+        std::vector<AskOwnPic> own;                      // pictures from this PC attached to the draft
+        std::string          ownSay;                     // why a picture or file was refused, or "At most 4 pictures."
+        int                  ownTop = 0, ownRows = 0, ownShown = 0;   // the rows of attachments in the box, when they scroll
+        UiRect               ownArea{};
+        std::deque<AskQueued> queue;                     // up to 5 questions queued while an answer runs
+        std::optional<AskQueued> sendNow;                // waiting for the running answer to stop, then goes at once
+        bool                 queueFull = false;          // "The queue is full."
+        bool                 held = false;               // the next question waits for the large picture to close
+        std::vector<std::string> next;                   // up to 2 suggested next questions under the newest answer
+        std::optional<ui::Point> lastMouseNorm;          // last place of the mouse over the remote picture (0..1)
+        std::optional<AskPending> pendingSend;           // being packed off the UI thread before ask()
+        bool                 picViewOpen = false;        // large view of the screen picture is open in the panel
+        bool                 picHideMode = true;
+        bool                 picMarkMode = false;
+        std::vector<bool>    picUndoMark;                // true = Mark, false = Hide, in undo order
+        bool                 picNewConfirm = false;      // asking before taking a new picture when something is hidden
+        bool                 picDrag = false;
+        UiRect               picViewRect{};
+        ui::Point            picDragFrom{}, picDragTo{};
+        bool                 messageOpen = false;        // its box is there
+        bool                 details = false;
+        std::string          detailsText;
+        bool                 keyOut = false;             // a key was taken out of the text
+        bool                 cut = false;                // what was pasted was too long
+        bool                 joinCut = false;            // words put back into a box did not all fit
+        bool                 saidReading = false;        // a send waited for a file that is still being read
+        int                  dragSend = 0;               // Enter (1) or Ctrl+Enter (2) while a part was dragged: goes when that is let go
+        bool                 noDetails = false;          // the other computer does not tell them
+        std::string          say;                        // what went wrong last
+        bool                 sayPlain = false;           // it is no fault: not in the colour of one
+        AskFix               fix = AskFix::None;         // and what puts it right
+        bool                 noteOpen = false;
+        std::string          speechSay;                  // why it did not start; gone with the next key or click
+        std::map<uint32_t, std::string> drafts;          // the session notes, by the number of their question
+        uint32_t             noteOf = 0, asked = 0;
+        uint64_t             sentMs = 0, sendFromMs = 0;  // when it was sent; before sendFromMs a press was meant for Stop
+        float                scroll = 0.0f, maxScroll = 0.0f, viewTop = 0.0f, viewH = 0.0f;
+        bool                 follow = true;              // keep the newest question at the top
+        bool                 toEnd = false;              // the person went to the end: it stays in view while the answer grows
+        uint32_t             shownPointTurn = 0;         // turn.no whose point is drawn over the remote screen; 0 = none
+        std::vector<uint8_t> runningFrameBgra;           // whole remote frame while answering; cleared when done
+        int                  runningFrameW = 0, runningFrameH = 0;
+    };
+    static bool askHeld(const AskTalk& t, const AskQueued& q);
+    void closeAskPictureOnSend(AskTalk& t);
+    static constexpr uint32_t kHelpTalk = UINT32_MAX;
+    std::map<uint32_t, AskTalk> askTalks_;               // by session tab
+    uint64_t                askNumbers_ = 0;
+    uint32_t                askShots_ = 0;
+    uint32_t                askPacks_ = 0;
+    struct AskPrepared {
+        AskShot shot;
+        std::vector<ai::AiPicture> ownPics;              // shrunk own pictures, when fitPictures ran
+    };
+    struct AskMakingJob {
+        uint64_t talk = 0;                               // the number of the talk it is for
+        bool     forSend = false;                        // true: send pendingSend when done
+        bool     cancelled = false;                      // superseded or stopped; kept until ready so nothing waits on the UI thread
+        std::future<AskPrepared> done;
+    };
+    std::vector<AskMakingJob> askMakingJobs_;            // pictures being cut, packed, or shrunk
+    std::function<void()>   askMakingHookForTest_;
+    std::vector<AskOwnRead> askOwnReading_;              // own pictures being read off the UI thread
+    std::map<uint32_t, std::pair<ui::ImageId, bool>> askImages_;   // the small pictures, by the number of their shot; bool: drawn in this frame
+    ui::ImageId             askLargeImage_{};
+    uint32_t                askLargeNo_ = 0;
+    bool                    askLargeUsed_ = false;
+    uint64_t                askLeftTalk_ = 0;          // whose large picture a send has just closed, and where it stood
+    UiRect                  askLeftRect_{};
+    enum class AskMenu : uint8_t { Maker, Disconnect, Plus, Model };
+    AskMenu                 askMenu_ = AskMenu::Maker;
+    UiRect                  askMenuAt_{};                // the button it belongs to
+    bool                    askMenuOpen_ = false;
+    float                   askMenuT_ = 0.0f, askMenuVel_ = 0.0f;
+    uint64_t                askDownOf_ = 0;              // the talk the box is placed for; 0: none yet
+    float                   askDownT_ = 0.0f, askDownVel_ = 0.0f, askMidTop_ = 0.0f;   // 0 in the middle, 1 at the bottom
+    std::string             askTab_;                     // the control of the page that Tab has reached, when it is not a text box
+    // Its motion is that of the talk on screen; another talk is simply there
+    struct AskEase { float pos = 0.0f, vel = 0.0f; uint32_t frame = 0; };
+    std::map<std::string, AskEase> askEases_;            // by what moves; dropped with the first frame that no longer asks for it
+    uint32_t                askEaseFrame_ = 0;
+    bool                    askFresh_ = true;            // this frame shows another talk than the last one
+    // Steps the value towards to. One that was not there last frame comes from from, or is at to when the talk is fresh
+    float askEase(const std::string& key, float to, float from, float omega, float eps = 0.004f);
+    uint64_t                askMoving_ = 0;              // the talk whose newest question and answer are on their way
+    uint32_t                askFlyNo_ = 0, askRevealNo_ = 0, askAfterNo_ = 0;   // turns: rising, being written out, getting its buttons
+    ui::Point               askFlyFrom_{}, askWordsAt_{};   // where the rising words come from; where those in the box stand
+    size_t                  askRevealOld_ = 0, askRevealNew_ = 0;   // bytes of the answer: there in full, fading in
+    float                   askRevealT_ = 1.0f, askRevealRate_ = 0.0f;   // of the fade; bytes a second
+    float                   askAfter_ = 0.0f;            // seconds since the answer was all there
+    float                   askShift_ = 0.0f, askShiftVel_ = 0.0f;   // how far the talk is still drawn from where it belongs
+    float                   askGreetTop_ = 0.0f, askRowsTop_ = 0.0f, askRowsH_ = 0.0f;   // the greeting, for while it fades
+    // What comes and goes softly. fn draws at a fixed place and keeps what it needs, so that it can fade out when it is no more.
+    // Never a picture: what was taken away is not drawn any more
+    struct AskSoft { std::function<void()> draw; float a = 0.0f, vel = 0.0f; uint32_t frame = 0; };
+    std::map<std::string, AskSoft> askSoft_;
+    float askSoft(const std::string& key, std::function<void()> fn);   // how far it has come
+    void  drawSoftGone();
+    void  drawFaded(float a, bool pressable, const std::function<void()>& fn);
+    uint32_t                askCards_ = 0;
+    UiRect                  askThumb_{}, askPicArea_{};  // the small picture in the chip, and where the large view was
+    std::string             askPageSig_;                 // which page is shown: another one fades in
+    float                   askPageT_ = 1.0f;
+    std::function<void()>   askOnTop_;                   // what is on its way over the box
+    float drawAskQuestion(const AskTurn& a, const UiRect& view, float y, bool draw, ui::Point* words = nullptr);
+    // fn draws; at p < 1 it is faded in and risen so far, and below half of it nothing in it acts
+    void drawRising(float p, const std::function<void()>& fn);
+    bool                    askDiag_ = false;            // the other computer was asked for its details
+    bool                    askManager_ = false;         // the task manager was open at the last look
+    uint64_t                askLookMs_ = 0;
+    bool                    askChoosing_ = false;        // a part of the picture is being chosen: no input leaves this PC
+    bool                    askDrag_ = false;
+    bool                    askSwallowUp_ = false;       // the button was still down when choosing ended
+    ui::Point               askFrom_{}, askTo_{};        // 0..1 on the picture
+    AskTalk& askTalk(uint32_t key);
+    AskTalk* sessionTalk();                              // of the tab in use; null without one
+    uint32_t panelKey() const;
+    AskTalk& panelTalk() { return askTalk(panelKey()); }
+    bool askSet() const;                                 // there is somebody to ask
+    bool askOver() const;                                // the panel is about a session that is over
+    std::string askName() const;                         // of the computer in the tab in use
+    void askIntoBox(std::string words);
+    void askDetails(bool on);
+    bool askTyping() const;
+    bool askLocked() const;                              // somebody is connected to this PC: nothing of the talks is shown
+    bool askEnded() const;                               // the session is over
+    void sendAsk(uint32_t key, bool again = false);      // again: the last question once more, whatever is in the box
+    void sumUpAsk(uint32_t key);
+    void sendQueuedItem(uint32_t key, AskQueued q);
+    void enqueueAsk(uint32_t key);
+    void sendNowFromQueue(uint32_t key, size_t index);
+    void sendNowFromBox(uint32_t key);
+    void editQueuedItem(uint32_t key, size_t index);
+    void drainQueueToBox(AskTalk& t);
+    void finishSendAsk(uint32_t key, AskPending p, AskShot shot);
+    void cancelPendingSend(AskTalk& t);
+    void partBack(AskTalk& t, AskShot&& shot, bool marked = false);
+    void askTakeShot(AskTalk& t, AskQueued& q);
+    void hideInWaiting(AskTalk& t, const UiRect& box);
+    void alsoHide(AskShot& shot, const std::vector<UiRect>& boxes);
+    void paintAskShot(AskShot& shot);
+    void markBack(AskTalk& t, AskShot&& shot, const std::optional<AskMark>& mark);
+    void drawAskSpot(const UiRect& pic, const AskShot& s);
+    bool askHasFrame() const;
+    void sendTyped(uint32_t key);                        // Send, or Enter in the box
+    void speakIntoBox();                                 // the microphone beside Send
+    void startSpeaking();
+    std::optional<UiRect> askCaret_;                // the text caret of the panel's focused box, in this frame
+    bool speakDue_ = false;                         // the dictation starts after the next frame
+    void stopAsk(uint32_t key);
+    void dropTalk(uint32_t key);
+    void takeBack(AskTalk& t);
+    void askTick();
+    void askPaste(std::string& into, const std::string& clip, size_t maxLen);
+    bool askScroll(AskTalk& t, uint16_t vk);             // Page Up, Page Down, Home, End
+    bool askKey(uint16_t vk);
+    void askWheel(int delta);
+    void takeAskPicture(AskWhat what, const UiRect& part);
+    bool askMakingFor(uint64_t talk, bool forSend) const;
+    void cancelAskMaking(uint64_t talk, bool forSend);
+    void startAskMaking(uint64_t talk, bool forSend, std::future<AskPrepared> next);
+    void openAskPicture();
+    void rebuildAskShot(AskTalk& t);
+    void refreshAskPicture(AskTalk& t);
+    void drawAskPictureView(AskTalk& t, const UiRect& area, float open, bool leaving = false);
+    bool askPictureMouse(MouseButtonId btn, bool down, float x, float y);
+    bool askPictureMove(float x, float y);
+    void askPictureMade();
+    void openOwnPictureDialog();
+    void addOwnPictureFile(uint32_t key, const std::string& path);
+    void addOwnPictureClipboard(uint32_t key);
+    static std::pair<AskOwnPic, std::string> readOwnFile(const std::string& path, uint32_t no, size_t maxPdf);
+    void startOwnRead(AskTalk& t, AskOwnPic slot, bool fromClipboard, std::function<std::pair<AskOwnPic, std::string>()> read);
+    void askOwnPictureRead();
+    void drawAskFile(const AskOwnPic& o, const UiRect& r, bool cut, bool tip, bool crossed = false);
+    const ui::ImageId* askSmallOwn(const AskOwnPic& o);
+    void askTextOnly();
+    std::vector<uint8_t> askSample(const UiRect& part) const;
+    void startChoosing();
+    void endChoosing();
+    bool askMouse(MouseButtonId btn, bool down, float x, float y);   // true: taken
+    void askMove(float x, float y);
+    bool                    planCardOpen_ = false;       // clicked open on the Claude plan ring
+    bool                    planCardDismissedHover_ = false; // dismissed via Esc or toggle while still hovering ring
+    UiRect                  planRingRect_{};             // last drawn ring rect
+    float                   planBoxTop_ = 0.0f;          // top of the message box, for card placement
+    void drawProgressRing(float cx, float cy, float radius, float thickness, float percent, ui::Color arcColor);
+    void drawPlanCard(const UiRect& panelRect, const ai::AiPlanUsage& plan);
+    std::optional<UiRect>   lastPointOutline_;           // where the pointing outline was last drawn, for tests
+    bool askPointTouchesHidden(const AskTalk& t, const AskTurn& turn, const UiRect& wholeNorm) const;
+    bool askPointBlockedByUi() const;
+    void acceptAskPoint(uint32_t key, AskTalk& t, AskTurn& last, const ai::AiPoint& rawPoint);
+    void checkAskPointsChanged(AskTalk& t);
+    void clearShownAskPoints();
+    bool dismissAskPointOnEsc();
+    void onRemoteCanvasClickForPoint(float normX, float normY);
+    void drawAskPointOverlay();
+    void drawAskPage(const UiRect& area);
+    const AskShot* askLiveShot(uint32_t key);   // the small picture of the screen as it is now; null: none to show
+    AskShot                 askLive_;
+    std::tuple<uint32_t, bool, uint64_t, int, int> askLiveOf_{};   // tab, rewound, which picture, its size
+    uint64_t                askLiveMs_ = 0;
+    uint32_t                askLiveMade_ = 0;
+    bool                    askLiveDue_ = false;       // a newer picture came too soon after the last one
+    uint32_t                askChipPixel_ = 0;
+    uint32_t                rewindShown_ = 0;          // counts the pictures taken out of the rewind buffer
+    const ui::ImageId* askSmall(const AskShot& s);
+    std::string askShotName(const AskShot& s) const;
+    void openAskMenu(AskMenu menu, const UiRect& at);
+    std::vector<MenuEntry> askMenuItems();
+    std::string ai::AiChoice::* askModelField() const;   // the model of the maker and way in use
+    void drawAskTalk(AskTalk& t, uint32_t key, const UiRect& view);
+    // "Good to know": the reminder that grows out of the button that was pressed, once ever for Send and once for the microphone
+    struct SendCard {
+        bool      speech = false;
+        uint32_t  key = 0;                      // whose button it belongs to; anything else closes it
+        uint64_t  talk = 0;
+        ai::Maker maker{};
+        ai::Way   way{};
+        std::function<void()> go;               // what agreeing does next
+        float     t = 0.0f;                     // 0: still in the button, 1: whole
+        bool      closing = false;
+        uint64_t  wholeMs = 0;                  // since when it is whole
+    };
+    std::optional<SendCard> sendCard_;
+    UiRect askSendRect_{}, askMicRect_{};       // last drawn, for the card
+    void openSendCard(bool speech, uint32_t key, std::function<void()> go);
+    bool sendCardFits();                        // still about what is on the panel
+    void agreeSendCard();
+    bool sendCardPressed();                     // Send or Enter once more, while the card is there
+    void drawSendCard(const UiRect& panel);
+    void drawAskBox(const std::string& id, FocusedField field, const UiRect& r, const std::string& value, const std::string& placeholder, bool bare = false);
+    void drawAskChoosing();
+    static const char* sentTo(ai::Maker maker);        // said at the chosen maker, before a key is there
+    MenuEntry askFixButton(AskFix fix);                  // its id without the start
+    void applyAskSnapshot(const std::string& name);
+    std::string askFacts() const;
+
+    // The Help panel, and the place it shows: a tour of one step
+    bool                    showHelp_ = false;
+    float                   helpAnimT_ = 0.0f;
+    float                   helpAnimVel_ = 0.0f;
+    std::string             helpQuery_;
+    int                     helpSel_ = -1;             // the result Enter shows; one past the last is the guide, -1 nothing
+    FocusedField            helpFocus_ = FocusedField::None;   // where the keyboard was
+    std::string             helpHow_;                  // the words in its box
+    const HelpPlace*        helpPlace_ = nullptr;      // null: the box belongs to the tour; kept while it fades away
 
     // Mandatory Auto-Updater state (v3.0.0)
     bool                    showUpdateRequiredModal_ = false;
@@ -955,6 +1516,7 @@ private:
     bool                    recordingFailureReported_ = false;
     std::string             updateStatusText_ = std::string("Version v") + CPP_DESK_VERSION + " (up to date)";
     UpdateInfo              latestUpdateInfo_{};
+    bool                    updateLockLifted_ = false;         // the required update could not be verified: no lock in this run
     float                   startupUpdateCheckTimer_ = 2.0f;
     bool                    startupCheckTriggered_ = false;
 

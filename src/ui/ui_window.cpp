@@ -1,7 +1,9 @@
 #include "ui_window.hpp"
 #include "theme.hpp"
 #include "recording_canvas.hpp"
+#include "widen.hpp"
 #include "../capture/screen_capture.hpp"
+#include "../control/shell_clipboard.hpp"
 #include <gdiplus.h>
 
 #include <windowsx.h>
@@ -84,6 +86,37 @@ public:
 
     float dpiScale() const override { return static_cast<float>(w_.dpi_) / 96.0f; }
 
+    void setTextCaret(const std::optional<ui::Rect>& rect) override {
+        caret_ = rect;
+        placeCaret(GetFocus() == w_.hwnd_);
+    }
+    // Voice typing types only into a window with a system caret. The app draws its own, so this one stays unseen:
+    // XOR with a black bitmap changes nothing. Called every frame, and with the focus coming and going.
+    void placeCaret(bool focused) {
+        const bool on = focused && caret_;
+        const float s = dpiScale();
+        const SIZE size = on ? SIZE{ std::max<LONG>(1, std::lround((caret_->right - caret_->left) * s)), std::max<LONG>(1, std::lround((caret_->bottom - caret_->top) * s)) } : SIZE{};
+        if (size.cx != caretSize_.cx || size.cy != caretSize_.cy) {
+            if (caretBits_) {
+                DestroyCaret();
+                DeleteObject(std::exchange(caretBits_, nullptr));
+            }
+            caretSize_ = size;
+            caretAt_ = { -1, -1 };
+            if (on) {
+                const std::vector<uint8_t> black(static_cast<size_t>((size.cx + 15) / 16 * 2 * size.cy), 0);   // rows are whole words
+                caretBits_ = CreateBitmap(size.cx, size.cy, 1, 1, black.data());
+                CreateCaret(w_.hwnd_, caretBits_, 0, 0);
+                ShowCaret(w_.hwnd_);
+            }
+        }
+        if (!on) return;
+        const POINT at{ std::lround(caret_->left * s), std::lround(caret_->top * s) };
+        if (at.x == caretAt_.x && at.y == caretAt_.y) return;
+        caretAt_ = at;
+        SetCaretPos(at.x, at.y);
+    }
+
     // Snapshots draw at a fixed instant so clock-driven pulses and timeouts are repeatable.
     uint64_t nowMs() const override { return w_.snapshotMode_ ? 10000 : GetTickCount64(); }
 
@@ -92,14 +125,27 @@ public:
     // The Windows dialogs are modal but keep painting the window, so they answer before returning.
     void chooseOpenFile(const std::string& title, const std::string& filterName, const std::string& filterPattern,
                         ChosenPath chosen) override {
-        chosen(openFileDialog(title, filterName, filterPattern));
+        const std::vector<std::string> paths = openFileDialog(title, filterName + " (" + filterPattern + ")", filterPattern, false);
+        chosen(paths.empty() ? std::nullopt : std::optional<std::string>(paths.front()));
+    }
+    void chooseOpenFiles(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+                         ChosenPaths chosen) override {
+        chosen(openFileDialog(title, filterName, filterPattern, true));   // too many patterns to show in the name
+    }
+    std::vector<std::string> clipboardFiles() override {   // CF_HDROP only: what CppDesk offers from the other computer is not that
+        std::vector<VirtualFileEntry> entries;
+        std::vector<std::wstring> paths;
+        std::vector<std::string> out;
+        if (ShellClipboard::getLocalClipboardFiles(entries, paths))
+            for (const std::wstring& path : paths) out.push_back(wideToUtf8(path.c_str()));
+        return out;
     }
     void chooseFolder(const std::string& title, ChosenPath chosen) override { chosen(folderDialog(title)); }
 
-    std::optional<std::string> openFileDialog(const std::string& title, const std::string& filterName,
-                                              const std::string& filterPattern) {
+    std::vector<std::string> openFileDialog(const std::string& title, const std::string& filterLabel,
+                                            const std::string& filterPattern, bool many) {
         std::wstring wTitle = utf8ToWide(title);
-        std::wstring filter = utf8ToWide(filterName + " (" + filterPattern + ")");
+        std::wstring filter = utf8ToWide(filterLabel);
         filter.push_back(L'\0');
         filter += utf8ToWide(filterPattern);
         filter.push_back(L'\0');
@@ -107,18 +153,24 @@ public:
         filter.push_back(L'\0');
         filter += L"*.*";
         filter.push_back(L'\0');
-        wchar_t file[MAX_PATH] = L"";
+        std::vector<wchar_t> file(many ? 32768 : MAX_PATH, L'\0');
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = w_.hwnd_;
-        ofn.lpstrFile = file;
-        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrFile = file.data();
+        ofn.nMaxFile = static_cast<DWORD>(file.size());
         ofn.lpstrFilter = filter.c_str();
         ofn.nFilterIndex = 1;
         ofn.lpstrTitle = wTitle.c_str();
-        ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-        if (!GetOpenFileNameW(&ofn)) return std::nullopt;
-        return wideToUtf8(file);
+        ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | (many ? OFN_ALLOWMULTISELECT | OFN_EXPLORER : 0);
+        std::vector<std::string> out;
+        if (!GetOpenFileNameW(&ofn)) return out;
+        // Several: the folder, then each name, each ended by a zero; one: its whole path
+        const std::wstring first = file.data();
+        const wchar_t* name = many ? file.data() + first.size() + 1 : L"";
+        if (*name == L'\0') out.push_back(wideToUtf8(first.c_str()));
+        for (; *name; name += wcslen(name) + 1) out.push_back(wideToUtf8((first + L"\\" + name).c_str()));
+        return out;
     }
 
     std::optional<std::string> folderDialog(const std::string& title) {
@@ -236,7 +288,33 @@ public:
             case ui::WindowPresence::Hidden: ShowWindow(w_.hwnd_, SW_HIDE); break;
         }
     }
+    bool widenWindow(float dips) override { return w_.hwnd_ && w_.widenWindow(dips); }
+    bool planStretch(float dips) override { return w_.hwnd_ && w_.planWidth(dips); }
+    bool stretchWindow(float open, ui::Color behind) override { return w_.hwnd_ && w_.stretchWindow(open, behind); }
+    std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     bool windowMaximized() const override { return w_.hwnd_ && IsZoomed(w_.hwnd_); }
+    // Voice typing (Win+H). The registry is only read.
+    static std::optional<uint32_t> inputPersonalization() {
+        DWORD value = 0, size = sizeof(value);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\InputPersonalization", L"AllowInputPersonalization",
+                         RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) return std::nullopt;
+        return value;
+    }
+    bool dictationOff() const override { return inputPersonalization() == 0u; }
+    ui::Dictation startDictation() override {
+        bool modifier = false;
+        for (const int vk : { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN }) modifier |= (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const ui::Dictation gate = ui::dictationGate(inputPersonalization(), isWindowForeground(), modifier);
+        if (gate != ui::Dictation::Started) return gate;
+        const WORD vks[4] = { VK_LWIN, 'H', 'H', VK_LWIN };
+        INPUT keys[4]{};
+        for (int i = 0; i < 4; ++i) {
+            keys[i].type = INPUT_KEYBOARD;
+            keys[i].ki.wVk = vks[i];
+            if (i >= 2) keys[i].ki.dwFlags = KEYEVENTF_KEYUP;
+        }
+        return SendInput(4, keys, sizeof(INPUT)) == 4 ? gate : ui::Dictation::Failed;
+    }
     void setMouseCapture(bool capture) override {
         if (capture) {
             if (w_.hwnd_) SetCapture(w_.hwnd_);
@@ -272,7 +350,7 @@ public:
         }, updateGate_);
     }
     void startUpdateDownload(const std::string& url, uint64_t, const std::string& sha256,
-                             std::function<void(bool, const std::string&)> done) override {
+                             const std::string& version, std::function<void(bool, const std::string&)> done) override {
         std::wstring targetPath = AutoUpdater::createStagingExePath();
         if (targetPath.empty()) {
             done(false, "Couldn't create a secure folder for the update");
@@ -299,7 +377,7 @@ public:
             },
             [token, targetPath, currExePath, done](bool success, const std::string& err) {
                 if (!success) {
-                    done(false, "Download failed: " + err);
+                    done(false, err == AutoUpdater::kNotVerified ? err : "Download failed: " + err);
                     return;
                 }
                 if (!AutoUpdater::validatePeBinary(targetPath)) {
@@ -317,6 +395,7 @@ public:
                 }
             },
             sha256,
+            version,
             updateGate_);
     }
     void cancelUpdates() {
@@ -333,6 +412,10 @@ public:
 
 private:
     CppDeskWindow& w_;
+    std::optional<ui::Rect> caret_;   // window DIPs
+    HBITMAP caretBits_ = nullptr;
+    SIZE caretSize_{};
+    POINT caretAt_{ -1, -1 };
     std::shared_ptr<AutoUpdater::CallbackGate> updateGate_ = std::make_shared<AutoUpdater::CallbackGate>();
 };
 
@@ -343,6 +426,7 @@ CppDeskWindow::CppDeskWindow(IdentityManager& identity, NetworkEngine& network, 
     liveToken_->w = this;
     shell_ = std::make_unique<WinShell>(*this);
     app_ = std::make_unique<AppUi>(identity_, network_, *shell_, autoConnectTarget);
+    app_->setAiService(ai::systemAiService(identity_.settings().ai));
 
     // Network callbacks arrive on worker threads; hand them to the UI thread as window messages.
     std::shared_ptr<LiveToken> token = liveToken_;
@@ -709,6 +793,8 @@ LRESULT CALLBACK CppDeskWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+constexpr UINT_PTR kAfterFocusTimer = 2;   // 1 is the frame tick
+
 static int resizeEdgePx(HWND hwnd) {
     const UINT dpi = GetDpiForWindow(hwnd);
     return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -825,6 +911,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (!frameHot_) app_->onMouseLeave();   // it only moved on to one of the window's own buttons
             return 0;
         case WM_KILLFOCUS:
+            static_cast<WinShell*>(shell_.get())->placeCaret(false);
             app_->onFocusChanged(false);
             return 0;
         case WM_ACTIVATE:
@@ -833,9 +920,12 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_SETFOCUS:
+            static_cast<WinShell*>(shell_.get())->placeCaret(true);
             app_->onFocusChanged(true);
+            if (afterFocus_.startsTimer()) SetTimer(hwnd_, kAfterFocusTimer, 1500, nullptr);
             break;
         case WM_SYSCOMMAND: {
+            app_->settlePanel();   // the size that is minimized or maximized from is a whole one
             if ((wParam & 0xFFF0) == SC_MINIMIZE && identity_.settings().minimizeToTray) {
                 ShowWindow(hwnd_, SW_HIDE);
                 return 0;
@@ -843,6 +933,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         }
         case WM_CLOSE: {
+            app_->settlePanel();
             if (identity_.settings().minimizeToTray) {
                 ShowWindow(hwnd_, SW_HIDE);
                 return 0;
@@ -905,10 +996,12 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             if (renderTarget_) renderTarget_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+            app_->settlePanel();   // the window is not where the last step left it: the rest comes at once, in the new size
             shell_->invalidate();
             return 0;
         }
         case WM_SIZE: {
+            fillStrip();   // first: resizing the render target below takes a moment
             if (renderTarget_) {
                 RECT rc{};
                 GetClientRect(hwnd_, &rc);
@@ -926,6 +1019,7 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         // Another monitor may have room for a bigger or only a smaller window, also with the same DPI. Not while the
         // user still drags it.
         case WM_ENTERSIZEMOVE:
+            app_->settlePanel();
             draggingFrame_ = true;
             return 0;
         case WM_EXITSIZEMOVE:
@@ -937,6 +1031,11 @@ LRESULT CppDeskWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             app_->onCaptureLost();
             return 0;
         case WM_TIMER:
+            if (wParam == kAfterFocusTimer) {
+                KillTimer(hwnd_, kAfterFocusTimer);
+                afterFocus_.timerFired();
+                return 0;
+            }
             app_->onTick();
             return 0;
         case WM_PAINT: {
@@ -1133,7 +1232,7 @@ D2D1_SIZE_U CppDeskWindow::clientSizePx() const {
 }
 
 D2D1_SIZE_F CppDeskWindow::clientSizeDips() const {
-    if (snapshotMode_) return D2D1::SizeF(kSnapshotWidth, kSnapshotHeight);
+    if (snapshotMode_) return D2D1::SizeF(snapshotWidth_, snapshotHeight_);
     D2D1_SIZE_U px = clientSizePx();
     return D2D1::SizeF(pxToDip(static_cast<float>(px.width), dpi_), pxToDip(static_cast<float>(px.height), dpi_));
 }
@@ -1159,6 +1258,7 @@ void CppDeskWindow::onDropFiles(HDROP hDrop) {
 }
 
 bool CppDeskWindow::setFullscreenWindow(bool on) {
+    app_->settlePanel();   // the place that is come back to has a whole width
     DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
     if (on) {
         savedWindowPlacement_.length = sizeof(WINDOWPLACEMENT);
@@ -1185,6 +1285,81 @@ bool CppDeskWindow::setFullscreenWindow(bool on) {
 }
 
 
+
+// Where the window stands without and with that width, into widening_ and widthPlacedAt_. false: it cannot change
+bool CppDeskWindow::planWidth(float dips) {
+    if (!widthCanChange()) return false;
+    RECT outer{}, seen{};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetWindowRect(hwnd_, &outer) || !GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    // The edges that resize are part of the window but not seen: a window at the edge of the screen hangs over it by them
+    if (FAILED(DwmGetWindowAttribute(hwnd_, DWMWA_EXTENDED_FRAME_BOUNDS, &seen, sizeof(seen))) || IsRectEmpty(&seen)) seen = outer;
+    ui::Rect work = WinShell::toRect(mi.rcWork);
+    work.left -= static_cast<float>(seen.left - outer.left);
+    work.right += static_cast<float>(outer.right - seen.right);
+    if (!widening_.plan(WinShell::toRect(outer), work, static_cast<float>(dipToPx(dips, dpi_)), static_cast<float>(dipToPx(kMinWidthDips, dpi_)))) return false;
+    widthPlacedAt_ = outer;
+    return true;
+}
+
+// Full screen, maximized, minimized or snapped to a side or a corner. Windows 10 1903 and later say the last
+bool CppDeskWindow::widthCanChange() const {
+    static const auto isArranged = reinterpret_cast<BOOL(WINAPI*)(HWND)>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "IsWindowArranged")));
+    return ownFrame() && !IsZoomed(hwnd_) && !IsIconic(hwnd_) && !(isArranged && isArranged(hwnd_));
+}
+
+// false: the system did not do it, and the window is where it was
+bool CppDeskWindow::placeWidth(const ui::Rect& to) {
+    const RECT was = widthPlacedAt_;
+    const auto place = [&](int left, int w) {
+        RECT now{};
+        // Moved and sized apart: done in one, the picture stays where it was on the screen and black is uncovered
+        // beside it. SWP_DEFERERASE: else what is new shows black for a moment.
+        return SetWindowPos(hwnd_, nullptr, left, was.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) &&
+               SetWindowPos(hwnd_, nullptr, 0, 0, w, was.bottom - was.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE) &&
+               GetWindowRect(hwnd_, &now) && now.left == left && now.right - now.left == w;
+    };
+    if (place(static_cast<int>(to.left), static_cast<int>(to.right - to.left))) {
+        GetWindowRect(hwnd_, &widthPlacedAt_);
+        return true;
+    }
+    place(was.left, was.right - was.left);
+    return false;
+}
+
+bool CppDeskWindow::widenWindow(float dips) {
+    return planWidth(dips) && placeWidth(widening_.at(dips > 0.0f ? 1.0f : 0.0f));
+}
+
+bool CppDeskWindow::stretchWindow(float open, ui::Color behind) {
+    RECT now{}, before{};
+    // Moved or sized by anyone else since the last step: it is no longer ours to place
+    if (!widthCanChange() || !GetWindowRect(hwnd_, &now) || !EqualRect(&now, &widthPlacedAt_)) return false;
+    const auto byte = [](float v) { return static_cast<BYTE>(std::lround(v * 255.0f)); };
+    stripColour_ = RGB(byte(behind.r), byte(behind.g), byte(behind.b));
+    DwmFlush();   // just after the screen has put a picture together: the new edge is painted before it does so again
+    GetClientRect(hwnd_, &before);
+    stripFrom_ = before.right;
+    const bool placed = placeWidth(widening_.at(open));
+    stripFrom_ = -1;
+    return placed;
+}
+
+// Direct2D draws a little later, and until then what is new would be black: it gets the panel's colour at once
+void CppDeskWindow::fillStrip() {
+    RECT strip{};
+    GetClientRect(hwnd_, &strip);
+    if (stripFrom_ < 0 || strip.right <= stripFrom_) return;
+    strip.left = stripFrom_;
+    HDC dc = GetDC(hwnd_);
+    HBRUSH brush = CreateSolidBrush(stripColour_);
+    FillRect(dc, &strip, brush);
+    DeleteObject(brush);
+    ReleaseDC(hwnd_, dc);
+    GdiFlush();
+}
 
 void CppDeskWindow::restoreFromTray(NotificationType contextType) {
     ShowWindow(hwnd_, SW_SHOW);
@@ -1229,7 +1404,20 @@ bool writeBmp32(const std::wstring& path, const uint8_t* bgra, UINT width, UINT 
 } // namespace
 
 int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::wstring& outDir,
-                                  bool record) {
+                                  bool record, int width, int height, int textSize) {
+    if ((width != 0 || height != 0) && (width < 640 || width > 3840 || height < 480 || height > 2160)) return 0;
+    if (textSize < -1 || textSize > 3) return 0;
+    const float dipW = width > 0 ? static_cast<float>(width) : kSnapshotWidth;
+    const float dipH = height > 0 ? static_cast<float>(height) : kSnapshotHeight;
+    const float scale = textSize >= 0 ? textScale(static_cast<uint8_t>(textSize), 1.5f) : 1.0f;
+    const unsigned snapDpi = static_cast<unsigned>(std::lround(96.0f * scale));
+    const UINT pxW = static_cast<UINT>(dipToPx(dipW, snapDpi)), pxH = static_cast<UINT>(dipToPx(dipH, snapDpi));
+    if (textSize >= 0) {
+        AppSettings s = identity.settings();
+        s.textSize = static_cast<uint8_t>(textSize);
+        identity.updateSettings(s);
+    }
+
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
 
@@ -1244,16 +1432,18 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
     for (const auto& name : AppUi::snapshotStateNames()) {
         CppDeskWindow w(identity, network, "");
         w.snapshotMode_ = true;
-        w.dpi_ = 96;
+        w.snapshotWidth_ = dipW;
+        w.snapshotHeight_ = dipH;
+        w.dpi_ = snapDpi;
         if (!w.initGraphics()) continue;
 
         IWICBitmap* bitmap = nullptr;
-        wic->CreateBitmap(static_cast<UINT>(kSnapshotWidth), static_cast<UINT>(kSnapshotHeight),
-                          GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap);
+        wic->CreateBitmap(pxW, pxH, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap);
         if (!bitmap) continue;
         D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            static_cast<float>(snapDpi), static_cast<float>(snapDpi));
         if (FAILED(w.d2dFactory_->CreateWicBitmapRenderTarget(bitmap, props, &w.renderTarget_)) || !w.renderTarget_) {
             bitmap->Release();
             continue;
@@ -1271,7 +1461,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
         for (int frame = 0; frame < kFrames; ++frame) {
             LARGE_INTEGER t0{}, t1{};
             QueryPerformanceCounter(&t0);
-            w.app_->render(canvas, kSnapshotWidth, kSnapshotHeight, kDt);
+            w.app_->render(canvas, dipW, dipH, kDt);
             QueryPerformanceCounter(&t1);
             if (frame >= kTimedFrom && qpcFreq.QuadPart > 0) {
                 drawSeconds += static_cast<double>(t1.QuadPart - t0.QuadPart) / static_cast<double>(qpcFreq.QuadPart);
@@ -1286,7 +1476,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
             ops << recorder.serialize();
             if (ops) ++written;
         } else {
-            WICRect rc{ 0, 0, static_cast<INT>(kSnapshotWidth), static_cast<INT>(kSnapshotHeight) };
+            WICRect rc{ 0, 0, static_cast<INT>(pxW), static_cast<INT>(pxH) };
             IWICBitmapLock* lock = nullptr;
             if (SUCCEEDED(bitmap->Lock(&rc, WICBitmapLockRead, &lock)) && lock) {
                 UINT stride = 0, size = 0;

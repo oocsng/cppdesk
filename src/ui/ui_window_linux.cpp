@@ -3,9 +3,11 @@
 #include "ui_window.hpp"
 #include "canvas_cairo.hpp"
 #include "dpi.hpp"
+#include "widen.hpp"
 #include "../capture/wayland_helpers.hpp"
 #include "../capture/xlib_threads.hpp"
 #include "../control/input_injector.hpp"
+#include "../control/shell_clipboard.hpp"
 #include "../core/spawn.hpp"
 #include "../net/network_engine.hpp"
 #include "../core/crypto_identity.hpp"
@@ -526,6 +528,35 @@ public:
                       std::move(chosen));
         }
     }
+    void chooseOpenFiles(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+                         ChosenPaths chosen) override {
+        std::string patterns = filterPattern;   // both tools want spaces between them
+        std::replace(patterns.begin(), patterns.end(), ';', ' ');
+        const auto split = [chosen = std::move(chosen)](std::optional<std::string> lines) {   // one path on each line
+            std::vector<std::string> paths;
+            for (size_t from = 0; lines && from < lines->size();) {
+                const size_t end = std::min(lines->find('\n', from), lines->size());
+                if (end > from) paths.push_back(lines->substr(from, end - from));
+                from = end + 1;
+            }
+            chosen(std::move(paths));
+        };
+        if (spawn::onPath("zenity")) {
+            runDialog({ "zenity", "--file-selection", "--multiple", "--separator=\n", "--title=" + title,
+                        "--file-filter=" + filterName + " | " + patterns, "--file-filter=All files | *" }, split);
+        } else {
+            runDialog({ "kdialog", "--title", title, "--multiple", "--separate-output", "--getopenfilename", ".",
+                        patterns + "|" + filterName + "\n*|All files" }, split);
+        }
+    }
+    std::vector<std::string> clipboardFiles() override {   // not what CppDesk itself offers from the other computer
+        std::vector<VirtualFileEntry> entries;
+        std::vector<std::wstring> paths;
+        std::vector<std::string> out;
+        if (ShellClipboard::getLocalClipboardFiles(entries, paths))
+            for (const std::wstring& path : paths) out.push_back(std::filesystem::path(path).string());
+        return out;
+    }
     void chooseFolder(const std::string& title, ChosenPath chosen) override {
         if (spawn::onPath("zenity")) {
             runDialog({ "zenity", "--file-selection", "--directory", "--title=" + title }, std::move(chosen));
@@ -648,6 +679,24 @@ public:
         XMoveWindow(w_->dpy, w_->win, static_cast<int>(m.left), static_cast<int>(m.top));
         XFlush(w_->dpy);
     }
+    bool widenWindow(float dips) override {
+        if (!planWidth(dips)) return false;
+        if (placeWidth(widening_.at(dips > 0.0f ? 1.0f : 0.0f))) return true;
+        placeWidth(widthFrom_);
+        return false;
+    }
+    bool planStretch(float dips) override { return planWidth(dips); }
+    bool stretchWindow(float open, ui::Color behind) override {
+        // Sized by anyone else since the last step: it is no longer ours to size
+        if (!widthCanChange() || clientRect().width() != widthPlaced_) return false;
+        const auto byte = [](float v) { return static_cast<unsigned long>(std::lround(v * 255.0f)); };
+        XSetWindowBackground(w_->dpy, w_->win, byte(behind.r) << 16 | byte(behind.g) << 8 | byte(behind.b));   // what the server uncovers, not black
+        if (!placeWidth(widening_.at(open))) return false;
+        const ui::Rect now = clientRect();
+        w_->allocateBackBuffer(static_cast<int>(now.width()), static_cast<int>(now.height()));   // this frame is drawn in the new size
+        return true;
+    }
+    std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
     ui::WindowPresence windowPresence() const override {
         if (!live() || w_->hiddenInTray) return ui::WindowPresence::Hidden;
         if (w_->iconified()) return ui::WindowPresence::Minimized;
@@ -702,12 +751,12 @@ public:
         });
     }
     void startUpdateDownload([[maybe_unused]] const std::string& url, [[maybe_unused]] uint64_t size,
-                             [[maybe_unused]] const std::string& sha256,
+                             [[maybe_unused]] const std::string& sha256, [[maybe_unused]] const std::string& version,
                              std::function<void(bool, const std::string&)> done) override {
 #if defined(__linux__)
         if (!w_) return;
         std::shared_ptr<CppDeskWindowLinuxImpl::LiveToken> token = w_->liveToken;
-        std::thread([token, failed = updateFailed_, url, size, sha256, done = std::move(done)] {
+        std::thread([token, failed = updateFailed_, url, size, sha256, version, done = std::move(done)] {
             // Runs fn on the UI thread; false when the window is already gone.
             const auto post = [&token](std::function<void(CppDeskWindowLinuxImpl&)> fn) {
                 std::lock_guard<std::mutex> alive(token->m);
@@ -721,13 +770,14 @@ public:
                 return true;
             };
             std::string bytes, error;
-            bool ok = linux_update::download(url, size, sha256, [&post](uint64_t got, uint64_t total, double speed) {
+            bool ok = linux_update::download(url, size, sha256, version, [&post](uint64_t got, uint64_t total, double speed) {
                 post([got, total, speed](CppDeskWindowLinuxImpl& w) { w.app->onUpdateProgress({ got, total, speed }); });
             }, bytes, error);
             if (!post([](CppDeskWindowLinuxImpl&) {})) return;   // closed while downloading: install nothing
-            if (!ok) error = "Download failed: " + error;
+            const bool retry = !ok && AutoUpdater::canRetry(error);
+            if (!ok && error != AutoUpdater::kNotVerified) error = "Download failed: " + error;
             ok = ok && linux_update::install(linux_update::current(), bytes, error);
-            if (!ok) failed->store(true);   // from here on the button opens the release page
+            if (!ok && !retry) failed->store(true);   // from here on the button opens the release page
             done(ok, ok ? "Restarting CppDesk..." : error);
             post([ok](CppDeskWindowLinuxImpl& w) {
                 if (ok) w.shell->relaunchApp();
@@ -753,6 +803,83 @@ public:
 
 private:
     bool live() const { return w_ && w_->dpy && w_->win && !w_->closed; }
+
+    bool widthCanChange() const {
+        if (!live() || w_->iconified()) return false;
+        // Tiled to a side is maximized from top to bottom
+        const Atom tall = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False), wide = XInternAtom(w_->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        for (const unsigned long s : longs(w_->win, w_->netWmState, XA_ATOM)) {
+            if (s == w_->netWmStateFullscreen || s == tall || s == wide) return false;
+        }
+        return true;
+    }
+    // Where the window and its frame stand without and with that width. false: it cannot change
+    bool planWidth(float dips) {
+        if (!widthCanChange()) return false;
+        const ui::Rect was = clientRect();
+        const std::vector<unsigned long> frame = longs(w_->win, XInternAtom(w_->dpy, "_NET_FRAME_EXTENTS", False), XA_CARDINAL);
+        frameLeft_ = frame.size() == 4 ? static_cast<float>(frame[0]) : 0.0f;
+        frameRight_ = frame.size() == 4 ? static_cast<float>(frame[1]) : 0.0f;
+        frameTop_ = frame.size() == 4 ? static_cast<int>(frame[2]) : 0;
+        widthFrom_ = { was.left - frameLeft_, was.top, was.right + frameRight_, was.bottom };
+        widthPlaced_ = was.width();
+        return widening_.plan(widthFrom_, workArea({ (was.left + was.right) / 2, (was.top + was.bottom) / 2 }), std::round(dips * w_->scale),
+                              static_cast<float>(w_->minWidthPx()) + frameLeft_ + frameRight_);
+    }
+    // The window manager decides and does not say no: look for a moment whether it was done
+    bool placeWidth(const ui::Rect& to) {
+        const ui::Rect was = clientRect();
+        const int width = static_cast<int>(to.right - to.left - frameLeft_ - frameRight_), height = static_cast<int>(was.height());
+        // A window manager takes the place as the one of its frame. Without a move it is not asked for one.
+        if (to.left == was.left - frameLeft_) XResizeWindow(w_->dpy, w_->win, static_cast<unsigned>(width), static_cast<unsigned>(height));
+        else XMoveResizeWindow(w_->dpy, w_->win, static_cast<int>(to.left), static_cast<int>(was.top) - frameTop_, static_cast<unsigned>(width), static_cast<unsigned>(height));
+        for (int i = 0; i < 50; ++i) {
+            const ui::Rect now = clientRect();
+            if (now.width() == static_cast<float>(width) && std::abs(now.left - frameLeft_ - to.left) <= 2.0f) {
+                widthPlaced_ = now.width();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        XFlush(w_->dpy);
+        return false;
+    }
+
+    // A window property of 32-bit values; empty when there is none
+    std::vector<unsigned long> longs(Window of, Atom name, Atom wanted) const {
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0, after = 0;
+        unsigned char* data = nullptr;
+        std::vector<unsigned long> out;
+        if (XGetWindowProperty(w_->dpy, of, name, 0, 1024, False, wanted, &type, &format, &count, &after, &data) == Success && format == 32 && data) {
+            const auto* values = reinterpret_cast<const unsigned long*>(data);
+            out.assign(values, values + count);
+        }
+        if (data) XFree(data);
+        return out;
+    }
+    // The window without its frame, in root window coordinates
+    ui::Rect clientRect() const {
+        XWindowAttributes a{};
+        int x = 0, y = 0;
+        Window child = 0;
+        XGetWindowAttributes(w_->dpy, w_->win, &a);
+        XTranslateCoordinates(w_->dpy, w_->win, RootWindow(w_->dpy, w_->screen), 0, 0, &x, &y, &child);
+        return { static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + a.width), static_cast<float>(y + a.height) };
+    }
+    // The monitor at p without the desktop's bars. EWMH has one work area for all monitors, so a bar between two of them is not known.
+    ui::Rect workArea(ui::Point p) const {
+        const Window root = RootWindow(w_->dpy, w_->screen);
+        const ui::Rect m = monitorBoundsAt(p);
+        const std::vector<unsigned long> all = longs(root, XInternAtom(w_->dpy, "_NET_WORKAREA", False), XA_CARDINAL);
+        const std::vector<unsigned long> desktop = longs(root, XInternAtom(w_->dpy, "_NET_CURRENT_DESKTOP", False), XA_CARDINAL);
+        const size_t at = desktop.empty() ? 0 : desktop[0] * 4;
+        if (at + 4 > all.size()) return m;
+        const ui::Rect r{ std::max(m.left, static_cast<float>(all[at])), std::max(m.top, static_cast<float>(all[at + 1])),
+                          std::min(m.right, static_cast<float>(all[at] + all[at + 2])), std::min(m.bottom, static_cast<float>(all[at + 1] + all[at + 3])) };
+        return r.left < r.right && r.top < r.bottom ? r : m;
+    }
 
     // Each monitor's bounds; the whole root window when RandR lists none (older servers).
     std::vector<ui::Rect> monitors() const {
@@ -781,6 +908,10 @@ private:
 
     CppDeskWindowLinuxImpl* w_ = nullptr;
     bool snapshotMode_ = false;
+    ui::Widening widening_;   // the window without and with the panel beside its content, frame included
+    ui::Rect widthFrom_{};
+    float widthPlaced_ = 0.0f, frameLeft_ = 0.0f, frameRight_ = 0.0f;
+    int frameTop_ = 0;
 #if defined(__linux__)
     // Shared with the download thread, which can outlive the shell.
     std::shared_ptr<std::atomic<bool>> updateFailed_ = std::make_shared<std::atomic<bool>>(false);
@@ -937,6 +1068,7 @@ CppDeskWindow::CppDeskWindow(IdentityManager& identity, NetworkEngine& network, 
       pImpl_(std::make_unique<CppDeskWindowLinuxImpl>(identity, network)) {
     pImpl_->shell = std::make_unique<LinuxShell>(pImpl_.get(), false);
     pImpl_->app = std::make_unique<AppUi>(identity_, network_, *pImpl_->shell, autoConnectTarget);
+    pImpl_->app->setAiService(ai::systemAiService(identity_.settings().ai));
 
     // Network callbacks arrive on worker threads; hand them to the UI thread while guarded by liveToken.
     std::shared_ptr<CppDeskWindowLinuxImpl::LiveToken> token = pImpl_->liveToken;
@@ -1029,11 +1161,12 @@ bool CppDeskWindow::create(void* displayContext, int /*showCommand*/) {
     attrs.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
                        PointerMotionMask | StructureNotifyMask | FocusChangeMask | EnterWindowMask |
                        LeaveWindowMask | PropertyChangeMask;
+    attrs.bit_gravity = NorthWestGravity;   // what is drawn stays while the window gets another size, instead of a black frame
     // Keep the window on screen whatever the instance offset, as Windows does with its work area.
     const int x = std::clamp(100 + offset, 0, std::max(0, screenW - widthPx));
     const int y = std::clamp(70 + offset, 0, std::max(0, screenH - heightPx));
     w.win = XCreateWindow(w.dpy, RootWindow(w.dpy, w.screen), x, y, widthPx, heightPx, 0,
-                          w.depth, InputOutput, w.visual, CWBackPixel | CWEventMask, &attrs);
+                          w.depth, InputOutput, w.visual, CWBackPixel | CWBitGravity | CWEventMask, &attrs);
     if (!w.win) return false;
 
     std::string title = "CppDesk";
@@ -1146,6 +1279,8 @@ void CppDeskWindow::requestConnect(const std::string& deskId) {
 
 AppUi& CppDeskWindow::app() { return *pImpl_->app; }
 
+ui::PlatformShell& CppDeskWindow::shell() { return *pImpl_->shell; }
+
 unsigned long CppDeskWindow::nativeWindow() const { return pImpl_ ? pImpl_->win : 0; }
 
 bool CppDeskWindow::relaunchRequested() const { return pImpl_ && pImpl_->relaunch; }
@@ -1185,18 +1320,29 @@ void CppDeskWindow::close() {
     }
 }
 
-int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir) {
-    constexpr int kWidth = 1280, kHeight = 800;
+int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                                  int width, int height, int textSize) {
+    if ((width != 0 || height != 0) && (width < 640 || width > 3840 || height < 480 || height > 2160)) return 0;
+    if (textSize < -1 || textSize > 3) return 0;
+    const float dipW = width > 0 ? static_cast<float>(width) : 1280.0f;
+    const float dipH = height > 0 ? static_cast<float>(height) : 800.0f;
+    const float scale = textSize >= 0 ? textScale(static_cast<uint8_t>(textSize), 1.5f) : 1.0f;
+    const int pxW = static_cast<int>(std::lround(dipW * scale)), pxH = static_cast<int>(std::lround(dipH * scale));
+    if (textSize >= 0) {
+        AppSettings s = identity.settings();
+        s.textSize = static_cast<uint8_t>(textSize);
+        identity.updateSettings(s);
+    }
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
     LinuxShell shell(nullptr, true);
     int written = 0;
     std::string timings;   // average frame time per state
     for (const auto& name : AppUi::snapshotStateNames()) {
-        cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kWidth, kHeight);
+        cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pxW, pxH);
         {
             ui::CairoCanvas canvas;   // outlives the screens, which free their images through it
-            canvas.attach(surface, 1.0f);
+            canvas.attach(surface, scale);
             AppUi app(identity, network, shell, "");
             app.applySnapshotState(name);
             // Settle every spring at a fixed step, as the Windows snapshots do.
@@ -1204,7 +1350,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
             double drawMs = 0.0;
             for (int frame = 0; frame < kFrames; ++frame) {
                 const auto t0 = Clock::now();
-                app.render(canvas, kWidth, kHeight, 1.0 / 60.0);
+                app.render(canvas, dipW, dipH, 1.0 / 60.0);
                 if (frame >= kTimedFrom) drawMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             }
             char line[96];

@@ -1,0 +1,139 @@
+beginFrame 1280.00 800.00 c1.00,1.00,1.00,1.00
+pushClip 220.00 44.00 1280.00 800.00
+pushClip 220.00 44.00 1280.00 800.00
+drawText 440.00 -324.00 1060.00 -286.00 Title LC c0.11,0.11,0.12,1.00 |Deskpal
+drawText 440.00 -268.00 1060.00 -248.00 Body LC c0.35,0.35,0.36,1.00 |Ask an AI about CppDesk, or about the computer you are connected to. This is optional.
+drawText 440.00 -228.00 1060.00 -208.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have a ChatGPT plan?
+fillRoundRect 440.00 -200.00 1060.00 40.00 r10.00 c0.96,0.96,0.96,1.00
+fillRoundRect 892.00 -184.00 1044.00 -154.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 892.00 -184.00 1044.00 -154.00 Small CC c0.11,0.11,0.12,1.00 |Continue with ChatGPT
+drawText 456.00 -189.00 880.00 -169.00 Body LC c0.11,0.11,0.12,1.00 |Use your ChatGPT plan
+drawText 456.00 -169.00 880.00 -151.00 Small LC c0.35,0.35,0.36,1.00 |You sign in with your browser.
+fillRoundRect 456.00 -138.00 1044.00 -137.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 904.00 -122.00 1044.00 -92.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 904.00 -122.00 1044.00 -92.00 Small CC c0.11,0.11,0.12,1.00 |Use another account
+drawText 456.00 -127.00 892.00 -107.00 Body LC c0.11,0.11,0.12,1.00 |Another account
+drawText 456.00 -107.00 892.00 -89.00 Small LC c0.35,0.35,0.36,1.00 |Not the one from last time.
+fillRoundRect 456.00 -76.00 1044.00 -75.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 -64.00 1044.00 -28.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, are sent to OpenAI under your ChatGPT plan. They may be used for training unless you turn that off in ChatGPT, and they count against your plan.
+drawText 456.00 -26.00 1044.00 -6.00 Tooltip LT c0.35,0.35,0.36,1.00 |For other people's screens an API key is the better choice.
+drawText 456.00 -4.00 1044.00 32.00 Tooltip LT c0.35,0.35,0.36,1.00 |To stop, sign out here, or disconnect CppDesk in ChatGPT: Settings > Security and login > Sign in with ChatGPT.
+drawText 440.00 68.00 1060.00 88.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have a Claude plan?
+fillRoundRect 440.00 96.00 1060.00 364.00 r10.00 c0.96,0.96,0.96,1.00
+fillRoundRect 970.00 112.00 1044.00 142.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 970.00 112.00 1044.00 142.00 Small CC c0.11,0.11,0.12,1.00 |Turn off
+fillRoundRect 870.00 112.00 962.00 142.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 870.00 112.00 962.00 142.00 Small CC c0.11,0.11,0.12,1.00 |Check again
+drawText 456.00 107.00 858.00 127.00 Body LC c0.11,0.11,0.12,1.00 |Run AI assistant on this PC
+drawText 456.00 127.00 858.00 145.00 Small LC c0.35,0.35,0.36,1.00 |Runs Claude Code on this PC with your own account.
+fillRoundRect 456.00 158.00 1044.00 159.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 169.00 892.00 189.00 Body LC c0.11,0.11,0.12,1.00 |Model
+drawText 456.00 189.00 892.00 207.00 Small LC c0.35,0.35,0.36,1.00 |Which one answers.
+fillRoundRect 904.00 173.00 1044.00 205.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 916.00 173.00 1018.00 205.00 Small LC c0.11,0.11,0.12,1.00 |Claude Sonnet
+strokePath M1026.50,187.20 L1030.00,190.80 L1033.50,187.20 c0.35,0.35,0.36,1.00 w1.40
+fillRoundRect 456.00 220.00 1044.00 221.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 232.00 1044.00 252.00 Tooltip LT c0.11,0.11,0.12,1.00 |It works. Claude Code answers your questions now.
+drawText 456.00 254.00 1044.00 274.00 Tooltip LT c0.11,0.11,0.12,1.00 |It uses your Claude plan (pro), alex@example.com.
+drawText 456.00 276.00 1044.00 312.00 Tooltip LT c0.35,0.35,0.36,1.00 |If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.
+drawText 456.00 314.00 1044.00 334.00 Tooltip LT c0.35,0.35,0.36,1.00 |Turn off, and CppDesk does not start Claude Code any more. Your sign-in there stays as it is.
+drawText 456.00 336.00 1044.00 356.00 Tooltip LT c0.35,0.35,0.36,1.00 |To sign out of your account itself, open Claude Code and type /logout. CppDesk never does that.
+drawText 440.00 392.00 1060.00 412.00 BodyBold LC c0.11,0.11,0.12,1.00 |Do you have an API key?
+fillRoundRect 440.00 420.00 1060.00 740.00 r10.00 c0.96,0.96,0.96,1.00
+drawText 456.00 420.00 832.00 470.00 Body LC c0.11,0.11,0.12,1.00 |AI
+fillRoundRect 844.00 429.00 1044.00 461.00 r8.00 c0.94,0.94,0.95,1.00
+fillRoundRect 944.00 432.00 1042.00 460.00 r6.50 c0.00,0.00,0.00,0.10
+fillRoundRect 944.00 431.00 1042.00 459.00 r6.50 c1.00,1.00,1.00,1.00
+drawText 846.00 431.00 944.00 459.00 Small CC c0.35,0.35,0.36,1.00 |Claude
+drawText 944.00 431.00 1042.00 459.00 Small CC c0.11,0.11,0.12,1.00 |ChatGPT
+fillRoundRect 456.00 470.00 1044.00 471.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 964.00 486.00 1044.00 516.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 964.00 486.00 1044.00 516.00 Small CC c0.11,0.11,0.12,1.00 |Get a key
+drawText 456.00 481.00 952.00 501.00 Body LC c0.11,0.11,0.12,1.00 |No key yet?
+drawText 456.00 501.00 952.00 519.00 Small LC c0.35,0.35,0.36,1.00 |You pay for a key separately, even with a plan.
+fillRoundRect 456.00 532.00 1044.00 533.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 456.00 546.00 930.00 578.00 r8.00 c1.00,1.00,1.00,1.00
+strokeRoundRect 456.00 546.00 930.00 578.00 r8.00 c0.84,0.84,0.85,1.00 w1.00
+drawText 468.00 548.00 918.00 576.00 Body LC c0.39,0.39,0.41,1.00 |Paste your OpenAI key
+fillRoundRect 940.00 546.00 1044.00 578.00 r7.00 c0.94,0.94,0.95,1.00
+drawText 940.00 546.00 1044.00 578.00 Small CC c0.39,0.39,0.41,1.00 |Test and save
+drawText 456.00 590.00 1044.00 626.00 Tooltip LT c0.35,0.35,0.36,1.00 |Your questions, and what you add to them, also pictures of the other screen, are sent to OpenAI, the maker of ChatGPT.
+drawText 456.00 628.00 1044.00 648.00 Tooltip LT c0.35,0.35,0.36,1.00 |Make a key only for CppDesk, with a small spending limit and an end date.
+drawText 456.00 650.00 1044.00 670.00 Tooltip LT c0.35,0.35,0.36,1.00 |Copy and paste between computers is off while this page is open.
+fillRoundRect 456.00 678.00 1044.00 679.00 r0.00 c0.91,0.91,0.92,1.00
+drawText 456.00 678.00 994.00 740.00 Body LC c0.11,0.11,0.12,1.00 |
+fillRoundRect 1006.00 698.00 1044.00 720.00 r11.00 c0.85,0.85,0.87,1.00
+fillRoundRect 1008.00 701.00 1026.00 719.00 r9.00 c0.00,0.00,0.00,0.16
+fillRoundRect 1008.00 700.00 1026.00 718.00 r9.00 c1.00,1.00,1.00,1.00
+drawText 456.00 689.00 994.00 709.00 Body LC c0.11,0.11,0.12,1.00 |Europe
+drawText 456.00 709.00 994.00 727.00 Small LC c0.35,0.35,0.36,1.00 |For keys of a project that keeps its data in Europe.
+drawText 440.00 768.00 1060.00 788.00 Tooltip LT c0.39,0.39,0.41,1.00 |A program or a visitor that controls this PC can read what you can read, and that includes the key.
+drawText 440.00 788.00 1060.00 808.00 Tooltip LT c0.39,0.39,0.41,1.00 |AI answers can be wrong. Check before you act.
+drawText 440.00 808.00 1060.00 828.00 Tooltip LT c0.39,0.39,0.41,1.00 |CppDesk is not made or approved by OpenAI or Anthropic.
+popClip
+fillRoundRect 1269.00 292.07 1275.00 759.83 r3.00 c0.39,0.39,0.41,0.35
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+popClip
+fillPath M1254.40,14.80 A1261.20,21.60,4.90,ccw,small A1254.40,14.80,6.80,cw,large c0.35,0.35,0.36,0.17
+strokePath M1254.40,14.80 A1261.20,21.60,4.90,ccw,small A1254.40,14.80,6.80,cw,large c0.35,0.35,0.36,1.00 w1.50
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+fillRoundRect 0.00 0.00 220.00 800.00 r0.00 c0.96,0.96,0.96,1.00
+fillRoundRect 219.00 0.00 220.00 800.00 r0.00 c0.91,0.91,0.92,1.00
+fillRoundRect 10.00 744.00 210.00 745.00 r0.00 c0.91,0.91,0.92,1.00
+fillEllipse 32.00 772.00 13.00 13.00 c0.53,0.31,0.46,1.00
+drawText 19.00 759.00 45.00 785.00 Small CC c1.00,1.00,1.00,1.00 |J
+drawText 54.00 751.00 84.00 793.00 BodyBold LC c0.11,0.11,0.12,1.00 |Jane
+drawText 87.00 751.00 182.00 793.00 Small LC c0.39,0.39,0.41,1.00 |· Studio PC
+strokePath M192.73,770.25 L195.00,767.97 L197.27,770.25 c0.39,0.39,0.41,1.00 w1.05
+strokePath M192.73,773.75 L195.00,776.03 L197.27,773.75 c0.39,0.39,0.41,1.00 w1.05
+strokeRoundRect 10.00 46.00 210.00 80.00 r7.00 c0.77,0.33,0.18,1.00 w1.00
+fillPath M22.92,58.39 A24.39,56.92,1.14,cw,small L33.21,60.19 A33.25,62.31,1.14,cw,small L30.19,63.58 A29.58,64.19,1.14,ccw,small L28.31,67.25 A26.19,67.21,1.14,cw,small Z c0.77,0.33,0.18,1.00
+drawText 48.00 46.00 210.00 80.00 BodyBold LC c0.66,0.26,0.12,1.00 |Deskpal
+fillRoundRect 10.00 654.00 210.00 655.00 r0.00 c0.91,0.91,0.92,1.00
+fillEllipse 24.00 674.00 8.31 8.31 c0.18,0.49,0.38,0.07
+fillEllipse 24.00 674.00 6.31 6.31 c0.18,0.49,0.38,0.14
+fillEllipse 24.00 674.00 3.20 3.20 c0.18,0.49,0.38,1.00
+drawText 34.00 664.00 200.00 684.00 Small LC c0.35,0.35,0.36,1.00 |This desk is ready
+drawText 20.00 684.00 180.00 710.00 Heading LC c0.11,0.11,0.12,1.00 |482 910 375
+fillEllipse 190.15 697.00 1.05 1.05 c0.39,0.39,0.41,1.00
+fillEllipse 194.00 697.00 1.05 1.05 c0.39,0.39,0.41,1.00
+fillEllipse 197.85 697.00 1.05 1.05 c0.39,0.39,0.41,1.00
+drawText 20.00 709.00 200.00 727.00 Small LC c0.35,0.35,0.36,1.00 |Code k7m2qpx4
+pushClip 0.00 94.00 219.00 654.00
+fillRoundRect 10.00 328.00 210.00 360.00 r7.00 c0.92,0.92,0.93,1.00
+strokePath M31.50,108.50 L26.00,114.00 L31.50,119.50 c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 98.00 200.00 130.00 Body LC c0.11,0.11,0.12,1.00 |Back
+drawText 20.00 144.00 200.00 168.00 Small LC c0.39,0.39,0.41,1.00 |Settings
+strokePath M21.75,180.25 L23.85,180.25 c0.66,0.26,0.12,1.00 w1.50
+strokePath M28.65,180.25 L36.25,180.25 c0.66,0.26,0.12,1.00 w1.50
+fillEllipse 26.25 180.25 2.40 2.40 c0.66,0.26,0.12,0.17
+strokeEllipse 26.25 180.25 2.40 2.40 c0.66,0.26,0.12,1.00 w1.50
+strokePath M21.75,187.75 L29.35,187.75 c0.66,0.26,0.12,1.00 w1.50
+strokePath M34.15,187.75 L36.25,187.75 c0.66,0.26,0.12,1.00 w1.50
+fillEllipse 31.75 187.75 2.40 2.40 c0.66,0.26,0.12,0.17
+strokeEllipse 31.75 187.75 2.40 2.40 c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 168.00 200.00 200.00 Body LC c0.11,0.11,0.12,1.00 |General
+fillRoundRect 21.75 209.75 36.25 219.25 r2.60 c0.66,0.26,0.12,0.17
+strokeRoundRect 21.75 209.75 36.25 219.25 r2.60 c0.66,0.26,0.12,1.00 w1.50
+strokePath M26.25,222.25 L31.75,222.25 c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 200.00 200.00 232.00 Body LC c0.11,0.11,0.12,1.00 |Picture and sound
+fillRoundRect 23.75 246.75 34.25 255.25 r2.60 c0.66,0.26,0.12,0.17
+strokeRoundRect 23.75 246.75 34.25 255.25 r2.60 c0.66,0.26,0.12,1.00 w1.50
+strokePath M25.75,246.75 L25.75,244.00 A32.25,244.00,3.25,cw,small L32.25,246.75 c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 232.00 200.00 264.00 Body LC c0.11,0.11,0.12,1.00 |Access
+fillEllipse 29.00 280.00 7.25 7.25 c0.66,0.26,0.12,0.17
+strokeEllipse 29.00 280.00 7.25 7.25 c0.66,0.26,0.12,1.00 w1.50
+strokeEllipse 29.00 280.00 3.10 7.25 c0.66,0.26,0.12,1.00 w1.50
+strokePath M21.75,280.00 L36.25,280.00 c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 264.00 200.00 296.00 Body LC c0.11,0.11,0.12,1.00 |Network
+fillRoundRect 21.00 306.00 28.00 318.00 r2.40 c0.66,0.26,0.12,0.27
+fillRoundRect 30.00 306.00 37.00 318.00 r2.40 c0.66,0.26,0.12,0.27
+strokePath M24.00,312.00 L34.00,312.00 c0.66,0.26,0.12,1.00 w1.50
+strokePath M31.00,309.00 L34.00,312.00 L31.00,315.00 c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 296.00 200.00 328.00 Body LC c0.11,0.11,0.12,1.00 |Glide
+fillPath M22.90,339.45 A24.45,337.90,1.20,cw,small L33.73,341.34 A33.78,343.57,1.20,cw,small L30.56,344.91 A29.91,345.56,1.20,ccw,small L28.57,348.78 A26.34,348.73,1.20,cw,small Z c0.66,0.26,0.12,0.27
+strokePath M22.90,339.45 A24.45,337.90,1.20,cw,small L33.73,341.34 A33.78,343.57,1.20,cw,small L30.56,344.91 A29.91,345.56,1.20,ccw,small L28.57,348.78 A26.34,348.73,1.20,cw,small Z c0.66,0.26,0.12,1.00 w1.50
+drawText 48.00 328.00 200.00 360.00 BodyBold LC c0.11,0.11,0.12,1.00 |Deskpal
+popClip
+setTransform 1.00 0.00 0.00 1.00 0.00 0.00
+endFrame

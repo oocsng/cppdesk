@@ -667,6 +667,43 @@ bool IdentityManager::loadOrCreate() {
                 settings_.darkTheme = (val == "1" || val == "true");
             } else if (key == "welcome_seen") {
                 settings_.welcomeSeen = (val == "1" || val == "true");
+            } else if (key == "ai_maker") {
+                settings_.ai.maker = val == "claude" ? ai::Maker::Claude : ai::Maker::OpenAI;
+            } else if (key == "ai_way") {
+                settings_.ai.way = val == "account" ? ai::Way::Account : ai::Way::Key;
+            } else if (key == "ai_openai_model") {
+                settings_.ai.openAiModel = val;
+            } else if (key == "ai_claude_model") {
+                settings_.ai.claudeModel = val;
+            } else if (key == "ai_europe") {
+                settings_.ai.europe = val == "1";
+            } else if (key == "ai_openai_kept") {
+                settings_.ai.openAiKey = val == "1";
+            } else if (key == "ai_claude_kept") {
+                settings_.ai.claudeKey = val == "1";
+            } else if (key == "ai_plan_model") {
+                settings_.ai.planModel = val;
+            } else if (key == "ai_chatgpt_kept") {
+                settings_.ai.chatGpt = val == "1";
+            } else if (key == "ai_claude_code") {
+                settings_.ai.claudeCode = val;
+            } else if (key == "ai_claude_code_model") {
+                settings_.ai.claudeCodeModel = val;
+            } else if (key == "ai_effort") {
+                settings_.ai.effort = ai::effortFromWord(val);
+            } else if (key == "ai_note_seen") {
+                settings_.aiNoteSeen = val == "1";
+            } else if (key == "ai_speech_note_seen") {
+                settings_.aiSpeechNoteSeen = val == "1";
+            } else if (key == "ai_plan_said") {
+                settings_.aiPlanSaid = val == "1";
+            } else if (key == "deskpal_panel_width") {
+                int w = 384;
+                if (!val.empty() && val.size() <= 4 && val.find_first_not_of("0123456789") == std::string::npos) {
+                    const int v = std::stoi(val);
+                    if (v >= 320 && v <= 560) w = v;
+                }
+                settings_.deskpalPanelWidth = w;
             } else if (key == "sidebar_collapsed") {
                 settings_.sidebarCollapsed = (val == "1" || val == "true");
             } else if (key == "reduce_motion") {
@@ -925,6 +962,22 @@ bool IdentityManager::save() const {
         out << "dark_theme=" << (settings_.darkTheme ? "1" : "0") << "\n";
         out << "sidebar_collapsed=" << (settings_.sidebarCollapsed ? 1 : 0) << "\n";
         out << "welcome_seen=" << (settings_.welcomeSeen ? 1 : 0) << "\n";
+        out << "ai_maker=" << (settings_.ai.maker == ai::Maker::Claude ? "claude" : "openai") << "\n";
+        out << "ai_way=" << (settings_.ai.way == ai::Way::Account ? "account" : "key") << "\n";
+        out << "ai_openai_model=" << sanitizeIniLine(settings_.ai.openAiModel) << "\n";
+        out << "ai_claude_model=" << sanitizeIniLine(settings_.ai.claudeModel) << "\n";
+        out << "ai_europe=" << (settings_.ai.europe ? 1 : 0) << "\n";
+        out << "ai_openai_kept=" << (settings_.ai.openAiKey ? 1 : 0) << "\n";
+        out << "ai_claude_kept=" << (settings_.ai.claudeKey ? 1 : 0) << "\n";
+        out << "ai_plan_model=" << sanitizeIniLine(settings_.ai.planModel) << "\n";
+        out << "ai_chatgpt_kept=" << (settings_.ai.chatGpt ? 1 : 0) << "\n";
+        out << "ai_claude_code=" << sanitizeIniLine(settings_.ai.claudeCode) << "\n";
+        out << "ai_claude_code_model=" << sanitizeIniLine(settings_.ai.claudeCodeModel) << "\n";
+        out << "ai_effort=" << ai::effortWord(settings_.ai.effort) << "\n";
+        out << "ai_note_seen=" << (settings_.aiNoteSeen ? 1 : 0) << "\n";
+        out << "ai_speech_note_seen=" << (settings_.aiSpeechNoteSeen ? 1 : 0) << "\n";
+        out << "ai_plan_said=" << (settings_.aiPlanSaid ? 1 : 0) << "\n";
+        out << "deskpal_panel_width=" << (settings_.deskpalPanelWidth >= 320 && settings_.deskpalPanelWidth <= 560 ? settings_.deskpalPanelWidth : 384) << "\n";
         out << "reduce_motion=" << static_cast<int>(settings_.reduceMotion) << "\n";
         out << "text_size=" << static_cast<int>(settings_.textSize) << "\n";
         out << "target_fps=" << static_cast<int>(clampTargetFps(settings_.targetFps)) << "\n";
@@ -1325,10 +1378,13 @@ void IdentityManager::updateSettings(const AppSettings& newSettings) {
 void IdentityManager::resetSettingsToDefault() {
     {
         std::lock_guard<std::mutex> stateLock(stateMutex_);
-        const bool localRelay = settings_.localRelay, welcomeSeen = settings_.welcomeSeen;
+        const bool localRelay = settings_.localRelay, welcomeSeen = settings_.welcomeSeen, planSaid = settings_.aiPlanSaid;
+        const ai::AiChoice ai = settings_.ai;
         settings_ = AppSettings{};
+        settings_.ai = ai;                   // its keys are not in this file and stay
         settings_.localRelay = localRelay;   // a reset must not open a port the user closed
         settings_.welcomeSeen = welcomeSeen;
+        settings_.aiPlanSaid = planSaid;     // the login stays too, so there is no first sign-in to come
         relayServerAddr_ = settings_.relayServer;
     }
     totpManager_.clear();

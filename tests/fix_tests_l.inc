@@ -864,6 +864,7 @@ void fixL_CallerNotLetIn() {
         AppUi app(host.id, *host.net, shell, "");
         app.restoreFromTray(NotificationType::ChatMessage);
         app.onText("private");
+        shell.held = { VK_RETURN };
         app.onText("\r");
         TEST_ASSERT(drawK(app).find("|Not sent. Accept the connection first.") != std::string::npos);
     }
@@ -1071,6 +1072,29 @@ void fixL_PrivacyOverTheWire() {
 
 } // namespace
 
+#if defined(_WIN32)
+static int s_fixLFocusRuns = 0;
+
+// The rules of main.cpp's hook DLL block, on a counter: the block itself cannot be undone in the test process
+void fixL_HookDllBlockTiming() {
+    const auto opens = [](const std::vector<std::wstring>& args) { return ShortcutManager::parseStartupOptions(args).opensWindow(); };
+    TEST_ASSERT(!opens({ L"--relay-server" }) && !opens({ L"--service-run" }) && !opens({ L"--service-stop" }));
+    TEST_ASSERT(!opens({ L"--ui-snapshot", L"out" }) && !opens({ L"--update-target", L"x.exe" }));
+    TEST_ASSERT(opens({}) && opens({ L"--connect", L"401115368" }));
+
+    AfterFirstFocus later{ [] { ++s_fixLFocusRuns; } };
+    TEST_ASSERT(s_fixLFocusRuns == 0);
+    TEST_ASSERT(later.startsTimer());    // the first focus
+    TEST_ASSERT(!later.startsTimer());   // another one does not start the 1.5 s again
+    TEST_ASSERT(s_fixLFocusRuns == 0);
+    later.timerFired();
+    later.timerFired();
+    TEST_ASSERT(s_fixLFocusRuns == 1 && !later.startsTimer());
+    AfterFirstFocus none;                // tests and snapshots give the window nothing to run
+    TEST_ASSERT(!none.startsTimer());
+}
+#endif
+
 void testFixesL() {
     std::cout << "[TEST FIXES L] Security review...\n" << std::flush;
     fixL_ReconnectIdentity();
@@ -1112,5 +1136,6 @@ void testFixesL() {
     fixL_DeleteFolderWithLinks();
     fixL_PrivacyCurtainUp();
     fixL_PrivacyOverTheWire();
+    fixL_HookDllBlockTiming();
 #endif
 }

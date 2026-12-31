@@ -1,5 +1,6 @@
 #include "app_ui.hpp"
 #include "tour.hpp"
+#include "help_places.hpp"
 #include "theme.hpp"
 #include "../core/win_compat.hpp"
 #include "vk_codes.hpp"
@@ -157,8 +158,12 @@ void AppUi::setNotes(const std::string& text) {
 
 void AppUi::switchTab(ActiveTab newTab) {
     if (activeTab_ == newTab) return;
+    clearShownAskPoints();
     settingsAsk_.clear();
-    if (newTab == ActiveTab::Settings) settingsBack_ = activeTab_;
+    if (newTab == ActiveTab::Settings) {
+        settingsBack_ = activeTab_;
+        if (panelOpen_ && besideWidth() < kSettingsBeside) closePanel();
+    }
     if (activeTab_ == ActiveTab::Fleet) {
         // The grid lives only while it is on screen, except when a tile's Open hands one PC to a session tab
         if (fleetKeepOnLeave_ && fleet_.size() > 0) {
@@ -243,6 +248,7 @@ bool AppUi::stepAnimations(float dt) {
     if (stepSpring(homeMoreAnimT_, homeMoreAnimVel_, homeMore_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     if (stepSpring(homeMenuAnimT_, homeMenuAnimVel_, homeMenu_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     if (stepSpring(sessMoreAnimT_, sessMoreAnimVel_, sessMore_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
+    if (stepSpring(askMenuT_, askMenuVel_, askMenuOpen_ ? 1.0f : 0.0f, theme::motion::menu.omega, theme::motion::menu.zeta, dt)) active = true;
     if (ownFadeT_ < 1.0f) {
         ownFadeT_ = std::min(1.0f, ownFadeT_ + dt / 0.15f);
         if (ownFadeT_ >= 1.0f) releaseImage(ownPrevImg_);
@@ -279,7 +285,7 @@ bool AppUi::stepAnimations(float dt) {
     } else if (UiPlatform::stepMotion(themeAnimT_, themeAnimVel_, wantTheme, theme::motion::themeBlend.omega, theme::motion::themeBlend.zeta, dt, 0.0012f, false)) active = true;
 
     // 4. Floating Side Sheet Drawer Spring
-    float targetDrawer = showFileDrawer_ ? 1.0f : 0.0f;
+    float targetDrawer = showFileDrawer_ && !askChoosing_ ? 1.0f : 0.0f;
     if (stepSpring(drawerAnimT_, drawerAnimVel_, targetDrawer, theme::motion::drawer.omega, theme::motion::drawer.zeta, dt)) active = true;
     float targetDrawerW = (drawerTab_ == DrawerTab::FileManager) ? 580.0f : ((drawerTab_ == DrawerTab::Sync) ? 440.0f : 395.0f);
     if (stepSpring(drawerWidth_, drawerWidthVel_, targetDrawerW, 26.0f, 0.82f, dt)) active = true;
@@ -334,6 +340,8 @@ bool AppUi::stepAnimations(float dt) {
     // 8. Keyboard Shortcuts Modal Spring
     float targetShortcuts = showShortcutsModal_ ? 1.0f : 0.0f;
     if (stepSpring(shortcutsModalAnimT_, shortcutsModalAnimVel_, targetShortcuts, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
+
+    if (stepSpring(helpAnimT_, helpAnimVel_, showHelp_ ? 1.0f : 0.0f, theme::motion::standard.omega, theme::motion::standard.zeta, dt)) active = true;
 
     // 9. TCP Port Forwarding Manager Modal Spring
     float targetPortModal = showPortForwardModal_ ? 1.0f : 0.0f;
@@ -530,7 +538,7 @@ void AppUi::drawSparkline(const UiRect& r, const float* values, size_t count, fl
 }
 
 // A closed shape of straight lines between the points, with every corner rounded
-static ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
+ui::Path softShape(const std::vector<ui::Point>& pts, float radius) {
     ui::Path p;
     const size_t n = pts.size();
     for (size_t i = 0; i < n; ++i) {
@@ -738,7 +746,7 @@ void AppUi::setDarkTheme(bool dark, const std::string& control) {
 
 // Light or dark, one click away on every page: the icon is what the click brings
 void AppUi::drawThemeButton(float width) {
-    const float own = windowButtonsWidth(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
+    const float own = buttonsBeside(), right = width - (own > 0.0f ? own + 4.0f : 10.0f);
     const UiRect r = { right - 32.0f, 6.0f, right, theme::barHeight - 6.0f };
     const bool dark = identity_.settings().darkTheme;
     drawButton("btn_theme", r, "", ui::Color{ 0, 0, 0, 0 }, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f, [this, dark]() { setDarkTheme(!dark, "btn_theme"); });
@@ -795,7 +803,7 @@ ui::WindowArea AppUi::windowAreaAt(float x, float y) const {
         if (it->id == "win_max") return ui::WindowArea::Maximize;
         if (it->id == "win_close") return ui::WindowArea::Close;
         // The shade behind a dialog still drags the window; behind a menu it is there to close the menu
-        const bool shade = anyModalActive() && it->rect.width() >= frameWidth_ && it->rect.height() >= frameHeight_;
+        const bool shade = it->id == "tour_scrim" || (anyModalActive() && it->rect.width() >= contentWidth() && it->rect.height() >= frameHeight_);
         return shade ? ui::WindowArea::Caption : ui::WindowArea::Client;
     }
     return ui::WindowArea::Caption;
@@ -831,7 +839,7 @@ void AppUi::drawTextField(
     if (fT > 0.01f) strokeRoundRect(r, 8.0f, withAlpha(COL_BORDER_FOCUS, fT), 1.0f);
 
     const UiRect textR = { r.left + 12.0f, r.top + 2.0f, r.right - 12.0f, r.bottom - 2.0f };
-    if (value.empty()) drawText(placeholder, textR, ui::FontRole::Body, COL_TEXT_MUTED, ui::HAlign::Leading);
+    if (value.empty()) drawText(placeholder, { textR.left + (focused ? 3.0f : 0.0f), textR.top, textR.right, textR.bottom }, ui::FontRole::Body, COL_TEXT_MUTED, ui::HAlign::Leading);   // 2 past the caret
     if (!value.empty() || focused) {
         std::string display = value;
         if (maskPassword) {
@@ -909,12 +917,19 @@ void AppUi::drawToggleSwitch(
     if (!tooltip.empty()) activeTooltips_.push_back({ r, tooltip, id });
 }
 
-void AppUi::drawFrame(float width, float height) {
+void AppUi::drawFrame(float frameWidth, float height) {
+    const float width = contentWidth();
     clickRegions_.clear();
-    if (guiding() && guideMustWait()) {   // off at once; the card comes back when Home is idle
+    lastPointOutline_.reset();
+    const bool placing = tourStep_ >= 0 && helpPlace_;   // a place may be in a session
+    if (guiding() && (placing ? answerNeeded() : guideMustWait())) {   // off at once; the card comes back when Home is idle
         showWelcome_ = false;
         endTour();
         welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
+    }
+    if (showHelp_ && answerNeeded()) {
+        closeHelp();
+        helpAnimT_ = helpAnimVel_ = 0.0f;
     }
     // Blur saves the name: focus moved on, or the page was left with the field still focused
     const bool nameFocused = focusedField_ == FocusedField::DisplayName && activeTab_ == ActiveTab::Settings &&
@@ -939,8 +954,9 @@ void AppUi::drawFrame(float width, float height) {
     const bool guest = someoneOnThisDesk();
     if (guest && !guestSeen_ && identity_.settings().sidebarCollapsed) changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
     guestSeen_ = guest;
+    const bool tight = panelOpen_ && tourStep_ < 0 && besideWidth() < theme::sidebarWidth + 460.0f;   // the page needs the room more
     const bool folds = activeTab_ != ActiveTab::Settings;   // the pages of Settings are listed in the sidebar
-    const bool docked = !inSession && (tourStep_ >= 0 || !(folds && identity_.settings().sidebarCollapsed));   // the tour points at it
+    const bool docked = !inSession && ((tourStep_ >= 0 && !helpPlace_) || !(folds && (identity_.settings().sidebarCollapsed || tight)));   // the tour points at it
     if (!docked && !sideOpen_) {
         if (deskPopover_) closeDeskPopover();
         userMenu_ = false;
@@ -1006,21 +1022,27 @@ void AppUi::drawFrame(float width, float height) {
     }
     if (sideOpen_ || (!inSession && folds)) {   // one place, open or folded, and the same as in the bar over a session
         const UiRect r = { 10.0f, 6.0f, 42.0f, theme::barHeight - 6.0f };
-        drawIconButton("side_toggle", r, UiIcon::Sidebar, sideOpen_ || docked ? "Hide sidebar" : guest ? "Show sidebar: someone is connected to this desk" : "Show sidebar", false, [this]() {
+        drawIconButton("side_toggle", r, UiIcon::Sidebar, sideOpen_ || docked ? "Hide sidebar" : guest ? "Show sidebar: someone is connected to this desk" : "Show sidebar", false, [this, tight, inSession]() {
             if (sideOpen_) sideOpen_ = false;
+            else if (tight && !inSession) {
+                togglePanel();
+                changeSettings([](AppSettings& s) { s.sidebarCollapsed = false; });
+            }
             else changeSettings([](AppSettings& s) { s.sidebarCollapsed = !s.sidebarCollapsed; });
         });
         if (guest && !sideOpen_ && !docked) drawBadge(r, COL_BG_MAIN);
+        if (!sideOpen_ && !docked) drawDeskpalButton("side_deskpal", { 50.0f, 6.0f, 82.0f, theme::barHeight - 6.0f }, false);
     }
 
     // Floating macOS Side Sheet Drawer
+    if (askChoosing_ && inSession) drawAskChoosing();
     if (drawerAnimT_ > 0.004f) {
         float scrimAlpha = std::clamp(drawerAnimT_, 0.0f, 1.0f) * 0.18f;
         // In a session the panel starts under the bar: recording, microphone and End are never covered
         const float panelTop = inSession && !isFullscreen_ ? theme::barHeight : topOffset;
         fillRoundRect({ contentBounds.left, panelTop, contentBounds.right, contentBounds.bottom }, 0.0f, rgba(0, 0, 0, scrimAlpha));
 
-        float drawerW = std::min(drawerWidth_, width * 0.48f);
+        float drawerW = drawerShown(width);
         UiRect drawerBounds = { width - drawerW - 14.0f, panelTop + 12.0f, width - 14.0f, height - 14.0f };
 
         // Interactive scrim dismiss region outside the drawer
@@ -1065,6 +1087,8 @@ void AppUi::drawFrame(float width, float height) {
         drawShortcutsModal(width, height, shortcutsModalAnimT_);
     }
 
+    if (helpAnimT_ > 0.004f) drawHelp(width, height, helpAnimT_);
+
     // TCP Port Forwarding Manager Sheet Modal
     if (portForwardModalAnimT_ > 0.004f) {
         drawPortForwardModal(width, height, portForwardModalAnimT_);
@@ -1094,6 +1118,7 @@ void AppUi::drawFrame(float width, float height) {
     if (hwAccelModalAnimT_ > 0.004f) {
         drawHwAccelRestartModal(width, height, hwAccelModalAnimT_);
     }
+    if (ai_) drawPlanWindow(width, height);
 
     // Session Recording Player Sheet Modal
     if (recordingPlayerModalAnimT_ > 0.004f) {
@@ -1124,14 +1149,39 @@ void AppUi::drawFrame(float width, float height) {
         drawLinkConnectModal(width, height, linkConnectModalAnimT_);
     }
 
+    if (ai_) drawAiVisitCard(width, height);
+    // A place that lights a control of the panel: the tour covers the whole window, not the panel a second time
+    const bool placeInPanel = helpPlace_ && helpPlace_->group == ai::kDeskpal && (tourStep_ >= 0 || tourAnimT_ > 0.004f);
+    if (panelOpen_ || panelT_ > 0.0f) {
+        // At its place from the first frame: the window's edge, or else the content's, uncovers it
+        const float left = panelGlides_ ? width : frameWidth - panelWidth();
+        const UiRect panel = { left, 0.0f, left + panelWidth(), height };
+        const size_t regions = clickRegions_.size(), tips = activeTooltips_.size();
+        const bool covered = !panelGlides_ && width > left;
+        if (covered) canvas_->pushClip({ width, 0.0f, frameWidth, height });
+        drawPanel(panel);
+        const float shade = glideTo("deskpal_shade", placeInPanel ? 0.0f : guiding() ? 55.0f : anyModalActive() ? 30.0f : 0.0f) * 0.01f;   // what covers the content covers it too
+        if (shade > 0.001f) fillRoundRect(panel, 0.0f, rgba(0, 0, 0, shade));
+        if (covered) canvas_->popClip();
+        if (!panelOpen_) {   // on its way out: seen, but nothing in it acts
+            clickRegions_.resize(regions);
+            activeTooltips_.resize(tips);
+            clickRegions_.push_back({ { width, 0.0f, frameWidth, height }, "deskpal_panel", []() {}, false });
+        } else if (covered) {   // a click lands on what is seen
+            for (size_t i = regions; i < clickRegions_.size(); ++i) clickRegions_[i].rect.left = std::max(clickRegions_[i].rect.left, width);
+            for (size_t i = tips; i < activeTooltips_.size(); ++i) activeTooltips_[i].rect.left = std::max(activeTooltips_[i].rect.left, width);
+        }
+        if (panelOpen_ && !placeInPanel && (guiding() || anyModalActive())) clickRegions_.push_back({ { width, 0.0f, frameWidth, height }, "tour_scrim", []() {}, false });
+    }
+    if (aiSwitchAsk_) drawAiSwitchModal(frameWidth, height);
     // Floating Capsule Toast
     if (toastAnimT_ > 0.004f) {
         drawToastBanner(width, height, toastAnimT_);
     }
-    if (tourAnimT_ > 0.004f) drawTour(width, height);
+    if (tourAnimT_ > 0.004f) drawTour(placeInPanel ? frameWidth : width, height);
     if (welcomeAnimT_ > 0.004f) drawWelcomeCard(width, height, welcomeAnimT_);
     if (guiding()) activeTooltips_.clear();   // nothing under it says its name
-    drawWindowButtons(width);
+    drawWindowButtons(frameWidth);
 
     // Live hover detection
     std::string newHoverId;
@@ -1152,7 +1202,7 @@ void AppUi::drawFrame(float width, float height) {
         const ui::Point size = canvas_->measureTextBlock(activeTooltipText_, ui::FontRole::Tooltip, std::min(280.0f, width - 40.0f));
         const float cardW = std::ceil(size.x) + 18.0f, cardH = std::ceil(size.y) + 12.0f;
         const UiRect& at = activeTooltipTargetRect_;
-        const float left = std::clamp(at.centerX() - cardW * 0.5f, 8.0f, std::max(8.0f, width - cardW - 8.0f));
+        const float left = std::clamp(at.centerX() - cardW * 0.5f, 8.0f, std::max(8.0f, (at.left < width ? width : frameWidth) - cardW - 8.0f));
         const bool below = at.top - cardH - 6.0f < 8.0f || at.bottom <= theme::barHeight;
         const float top = below ? std::min(at.bottom + 6.0f, height - cardH - 8.0f) : at.top - cardH - 6.0f;
         const UiRect card = { left, top, left + cardW, top + cardH };
@@ -1516,10 +1566,12 @@ void AppUi::drawSidebar(float height) {
         for (const auto& [id, label, icon, page] : pages) {
             rows.push_back({ id, label, icon, 0, settingsPage_ == page, [this, p = page]() { openSettingsPage(p); } });
         }
+        if (ai_) rows.push_back({ "sett_page_ai", ai::kDeskpal, UiIcon::Pointer, 0, settingsPage_ == SettingsPage::AiHelper, [this]() { openSettingsPage(SettingsPage::AiHelper); } });
     }
 
     drawUserRow(height);
-    const float listTop = theme::barHeight, listBottom = drawDeskBlock(height - kUserRowH);
+    drawDeskpalButton("side_deskpal", { 10.0f, theme::barHeight + 2.0f, w - 10.0f, theme::barHeight + 36.0f }, true);
+    const float listTop = theme::barHeight + 50.0f, listBottom = drawDeskBlock(height - kUserRowH);
     sideListRect_ = { 0.0f, listTop, w - 1.0f, listBottom };
     canvas_->pushClip(sideListRect_);
     // The two lists trade places: the new one fades in, coming from the side it lives on
@@ -1687,7 +1739,7 @@ void AppUi::drawUserMenu(float winW, float winH) {
             if (update) startUpdate();
             else triggerUpdateCheck(true);
         } },
-        { "user_help", "Get help", false, [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk#readme"); } } };
+        { "user_help", "Help", false, [this]() { openHelp(); } } };
     drawPopoverMenu(items, 4.0f, winH - kUserRowH + 2.0f, false, userMenu_, userMenuT_, winW, winH, "user_menu");
 }
 
@@ -2042,19 +2094,28 @@ void AppUi::drawSegmented(const UiRect& r, const std::vector<MenuEntry>& segs, i
 }
 
 void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, float anchorY, bool alignRight,
-                            bool& open, float animT, float winW, float winH, const std::string& idPrefix) {
+                            bool& open, float animT, float winW, float winH, const std::string& idPrefix, float above) {
     if (items.empty()) return;
     const float pad = 6.0f, groupH = 27.0f;
     float w = 212.0f;
     for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.label, ui::FontRole::Body)) + 2.0f * pad + 20.0f + (e.checked ? 24.0f : 0.0f)));
+    for (const auto& e : items) w = std::max(w, std::min(360.0f, std::ceil(canvas_->measureTextWidth(e.group, ui::FontRole::Small)) + 2.0f * pad + 20.0f));
     const bool sep = items.back().danger;
-    float groups = 0.0f;
-    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groups += 1.0f;
-    const float fixedH = pad * 2.0f + groupH * groups + (sep ? 9.0f : 0.0f);
-    const float itemH = std::clamp((winH - 16.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
+    const float textW = w - 2.0f * pad - 20.0f;
+    auto groupWraps = [&](const std::string& g) { return canvas_->measureTextWidth(g, ui::FontRole::Small) > textW; };
+    auto groupHeight = [&](const std::string& g) {
+        return groupWraps(g) ? std::max(groupH, std::ceil(canvas_->measureTextBlock(g, ui::FontRole::Tooltip, textW).y) + 12.0f) : groupH;
+    };
+    float groupsH = 0.0f;
+    for (size_t i = 0; i < items.size(); ++i) if (!items[i].group.empty() && (i == 0 || items[i].group != items[i - 1].group)) groupsH += groupHeight(items[i].group);
+    const float fixedH = pad * 2.0f + groupsH + (sep ? 9.0f : 0.0f);
+    const float minTop = panelTop() > 0.0f ? panelTop() + 4.0f : 8.0f;
+    const float itemH = std::clamp((winH - minTop - 8.0f - fixedH) / static_cast<float>(items.size()), 20.0f, 32.0f);   // closer rows on a small screen
     const float h = fixedH + itemH * static_cast<float>(items.size());
     const float left = std::clamp(alignRight ? anchorX - w : anchorX, 8.0f, std::max(8.0f, winW - w - 8.0f));
-    const float top = (anchorY + h > winH - 8.0f) ? std::max(8.0f, anchorY - h) : anchorY;
+    const bool up = anchorY + h > winH - 8.0f;
+    if (up && above >= 0.0f) anchorY = above;   // over the button it hangs from, not over the button itself
+    const float top = up ? std::max(minTop, anchorY - h) : anchorY;
     const UiRect menu = { left, top, left + w, top + h };
 
     if (open) {
@@ -2075,8 +2136,15 @@ void AppUi::drawPopoverMenu(const std::vector<MenuEntry>& items, float anchorX, 
     for (const auto& e : items) {
         if (e.group != group) {
             group = e.group;
-            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad, y + groupH }, ui::FontRole::Small, COL_TEXT_MUTED);
-            y += groupH;
+            const float gh = groupHeight(group);
+            drawText(group, { menu.left + pad + 10.0f, y + 5.0f, menu.right - pad - 10.0f, y + gh },
+                     groupWraps(group) ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_MUTED);
+            if (open && !e.groupTip.empty()) {
+                const UiRect head = { menu.left + pad, y, menu.right - pad, y + gh };
+                clickRegions_.push_back({ head, idPrefix + "_head", []() {}, false });
+                activeTooltips_.push_back({ head, e.groupTip, idPrefix + "_head" });
+            }
+            y += gh;
         }
         if (e.danger) {
             fillRoundRect({ menu.left + 10.0f, y + 4.0f, menu.right - 10.0f, y + 5.0f }, 0.0f, COL_BORDER);
@@ -2105,6 +2173,10 @@ void AppUi::copyText(const std::string& text, const std::string& done) {
 
 void AppUi::startUpdate() {
     if (isDownloadingUpdate_) return;
+    if (isCheckingUpdates_ && !latestUpdateInfo_.updateRequired) {   // the window about the other desk's version, before GitHub answered
+        showToast("Still checking for updates. Try again in a moment.");
+        return;
+    }
 
     const std::string dlUrl = latestUpdateInfo_.directDownloadUrl;
     if (!shell_->has(ui::Capability::AutoUpdate) || dlUrl.empty()) {
@@ -2124,7 +2196,7 @@ void AppUi::startUpdate() {
 
     auto doneBox = downloadDoneBox_;
     shell_->startUpdateDownload(dlUrl, latestUpdateInfo_.assetSizeBytes, latestUpdateInfo_.assetSha256,
-        [doneBox](bool ok, const std::string& message) {
+        latestUpdateInfo_.latestVersion, [doneBox](bool ok, const std::string& message) {
             std::lock_guard<std::mutex> lk(doneBox->mtx);
             if (!doneBox->alive) return;
             doneBox->ok = ok;
@@ -2432,6 +2504,22 @@ std::string AppUi::sessionTabTitle(const SessionTab& tab) {
     return !tab.title.empty() ? tab.title : !tab.targetInput.empty() ? tab.targetInput : "Desk " + std::to_string(tab.deskId);
 }
 
+// Files first: on Linux the file manager that copied them offers their paths as text too
+void AppUi::sendClipboard() {
+    if (network_.offerClipboardFilesNow()) {
+        showToast("Files are ready to paste on the other desk");
+        return;
+    }
+    std::string text = ClipboardManager::getClipboardUtf8();
+#if !defined(_WIN32)
+    std::vector<VirtualFileEntry> files;
+    std::vector<std::wstring> paths;
+    if (ShellClipboard::getLocalClipboardFiles(files, paths)) text.clear();   // their paths or names are not what was copied
+#endif
+    if (text.empty()) showToast("Nothing was sent. Copied files need clipboard sharing on, and at most 2 GB.", true);
+    else if (network_.pushLocalClipboardNow(std::move(text))) showToast("Clipboard sent");
+}
+
 // Leaving a session: everything that runs on it stops first.
 void AppUi::endSession() {
     if (sessionRecorder_.isRecording()) sessionRecorder_.stopRecording();
@@ -2442,6 +2530,7 @@ void AppUi::endSession() {
     rewindOffsetMs_ = 0;
     if (network_.isRebootPending()) network_.cancelAutoReconnection();
     network_.disconnectViewer();
+    network_.forgetClipboardHistory();
     hardResetViewerUiState();
     if (sessionTabs_.tabCount() > 0) {
         closeSessionTab(sessionTabs_.activeTabId());
@@ -2458,7 +2547,7 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     const float top = bar.top + 6.0f, bottom = bar.bottom - 6.0f, cy = bar.centerY();
 
     // Right side, from the edge inwards
-    float right = bar.right - windowButtonsWidth() - 46.0f;   // the theme button and the window's own come after it
+    float right = bar.right - buttonsBeside() - 46.0f;   // the theme button and the window's own come after it
     auto place = [&](float w) {
         const UiRect r = { right - w, top, right, bottom };
         right = r.left - 4.0f;
@@ -2498,6 +2587,10 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
         }
     });
 
+    right -= 8.0f;   // 8 more pixels between Deskpal and the Pointer control button
+    const bool words = bar.width() >= 640.0f;
+    drawDeskpalButton("sess_deskpal", place(words ? 45.0f + std::ceil(canvas_->measureTextWidth(ai::kDeskpal, ui::FontRole::Body)) : 32.0f), words);
+
     // A recording or a live microphone always shows, with its own stop
     const bool recording = snapshotSessionBusy_ || sessionRecorder_.isRecording();
     if (recording) {
@@ -2518,8 +2611,12 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
             const float level = std::clamp(network_.voiceIntercomInputLevel() * 2.0f, 0.0f, 1.0f);
             fillRoundRect(r, 7.0f, withAlpha(COL_PRIMARY_ACCENT, 0.12f + 0.25f * level));
         }
-        drawIconButton("sess_mic_live", r, UiIcon::Mic, micMuted ? "Intercom on, microphone muted. Click to stop." : "Your microphone is on. Click to stop.",
-                       !micMuted, [this]() {
+        drawIconButton("sess_mic_live", r, UiIcon::Mic, micMuted ? "Your microphone is muted. Click to unmute." : "Your microphone is on. Click to stop.",
+                       !micMuted, [this, micMuted]() {
+                           if (micMuted) {   // only dictation mutes it, and nothing else would unmute
+                               network_.setVoiceIntercomMicMuted(false);
+                               return;
+                           }
                            network_.stopVoiceIntercom();
                            showToast("Intercom off");
                        });
@@ -2555,6 +2652,11 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
     }
     const UiRect strip = { sideBtn.right + 6.0f, bar.top, right - 40.0f, bar.bottom - 1.0f };
     const float gap = 4.0f, avail = std::max(90.0f, strip.width());
+    // In the narrowest bar the one tab gives way so "+" stays beside it
+    if (tabs.size() == 1 && strip.width() < 90.0f) {
+        tabs.front().w = std::max(0.0f, strip.width());
+        tabs.front().note.clear();
+    }
     float total = -gap, activeLeft = 0.0f, activeRight = 0.0f;
     for (const Tab& s : tabs) total += s.w + gap;
     if (total > avail) {
@@ -2598,7 +2700,14 @@ void AppUi::drawSessionBar(const UiRect& bar, const ViewerSessionStats& stats) {
                 textR = noteL - 6.0f;
             }
         }
-        drawText(s.title, { r.left + 14.0f, r.top, textR, r.bottom }, s.on ? ui::FontRole::BodyBold : ui::FontRole::Body, s.on ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY);
+        const ui::FontRole font = s.on ? ui::FontRole::BodyBold : ui::FontRole::Body;
+        std::string title = s.title;
+        const float room = textR - (r.left + 14.0f);
+        if (canvas_->measureTextWidth(title, font) > room) {   // three dots, never a flat cut
+            while (!title.empty() && canvas_->measureTextWidth(title + "\xE2\x80\xA6", font) > room) textinput::popLastCodePoint(title);
+            title += "\xE2\x80\xA6";
+        }
+        drawText(title, { r.left + 14.0f, r.top, textR, r.bottom }, font, s.on ? COL_TEXT_PRIMARY : COL_TEXT_SECONDARY);
         canvas_->popClip();
         if (hovered) {
             const UiRect c = { r.right - 24.0f, r.centerY() - 9.0f, r.right - 6.0f, r.centerY() + 9.0f };
@@ -3016,6 +3125,9 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         // Draw Whiteboard overlay annotations and floating tool palette
         drawWhiteboardOverlay(renderedCanvasRect_);
 
+        // Deskpal pointing overlay (this side only; never alters frameBufferBgra_ or remote input)
+        drawAskPointOverlay();
+
         // 60-Second Visual Time-Machine Session Rewind Scrubber
         drawRewindScrubberBar(stageRect);
 
@@ -3129,7 +3241,7 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
         }
 
         // Voice Intercom Live In-Canvas Pill (Feature 4)
-        if (isFullscreen_ && network_.isVoiceIntercomActive()) {
+        if (isFullscreen_ && (snapshotSessionBusy_ || network_.isVoiceIntercomActive())) {   // as in the bar
             float topY = sessionRecorder_.isRecording()
                 ? (renderedCanvasRect_.top + 16.0f + 32.0f + 8.0f)
                 : (renderedCanvasRect_.top + 16.0f);
@@ -3154,6 +3266,14 @@ void AppUi::drawRemoteSessionView(const UiRect& bounds, float alpha) {
             std::string icomText = isMuted ? "Microphone off" : "Microphone on";
             UiRect icomTextRect = { icomPill.left + 28.0f, icomPill.top, icomPill.right - 30.0f, icomPill.bottom };
             drawText(icomText, icomTextRect, ui::FontRole::Small, rgba(255, 255, 255, 0.95f), ui::HAlign::Leading);
+            if (isMuted) {   // only dictation mutes it, and there is no bar here to unmute it
+                const UiRect words = { icomPill.left, icomPill.top, icomPill.right - 30.0f, icomPill.bottom };
+                clickRegions_.push_back({ words, "icom_pill_mic", [this]() {
+                    network_.setVoiceIntercomMicMuted(false);
+                    shell_->invalidate();
+                } });
+                activeTooltips_.push_back({ words, "Turn the microphone on", "icom_pill_mic" });
+            }
 
             // Interactive stop / dismiss button on pill
             UiRect icomStopBtn = { icomPill.right - 26.0f, icomPill.top + 4.0f, icomPill.right - 6.0f, icomPill.bottom - 4.0f };
@@ -3574,7 +3694,7 @@ void AppUi::drawSettingsGeneral(float x, float rx, float& y) {
                 network_.setRelayAddressAndReconnect(relayServerEdit_);
                 updateTotpQrMatrix();
                 showToast("Settings reset to defaults");
-            } }, "Reset all settings?", "You can't undo this.", "Reset"),
+            } }, "Reset all settings?", ai_ && (ai_->setup(ai::Maker::OpenAI).saved || ai_->setup(ai::Maker::Claude).saved) ? "You can't undo this. Saved AI keys are not removed." : "You can't undo this.", "Reset"),
     }, x, rx, y);
 
     std::vector<MenuEntry> tutorialButton;
@@ -4097,7 +4217,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
     const float start = bounds.top + std::min(20.0f, bounds.height() * 0.03f) - settingsScrollOffset_;
     float y = start;
     settingsJumpY_.reset();
-    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide" };
+    static const char* const titles[] = { "General", "Picture and sound", "Access", "Network", "Glide", ai::kDeskpal };
     drawText(titles[static_cast<size_t>(settingsPage_)], { x, y, rx, y + 38.0f }, ui::FontRole::Title, COL_TEXT_PRIMARY);
     y += 56.0f;
     switch (settingsPage_) {
@@ -4106,6 +4226,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         case SettingsPage::Access:       drawSettingsAccess(x, rx, y); break;
         case SettingsPage::Network:      drawSettingsNetwork(x, rx, y); break;
         case SettingsPage::Glide:        drawGlideSettings(x, rx, y); break;
+        case SettingsPage::AiHelper:     drawSettingsAi(x, rx, y); break;
     }
     if (alpha < 0.995f) canvas_->popOpacity();
     canvas_->popClip();
@@ -4142,7 +4263,7 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
         fillRoundRect(settingsScrollThumbRect_, 3.0f, withAlpha(COL_TEXT_MUTED, (hot ? 0.75f : 0.35f) * alpha));
     }
 
-    if (settingsPage_ == SettingsPage::PictureSound && (pickOpen_ || pickAnimT_ >= 0.005f)) {
+    if ((settingsPage_ == SettingsPage::PictureSound || settingsPage_ == SettingsPage::AiHelper) && (pickOpen_ || pickAnimT_ >= 0.005f)) {
         drawPopoverMenu(pickValues_, pickAt_.right, pickAt_.bottom + 4.0f, true, pickOpen_, pickAnimT_, bounds.right, bounds.bottom, "sett_pick");
     }
 
@@ -4198,7 +4319,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
 
     // Header: a segmented control picks the group, underline tabs pick the page inside it
     struct DrawerTabDef { DrawerTab tab; int group; std::string id, label; std::function<void()> onClick; };
-    const std::vector<DrawerTabDef> drawerTabs = {
+    std::vector<DrawerTabDef> drawerTabs = {
         { DrawerTab::FilesAndClip, 0, "drawer_tab_files", "Transfers", [this]() { drawerTab_ = DrawerTab::FilesAndClip; } },
         { DrawerTab::FileManager, 0, "drawer_tab_filemgr", "Explorer", [this]() {
             drawerTab_ = DrawerTab::FileManager;
@@ -4294,7 +4415,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         const DrawerLink links[] = {
             { "drawer_open_dir", "Received files", [this]() { network_.fileTransferManager().openReceiveDirectoryInExplorer(); } },
             { "drawer_sync_clip", "Send clipboard", [this]() {
-                if (network_.pushLocalClipboardNow()) showToast("Clipboard sent");
+                sendClipboard();
             } },
             { "drawer_open_player", "Recordings\xE2\x80\xA6", [this]() { openRecordingPlayer(); } },
         };
@@ -4854,7 +4975,7 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
                 strokeRoundRect(card, 8.0f, COL_BORDER);
                 const uint32_t iid = item.id;
                 const auto copyItem = [this, iid]() {
-                    if (network_.clipboardManager().history().copyItemToClipboard(iid)) {
+                    if (network_.clipboardManager().copyFromHistory(iid)) {
                         showToast("Copied to clipboard");
                     }
                 };
@@ -4989,9 +5110,10 @@ void AppUi::drawSyncDrawer(const UiRect& contentRect) {
     float rx = contentRect.right;
     float y = contentRect.top;
 
-    drawText("Keeps a folder on this desk in sync with one on the remote desk.",
-             { x, y, rx, y + 16.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    y += 22.0f;
+    const char* const about = "Keeps a folder on this desk in sync with one on the remote desk.";
+    const float more = std::max(0.0f, std::ceil(canvas_->measureTextBlock(about, ui::FontRole::Small, rx - x).y - canvas_->measureTextBlock("Ag", ui::FontRole::Small, 200.0f).y));
+    drawText(about, { x, y, rx, y + 16.0f + more }, ui::FontRole::Small, COL_TEXT_SECONDARY);   // wraps where the drawer is narrow
+    y += 22.0f + more;
 
     // 1. Local Folder Input
     drawText("Folder on this desk", { x, y, rx, y + 14.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
@@ -5354,11 +5476,12 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
 
     const SessionTab* tab = sessionTabs_.activeTab();
     const std::string title = tab ? sessionTabTitle(*tab) : CryptoUtils::formatDeskId(stats.remoteDeskId);
-    const float titleW = std::min(150.0f, std::ceil(canvas_->measureTextWidth(title, ui::FontRole::BodyBold)));
-    const float h = 44.0f, btn = 32.0f, gap = 2.0f;
     const bool controlsPc = stats.hostControlsPc.value_or(true);
+    const float h = 44.0f, gap = 2.0f, buttons = controlsPc ? 9.0f : 8.0f, rest = 75.0f + (buttons - 2.0f) * gap + 16.0f;   // beside the open panel the pill gets narrower: the name, then the buttons
+    const float btn = std::clamp((width - rest) / buttons, 22.0f, 32.0f);
+    const float titleW = std::clamp(std::ceil(canvas_->measureTextWidth(title, ui::FontRole::BodyBold)), 0.0f, std::clamp(width - rest - buttons * btn, 0.0f, 150.0f));
     if (!controlsPc) showAdminMenu_ = false;
-    const float w = 14.0f + 20.0f + 8.0f + titleW + 12.0f + (controlsPc ? 8.0f : 7.0f) * btn + (controlsPc ? 6.0f : 5.0f) * gap + 13.0f + 8.0f;
+    const float w = 14.0f + 20.0f + 8.0f + titleW + 12.0f + buttons * btn + (buttons - 2.0f) * gap + 13.0f + 8.0f;
     islandHalfW_ = w * 0.5f;
     const float top = floatingToolbarY_;
     const UiRect pill = { std::floor((width - w) * 0.5f), top, std::floor((width - w) * 0.5f) + w, top + h };
@@ -5376,6 +5499,7 @@ void AppUi::drawDynamicIslandToolbar(float width, float height) {
         return r;
     };
 
+    drawDeskpalButton("sess_deskpal", place(), false);
     const UiRect monBtn = place();
     drawIconButton("island_mon_btn", monBtn, UiIcon::Monitor, stats.activeMonitorIndex == -1 ? "Display: all" : "Display: " + std::to_string(stats.activeMonitorIndex + 1),
                    showDisplayMenu_, [this]() { showDisplayMenu_ = true; });
@@ -5563,8 +5687,9 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         showShortcutsModal_ = false;
     }, false });
 
-    float mw = 868.0f;   // two columns: the smallest window is 900 x 600
-    float mh = 436.0f;
+    float mw = std::min(868.0f, width - 24.0f);   // two columns: the smallest window is 900 x 600
+    const bool narrow = mw < 868.0f;   // beside the panel: each description under its key
+    float mh = narrow ? 576.0f : 466.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
     clickRegions_.push_back({ modal, "modal_sc_absorb", []() {}, false });
@@ -5575,8 +5700,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
 
     drawCardSurface(modal, 20.0f, 1.0f);
 
-    float mx = modal.left + 28.0f;
-    float mrx = modal.right - 28.0f;
+    float mx = modal.left + (narrow ? 20.0f : 28.0f);
+    float mrx = modal.right - (narrow ? 20.0f : 28.0f);
     float my = modal.top + 24.0f;
 
     drawText("Keyboard shortcuts", { mx, my, mrx - 40.0f, my + 28.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
@@ -5588,8 +5713,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
     my += 38.0f;
 
     drawText("While you control a desk, F1, F11 and Ctrl+Shift keys go to that desk.",
-             { mx, my, mrx, my + 20.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    my += 26.0f;
+             { mx, my, mrx, my + (narrow ? 34.0f : 20.0f) }, narrow ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_SECONDARY);
+    my += narrow ? 40.0f : 26.0f;
 
     struct ShortcutRow {
         std::string key;
@@ -5608,7 +5733,8 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         { "Space", "Play or pause a recording" },
         { "F11", "Full screen" },
         { "Ctrl + Alt + Enter", "Full screen, also in a session" },
-        { "F1  or  ?", "Keyboard shortcuts" },
+        { "F1", "Help" },
+        { "?", "Keyboard shortcuts" },
         { "Esc", "Close a menu or leave full screen" },
         // The second column: a session
         { "F8", "Control or view only" },
@@ -5623,26 +5749,26 @@ void AppUi::drawShortcutsModal(float width, float height, float modalProgress) {
         { "Ctrl + Shift + M", "Mute" }
     };
 
-    float rowH = 30.0f;
-    const size_t firstCol = 10;
-    const float colW = (mrx - mx - 20.0f) * 0.5f, top = my;
+    const float rowH = narrow ? 38.0f : 30.0f, between = narrow ? 12.0f : 20.0f, keyH = narrow ? 20.0f : 24.0f;
+    const size_t firstCol = 11;
+    const float colW = (mrx - mx - between) * 0.5f, top = my;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& r = rows[i];
-        const float x = i < firstCol ? mx : mx + colW + 20.0f;
+        const float x = i < firstCol ? mx : mx + colW + between;
         if (i == firstCol) my = top;
-        UiRect badgeRect = { x, my, x + 148.0f, my + 24.0f };
+        UiRect badgeRect = { x, my, x + 148.0f, my + keyH };
         fillRoundRect(badgeRect, 6.0f, COL_BG_SUBTLE);
         drawText(r.key, badgeRect, ui::FontRole::Mono, COL_TEXT_PRIMARY, ui::HAlign::Center);
 
-        UiRect descRect = { x + 160.0f, my, x + colW, my + 24.0f };
-        drawText(r.desc, descRect, ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
+        UiRect descRect = narrow ? UiRect{ x, my + keyH, x + colW, my + keyH + 16.0f } : UiRect{ x + 160.0f, my, x + colW, my + 24.0f };
+        drawText(r.desc, descRect, narrow ? ui::FontRole::Small : ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading);
 
         my += rowH;
     }
 
-    my += 8.0f;
+    my = top + rowH * static_cast<float>(firstCol) + 8.0f;   // below the longer column
     drawText("In full screen, move the pointer to the top edge to show the session bar.",
-             { mx, my, mrx, my + 20.0f }, ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
+             { mx, my, mrx, my + (narrow ? 34.0f : 20.0f) }, narrow ? ui::FontRole::Tooltip : ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Center);
 
     canvas_->popOpacity();
     canvas_->setTransform(ui::Transform2D::identity());
@@ -5678,7 +5804,7 @@ void AppUi::drawPortForwardModal(float width, float height, float modalProgress)
         showPortForwardModal_ = false;
     }, false });
 
-    float mw = 620.0f;
+    float mw = std::min(620.0f, width - 24.0f);
     float mh = 510.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -5843,7 +5969,7 @@ void AppUi::drawAddressBookModal(float width, float height, float modalProgress)
         closeDeskEdit();
     }, false });
 
-    float mw = 480.0f;
+    float mw = std::min(480.0f, width - 24.0f);
     float mh = 330.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -6076,15 +6202,17 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
     if (snapshotFleetTiles_) snapshotFleetTiles_(tiles);
 
     // Toolbar
-    drawText("Group control", { lx, y, rx - 460.0f, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
+    const bool narrow = bounds.width() < 620.0f;   // the switch stands without its words
+    const float headR = narrow ? rx - 270.0f : rx - 460.0f;
+    drawText("Group control", { lx, y, headR, y + 26.0f }, ui::FontRole::Heading, COL_TEXT_PRIMARY);
     const char* typing = fleetTypeAll_ ? "Typing goes to every desk." : "Typing goes to the highlighted desk. Click a desk to select it.";
-    if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > rx - 460.0f - lx) typing = "Click a desk to type in it.";
+    if (canvas_->measureTextWidth(typing, ui::FontRole::Small) > headR - lx) typing = "Click a desk to type in it.";
     const auto live = std::count_if(tiles.begin(), tiles.end(), [](const FleetTileStatus& t) { return t.state == ViewerConnectionState::Connected; });
     const std::string count = std::to_string(live) + " of " + std::to_string(tiles.size()) + " live";
     const float countX = lx + canvas_->measureTextWidth("Group control", ui::FontRole::Heading) + 12.0f;
-    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= rx - 376.0f;   // up to "Type on all"
-    if (beside) drawText(count, { countX, y + 2.0f, rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
-    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, rx - 460.0f, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    const bool beside = countX + canvas_->measureTextWidth(count, ui::FontRole::Small) <= (narrow ? headR - 6.0f : rx - 376.0f);   // up to "Type on all"
+    if (beside) drawText(count, { countX, y + 2.0f, narrow ? headR : rx - 372.0f, y + 26.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
+    drawText(beside ? std::string(typing) : count, { lx, y + 26.0f, headR, y + 44.0f }, ui::FontRole::Small, COL_TEXT_SECONDARY);
     UiRect closeBtn = { rx - 80.0f, y + 4.0f, rx, y + 36.0f };
     drawButton("fleet_close", closeBtn, "Close",
                COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.5f, [this]() {
@@ -6100,11 +6228,11 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
                        else showToast("No desk in the grid is live yet", true);
                    });
                }, ui::FontRole::Small);
-    drawToggleSwitch("fleet_type_all", { sendBtn.left - 170.0f, y + 8.0f, sendBtn.left - 20.0f, y + 32.0f },
-                     fleetTypeAll_, "Type on all", [this]() {
+    drawToggleSwitch("fleet_type_all", { sendBtn.left - (narrow ? 58.0f : 170.0f), y + 8.0f, sendBtn.left - 20.0f, y + 32.0f },
+                     fleetTypeAll_, narrow ? "" : "Type on all", [this]() {
                          fleetTypeAll_ = !fleetTypeAll_;
                          if (!fleetTypeAll_) fleet_.releaseModifiers(0);   // no PC keeps a held Ctrl or Shift
-                     });
+                     }, narrow ? "Type on all" : "");
 
     // Grid
     const UiRect area = { lx, y + 58.0f, rx, bounds.bottom - pad };
@@ -6164,8 +6292,17 @@ void AppUi::drawFleetView(const UiRect& bounds, float alpha) {
             state = busy ? "Busy" : "Failed: " + t.statusMessage;
             stateCol = busy ? COL_WARNING : COL_DANGER_TEXT;
         }
-        const float stateW = canvas_->measureTextBlock(state, ui::FontRole::Small, openBtn.left - 6.0f - tx).x;
-        drawText(state, { tx, by + 20.0f, openBtn.left - 6.0f, by + 37.0f }, ui::FontRole::Small, stateCol);
+        const UiRect stateR = { tx, by + 20.0f, openBtn.left - 6.0f, by + 37.0f };
+        std::string shown = state;
+        if (canvas_->measureTextWidth(shown, ui::FontRole::Small) > stateR.width()) {   // never cut in a word: dots, and all of it on hover
+            while (!shown.empty() && canvas_->measureTextWidth(shown + "\xE2\x80\xA6", ui::FontRole::Small) > stateR.width()) textinput::popLastCodePoint(shown);
+            shown += "\xE2\x80\xA6";
+            const std::string id = "fleet_state_" + std::to_string(t.deskId);
+            clickRegions_.push_back({ stateR, id, []() {}, false });
+            activeTooltips_.push_back({ stateR, state, id });
+        }
+        const float stateW = canvas_->measureTextBlock(shown, ui::FontRole::Small, stateR.width()).x;
+        drawText(shown, stateR, ui::FontRole::Small, stateCol);
         if (t.lastOutgoing && tx + stateW + 10.0f < openBtn.left - 6.0f) {
             std::string sent;
             ui::Color sentCol = COL_TEXT_SECONDARY;
@@ -6577,8 +6714,8 @@ void AppUi::drawRunTaskModal(float width, float height, float modalProgress) {
         focusedField_ = FocusedField::None;
     }, false });
 
-    float mw = 500.0f;
-    float mh = 290.0f;
+    float mw = std::min(500.0f, width - 24.0f);
+    float mh = 280.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
     clickRegions_.push_back({ modal, "modal_runtask_absorb", []() {}, false });
 
@@ -6645,7 +6782,7 @@ void AppUi::drawFileBrowserActionModal(float width, float height, float modalPro
     const bool isDelete = (kind == 2);
     const bool local = (fileBrowserModalPane_ == 0);
 
-    float mw = 460.0f;
+    float mw = std::min(460.0f, width - 24.0f);
     float mh = isDelete ? 210.0f : 232.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
     clickRegions_.push_back({ modal, "modal_fileaction_absorb", []() {}, false });
@@ -6708,7 +6845,7 @@ void AppUi::drawUpdateRequiredModal(float width, float height, float modalProgre
     float alpha = std::clamp(modalProgress, 0.0f, 1.0f);
     fillRoundRect({ 0.0f, 0.0f, width, height }, 0.0f, rgba(0, 0, 0, 0.45f * alpha));
 
-    float mw = 520.0f;
+    float mw = std::min(520.0f, width - 24.0f);
     float mh = isDownloadingUpdate_ ? 360.0f : 330.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -6839,7 +6976,7 @@ void AppUi::drawRebootConfirmModal(float width, float height, float modalProgres
         showRebootConfirmModal_ = false;
     }, false });
 
-    float mw = 480.0f;
+    float mw = std::min(480.0f, width - 24.0f);
     float mh = 250.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -6923,7 +7060,7 @@ void AppUi::drawHwAccelRestartModal(float width, float height, float modalProgre
         showToast("Setting saved. Restart CppDesk to apply it.");
     }, false });
 
-    float mw = 490.0f;
+    float mw = std::min(490.0f, width - 24.0f);
     float mh = 220.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -6998,10 +7135,12 @@ bool AppUi::sessionRunning() const {
     return network_.viewerStats().state != ViewerConnectionState::Disconnected || sessionTabs_.tabCount() > 0 || fleet_.size() > 0 || someoneOnThisDesk();
 }
 
-bool AppUi::guideMustWait() const {
-    return sessionRunning() || !autoConnectTarget_.empty() || showUpdateRequiredModal_ || showLinkConnectModal_ || showPairOfferModal_ ||
+bool AppUi::answerNeeded() const {
+    return !autoConnectTarget_.empty() || showUpdateRequiredModal_ || showLinkConnectModal_ || showPairOfferModal_ || showTotpModal_ ||
            network_.pendingIncomingRequest().active;
 }
+
+bool AppUi::guideMustWait() const { return sessionRunning() || answerNeeded(); }
 
 bool AppUi::homeFree() const {
     return activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !showFileDrawer_ && !homeGridSelect_ &&
@@ -7024,16 +7163,18 @@ void AppUi::answerWelcome(bool tour) {
 
 void AppUi::startTour() {
     if (tourStep_ >= 0 || guideMustWait()) return;
-    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_ };
+    tourReturn_ = { activeTab_, settingsBack_, settingsPage_, focusedField_, settingsScrollOffset_, sideScroll_, showFileDrawer_, homeGridSelect_, panelOpen_ };
+    if (panelOpen_) closePanel();
     showFileDrawer_ = homeGridSelect_ = false;
     focusedField_ = FocusedField::None;
     tourW_ = 0.0f;
+    helpPlace_ = nullptr;
     goToTourStep(0);
 }
 
 void AppUi::goToTourStep(int step) {
     if (step < 0) return;
-    if (step >= static_cast<int>(tourSteps().size())) {
+    if (helpPlace_ || step >= static_cast<int>(tourSteps().size())) {
         endTour();
         return;
     }
@@ -7057,6 +7198,11 @@ void AppUi::goToTourStep(int step) {
 void AppUi::endTour() {
     if (tourStep_ < 0) return;
     tourStep_ = -1;
+    shell_->invalidate();
+    if (helpPlace_) {   // the person goes on from there
+        if (tourSample_) tourSample_ = sessMore_ = false;
+        return;
+    }
     tourSample_ = sessMore_ = false;
     settingsJump_.clear();
     switchTab(tourReturn_.tab);
@@ -7066,8 +7212,8 @@ void AppUi::endTour() {
     sideScroll_ = tourReturn_.sideScroll;
     showFileDrawer_ = tourReturn_.drawer;
     homeGridSelect_ = tourReturn_.gridSelect;
+    if (tourReturn_.panelOpen && !panelOpen_) togglePanel();
     focusedField_ = tourReturn_.focus;
-    shell_->invalidate();
 }
 
 UiRect AppUi::tourTarget() const {
@@ -7077,14 +7223,15 @@ UiRect AppUi::tourTarget() const {
         if (r.width() < 1.0f || r.height() < 1.0f || r.right <= 0.0f || r.bottom <= 0.0f) return;   // folded away or scrolled out
         lit = lit ? UiRect{ std::min(lit->left, r.left), std::min(lit->top, r.top), std::max(lit->right, r.right), std::max(lit->bottom, r.bottom) } : r;
     };
-    for (const std::string& id : tourSteps()[static_cast<size_t>(tourStep_)].regions) {
+    for (const std::string& id : helpPlace_ ? helpPlace_->regions : tourSteps()[static_cast<size_t>(tourStep_)].regions) {
         if (id == "home_list") add(homeListRect_);
         if (id == "stage") add(stageRect_);
         for (const ClickRegion& c : clickRegions_) if (c.id == id) add(c.rect);
     }
     if (!lit) return {};
     const UiRect r = lit->inflate(6.0f, 4.0f);
-    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, frameWidth_), std::min(r.bottom, frameHeight_) };
+    const float right = helpPlace_ && helpPlace_->group == ai::kDeskpal ? frameWidth_ : contentWidth();
+    return { std::max(r.left, 0.0f), std::max(r.top, 0.0f), std::min(r.right, right), std::min(r.bottom, frameHeight_) };
 }
 
 // The real session bar over a drawing of somebody's desktop
@@ -7093,6 +7240,7 @@ void AppUi::drawTourSample(const UiRect& bounds) {
     stats.state = ViewerConnectionState::Connected;
     stats.remoteHostname = "Sample computer";
     stats.fps = 30.0f;
+    stats.monitorCount = 2;   // the menu shows its row for them
     drawSessionBar({ bounds.left, bounds.top, bounds.right, bounds.top + theme::barHeight }, stats);
     stageRect_ = { bounds.left, bounds.top + theme::barHeight, bounds.right, bounds.bottom };
     fillRoundRect(stageRect_, 0.0f, COL_STAGE_BG);
@@ -7119,15 +7267,16 @@ void AppUi::drawTourSample(const UiRect& bounds) {
 void AppUi::drawTour(float width, float height) {
     const bool live = tourStep_ >= 0;
     if (live) {
-        const float boxH = 104.0f + canvas_->measureTextBlock(tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
-        const float gap = 12.0f, edge = 12.0f;
         const UiRect lit = tourTarget();
         const bool none = lit.width() < 1.0f;
+        if (helpPlace_) helpHow_ = (tourSample_ ? "Connect first. " : "") + helpPlace_->how + (none ? " Not available right now." : "");
+        const float boxH = 104.0f + canvas_->measureTextBlock(helpPlace_ ? helpHow_ : tourSteps()[static_cast<size_t>(tourStep_)].text, ui::FontRole::Tooltip, kTourBoxW - 36.0f).y;
+        const float gap = 12.0f, edge = 12.0f, under = helpPlace_ ? 44.0f : gap;   // room for the pointer and its tag
         float x = (width - kTourBoxW) * 0.5f, y = (height - boxH) * 0.5f;
         if (!none) {
             // Beside a tall thing, under or over a wide one; inside only what fills the window
             const float midX = lit.centerX() - kTourBoxW * 0.5f, midY = lit.centerY() - boxH * 0.5f;
-            const std::array<ui::Point, 4> spots = { { { lit.right + gap, midY }, { lit.left - gap - kTourBoxW, midY }, { midX, lit.bottom + gap }, { midX, lit.top - gap - boxH } } };
+            const std::array<ui::Point, 4> spots = { { { lit.right + gap, midY }, { lit.left - gap - kTourBoxW, midY }, { midX, lit.bottom + under }, { midX, lit.top - gap - boxH } } };
             const std::array<bool, 4> fits = { spots[0].x + kTourBoxW <= width - edge, spots[1].x >= edge, spots[2].y + boxH <= height - edge, spots[3].y >= edge };
             const bool beside = lit.width() < kTourBoxW && lit.height() > 60.0f;
             x = midX;
@@ -7148,7 +7297,16 @@ void AppUi::drawTour(float width, float height) {
         tourH_ = height;
         for (size_t i = 0; i < to.size(); ++i)
             if (UiPlatform::stepMotion(tourPos_[i], tourVel_[i], to[i], theme::motion::panel.omega, theme::motion::panel.zeta, lastDt_, 0.1f, jump)) inlineAnimActive_ = true;
-        clickRegions_.push_back({ { 0.0f, 0.0f, width, height }, "tour_scrim", []() {}, false });
+        auto cover = [this](const UiRect& r) { clickRegions_.push_back({ r, "tour_scrim", []() {}, false }); };
+        if (helpPlace_ && !tourSample_ && !none) {   // all but the lit control: the person clicks that
+            cover({ 0.0f, 0.0f, width, lit.top });
+            cover({ 0.0f, lit.bottom, width, height });
+            cover({ 0.0f, lit.top, lit.left, lit.bottom });
+            cover({ lit.right, lit.top, width, lit.bottom });
+            cover(tourBox(tourPos_));
+        } else {
+            cover({ 0.0f, 0.0f, width, height });
+        }
     }
 
     const float alpha = std::clamp(tourAnimT_, 0.0f, 1.0f), t = std::clamp(tourStepT_, 0.0f, 1.0f);
@@ -7182,6 +7340,13 @@ void AppUi::drawTour(float width, float height) {
         dimAround(tourOpening(tourPos_), alpha);
         drawTourBox(tourBox(tourPos_), tourDrawn_, alpha, t, live);
     }
+    if (const UiRect o = tourOpening(tourPos_); helpPlace_ && o.width() > 1.0f) {
+        const std::string tag = "Choose this";
+        const float tagW = 28.0f + std::ceil(canvas_->measureTextWidth(tag, ui::FontRole::Small));
+        canvas_->pushOpacity(alpha);
+        drawPointerTag(std::min(o.left + std::min(o.width() * 0.5f, 40.0f), width - tagW - 4.0f), std::min(o.bottom - 6.0f, height - 40.0f), tag, 1.0f);
+        canvas_->popOpacity();
+    }
 }
 
 void AppUi::drawTourBox(const UiRect& box, int step, float alpha, float wordsAlpha, bool live) {
@@ -7192,11 +7357,11 @@ void AppUi::drawTourBox(const UiRect& box, int step, float alpha, float wordsAlp
     drawCardSurface(box, 14.0f, 1.0f);
     const float x = box.left + 18.0f, rx = box.right - 18.0f, by = box.bottom - 46.0f;
     canvas_->pushOpacity(wordsAlpha);
-    drawText(s.title, { x, box.top + 14.0f, rx, box.top + 36.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
-    drawText(s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
+    drawText(helpPlace_ ? helpPlace_->title : s.title, { x, box.top + 14.0f, rx, box.top + 36.0f }, ui::FontRole::Subheading, COL_TEXT_PRIMARY);
+    drawText(helpPlace_ ? helpHow_ : s.text, { x, box.top + 40.0f, rx, by - 12.0f }, ui::FontRole::Tooltip, COL_TEXT_SECONDARY);
     canvas_->popOpacity();
-    drawText(std::to_string(step + 1) + " of " + std::to_string(count), { x, by, x + 70.0f, by + 30.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
-    const bool last = step + 1 == count;
+    if (!helpPlace_) drawText(std::to_string(step + 1) + " of " + std::to_string(count), { x, by, x + 70.0f, by + 30.0f }, ui::FontRole::Small, COL_TEXT_MUTED);
+    const bool last = helpPlace_ || step + 1 == count;
     float right = rx;
     auto place = [&](float w) {
         const UiRect r = { right - w, by, right, by + 30.0f };
@@ -7998,7 +8163,13 @@ void AppUi::drawToastBanner(float width, float height, float toastProgress) {
     float bw = std::min(std::max(toastWidth_, 220.0f), hiBw);
     float bh = 40.0f;
     float slideY = (1.0f - toastProgress) * 26.0f;
-    UiRect r = UiRect{ (width - bw) * 0.5f, height - bh - 22.0f, (width + bw) * 0.5f, height - 22.0f }.offset(0.0f, slideY);
+    float cx = width * 0.5f, lift = 0.0f;
+    if (drawerAnimT_ > 0.004f) {   // beside the open drawer, not on its message field
+        const float drawerW = drawerShown(width), beside = width - drawerW - 14.0f;
+        if (bw + 24.0f > beside) lift = 52.0f * drawerAnimT_;   // no room there: above its input row
+        else cx = std::min(width, beside + (drawerW + 24.0f) * (1.0f - drawerAnimT_)) * 0.5f;
+    }
+    UiRect r = UiRect{ cx - bw * 0.5f, height - bh - 22.0f - lift, cx + bw * 0.5f, height - 22.0f - lift }.offset(0.0f, slideY);
     if (shell_->nowMs() <= toastExpireTick_) clickRegions_.push_back({ r, "toast", [this]() { if (!toastAction_ || toastAction_->label != "Undo") toastExpireTick_ = 0; }, false });   // a click closes it, but an Undo is not lost
 
     canvas_->pushOpacity(alpha);
@@ -8094,14 +8265,18 @@ void AppUi::drawAudioVolumePopup(float anchorX, float anchorY) {
     canvas_->setTransform(prev);
 }
 
+float AppUi::drawerShown(float width) const {   // 395 beside the panel too, where 48 percent would cut its words
+    return std::min(drawerWidth_, std::max(width * 0.48f, std::min(395.0f, width - 28.0f)));
+}
+
 bool AppUi::anyModalActive(bool besidesPlayer) const {
-    return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
+    return modalAnimT_ > 0.004f || shortcutsModalAnimT_ > 0.004f || showHelp_ || helpAnimT_ > 0.004f || portForwardModalAnimT_ > 0.004f ||
            showAddressBookEditModal_ || addressBookModalAnimT_ > 0.004f || pairOfferModalAnimT_ > 0.004f || linkConnectModalAnimT_ > 0.004f ||
            totpModalAnimT_ > 0.004f || omnibarModalAnimT_ > 0.004f ||
            (!besidesPlayer && recordingPlayerModalAnimT_ > 0.004f) || updateModalAnimT_ > 0.004f ||
            rebootModalAnimT_ > 0.004f || hwAccelModalAnimT_ > 0.004f || showPeerMismatchModal_ ||
-           runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f ||
-           showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
+           runTaskModalAnimT_ > 0.004f || fileBrowserModalAnimT_ > 0.004f || aiSwitchAsk_.has_value() ||
+           planWindowOpen() || showUpdateRequiredModal_ || guiding() || welcomeAnimT_ > 0.004f || tourAnimT_ > 0.004f;
 }
 
 bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float& outNormY) const {
@@ -8134,8 +8309,8 @@ bool AppUi::mapCanvasPointToNormalized(float x, float y, float& outNormX, float&
     }
 
     if (drawerAnimT_ > 0.004f) {
-        float w = clientSizeDips().width;
-        float drawerW = std::min(drawerWidth_, w * 0.48f);
+        float w = contentWidth();
+        float drawerW = drawerShown(w);
         if (x >= (w - drawerW - 14.0f)) {
             return false;
         }
@@ -8171,6 +8346,12 @@ std::string* AppUi::activeFocusedTextBuffer() {
     if (focusedField_ == FocusedField::SyncRemotePath) return &syncRemotePathEdit_;
     if (focusedField_ == FocusedField::ScratchpadText) return &scratchpadTextEdit_;
     if (focusedField_ == FocusedField::OmnibarInput) return &omnibarQuery_;
+    if (focusedField_ == FocusedField::HelpSearch) return &helpQuery_;
+    if (askTyping()) {   // only while the page is there to see
+        AskTalk& t = panelTalk();
+        if (focusedField_ == FocusedField::AiMark) return t.shot.mark ? &t.shot.mark->note : nullptr;
+        return focusedField_ == FocusedField::AiQuestion ? &t.question : focusedField_ == FocusedField::AiMessage ? &t.message : &t.drafts[t.noteOf];
+    }
     if (focusedField_ == FocusedField::PrivacyKeywords) return &privacyKeywordsEdit_;
     if (focusedField_ == FocusedField::ProcessSearch) return &processSearchQuery_;
     if (focusedField_ == FocusedField::RunTaskCommand) return &runTaskCommandInput_;
@@ -8202,6 +8383,23 @@ void AppUi::onMouseMove(float x, float y) {
         trackingMouseLeave_ = true;
     }
 
+    if (askChoosing_) {
+        askMove(x, y);
+        return;
+    }
+    if (askPictureMove(x, y)) return;
+    if (draggingPanelEdge_) {
+        if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
+            commitPanelDrag();
+            shell_->setMouseCapture(false);
+            shell_->invalidate();
+        } else {
+            const float maxW = std::min(560.0f, frameWidth_ * 0.48f);
+            panelDragW_ = std::clamp(frameWidth_ - x, std::min(320.0f, maxW), maxW);
+            shell_->invalidate();
+            return;
+        }
+    }
     if (draggingSettingsScrollbar_) {
         if (!mouseLeftDown_ || !shell_->isKeyDown(VK_LBUTTON)) {
             draggingSettingsScrollbar_ = false;
@@ -8263,6 +8461,7 @@ void AppUi::onMouseMove(float x, float y) {
                 if (rewindFrozen_) {
                     uint64_t actualTs = 0;
                     rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                    ++rewindShown_;
                 }
                 shell_->invalidate();
                 return;
@@ -8288,6 +8487,7 @@ void AppUi::onMouseMove(float x, float y) {
         !network_.pendingIncomingRequest().active) {
         float nx = 0.0f, ny = 0.0f;
         if (mapCanvasPointToNormalized(x, y, nx, ny)) {
+            if (AskTalk* t = sessionTalk()) t->lastMouseNorm = ui::Point{ nx, ny };
             if (whiteboardActive_) {
                 if (mouseLeftDown_) {
                     network_.whiteboardManager().addStrokePoint(nx, ny);
@@ -8318,6 +8518,28 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     mouseY_ = y;
     mouseInsideClient_ = true;
 
+    if (askMouse(btn, isDown, x, y)) return;
+    if (btn == MouseButtonId::Left && !isDown && draggingPanelEdge_) {
+        mouseLeftDown_ = false;
+        commitPanelDrag();
+        shell_->setMouseCapture(false);
+        shell_->invalidate();
+        return;
+    }
+    if (btn == MouseButtonId::Left && isDown && panelOpen_ && !anyModalActive() && !askChoosing_ && !guiding()) {
+        const auto edge = regionRect("deskpal_edge");
+        if (edge && edge->contains(x, y)) {
+            mouseLeftDown_ = true;
+            draggingPanelEdge_ = true;
+            panelDragW_ = panelWidth();
+            askTab_ = "deskpal_edge";
+            focusedField_ = FocusedField::None;
+            shell_->setMouseCapture(true);
+            shell_->invalidate();
+            return;
+        }
+    }
+    askTab_.clear();
     if (btn == MouseButtonId::Left && !isDown && draggingSettingsScrollbar_) {
         mouseLeftDown_ = false;
         draggingSettingsScrollbar_ = false;
@@ -8375,17 +8597,38 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
     // The welcome card and the tour take every click: only their own buttons and the window's answer
     if (guiding()) {
-        if (btn != MouseButtonId::Left) return;
-        mouseLeftDown_ = isDown;
-        pressedWidgetId_.clear();
         const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
-        if (isDown && hit != clickRegions_.rend() && (hit->id.starts_with("tour_") || hit->id.starts_with("win_"))) {
-            pressedWidgetId_ = hit->id;
-            const std::function<void()> cb = hit->onClick;
-            cb();
+        const bool own = hit != clickRegions_.rend() && (hit->id.starts_with("tour_") || hit->id.starts_with("win_"));
+        if (!isDown || own || hit == clickRegions_.rend() || !helpPlace_) {
+            if (btn != MouseButtonId::Left) return;
+            mouseLeftDown_ = isDown;
+            pressedWidgetId_.clear();
+            if (isDown && own) {
+                pressedWidgetId_ = hit->id;
+                const std::function<void()> cb = hit->onClick;
+                cb();
+            }
+            shell_->invalidate();
+            return;
         }
-        shell_->invalidate();
-        return;
+        leavePlace();   // the control a place lights up, clicked without "Done" first
+    }
+
+    if (isDown && planCardOpen_) {
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
+        if (hit == clickRegions_.rend() || (hit->id != "ask_plan_ring" && hit->id != "ask_plan_card")) {
+            planCardOpen_ = false;
+            shell_->invalidate();
+        }
+    }
+    if (isDown && panelOpen_ && !anyModalActive()) {   // the keys go where the last click went
+        const auto hit = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(), [&](const ClickRegion& r) { return r.rect.contains(x, y); });
+        if (hit != clickRegions_.rend() && (hit->id.starts_with("deskpal_") || hit->id.starts_with("ask_") || hit->id.starts_with("field_ask_") || hit->id.starts_with("askm_") || hit->id.starts_with("queue_"))) {
+            panelTalk().speechSay.clear();
+            if (!panelFocus()) focusPanel();
+        } else if (panelField()) {
+            focusedField_ = FocusedField::None;
+        }
     }
 
     // Release active whiteboard stroke or remote canvas button even if released outside the canvas
@@ -8438,8 +8681,8 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 
     bool insideDrawer = false;
     if (drawerAnimT_ > 0.004f) {
-        float w = clientSizeDips().width;
-        float drawerW = std::min(drawerWidth_, w * 0.48f);
+        float w = contentWidth();
+        float drawerW = drawerShown(w);
         if (x >= (w - drawerW - 14.0f)) {
             insideDrawer = true;
         }
@@ -8533,6 +8776,8 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
     if (activeTab_ == ActiveTab::RemoteSession && !network_.pendingIncomingRequest().active) {
         float nx = 0.0f, ny = 0.0f;
         if (mapCanvasPointToNormalized(x, y, nx, ny)) {
+            if (AskTalk* t = sessionTalk()) t->lastMouseNorm = ui::Point{ nx, ny };
+            if (isDown) onRemoteCanvasClickForPoint(nx, ny);
             if (focusedField_ != FocusedField::ChatInput || !insideDrawer) {
                 focusedField_ = FocusedField::RemoteCanvas;
             }
@@ -8570,7 +8815,12 @@ void AppUi::onMouseButton(MouseButtonId btn, bool isDown, float x, float y) {
 }
 
 void AppUi::onMouseWheel(int delta) {
+    if (askChoosing_) return;
     if (anyModalActive()) return;
+    if (panelOpen_ && mouseX_ >= contentWidth()) {
+        askWheel(delta);
+        return;
+    }
     // Over the sound button or its open slider: the volume. The cover behind the open slider does not count.
     const auto under = std::find_if(clickRegions_.rbegin(), clickRegions_.rend(),
                                     [this](const ClickRegion& c) { return c.id != "audio_pop_scrim" && c.rect.contains(mouseX_, mouseY_); });
@@ -8590,8 +8840,8 @@ void AppUi::onMouseWheel(int delta) {
         shell_->invalidate();
     }
     if (drawerAnimT_ > 0.004f) {
-        float w = clientSizeDips().width;
-        float drawerW = std::min(drawerWidth_, w * 0.48f);
+        float w = contentWidth();
+        float drawerW = drawerShown(w);
         if (mouseX_ >= (w - drawerW - 14.0f)) {
             if (drawerTab_ == DrawerTab::FilesAndClip) {   // the upper bound is clamped while drawing
                 transferScroll_ = std::max(0, transferScroll_ + (delta > 0 ? -1 : 1));
@@ -8657,21 +8907,31 @@ void AppUi::onMouseWheel(int delta) {
 }
 
 void AppUi::onCharInput(char16_t ch) {
-    if (shortcutHeld_ != 0) return;   // the letter of Ctrl+Alt+C, where the layout has one, is not for the chat box
-    if (showUpdateRequiredModal_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
+    if (shortcutHeld_ != 0 || askChoosing_) return;   // the letter of Ctrl+Alt+C, where the layout has one, is not for the chat box
+    if (showUpdateRequiredModal_ || aiSwitchAsk_ || guiding() || (guideKeyHeld_ == VK_RETURN && (ch == u'\r' || ch == u'\n'))) {
         return;
     }
     if (activeTab_ == ActiveTab::RemoteSession && focusedField_ == FocusedField::RemoteCanvas) {
         return;
     }
 
+    if (focusedField_ == FocusedField::AiKey) {
+        aiKeyChar(ch);
+        return;
+    }
     std::string* target = activeFocusedTextBuffer();
     if (!target) return;
 
     bool isTotp = (focusedField_ == FocusedField::TotpEnrollTestCode || focusedField_ == FocusedField::TotpModalCode);
     size_t maxLen = 64;
-    if (focusedField_ == FocusedField::ScratchpadText) {
+    if (focusedField_ == FocusedField::ScratchpadText || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote) {
         maxLen = 16384;
+    } else if (focusedField_ == FocusedField::AiQuestion) {
+        maxLen = 4000;
+    } else if (focusedField_ == FocusedField::AiMark) {
+        maxLen = 200;
+    } else if (focusedField_ == FocusedField::HelpSearch) {
+        maxLen = 500;
     } else if (focusedField_ == FocusedField::ChatInput || focusedField_ == FocusedField::TerminalInput || focusedField_ == FocusedField::EditNotes) {
         maxLen = 240;
     } else if (focusedField_ == FocusedField::PrivacyNotice || focusedField_ == FocusedField::PrivacyKeywords) {
@@ -8710,6 +8970,9 @@ void AppUi::onCharInput(char16_t ch) {
             copyText(*target, "Copied to clipboard");
         }
     } else if (ch == L'\r' || ch == L'\n') {
+        // Dictation brings line breaks with no Enter key held: a new line in the question, never a send or a command that runs
+        const bool dictated = (focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::ChatInput || focusedField_ == FocusedField::TerminalInput)
+                              && shell_->has(ui::Capability::Dictation) && !shell_->isKeyDown(VK_RETURN);
         if (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword) {
             if (activeTab_ == ActiveTab::Dashboard) connectFromHomeBar();
             else initiateConnection();
@@ -8724,10 +8987,20 @@ void AppUi::onCharInput(char16_t ch) {
         } else if (focusedField_ == FocusedField::DisplayName) {
             commitDisplayName();
         } else if (focusedField_ == FocusedField::ChatInput) {
-            sendChatFromInput();
+            if (!dictated) sendChatFromInput();
         } else if (focusedField_ == FocusedField::TerminalInput) {
-            sendTerminalFromInput();
-        } else if (focusedField_ == FocusedField::ScratchpadText) {
+            if (!dictated) sendTerminalFromInput();
+        } else if (focusedField_ == FocusedField::AiMark) {
+            focusedField_ = FocusedField::None;
+            askTab_ = "ask_pic_done";
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;
+        } else if (focusedField_ == FocusedField::AiQuestion && !dictated && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+            sendNowFromBox(panelKey());
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;
+        } else if (focusedField_ == FocusedField::AiQuestion && !dictated && !shell_->isKeyDown(VK_SHIFT)) {
+            sendTyped(panelKey());
+            if (shell_->isKeyDown(VK_RETURN)) guideKeyHeld_ = VK_RETURN;   // held, it must not send again what came back at once
+        } else if (focusedField_ == FocusedField::ScratchpadText || focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage || focusedField_ == FocusedField::AiNote) {
             if (target->size() < maxLen) {
                 target->push_back('\n');
                 bufferModified = true;
@@ -8792,7 +9065,7 @@ void AppUi::onCharInput(char16_t ch) {
             focusedField_ = (focusedField_ == FocusedField::RunTaskCommand) ? FocusedField::RunTaskWorkingDir : FocusedField::RunTaskCommand;
         } else if (focusedField_ == FocusedField::PrivacyBrand) focusedField_ = FocusedField::PrivacyNotice;
         else if (focusedField_ == FocusedField::PrivacyNotice) focusedField_ = FocusedField::PrivacyBrand;
-        else if (activeTab_ == ActiveTab::Dashboard && !showFileDrawer_ && !deskPopover_ && !anyModalActive())   // never into a box you cannot see
+        else if (activeTab_ == ActiveTab::Dashboard && !showFileDrawer_ && !deskPopover_ && !panelFocus() && !anyModalActive())   // never into a box you cannot see
             focusedField_ = focusedField_ == FocusedField::RemoteId ? FocusedField::RemotePassword : FocusedField::RemoteId;
     } else if (ch == 22) {
         if (focusedField_ == FocusedField::ChatInput) {
@@ -8809,13 +9082,26 @@ void AppUi::onCharInput(char16_t ch) {
                 return;
             }
         }
+        if (focusedField_ == FocusedField::AiQuestion && askTyping()) {   // files copied in the file manager go in as files
+            const std::vector<std::string> files = shell_->clipboardFiles();
+            if (!files.empty()) {
+                const uint32_t key = panelKey();
+                askTalk(key).ownSay.clear();
+                for (const std::string& file : files) addOwnPictureFile(key, file);
+                return;
+            }
+        }
         std::string clip = ClipboardManager::getClipboardUtf8();
         if (isTotp) {
             for (char c : clip) {
                 if (c >= '0' && c <= '9' && target->size() < maxLen) target->push_back(c);
             }
+        } else if (focusedField_ == FocusedField::AiQuestion && clip.empty() && askTyping()) {
+            addOwnPictureClipboard(panelKey());
+            return;
         } else {
-            textinput::appendUtf8Text(*target, clip, maxLen, true);
+            if (askTyping()) askPaste(*target, clip, maxLen);
+            else textinput::appendUtf8Text(*target, clip, maxLen, true);
         }
         bufferModified = true;
     } else {
@@ -8833,6 +9119,8 @@ void AppUi::onCharInput(char16_t ch) {
     } else if (focusedField_ == FocusedField::OmnibarInput && bufferModified) {
         omnibarFiltered_ = network_.commandPaletteManager().search(omnibarQuery_);
         omnibarSelectedIndex_ = 0;
+    } else if (focusedField_ == FocusedField::HelpSearch && bufferModified) {
+        helpSel_ = !placesFor(helpQuery_).empty() ? 0 : helpQuery_.find_first_not_of(' ') != std::string::npos ? 1 : -1;   // 1: "Ask Deskpal"
     } else if (focusedField_ == FocusedField::TotpModalCode && bufferModified && totpModalInput_.size() == 6) {
         submitTotpCode();
     }
@@ -8857,6 +9145,32 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         }
         return;
     }
+    if (aiSwitchAsk_) {
+        if (!isDown) return;
+        if (vk == VK_ESCAPE) {
+            aiSwitchAsk_.reset();
+            guideKeyHeld_ = VK_ESCAPE;
+            shell_->invalidate();
+        } else if (vk == VK_TAB && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+            aiSwitchAsk_->focusGo = !aiSwitchAsk_->focusGo;
+            shell_->invalidate();
+        } else if (vk == VK_RETURN && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU)) {
+            guideKeyHeld_ = VK_RETURN;
+            if (aiSwitchAsk_->focusGo) {
+                auto go = std::move(aiSwitchAsk_->go);
+                aiSwitchAsk_.reset();
+                if (go) go();
+            } else {
+                aiSwitchAsk_.reset();
+            }
+            shell_->invalidate();
+        }
+        return;
+    }
+    if (askChoosing_) {   // Esc ends it, and no other key does anything, here or there
+        if (isDown && vk == VK_ESCAPE) endChoosing();
+        return;
+    }
     if (guiding()) {
         if (!isDown) return;
         if (vk == VK_RETURN || vk == VK_ESCAPE) guideKeyHeld_ = vk;
@@ -8870,6 +9184,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         } else if (vk == VK_ESCAPE) {
             endTour();
         }
+        return;
+    }
+    if (showHelp_ && isDown) {
+        helpKey(vk);
         return;
     }
     // Not the right Alt: AltGr is Ctrl+Alt to Windows, and it types letters
@@ -8893,7 +9211,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
     }
     // While you control the other PC its shortcuts go there; Esc, F8 and Ctrl+Alt stay here
     if (isDown && (vk == VK_ESCAPE || vk == VK_F8 || ctrlAlt || !controllingRemote())) {
-        if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_) {
+        if (activeTab_ == ActiveTab::Settings && settingsMaxScroll_ > 0.5f && !showFileDrawer_ && !panelFocus()) {
             float scrollDelta = (vk == VK_NEXT) ? 320.0f : (vk == VK_PRIOR) ? -320.0f : 0.0f;
             if (focusedField_ == FocusedField::None && scrollDelta == 0.0f) {
                 if (vk == VK_DOWN) scrollDelta = 84.0f;
@@ -8907,7 +9225,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 return;
             }
         }
-        if (explorerKey(vk)) return;
+        if (!panelFocus() && explorerKey(vk)) return;
         if (focusedField_ == FocusedField::TerminalInput && (vk == VK_UP || vk == VK_DOWN)) {
             stepTerminalHistory(vk == VK_UP);
             return;
@@ -8927,7 +9245,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
 
-        if (activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !homeGridSelect_ && !homeRows_.empty() &&
+        if (activeTab_ == ActiveTab::Dashboard && !anyModalActive() && !homeGridSelect_ && !homeRows_.empty() && !panelFocus() &&
             (vk == VK_UP || vk == VK_DOWN) &&
             (focusedField_ == FocusedField::RemoteId || focusedField_ == FocusedField::RemotePassword || focusedField_ == FocusedField::None)) {
             const int last = static_cast<int>(homeRows_.size()) - 1;
@@ -8943,7 +9261,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             return;
         }
 
-        if (homeFree()) {
+        if (homeFree() && !panelFocus()) {
             const bool ctrl = shell_->isKeyDown(VK_CONTROL), other = shell_->isKeyDown(VK_SHIFT) || shell_->isKeyDown(VK_MENU);
             const HomeRow* sel = homeSel_ >= 0 && homeSel_ < static_cast<int>(homeRows_.size()) ? &homeRows_[static_cast<size_t>(homeSel_)] : nullptr;
             if (!ctrl && !other && sel && sel->deskId > 0) {
@@ -9009,9 +9327,21 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             }
         }
 
-        if (vk == VK_F1 || (vk == 0xBF /* VK_OEM_2 /? */ && shell_->isKeyDown(VK_SHIFT) &&
+        if (vk == VK_RETURN && shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && focusedField_ == FocusedField::AiQuestion && askTyping()) {
+            sendNowFromBox(panelKey());
+            guideKeyHeld_ = VK_RETURN;
+            return;
+        }
+        if (panelFocus()) panelTalk().speechSay.clear();
+        if (!ctrlAlt && !shell_->isKeyDown(VK_CONTROL) && !shell_->isKeyDown(VK_MENU) && askKey(vk)) return;
+        if (vk == VK_F1 && !ctrlAlt) {
+            if (!anyModalActive()) openHelp();
+            guideKeyHeld_ = VK_F1;   // held, it must not close it again
+            return;
+        }
+        if (vk == 0xBF /* VK_OEM_2 /? */ && shell_->isKeyDown(VK_SHIFT) &&
             focusedField_ == FocusedField::None && !anyModalActive() &&
-            activeTab_ != ActiveTab::RemoteSession && activeTab_ != ActiveTab::Fleet)) {
+            activeTab_ != ActiveTab::RemoteSession && activeTab_ != ActiveTab::Fleet) {
             toggleShortcutsModal();
             return;
         }
@@ -9098,6 +9428,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 shell_->invalidate();
                 return;
             }
+            if (dismissAskPointOnEsc()) return;
             if (homeGridSelect_ && activeTab_ == ActiveTab::Dashboard) {
                 homeGridSelect_ = false;
                 fleetPicked_.clear();
@@ -9122,6 +9453,10 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
             if (showHwAccelRestartModal_) {
                 showHwAccelRestartModal_ = false;
                 shell_->invalidate();
+                return;
+            }
+            if (planWindowOpen()) {
+                closePlanWindow();
                 return;
             }
             if (showRecordingPlayer_) {
@@ -9195,6 +9530,7 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
                 else toggleChat();
                 return;
             }
+            if (panelFocus() && vk != VK_RETURN) return;   // a letter typed with Alt must not lock the other computer
             if (vk == '0' || vk == 'G' || vk == 'g') {
                 network_.selectRemoteMonitor(-1);
                 showToast("Showing all displays");
@@ -9266,11 +9602,11 @@ void AppUi::onKeyEvent(uint16_t vk, uint16_t scan, bool isDown, bool isExtended)
         network_.sendKeyEvent(vk, scan, isDown, isExtended);
     }
 
-    if (activeTab_ == ActiveTab::Fleet && (!isDown || !anyModalActive())) {
+    if (activeTab_ == ActiveTab::Fleet && (!isDown || (!anyModalActive() && !panelFocus()))) {
         if (fleetTypeAll_) {
-            // Ctrl+V pastes this PC's clipboard everywhere: each PC gets the text before the V arrives
-            if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) fleet_.pushClipboardToAll();
-            fleet_.sendKeyToAll(vk, scan, isDown, isExtended);
+            if (isDown && vk == 'V' && shell_->isKeyDown(VK_CONTROL)) {
+                if (!fleet_.pasteToAll(scan, isExtended)) showToast("Couldn't paste. Another app is using the clipboard. Try again.", true);
+            } else fleet_.sendKeyToAll(vk, scan, isDown, isExtended);
         } else if (fleetFocused_ != 0) {
             fleet_.sendKeyTo(fleetFocused_, vk, scan, isDown, isExtended);
         }
@@ -9300,6 +9636,7 @@ void AppUi::stepSessionTab(bool back) {
 void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
     if (tabId == 0) return;
     if (!force && tabId == sessionTabs_.activeTabId()) return;
+    clearShownAskPoints();
 
     // 1. Cache current active tab state and frame
     SessionTab* curTab = sessionTabs_.activeTab();
@@ -9387,6 +9724,7 @@ void AppUi::switchToSessionTab(uint32_t tabId, bool force, bool silent) {
 
 void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
     if (tabId == 0) return;
+    clearShownAskPoints();
 
     bool wasActive = (tabId == sessionTabs_.activeTabId());
     SessionTab* tab = sessionTabs_.getTab(tabId);
@@ -9417,6 +9755,7 @@ void AppUi::closeSessionTab(uint32_t tabId, bool quiet) {
         }
         if (!quiet) showToast("Closed tab: " + tabName);
     } else {
+        network_.forgetClipboardHistory();
         frameBufferBgra_.clear();
         frameBufferW_ = 0;
         frameBufferH_ = 0;
@@ -9471,6 +9810,8 @@ void AppUi::initiateConnection() {
         existing->state = ViewerConnectionState::ConnectingTcp;
         // A connection the user starts takes whoever answers (a reinstalled PC has a new key)
         existing->hostKey.reset();
+        const ViewerSessionStats live = network_.viewerStats();
+        if (live.state != ViewerConnectionState::Connected || live.remoteDeskId != existing->deskId) dropTalk(existing->id);   // else it only goes back to it
         if (dialedTabId_ == existing->id) dialedTabId_ = 0;
     }
     remotePasswordInput_.clear();
@@ -9749,6 +10090,7 @@ void AppUi::drawRewindScrubberBar(const UiRect& stage) {
             if (rewindFrozen_) {
                 uint64_t actualTs = 0;
                 rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                ++rewindShown_;
             }
             shell_->invalidate();
         }});
@@ -9766,6 +10108,7 @@ void AppUi::drawRewindScrubberBar(const UiRect& stage) {
                    rewindFrozen_ = true;
                    uint64_t actualTs = 0;
                    rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                   ++rewindShown_;
                    shell_->invalidate();
                }, ui::FontRole::Small);
 
@@ -9778,6 +10121,7 @@ void AppUi::drawRewindScrubberBar(const UiRect& stage) {
                    if (rewindFrozen_) {
                        uint64_t actualTs = 0;
                        rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                       ++rewindShown_;
                    }
                    shell_->invalidate();
                }, ui::FontRole::Small);
@@ -9822,7 +10166,7 @@ void AppUi::drawOmnibarModal(float width, float height, float modalProgress) {
         focusedField_ = FocusedField::None;
     }, false });
 
-    float mw = 640.0f;
+    float mw = std::min(640.0f, width - 24.0f);
     float mh = omnibarHasOutput_ ? 460.0f : 288.0f;
     UiRect modal = { (width - mw) * 0.5f, (height - mh) * 0.5f, (width + mw) * 0.5f, (height + mh) * 0.5f };
 
@@ -9880,9 +10224,11 @@ void AppUi::drawOmnibarModal(float width, float height, float modalProgress) {
             fillRoundRect(catBadge, 4.0f, isSel ? COL_BG_SUBTLE : COL_BG_CARD);
             drawText(cmd.category, catBadge, ui::FontRole::Small, COL_TEXT_SECONDARY, ui::HAlign::Center, ui::VAlign::Center);
 
-            drawText(cmd.title, { catBadge.right + 10.0f, itemR.top + 6.0f, itemR.right - 170.0f, itemR.bottom - 6.0f },
+            // In the narrower card the command takes only what it needs, so the title stays whole
+            const float cmdW = mw < 640.0f ? std::min(156.0f, std::ceil(canvas_->measureTextWidth(cmd.commandLine, ui::FontRole::Small)) + 4.0f) : 156.0f;
+            drawText(cmd.title, { catBadge.right + 10.0f, itemR.top + 6.0f, itemR.right - 14.0f - cmdW, itemR.bottom - 6.0f },
                      isSel ? ui::FontRole::BodyBold : ui::FontRole::Body, COL_TEXT_PRIMARY, ui::HAlign::Leading, ui::VAlign::Center);
-            drawText(cmd.commandLine, { itemR.right - 166.0f, itemR.top + 6.0f, itemR.right - 10.0f, itemR.bottom - 6.0f },
+            drawText(cmd.commandLine, { itemR.right - 10.0f - cmdW, itemR.top + 6.0f, itemR.right - 10.0f, itemR.bottom - 6.0f },
                      ui::FontRole::Small, COL_TEXT_MUTED, ui::HAlign::Trailing, ui::VAlign::Center);
 
             clickRegions_.push_back({ itemR, "omni_item_" + std::to_string(i), [this, i, cmd]() {
@@ -10150,6 +10496,7 @@ void AppUi::onFocusChanged(bool focused) {
         guideKeyHeld_ = 0;
         shortcutHeld_ = 0;
         mouseLeftDown_ = false;
+        askDrag_ = askSwallowUp_ = false;
         endVolumeDrag();
         draggingRewindScrubber_ = false;
         draggingPlayerScrubber_ = false;
@@ -10196,6 +10543,8 @@ void AppUi::onMouseLeave() {
 
 void AppUi::onCaptureLost() {
     mouseLeftDown_ = false;
+    askDrag_ = false;
+    if (draggingPanelEdge_) commitPanelDrag();
     endVolumeDrag();
     draggingRewindScrubber_ = false;
     draggingPlayerScrubber_ = false;
@@ -10215,6 +10564,7 @@ void AppUi::onCaptureLost() {
 }
 
 ui::CursorShape AppUi::cursorShape() const {
+    if (draggingPanelEdge_ || hoveredWidgetId_ == "deskpal_edge") return ui::CursorShape::ResizeH;
     if (hoveredIsTextInput_) return ui::CursorShape::IBeam;
     if (!hoveredWidgetId_.empty() && hoveredWidgetId_ != "tour_scrim") return ui::CursorShape::Hand;
     return ui::CursorShape::Arrow;
@@ -10229,8 +10579,11 @@ void AppUi::onResized() {
 
 void AppUi::onTick() {
     uint64_t tickNow = shell_->nowMs();
+    tickAi();
+    askTick();
+    givePanelWidth();
     // Only the window locks, and not during a session. An unattended PC still answers, so it can be updated from afar.
-    if (latestUpdateInfo_.mandatory && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
+    if (latestUpdateInfo_.mandatory && !updateLockLifted_ && !showUpdateRequiredModal_ && !network_.isViewerActive() && fleet_.size() == 0) {
         showUpdateRequiredModal_ = true;
         shell_->invalidate();
     }
@@ -10259,7 +10612,15 @@ void AppUi::onTick() {
             updateStatusMsg_ = doneMsg;
             if (!doneOk) {
                 isDownloadingUpdate_ = false;
-                showToast(doneMsg, true);
+                const bool notVerified = doneMsg == AutoUpdater::kNotVerified;
+                showToast(doneMsg, true, notVerified ? 20000 : 0);
+                if (notVerified) {   // pressing again will hardly help, so nobody may be locked out by it
+                    updateLockLifted_ = true;
+                    showUpdateRequiredModal_ = false;
+                    showPeerMismatchModal_ = false;
+                    updateStatusText_ = "The update could not be verified";
+                    toastAction_ = { "Open page", [this]() { shell_->openUrl("https://github.com/oocsng/cppdesk/releases/latest"); } };
+                }
             }
             shell_->invalidate();
         }
@@ -10283,11 +10644,6 @@ void AppUi::onTick() {
             peerMismatchViewerVer_ = mismatch.viewerVer;
             showPeerMismatchModal_ = true;
             showUpdateRequiredModal_ = true;
-            std::string cleanVer = mismatch.hostVer;
-            if (!cleanVer.empty() && (cleanVer[0] == 'v' || cleanVer[0] == 'V')) {
-                cleanVer = cleanVer.substr(1);
-            }
-            latestUpdateInfo_.latestVersion = cleanVer;
             triggerUpdateCheck(false);
             shell_->invalidate();
         }
@@ -10438,6 +10794,7 @@ void AppUi::onTick() {
         if (sessionTabs_.tabCount() <= 1) {
             hardResetViewerUiState();
             sessionTabs_.closeAllTabs();
+            network_.forgetClipboardHistory();
             switchTab(ActiveTab::Dashboard);
         }
     }
@@ -10548,11 +10905,18 @@ void AppUi::onTick() {
     }
     lastSeenUnreadChat_ = unreadChat;
 
+    if (network_.clipboardFileTransferManager().takeCopiedBefore()) network_.clipboardManager().noteTextNotSent(TextNotSent::CopiedBefore);
     const TextNotSent ownTextNotSent = network_.clipboardManager().takeTextNotSent();
     const TextNotSent fleetTextNotSent = fleet_.takeTextNotSent();
     const TextNotSent textNotSent = ownTextNotSent != TextNotSent::No ? ownTextNotSent : fleetTextNotSent;
     if (textNotSent != TextNotSent::No) {
-        showToast(textNotSent == TextNotSent::TooLong
+        showToast(textNotSent == TextNotSent::Key
+                      ? "Looks like a key, so CppDesk did not send it"
+                  : textNotSent == TextNotSent::Private
+                      ? "Marked as private, so CppDesk did not send it. Use Send clipboard to send it."
+                  : textNotSent == TextNotSent::CopiedBefore
+                      ? "Copied before the session. Use Send clipboard to send it."
+                  : textNotSent == TextNotSent::TooLong
                       ? "The copied text is over 1 MB, so it was not sent"
                       : "The copied text is over 64 KB. Update CppDesk on the other desk to send it", true);
     }
@@ -10621,6 +10985,9 @@ void AppUi::onGraphicsLost() {
     appIconBitmap_ = {};
     remoteBitmap_ = {};
     recordingPlayerBitmap_ = {};
+    askImages_.clear();
+    askLargeImage_ = {};
+    askLargeNo_ = 0;
     bitmapW_ = 0;
     bitmapH_ = 0;
     recordingPlayerBitmapW_ = 0;
@@ -10629,6 +10996,7 @@ void AppUi::onGraphicsLost() {
 }
 
 void AppUi::onCloseRequested() {
+    settlePanel();
     if (glide_ && glide_->inside) glideHomeNow(shell_->nowMs());   // leave full screen and restore the window first
     network_.disconnectViewer();
     hardResetViewerUiState();
@@ -10674,6 +11042,7 @@ void AppUi::restoreFromTray(NotificationType contextType) {
     if (contextType == NotificationType::ChatMessage || contextType == NotificationType::FileTransferDone) {   // they asked for the panel
         showWelcome_ = false;
         endTour();
+        closeHelp();
     }
     if (contextType == NotificationType::ChatMessage) {
         showFileDrawer_ = true;
@@ -10826,6 +11195,11 @@ AppUi::~AppUi() {
         notificationMgr_->shutdown();
     }
     fleet_.closeAll();
+    for (auto& j : askMakingJobs_) if (j.done.valid()) j.done.wait();
+    askMakingJobs_.clear();
+    for (auto& r : askOwnReading_) *r.stop = true;
+    for (auto& r : askOwnReading_) if (r.done.valid()) r.done.wait();
+    askOwnReading_.clear();
 }
 
 unsigned AppUi::uiDpi() const {
@@ -10836,11 +11210,14 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     canvas_ = &canvas;
     frameWidth_ = widthDip;
     frameHeight_ = heightDip;
+    if (panelOpen_ && panelWide_ && !shell_->windowMaximized() && frameWidth_ > panelWideW_) panelWideW_ = frameWidth_;
     if (dtSec > 0.0) {
         // After a still moment the time since the last frame is only waiting, and counting it would make a move start with a jump
         lastDt_ = std::clamp(static_cast<float>(dtSec), 0.001f, wantsAnimationFrame() ? 0.04f : 1.0f / 60.0f);
         inlineAnimActive_ = false;
         lastAnimMoving_ = stepAnimations(lastDt_);
+        if (stepPanel(lastDt_)) lastAnimMoving_ = true;
+        widthDip = frameWidth_;   // the window's edge may have moved
         // Idle frames are sparse (the step above is capped): keep the caret and pulse on wall-clock time
         animTimeSec_ += std::min(0.5f, std::max(0.0f, static_cast<float>(dtSec) - lastDt_));
     }
@@ -10849,6 +11226,7 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
     activeTooltips_.clear();
     updateActivePalette(smoothStepEase(themeAnimT_));
     canvas.beginFrame(widthDip, heightDip, COL_BG_MAIN);
+    askCaret_.reset();
     drawFrame(widthDip, heightDip);
     if (themeSpread_) {   // the same frame again in light, inside the circle; nothing moves in between
         const float outside = std::exchange(themeAnimT_, 1.0f - themeAnimT_), dt = std::exchange(lastDt_, 0.0f);
@@ -10866,6 +11244,11 @@ void AppUi::render(ui::Canvas& canvas, float widthDip, float heightDip, double d
         lastDt_ = dt;
     }
     canvas.endFrame();
+    shell_->setTextCaret(askCaret_);
+    if (std::exchange(speakDue_, false) && askCaret_) {   // voice typing finds the box only once its caret is there
+        startSpeaking();
+        shell_->invalidate();
+    }
 }
 
 void AppUi::ensureAppIconImage() {
@@ -10886,8 +11269,22 @@ std::vector<std::string> AppUi::snapshotStateNames() {
              "drawer_file_manager", "drawer_sync", "chat_long_text", "modal_approval", "modal_approval_picture", "modal_totp", "modal_run_task",
              "modal_address_book", "modal_recording_player", "modal_omnibar", "toast", "tooltip",
              "modal_pair_offer", "settings_permissions_paired", "home_grid_select", "fleet_grid",
-             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last",
+             "home_desks", "home_desks_pictures", "home_menu", "home_more_menu", "home_typed", "desk_popover", "user_menu", "user_menu_dark", "sidebar_collapsed", "sessions_empty", "welcome", "tour_home", "tour_session", "tour_last", "help", "help_none", "help_place", "help_dark",
              // Dark twins of the screens the redesign touched (light and dark are both first-class)
+             "ask_picture", "ask_notes", "ask_answer", "ask_error", "help_ask", "ask_picture_dark", "ask_answer_dark", "help_ask_dark", "ask_notes_dark",
+             "ask_plan", "ask_plan_limit", "ask_sign_in", "help_ask_plan", "ask_plan_dark", "ask_plan_limit_dark",
+             "settings_claude_code", "settings_claude_code_on", "ask_claude_code", "ask_claude_code_again", "settings_claude_code_dark", "settings_claude_code_on_dark",
+             "deskpal_home", "deskpal_home_dark", "deskpal_home_ready", "deskpal_home_ready_dark", "deskpal_session", "deskpal_session_dark",
+             "deskpal_menu_maker", "deskpal_menu_maker_dark", "deskpal_menu_plus", "deskpal_menu_plus_dark", "deskpal_menu_model", "deskpal_menu_model_dark",
+             "deskpal_queue", "deskpal_queue_dark", "deskpal_own_pictures", "deskpal_own_pictures_dark",
+             "deskpal_files", "deskpal_files_dark", "deskpal_files_sent", "deskpal_files_sent_dark", "deskpal_files_narrow", "deskpal_files_narrow_dark",
+             "deskpal_large_view", "deskpal_large_view_dark", "deskpal_next_questions", "deskpal_next_questions_dark",
+             "deskpal_one_ai", "deskpal_one_ai_dark",
+             "deskpal_point", "deskpal_point_dark", "deskpal_mark_spot", "deskpal_mark_spot_dark", "deskpal_spot_chip", "deskpal_spot_chip_dark",
+             "deskpal_plan_45", "deskpal_plan_45_dark", "deskpal_plan_92", "deskpal_plan_92_dark",
+             "deskpal_width_320", "deskpal_width_320_dark", "deskpal_width_560", "deskpal_width_560_dark",
+             "deskpal_hidden_side", "deskpal_hidden_side_dark", "deskpal_fullscreen", "deskpal_fullscreen_dark", "deskpal_locked", "deskpal_locked_dark",
+             "deskpal_speak_note", "deskpal_speak_note_dark", "deskpal_speak_off", "deskpal_speak_off_dark",
              "settings_appearance_dark", "settings_display_dark", "settings_profile_dark", "settings_privacy_dark", "drawer_file_transfer_dark", "drawer_terminal_dark", "drawer_sync_dark", "chat_long_text_dark", "modal_approval_dark", "modal_address_book_dark", "modal_omnibar_dark", "session_more_menu_dark", "home_menu_dark", "home_update_available", "home_update_available_dark", "home_updating",
              "dashboard_mac_permissions", "dashboard_mac_restart", "dashboard_wayland_denied", "dashboard_wayland_view_only",
              "dashboard_mic_on" };
@@ -10914,6 +11311,8 @@ void AppUi::applySnapshotState(const std::string& name) {
     snapshotSessionBusy_ = false;
     sideOpen_ = false;
     showWelcome_ = name == "welcome";
+    showHelp_ = false;
+    helpAnimT_ = helpAnimVel_ = 0.0f;
     tourStep_ = -1;
     tourSample_ = false;
     welcomeAnimT_ = welcomeAnimVel_ = tourAnimT_ = tourAnimVel_ = 0.0f;
@@ -10926,6 +11325,21 @@ void AppUi::applySnapshotState(const std::string& name) {
     pickOpen_ = false;
     pickAnimT_ = 0.0f;
     totpSetupOpen_ = false;
+    askTalks_.clear();
+    askChoosing_ = panelOpen_ = panelWide_ = panelCloseDeferred_ = askMenuOpen_ = draggingPanelEdge_ = planCardOpen_ = planCardDismissedHover_ = panelGlides_ = false;
+    panelT_ = panelVel_ = panelStretched_ = 0.0f;
+    planRingRect_ = {};
+    panelWideW_ = 0.0f;
+    panelGivenW_ = 384.0f;
+    panelDragW_ = 384.0f;
+    changeSettings([](AppSettings& s) { s.deskpalPanelWidth = 384; });
+    askMenuT_ = askMenuVel_ = 0.0f;
+    askDownOf_ = 0;
+    askTab_.clear();
+    sendCard_.reset();
+    aiSwitchAsk_.reset();
+    aiReplaceOk_.reset();
+    ai_.reset();   // a state shows no AI unless it brings one
 
     auto setDark = [this](bool dark) {
         AppSettings s = identity_.settings();
@@ -11016,7 +11430,14 @@ void AppUi::applySnapshotState(const std::string& name) {
     } else if (name.starts_with("tour_")) {
         activeTab_ = ActiveTab::Dashboard;
         startTour();
-        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 4 : static_cast<int>(tourSteps().size()) - 1);
+        goToTourStep(name == "tour_home" ? 1 : name == "tour_session" ? 5 : static_cast<int>(tourSteps().size()) - 1);
+    } else if (name == "help" || name == "help_none") {
+        activeTab_ = ActiveTab::Dashboard;
+        openHelp();
+        onText(name == "help" ? "send a file" : "qwxzv");
+    } else if (name == "help_place") {
+        activeTab_ = ActiveTab::Dashboard;
+        showPlace("theme");
     } else if (name == "desk_popover") {
         activeTab_ = ActiveTab::Dashboard;
         deskPopover_ = true;
@@ -11025,6 +11446,8 @@ void AppUi::applySnapshotState(const std::string& name) {
         userMenu_ = true;
     } else if (name == "sidebar_collapsed") {
         activeTab_ = ActiveTab::Dashboard;
+    } else if (name.starts_with("ask_") || name.starts_with("help_ask") || name.starts_with("settings_claude_code") || name.starts_with("deskpal_")) {
+        applyAskSnapshot(name);
     } else if (name == "home_more_menu") {
         activeTab_ = ActiveTab::Dashboard;
         homeMore_ = true;
@@ -11253,8 +11676,18 @@ void AppUi::applySnapshotState(const std::string& name) {
 }
 
 void AppUi::onFilesDropped(const std::vector<std::string>& paths, float dropX, float dropY) {
-    if (showUpdateRequiredModal_ || guiding()) {
+    if (showUpdateRequiredModal_ || (guiding() && !placeOpen())) {
         return;
+    }
+    if (placeOpen()) leavePlace();
+    // The whole panel, its top strip too; while it moves, what is to be seen of it and what it will take
+    if (dropX >= std::min(contentWidth(), besideWidth())) {
+        if (!askLocked() && askSet() && !askOver()) {
+            const uint32_t key = panelKey();
+            askTalk(key).ownSay.clear();
+            for (const std::string& path : paths) addOwnPictureFile(key, path);
+        }
+        return;   // a drop on the panel never sends the file to the other computer
     }
     if (activeTab_ == ActiveTab::Fleet) {   // onto a tile: that PC only; anywhere else in the grid: every PC
         const int i = fleetTileAt(fleetTileRects_, dropX, dropY);

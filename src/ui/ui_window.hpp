@@ -27,6 +27,7 @@
 #include "canvas.hpp"
 #include "app_ui.hpp"
 #include "platform_shell.hpp"
+#include "widen.hpp"
 #if defined(_WIN32)
 #include "canvas_d2d.hpp"
 #endif
@@ -60,6 +61,14 @@ inline D2D1_COLOR_F toD2D(const ui::Color& c) {
 
 #if defined(_WIN32)
 
+// Work of the main window that waits for its first focus: the focus starts one timer, the timer runs it once
+struct AfterFirstFocus {
+    void (*run)() = nullptr;
+    bool timing = false;
+    bool startsTimer() { return run && !std::exchange(timing, true); }
+    void timerFired() { if (const auto due = std::exchange(run, nullptr)) due(); }
+};
+
 class CppDeskWindow {
 public:
     CppDeskWindow(IdentityManager& identity, NetworkEngine& network, const std::string& autoConnectTarget = "");
@@ -70,10 +79,12 @@ public:
     // Used to check that UI refactors leave the pixels unchanged.
     // With record set, each state is drawn through a RecordingCanvas and saved as <state>.ops.txt instead.
     static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::wstring& outDir,
-                              bool record = false);
+                              bool record = false, int width = 0, int height = 0, int textSize = -1);
     int messageLoop();
     void requestConnect(const std::string& deskId) { app_->askToConnect(deskId); }
     bool relaunchRequested() const { return relaunchRequested_; }
+    // Runs once, 1.5 s after the window first has the keyboard focus. Set it before create().
+    void afterFirstFocus(void (*run)()) { afterFocus_.run = run; }
 
 private:
     struct LiveToken {
@@ -97,6 +108,12 @@ private:
     bool loadAppIconPixels(std::vector<uint8_t>& bgra, int& width, int& height);
     void onDropFiles(HDROP hDrop);
     bool setFullscreenWindow(bool on);
+    bool widenWindow(float dips);
+    bool stretchWindow(float open, ui::Color behind);
+    bool planWidth(float dips);
+    bool widthCanChange() const;
+    bool placeWidth(const ui::Rect& to);
+    void fillStrip();
     // The title bar is gone: the page starts at the top edge and AppUi says which part of it is what
     bool ownFrame() const { return (GetWindowLongPtrW(hwnd_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION; }   // not in full screen
     void extendPageOverTitleBar(NCCALCSIZE_PARAMS& frame) const;
@@ -118,7 +135,12 @@ private:
     LRESULT                 framePressed_ = 0;         // ... and the one the button went down on
     unsigned                monitorDpi_ = 96;
     unsigned                dpi_ = 96;                 // what everything is drawn at: monitorDpi_ times the user's text size
+    AfterFirstFocus         afterFocus_;
     WINDOWPLACEMENT         savedWindowPlacement_{};
+    ui::Widening            widening_;          // the window without and with the panel beside its content
+    RECT                    widthPlacedAt_{};   // where that last left it
+    LONG                    stripFrom_ = -1;    // where the client area ended before the step being taken
+    COLORREF                stripColour_ = 0;
     int64_t                 qpcFreq_ = 0;
     int64_t                 lastQpcCounter_ = 0;
     textinput::Utf16Assembler charAssembler_;           // joins WM_CHAR surrogate pairs
@@ -130,6 +152,8 @@ private:
     bool                    snapshotMode_ = false;     // drawing offscreen at a fixed size, no window
     static constexpr float  kSnapshotWidth = 1280.0f;
     static constexpr float  kSnapshotHeight = 800.0f;
+    float                   snapshotWidth_ = kSnapshotWidth;
+    float                   snapshotHeight_ = kSnapshotHeight;
     std::unique_ptr<ui::D2DCanvas> d2dCanvas_;         // the window's Direct2D canvas
     std::unique_ptr<ui::PlatformShell> shell_;         // WinShell for this window
     std::unique_ptr<AppUi>  app_;                      // every screen
@@ -151,7 +175,8 @@ public:
     void close();
     // Renders every fixed UI state offscreen to <outDir>/<state>.png and returns how many were written.
     // Needs no window server.
-    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir);
+    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                              int width = 0, int height = 0, int textSize = -1);
 
     // One loop iteration: waits up to timeoutMs for events, posted work, the tick or a due frame, and handles
     // them. messageLoop() calls it until it returns false (the window closed).
@@ -192,7 +217,8 @@ public:
     void close();
     // Renders every fixed UI state offscreen to <outDir>/<state>.png and returns how many were written.
     // Needs no X display.
-    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir);
+    static int runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                              int width = 0, int height = 0, int textSize = -1);
 
     // One loop iteration: waits up to timeoutMs for X events, posted work, the tick or a due frame, and handles
     // them. messageLoop() calls it until it returns false (the window closed).
@@ -205,6 +231,7 @@ public:
     void requestConnect(const std::string& deskId);
     // The screens this window hosts.
     AppUi& app();
+    ui::PlatformShell& shell();   // for tests
     // The X window id (0 before create()).
     unsigned long nativeWindow() const;
     // The user asked to restart; main re-executes the app after the loop.

@@ -2,7 +2,9 @@
 
 #include "../core/protocol.hpp"
 
+#include <array>
 #include <string>
+#include <string_view>
 #include <functional>
 #include <vector>
 #include <memory>
@@ -102,6 +104,28 @@ public:
     // outSha256 receives the asset's "sha256:<hex>" digest as lower-case hex, or "" when absent or malformed
     static std::string extractAssetDownloadUrl(const std::string& json, const std::string& assetName = "CppDesk.exe", uint64_t* outSize = nullptr, std::string* outSha256 = nullptr);
 
+    // The owner's release signing keys: ECDSA P-256 public keys as X || Y in hex, made with scripts/new-release-key.ps1.
+    // The second slot is for a later key. Once one is set, a release without a valid SHA256SUMS.txt.sig is not installed.
+    using ReleaseKeys = std::array<std::string_view, 2>;
+    static constexpr ReleaseKeys kReleaseKeys = { "", "" };
+    static constexpr const char* kNotVerified = "This update could not be verified. Download it from the CppDesk page.";
+
+    static constexpr const char* kNoAnswer = "The download server didn't respond. Try again.";
+    static constexpr const char* kInterrupted = "The download was interrupted";
+    // True for errors that pressing the update button again can solve.
+    static bool canRetry(const std::string& error);
+
+    // Reads one small file of the release into body.
+    enum class Fetched { Ok, Missing, Failed };   // Missing: the server answered that there is no such file
+    using FetchFile = std::function<Fetched(const std::string& url, std::string& body)>;
+    // Splits what curl -w "%{http_code}" printed into the file, byte for byte, and the answer. succeeded: curl's exit status.
+    static Fetched curlAnswer(std::string printed, bool succeeded, std::string& body);
+    // Empty when version is newer than this program, the SHA256SUMS.txt beside url is signed by one of keys, belongs to
+    // version and lists url's file with sha256; else kNotVerified or kNoAnswer. While no key is set it is always empty and
+    // nothing is read. SHA256SUMS.txt.sig holds one or two signatures (r || s), two while a key is being changed.
+    static std::string releaseError(const std::string& url, const std::string& version, const std::string& sha256,
+                                    const ReleaseKeys& keys = kReleaseKeys, const FetchFile& fetch = nullptr);
+
     // Asynchronous asset downloader with progress reporting.
     // Requires HTTPS and a valid 64-hex expectedSha256; refuses missing digests and non-HTTPS URLs.
     static void downloadUpdateAssetAsync(
@@ -110,7 +134,9 @@ public:
         UpdateProgressCallback onProgress,
         std::function<void(bool success, const std::string& error)> onComplete,
         const std::string& expectedSha256 = "",
-        std::shared_ptr<CallbackGate> gate = nullptr);
+        const std::string& version = "",
+        std::shared_ptr<CallbackGate> gate = nullptr,
+        const ReleaseKeys& keys = kReleaseKeys);
 
     // True when the file's SHA-256 equals expectedHex (case-insensitive). False for an empty expectation or unreadable file.
     static bool fileMatchesSha256(const std::wstring& filePath, const std::string& expectedHex);

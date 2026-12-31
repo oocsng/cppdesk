@@ -7,9 +7,11 @@
 #include "ui_window.hpp"
 #include "canvas_cg.hpp"
 #include "dpi.hpp"
+#include "widen.hpp"
 #include "../control/input_injector.hpp"
 #include "../control/mac_permissions.hpp"
 #include "../control/shortcut_manager.hpp"
+#include "../control/shell_clipboard.hpp"
 #include "../core/crypto_identity.hpp"
 #include "../net/network_engine.hpp"
 
@@ -314,7 +316,8 @@ struct CppDeskWindowMacImpl {
 - (void)keyDown:(NSEvent*)event {
     if (!impl_ || !impl_->app) return;
     using cppdesk::InputInjector;
-    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode);
+    // The keypad's Enter (0x4C) is Enter too: the screens ask whether Return is held
+    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode == 0x4C ? 0x24 : event.keyCode);
     if (vk != 0) {
         impl_->keys[vk] = true;
         impl_->app->onKey(cppdesk::KeyEvent{ vk, 0, true, InputInjector::isExtendedVk(vk) });
@@ -347,7 +350,7 @@ struct CppDeskWindowMacImpl {
 - (void)keyUp:(NSEvent*)event {
     if (!impl_ || !impl_->app) return;
     using cppdesk::InputInjector;
-    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode);
+    const uint16_t vk = InputInjector::mapMacKeyCodeToVk(event.keyCode == 0x4C ? 0x24 : event.keyCode);
     if (vk != 0 && impl_->keys[vk]) {
         impl_->keys[vk] = false;
         impl_->app->onKey(cppdesk::KeyEvent{ vk, 0, false, InputInjector::isExtendedVk(vk) });
@@ -543,6 +546,42 @@ public:
             runPanel(panel, std::move(chosen));
         }
     }
+    void chooseOpenFiles(const std::string& title, const std::string& /*filterName*/, const std::string& /*filterPattern*/,
+                         ChosenPaths chosen) override {   // no types are set: every kind can be seen, and what is not taken says so
+        @autoreleasepool {
+            if (!live()) {
+                chosen({});
+                return;
+            }
+            NSOpenPanel* panel = [NSOpenPanel openPanel];
+            panel.title = toNs(title);
+            panel.canChooseFiles = YES;
+            panel.canChooseDirectories = NO;
+            panel.allowsMultipleSelection = YES;
+            std::shared_ptr<CppDeskWindowMacImpl::LiveToken> token = w_->liveToken;
+            [panel beginSheetModalForWindow:w_->window
+                          completionHandler:^(NSModalResponse result) {
+                              std::vector<std::string> paths;
+                              if (result == NSModalResponseOK) for (NSURL* url in panel.URLs) paths.push_back(fromNs(url.path));
+                              CppDeskWindowMacImpl* w = nullptr;
+                              {
+                                  std::lock_guard<std::mutex> alive(token->m);
+                                  w = token->w;
+                                  if (!w || w->closed || !w->app) return;
+                              }
+                              chosen(paths);
+                              w->invalidate();
+                          }];
+        }
+    }
+    std::vector<std::string> clipboardFiles() override {   // not what CppDesk itself offers from the other computer
+        std::vector<VirtualFileEntry> entries;
+        std::vector<std::wstring> paths;
+        std::vector<std::string> out;
+        if (ShellClipboard::getLocalClipboardFiles(entries, paths))
+            for (const std::wstring& path : paths) out.push_back(std::filesystem::path(path).string());
+        return out;
+    }
     void chooseFolder(const std::string& title, ChosenPath chosen) override {
         @autoreleasepool {
             NSOpenPanel* panel = [NSOpenPanel openPanel];
@@ -655,6 +694,26 @@ public:
         const NSSize size = w_->window.frame.size;
         [w_->window setFrame:NSMakeRect(work.origin.x, NSMaxY(work) - size.height, size.width, size.height) display:YES];
     }
+    bool widenWindow(float dips) override {
+        if (!planWidth(dips)) return false;
+        const NSRect was = w_->window.frame;
+        if (placeWidth(widening_.at(dips > 0.0f ? 1.0f : 0.0f))) return true;
+        [w_->window setFrame:was display:NO];
+        return false;
+    }
+    bool planStretch(float dips) override { return planWidth(dips); }
+    bool stretchWindow(float open, ui::Color behind) override {
+        if (!widthCanChange() || std::abs(w_->window.frame.size.width - widthPlaced_) >= 1.0) return false;
+        w_->window.backgroundColor = [NSColor colorWithSRGBRed:behind.r green:behind.g blue:behind.b alpha:1.0];
+        if (!placeWidth(widening_.at(open))) return false;
+        w_->syncBackBuffer();   // this frame is drawn in the new size
+        return true;
+    }
+    std::vector<uint8_t> clipboardPicture() override { return ClipboardManager::getClipboardPicture(); }
+    // The action behind Edit > Start Dictation; the view is an NSTextInputClient, so the words arrive as typing.
+    ui::Dictation startDictation() override {
+        return [NSApp sendAction:NSSelectorFromString(@"startDictation:") to:nil from:nil] ? ui::Dictation::Started : ui::Dictation::Failed;
+    }
     ui::WindowPresence windowPresence() const override {
         if (!live()) return ui::WindowPresence::Hidden;
         if (w_->window.isMiniaturized) return ui::WindowPresence::Minimized;
@@ -702,7 +761,7 @@ public:
             w->wake();
         });
     }
-    void startUpdateDownload(const std::string&, uint64_t, const std::string&,
+    void startUpdateDownload(const std::string&, uint64_t, const std::string&, const std::string&,
                              std::function<void(bool, const std::string&)> done) override {
         if (done) done(false, "Automatic updates are not available on macOS yet.");
     }
@@ -712,6 +771,7 @@ public:
     bool has(ui::Capability c) const override {
         if (c == ui::Capability::TrayIcon) return w_ && w_->statusItem != nil;
         if (c == ui::Capability::HostPermissions) return w_ != nullptr;   // not in snapshots: every screen looks alike
+        if (c == ui::Capability::Dictation) return true;
         return false;   // the Windows-only controls stay hidden
     }
 
@@ -721,6 +781,23 @@ public:
 
 private:
     bool live() const { return w_ && w_->window && !w_->closed; }
+
+    bool widthCanChange() const {
+        return live() && w_->window.screen && !w_->window.isMiniaturized && !w_->window.isZoomed && !(w_->window.styleMask & NSWindowStyleMaskFullScreen);
+    }
+    bool planWidth(float dips) {
+        if (!widthCanChange()) return false;
+        const NSRect was = w_->window.frame;
+        widthPlaced_ = was.size.width;
+        return widening_.plan(flipped(was), flipped(w_->window.screen.visibleFrame), dips * w_->zoom, static_cast<float>(w_->window.contentMinSize.width));
+    }
+    // Not drawn at once: that would stretch the old picture. The next frame of the loop has the new size.
+    bool placeWidth(const ui::Rect& to) {
+        const NSRect was = w_->window.frame;
+        [w_->window setFrame:NSMakeRect(to.left, was.origin.y, to.right - to.left, was.size.height) display:NO];
+        widthPlaced_ = w_->window.frame.size.width;
+        return std::abs(widthPlaced_ - (to.right - to.left)) < 1.0;
+    }
 
     // Cocoa's screen space has its origin at the primary screen's bottom-left, y up; flip it against that screen.
     static CGFloat primaryHeight() {
@@ -751,6 +828,8 @@ private:
 
     CppDeskWindowMacImpl* w_ = nullptr;
     bool snapshotMode_ = false;
+    ui::Widening widening_;   // the window without and with the panel beside its content
+    CGFloat widthPlaced_ = 0;
 };
 
 void CppDeskWindowMacImpl::wake() {
@@ -973,6 +1052,7 @@ CppDeskWindow::CppDeskWindow(IdentityManager& identity, NetworkEngine& network, 
       pImpl_(std::make_unique<CppDeskWindowMacImpl>(identity, network)) {
     pImpl_->shell = std::make_unique<MacShell>(pImpl_.get(), false);
     pImpl_->app = std::make_unique<AppUi>(identity_, network_, *pImpl_->shell, autoConnectTarget);
+    pImpl_->app->setAiService(ai::systemAiService(identity_.settings().ai));
 
     // Network callbacks arrive on worker threads; hand them to the UI thread while guarded by liveToken.
     std::shared_ptr<CppDeskWindowMacImpl::LiveToken> token = pImpl_->liveToken;
@@ -1175,23 +1255,34 @@ void CppDeskWindow::close() {
     w.appDelegate = nil;
 }
 
-int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir) {
-    constexpr int kWidth = 1280, kHeight = 800;
+int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& network, const std::string& outDir,
+                                  int width, int height, int textSize) {
+    if ((width != 0 || height != 0) && (width < 640 || width > 3840 || height < 480 || height > 2160)) return 0;
+    if (textSize < -1 || textSize > 3) return 0;
+    const float dipW = width > 0 ? static_cast<float>(width) : 1280.0f;
+    const float dipH = height > 0 ? static_cast<float>(height) : 800.0f;
+    const float scale = textSize >= 0 ? textScale(static_cast<uint8_t>(textSize), 1.5f) : 1.0f;
+    const int pxW = static_cast<int>(std::lround(dipW * scale)), pxH = static_cast<int>(std::lround(dipH * scale));
+    if (textSize >= 0) {
+        AppSettings s = identity.settings();
+        s.textSize = static_cast<uint8_t>(textSize);
+        identity.updateSettings(s);
+    }
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
     MacShell shell(nullptr, true);
     int written = 0;
     std::string timings;   // average frame time per state
     for (const auto& name : AppUi::snapshotStateNames()) {
-        std::vector<uint8_t> pixels(static_cast<size_t>(kWidth) * kHeight * 4, 0);
+        std::vector<uint8_t> pixels(static_cast<size_t>(pxW) * pxH * 4, 0);
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGContextRef ctx = CGBitmapContextCreate(pixels.data(), kWidth, kHeight, 8, static_cast<size_t>(kWidth) * 4, space,
+        CGContextRef ctx = CGBitmapContextCreate(pixels.data(), pxW, pxH, 8, static_cast<size_t>(pxW) * 4, space,
                                                  kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
         CGColorSpaceRelease(space);
         if (!ctx) continue;
         {
             ui::CGCanvas canvas;   // outlives the screens, which free their images through it
-            canvas.attach(ctx, 1.0f);
+            canvas.attach(ctx, scale);
             AppUi app(identity, network, shell, "");
             app.applySnapshotState(name);
             // Settle every spring at a fixed step, as the Windows snapshots do.
@@ -1199,7 +1290,7 @@ int CppDeskWindow::runUiSnapshots(IdentityManager& identity, NetworkEngine& netw
             double drawMs = 0.0;
             for (int frame = 0; frame < kFrames; ++frame) {
                 const auto t0 = Clock::now();
-                app.render(canvas, kWidth, kHeight, 1.0 / 60.0);
+                app.render(canvas, dipW, dipH, 1.0 / 60.0);
                 if (frame >= kTimedFrom) drawMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             }
             char line[96];

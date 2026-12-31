@@ -8,6 +8,7 @@
 #include <X11/Xlib.h>
 #include <cstdio>
 #include <mutex>
+#include <unistd.h>
 
 inline void ensureXlibThreads() {
     static std::once_flag once;
@@ -20,6 +21,12 @@ inline void ensureXlibThreads() {
             XGetErrorText(e->display, e->error_code, text, sizeof(text));
             std::fprintf(stderr, "CppDesk: X error ignored: %s (request %d)\n", text, e->request_code);
             return 0;
+        });
+        // The X server is gone, at logout for one. Xlib's own handler calls exit(), whose cleanup joins the clipboard's thread;
+        // on that thread it aborts, and the core file can hold a key that libcurl left in memory.
+        XSetIOErrorHandler([](Display*) -> int {
+            std::fprintf(stderr, "CppDesk: the X server is gone\n");
+            _exit(1);
         });
     });
 }

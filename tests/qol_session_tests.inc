@@ -277,7 +277,9 @@ void testQolTerminalHistory() {
     auto shows = [&](const std::string& text) { return drawsText(b.settle(), text); };
     qolPress(b, VK_UP);   // nothing yet
     TEST_ASSERT(shows("Command..."));
+    b.shell.held = { VK_RETURN };   // typed Enter: without the key it is a dictated line break
     for (const char* c : { "dir one", "dir two", "dir two" }) b.app->onText(std::string(c) + "\r");
+    b.shell.held.clear();
     b.app->onText("half ty");
     qolPress(b, VK_UP);
     TEST_ASSERT(shows("dir two") && !shows("half ty"));
@@ -334,7 +336,9 @@ void testQolTerminalHistoryEnds() {
     UiBench& b = s.b;
     const auto& tabs = b.app->sessionTabsForTest();
     openTerminal(b);
+    b.shell.held = { VK_RETURN };
     b.app->onText("echo qol-secret\r");
+    b.shell.held.clear();
     TEST_ASSERT(tabs.activeTab() && tabs.activeTab()->termHistory.size() == 1);
     TEST_ASSERT(b.id.save() && savedConfig(b.id).find("qol-secret") == std::string::npos);
 

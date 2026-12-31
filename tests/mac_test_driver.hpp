@@ -18,5 +18,9 @@ void macPostCommandKey(const char* characters, uint16_t macKeyCode);
 // Asks the application to terminate the way the Dock's Quit, logout or shutdown do; true when the app delegate
 // turned it into an orderly close instead of letting AppKit call exit().
 bool macRequestTerminate();
+// Copies text with the mark password managers put on theirs (org.nspasteboard.ConcealedType).
+void macCopyConcealed(const char* text);
+// Copies a file the way Finder does.
+void macCopyFile(const char* path);
 // True when the window's content is drawn: not blank and not one flat colour.
 bool macWindowDrewVariedPixels(void* nsWindow);

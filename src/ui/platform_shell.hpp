@@ -26,7 +26,15 @@ enum class Capability {
     AutoUpdate,          // download and install a new version from inside the app (Windows, Linux)
     SessionEndLock,      // lock this PC when a session on it ends (Windows)
     OwnFrame,            // the window has no title bar: the app draws minimize, maximize and close (Windows)
+    Dictation,           // the system's own dictation can type into our boxes (Windows, macOS)
 };
+
+enum class Dictation : uint8_t { Started, OffOnThisPc, Failed };
+// Windows: what becomes of a press on the microphone. Started: Win+H is to be sent. A held modifier would make it another shortcut.
+constexpr Dictation dictationGate(std::optional<uint32_t> policy, bool foreground, bool modifierHeld) {
+    if (policy == 0u) return Dictation::OffOnThisPc;
+    return foreground && !modifierHeld ? Dictation::Started : Dictation::Failed;
+}
 
 // Permissions a host needs before it can be seen and controlled. Platforms without them report everything allowed.
 enum class HostPermission { ScreenRecording, Accessibility };
@@ -64,6 +72,13 @@ public:
     using ChosenPath = std::function<void(std::optional<std::string>)>;
     virtual void chooseOpenFile(const std::string& title, const std::string& filterName,
                                 const std::string& filterPattern, ChosenPath chosen) = 0;
+    // Several files at once, several patterns in filterPattern (';' between them); nothing when cancelled
+    using ChosenPaths = std::function<void(std::vector<std::string>)>;
+    virtual void chooseOpenFiles(const std::string& title, const std::string& filterName, const std::string& filterPattern, ChosenPaths chosen) {
+        chooseOpenFile(title, filterName, filterPattern, [chosen](std::optional<std::string> path) { if (path) chosen({ *path }); });
+    }
+    // Files of this PC copied in its file manager, as paths; files the other computer offers are not among them
+    virtual std::vector<std::string> clipboardFiles() { return {}; }
     virtual void chooseFolder(const std::string& title, ChosenPath chosen) = 0;
     virtual void openUrl(const std::string& url) = 0;
     virtual void openFolder(const std::filesystem::path& folder) = 0;   // in the system's file manager
@@ -100,6 +115,25 @@ public:
     virtual void setWindowPresence(WindowPresence p) = 0;
     virtual bool windowMaximized() const { return false; }      // only asked for with Capability::OwnFrame
 
+    // Makes the window this much wider for a panel beside its content, to the right as far as there is room and then to the left;
+    // negative: narrower again, never under the least size. false: nothing was changed (maximized, full screen, snapped, no room,
+    // or the system did not do it). The first frame in the new size is drawn after the call, so show or hide the panel with it.
+    virtual bool widenWindow(float /*dips*/) { return false; }
+    // The same change step by step, for a panel that comes out of the window. planStretch: dips as for widenWindow; false: it
+    // cannot now, and nothing has changed. stretchWindow: the window with `open` (0 to 1) of the panel's width there, what is new
+    // painted `behind` until it is drawn; false: the window did not follow
+    virtual bool planStretch(float /*dips*/) { return false; }
+    virtual bool stretchWindow(float /*open*/, Color /*behind*/) { return false; }
+    // A copied picture as the bytes of a PNG or JPEG; empty: there is none. Text may be on the clipboard as well.
+    virtual std::vector<uint8_t> clipboardPicture() { return {}; }
+
+    // Only asked for with Capability::Dictation. CppDesk hears nothing itself: the words arrive as typing.
+    virtual bool dictationOff() const { return false; }   // switched off for this PC
+    virtual Dictation startDictation() { return Dictation::Failed; }
+
+    // Where our own caret stands in a box of ours that is typed into, in window DIPs; empty: none. Voice typing asks the system for it.
+    virtual void setTextCaret(const std::optional<UiRect>&) {}
+
     // Keep receiving mouse events while a button is held outside the window (scrubber drags).
     virtual void setMouseCapture(bool capture) = 0;
     // Current state of a key or mouse button, by Windows virtual-key code (VK_LBUTTON, VK_CONTROL, ...).
@@ -112,10 +146,10 @@ public:
 
     // Updates. Results come back to the UI through the shell's own message path.
     virtual void checkForUpdates(bool manual) = 0;
-    // Downloads and verifies the update, then restarts into it. `done` runs on a worker thread with
+    // Downloads and verifies the update to `version`, then restarts into it. `done` runs on a worker thread with
     // ok == false and a message on failure, or ok == true just before the app restarts.
     virtual void startUpdateDownload(const std::string& url, uint64_t sizeBytes, const std::string& sha256,
-                                     std::function<void(bool ok, const std::string& message)> done) = 0;
+                                     const std::string& version, std::function<void(bool ok, const std::string& message)> done) = 0;
 
     virtual ServiceState serviceState() const = 0;
     virtual bool runServiceAction(ServiceAction action) = 0;

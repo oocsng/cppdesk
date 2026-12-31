@@ -63,9 +63,19 @@ fi
         --output appimage
     mv CppDesk-x86_64.AppImage "$OUT/"
 )
+# An OpenSSL of our own would keep the system's libcurl from loading (see CMakeLists.txt).
+nm -D --defined-only "$APPDIR/usr/bin/cppdesk" > "$WORK/exports.txt"   # on its own, so that an error of nm ends the script
+if find "$APPDIR" -name 'libcrypto*' -o -name 'libssl*' | grep . || grep -E ' (EVP|OPENSSL|CRYPTO)_' "$WORK/exports.txt"; then
+    echo "The AppImage carries OpenSSL as a shared library or exports it" >&2
+    exit 1
+fi
 
 # .deb: CPack, with dependencies worked out from the binary's libraries.
 (cd "$BUILD" && cpack -G DEB -B "$WORK/deb" > "$WORK/cpack.log") || { cat "$WORK/cpack.log"; exit 1; }
+if dpkg-deb -f "$WORK/deb/cppdesk_${VERSION}_amd64.deb" Depends | grep libssl; then
+    echo "The .deb depends on the system's OpenSSL" >&2
+    exit 1
+fi
 cp "$WORK/deb/cppdesk_${VERSION}_amd64.deb" "$OUT/"
 
 ls -la "$OUT/CppDesk-x86_64.AppImage" "$OUT/cppdesk_${VERSION}_amd64.deb"

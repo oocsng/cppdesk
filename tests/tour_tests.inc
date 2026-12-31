@@ -449,9 +449,15 @@ void testTourKeepsGlideHome() {
     TEST_ASSERT(rest() == 1);
 }
 
-// Steps 5 to 8 show a session that is not there: a drawing under the real bar, and nothing behind it
+// Steps 6 to 10 show a session that is not there: a drawing under the real bar, and nothing behind it
 void testTourSample() {
-    TEST_ASSERT(tourSteps().size() == 10);
+    TEST_ASSERT(tourSteps().size() == 12);
+    TEST_ASSERT(std::string(tourSteps()[4].title) == "Meet Deskpal" &&
+                std::string(tourSteps()[4].text) == "Your helper. Ask how something works in CppDesk, or what a message means." &&
+                tourSteps()[4].regions == std::vector<std::string>{ "side_deskpal" });
+    TEST_ASSERT(std::string(tourSteps()[6].title) == "Deskpal in a session" &&
+                std::string(tourSteps()[6].text) == "Here it sees the other screen. Ask \"What does this mean?\" Nothing is sent before you press Send." &&
+                tourSteps()[6].regions == std::vector<std::string>{ "sess_deskpal" });
     const auto path = std::filesystem::temp_directory_path() / "cppdesk_tour_sample.ini";
     for (const char* page : { "home_desks", "settings_about", "sidebar_collapsed" }) {
         for (int way = 0; way < 2; ++way) {   // to the end, and skipped in the middle of the sample
@@ -462,13 +468,14 @@ void testTourSample() {
             const ActiveTab tab = b.app->activeTabForTest();
             const size_t history = b.id.recentSessions().size();
             b.app->startTour();
-            for (size_t i = 0; i < (way == 0 ? tourSteps().size() : 7); ++i) {
+            for (size_t i = 0; i < (way == 0 ? tourSteps().size() : 9); ++i) {
                 const std::string ops = b.settle();
                 b.app->onTick();
-                const bool sample = i >= 4 && i <= 7;
+                const bool sample = i >= 5 && i <= 9;
                 TEST_ASSERT(drawsText(ops, "Sample computer") == sample && drawsText(ops, "This desk is ready") == !sample);
-                TEST_ASSERT(drawsText(ops, "Keyboard shortcuts") == (i == 6));   // the open More menu
-                TEST_ASSERT(!b.has("sess_disconnect") && !b.has("sess_chat") && !b.has("sess_record"));   // under the dimming, out of reach
+                TEST_ASSERT(drawsText(ops, "Keyboard shortcuts") == (i == 8));   // the open More menu
+                TEST_ASSERT(!b.app->panelOpen());   // the tour never opens Deskpal
+                TEST_ASSERT(!b.has("sess_disconnect") && !b.has("sess_chat") && !b.has("sess_record") && !b.has("sess_deskpal") && !b.has("side_deskpal"));   // under the dimming, out of reach
                 TEST_ASSERT(b.app->activeTabForTest() != ActiveTab::RemoteSession);   // what every path that sends asks for
                 TEST_ASSERT(b.net->viewerStats().state == ViewerConnectionState::Disconnected && b.app->sessionTabsForTest().tabCount() == 0);
                 b.app->goToTourStep(static_cast<int>(i) + 1);
@@ -483,6 +490,33 @@ void testTourSample() {
     std::filesystem::remove(path, ec);
 }
 
+// Deskpal is closed while the tour runs and comes back as it was afterwards; the tour works without an AI
+void testTourDeskpal() {
+    for (const bool wasOpen : { false, true }) {
+        UiBench b(5422, "home_desks");
+        if (wasOpen) {
+            TEST_ASSERT(b.click("side_deskpal") && b.app->panelOpen());
+            b.settle();
+        }
+        b.app->startTour();
+        TEST_ASSERT(!b.app->panelOpen());
+        for (size_t i = 0; i < tourSteps().size(); ++i) {
+            const std::string ops = b.settle();
+            TEST_ASSERT(!b.app->panelOpen());
+            if (i == 4) {
+                TEST_ASSERT(drawsText(ops, "Meet Deskpal") && drawsText(ops, "Your helper. Ask how something works in CppDesk, or what a message means."));
+                TEST_ASSERT(b.app->tourTarget().width() > 30.0f && b.app->tourTarget().height() > 20.0f);
+            } else if (i == 6) {
+                TEST_ASSERT(drawsText(ops, "Deskpal in a session") && drawsText(ops, "Here it sees the other screen. Ask \"What does this mean?\" Nothing is sent before you press Send."));
+                TEST_ASSERT(b.app->tourTarget().width() > 30.0f && b.app->tourTarget().height() > 20.0f);
+            }
+            b.app->goToTourStep(static_cast<int>(i) + 1);
+        }
+        b.settle();
+        TEST_ASSERT(b.app->panelOpen() == wasOpen);
+    }
+}
+
 // Someone at the door, or an update that cannot wait, takes the sample away at once
 void testTourSampleGivesWay() {
     {
@@ -492,7 +526,7 @@ void testTourSampleGivesWay() {
         const size_t history = b.id.recentSessions().size();
         TEST_ASSERT(!file.empty() && history > 0);
         b.app->startTour();
-        b.app->goToTourStep(6);
+        b.app->goToTourStep(8);
         TEST_ASSERT(drawsText(b.settle(), "Sample computer"));
         UpdateInfo info;
         info.success = info.checkSucceeded = info.updateRequired = info.mandatory = true;
@@ -520,7 +554,7 @@ void testTourSampleGivesWay() {
         const size_t history = host.id.recentSessions().size();
         TEST_ASSERT(!file.empty() && history > 0);
         app.startTour();
-        app.goToTourStep(4);
+        app.goToTourStep(5);
         TEST_ASSERT(drawsText(ops(60), "Sample computer"));
         FixHWire v;
         auto login = std::async(std::launch::async, [&] { return v.loginAsViewer(host.net->hostListenPort()); });
@@ -556,5 +590,6 @@ void testTour() {
     testTourGivesWay();
     testTourKeepsGlideHome();
     testTourSample();
+    testTourDeskpal();
     testTourSampleGivesWay();
 }

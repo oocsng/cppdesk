@@ -74,6 +74,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 ## Features
 
 - Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication on Windows (Windows Graphics Capture, then GDI, where that is refused), ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low bandwidth 15 FPS, Balanced 30 FPS, High 45 FPS, Very high 60 FPS).
+- Help: `F1`, or Help in the menu at the bottom left, finds a page, tool or setting by what you call it and shows you where it is. It works without internet.
 - Guided tour: A welcome card on first start offers a short tour of the app; Settings > General > About > Show tutorial plays it again.
 - Multi-session management: Tabbed interface for controlling multiple remote machines at once, with live ping indicators and unread chat counters.
 - Shortcuts: While you control a remote PC, `Ctrl+W`, `Ctrl+Tab`, `F11` and the like go to that PC; `Ctrl+Alt+Enter` switches full screen.
@@ -82,7 +83,9 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 - Session recording and instant rewind: Record a session to a Motion JPEG AVI file with an integrated in-app player (a long recording continues in a new file every 4 GiB), or scrub backwards through a rolling frame cache without interrupting the connection.
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (More > Commands, or `Ctrl+Shift+P` when you are not controlling).
 - Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, password login with CPace (nothing sent can be used to guess the password offline), optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
-- Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
+- Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (what was copied before the session is not sent by itself; text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
+- Find in CppDesk: press F1 or open Help and type what you want to do, such as "send a file". "Show me" opens the right page and points at the button. This is a plain search on your computer, not an AI.
+- Deskpal (optional): an AI chat panel, at home and in a session. You need your own OpenAI or Claude API key (Settings > Deskpal) and pay the maker for it. In a session a picture of the other screen goes along with your question until you cross it off, and you can hide parts of it first. You can also add files and pictures from your PC (PDF, Word, Excel, PowerPoint and text files), mark a spot, queue the next question and, on Windows and macOS, speak. It answers in words and can point at a place on your screen. It cannot control anything. What is sent, and how long it is kept: [Deskpal and your privacy](docs/PRIVACY.md). AI answers can be wrong. CppDesk is not made or approved by OpenAI or Anthropic.
 - Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
 
 ## Quick start
@@ -172,6 +175,7 @@ programs when they are installed and works without them:
 - `zenity` or `kdialog` for open-file and choose-folder dialogs
 - `xdg-open` for links and "show in folder"
 - `notify-send` for desktop notifications
+- `libcurl` 7.66 or newer for Deskpal, and a keyring (Secret Service) to keep its key after CppDesk closes
 - `fonts-noto-cjk` and `fonts-noto-color-emoji` to show Chinese, Japanese, Korean and emoji text
 
 The tray icon needs a panel with a system tray. GNOME has none without the AppIndicator extension; there the
@@ -239,6 +243,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ├── build.ps1                     # Windows build and test automation script
 ├── CMakeLists.txt                # Cross-platform CMake build configuration
 ├── src/
+│   ├── ai/                       # Deskpal: keys and requests to OpenAI and Anthropic
 │   ├── capture/                  # Screen capture (DXGI, GDI, ScreenCaptureKit, X11 SHM), display management, rewind buffer
 │   ├── control/                  # Input injection (SendInput, CGEvent, XTest), session tabs, whiteboard, scratchpad
 │   ├── core/                     # Protocol definitions, crypto identity, and TOTP 2FA
@@ -249,7 +254,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ├── relay-dotnet/                 # Optional self-hosted relay server (.NET 10)
 ├── scripts/                      # Verification and benchmark utilities
 ├── platform/                     # Linux desktop entry and packaging files, macOS Info.plist
-├── docs/                         # Hand-test checklists for sound, Mac and Wayland hosts
+├── docs/                         # Privacy page, and hand-test checklists for sound, Mac and Wayland hosts
 ├── site/                         # The landing page published to GitHub Pages
 └── tests/                        # Automated unit and integration tests, and the UI golden files
 ```
@@ -258,6 +263,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test and pull request workflow
 - [SECURITY.md](SECURITY.md): supported versions and how to report a vulnerability privately
+- [docs/PRIVACY.md](docs/PRIVACY.md): what Deskpal sends, to whom, and how to stop
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - Hand-test checklists for hardware CI cannot cover: [sound](docs/audio-test-checklist.md), [Mac host](docs/mac-host-test-checklist.md), [Wayland host](docs/wayland-host-test-checklist.md)
 
@@ -267,7 +273,7 @@ If you hit a bug, a connection failure, or want to suggest an improvement, [open
 
 Include in your report:
 - Operating system and version (for example, Windows 11 23H2 x64, macOS 14.5, Ubuntu 24.04 X11)
-- CppDesk version (for example, v1.2.0; it is shown in Settings > General > About)
+- CppDesk version (for example, v1.3.0; it is shown in Settings > General > About)
 - Connection type (Direct LAN or Relay)
 - Steps to reproduce, along with relevant log lines or status messages
 

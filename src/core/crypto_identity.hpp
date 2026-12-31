@@ -3,6 +3,7 @@
 #include "protocol.hpp"
 #include "totp_manager.hpp"
 #include "crypto_compat.hpp"
+#include "../ai/ai_types.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -94,6 +95,13 @@ struct AppSettings {
 
     // Profile: the username shown to peers (config key display_name); empty = peers see only the hostname
     std::string   displayName = "";
+
+    // AI helper: the plain choices, never a key
+    ai::AiChoice  ai;
+    bool          aiNoteSeen = false;                    // the reminder before the first question ever was agreed to
+    bool          aiSpeechNoteSeen = false;              // where the sound of dictation goes was said (Windows)
+    bool          aiPlanSaid = false;                    // "You're using your ChatGPT plan" was, after the first sign-in
+    int           deskpalPanelWidth = 384;               // 320..560 DIPs; default 384
 };
 
 class CryptoUtils {

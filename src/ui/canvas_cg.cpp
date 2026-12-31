@@ -93,9 +93,9 @@ struct CGCanvas::Laid {
 };
 
 CGCanvas::CGCanvas() {
-    const theme::type::Style styles[9] = { theme::type::hero, theme::type::heading, theme::type::subheading,
-                                           theme::type::body, theme::type::bodyBold, theme::type::caption,
-                                           theme::type::mono, theme::type::tooltip, theme::type::title };
+    const theme::type::Style styles[10] = { theme::type::hero, theme::type::heading, theme::type::subheading,
+                                            theme::type::body, theme::type::bodyBold, theme::type::caption,
+                                            theme::type::mono, theme::type::tooltip, theme::type::title, theme::type::body };
     for (size_t i = 0; i < fonts_.size(); ++i) {
         const bool mono = i == static_cast<size_t>(FontRole::Mono);
         fonts_[i] = makeFont(styles[i].size, styles[i].weight, mono);
@@ -330,8 +330,8 @@ CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float 
         out.lineHeight = static_cast<float>(asc + desc + lead);
         out.maxWidth = std::max(out.maxWidth, out.widths.back());
     }
-    if (font == FontRole::Tooltip && !out.lines.empty()) {   // Inter's own line height is too tight for wrapped text
-        const float lineHeight = 1.33f * theme::type::tooltip.size;
+    if (fontWraps(font) && !out.lines.empty()) {   // Inter's own line height is too tight for wrapped text
+        const float lineHeight = font == FontRole::Chat ? 1.45f * theme::type::body.size : 1.33f * theme::type::tooltip.size;
         out.ascent += (lineHeight - out.lineHeight) / 2.0f;
         out.lineHeight = lineHeight;
     }
@@ -345,7 +345,7 @@ CGCanvas::Laid CGCanvas::layoutText(std::string_view utf8, FontRole font, float 
 void CGCanvas::drawText(std::string_view utf8, Rect r, FontRole font, Color c, HAlign h, VAlign v) {
     if (!inFrame_ || singularTransform_ || utf8.empty()) return;
     const float w = r.right - r.left, hgt = r.bottom - r.top;
-    const bool wraps = font == FontRole::Tooltip;   // only the tooltip format wraps, as on Windows
+    const bool wraps = fontWraps(font);   // only Tooltip and Chat wrap, as on Windows
     Laid laid = layoutText(utf8, font, wraps ? w : 0.0f);
     if (laid.lines.empty()) return;
     const float th = laid.height();
@@ -372,7 +372,7 @@ float CGCanvas::measureTextWidth(std::string_view utf8, FontRole font) {
 
 Point CGCanvas::measureTextBlock(std::string_view utf8, FontRole font, float maxWidth) {
     if (utf8.empty()) return Point{};
-    const Laid laid = layoutText(utf8, font, font == FontRole::Tooltip ? maxWidth : 0.0f);
+    const Laid laid = layoutText(utf8, font, fontWraps(font) ? maxWidth : 0.0f);
     return Point{ laid.maxWidth, laid.height() };
 }
 

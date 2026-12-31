@@ -2,6 +2,7 @@
 #include "../src/core/protocol.hpp"
 #include "../src/core/crypto_identity.hpp"
 #include "../src/core/profile.hpp"
+#include "../src/core/secret_text.hpp"
 #include "packet_targets.hpp"
 #include "../src/capture/avatar_image.hpp"
 #include "../src/simd/simd_kernels.hpp"
@@ -62,6 +63,7 @@
 #endif
 #if defined(_WIN32)
 #include "../src/ui/canvas_d2d.hpp"
+#include "../src/ui/ui_window.hpp"
 #include <wincodec.h>
 #endif
 #include "../src/ui/notification_manager.hpp"
@@ -486,14 +488,16 @@ void testEndToEndSessionAndFileTransfer() {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     viewerNet.disconnectViewer();
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    // The host lets go of the session on its own thread, and tells a new caller that it is busy until then
+    for (int i = 0; i < 200 && !hostNet.hostSessionSlotFreeForTest(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    TEST_ASSERT(hostNet.hostSessionSlotFreeForTest());
 
     // Test Interactive Approval Modal Flow (connecting with blank password -> Host clicks Accept)
     std::cout << "  -> Testing Interactive Approval Flow (Accept/Reject modal + custom permissions)...\n";
     TEST_ASSERT(viewerNet.connectToRemote(targetIdStr, ""));
 
     bool sawPendingPopup = false;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < 200; ++i) {
         auto pending = hostNet.pendingIncomingRequest();
         if (pending.active && pending.callerDeskId == viewerIdentity.deskId()) {
             sawPendingPopup = true;
@@ -1368,8 +1372,8 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 5);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.2.0");
-    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010200);
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.3.0");
+    TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010300);
 
     // 2. Semantic Version Triad Parsing
     int maj = 0, min = 0, pat = 0;
@@ -2092,6 +2096,9 @@ void testNativeClipboardFileTransfer() {
         fmtDesc.lindex = -1;
         fmtDesc.tymed = TYMED_HGLOBAL;
         TEST_ASSERT(dataObj.QueryGetData(&fmtDesc) == S_OK);
+        // The other computer's files are never files of this PC: a paste in Deskpal's box asks for CF_HDROP and gets nothing
+        FORMATETC fmtDrop = { CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+        TEST_ASSERT(dataObj.QueryGetData(&fmtDrop) != S_OK);
 
         // GetData for CFSTR_FILEDESCRIPTORW
         STGMEDIUM medDesc{};
@@ -2850,11 +2857,9 @@ void testDesktopShortcutsAndUriProtocol() {
 
 #if defined(_WIN32)
     // 3. URI Protocol registry state check
-    bool initialReg = ShortcutManager::isUriProtocolRegistered();
-    bool regSuccess = ShortcutManager::setUriProtocolRegistered(true);
-    TEST_ASSERT(regSuccess);
-    TEST_ASSERT(ShortcutManager::isUriProtocolRegistered());
-    if (!initialReg) {
+    if (!ShortcutManager::isUriProtocolRegistered()) {   // never over the person's own registration
+        TEST_ASSERT(ShortcutManager::setUriProtocolRegistered(true));
+        TEST_ASSERT(ShortcutManager::isUriProtocolRegistered());
         ShortcutManager::setUriProtocolRegistered(false);
         TEST_ASSERT(!ShortcutManager::isUriProtocolRegistered());
     }
@@ -7254,7 +7259,7 @@ void testDeserializersSurviveHostileInput() {
     }
 
     std::cout << "  (" << targets.size() << " deserializers, " << inputs << " hostile inputs)" << std::endl;
-    TEST_ASSERT(targets.size() == 31);
+    TEST_ASSERT(targets.size() == 36);
     TEST_ASSERT(inputs > 20000);
     TEST_ASSERT(g_oversizedAllocs == 0);
 }
@@ -8116,6 +8121,10 @@ void checkCanvasBackend() {
         const char* sentence = "This sentence is long enough that it must wrap inside a narrow tooltip.";
         const float oneLine = canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y;
         TEST_ASSERT(canvas.measureTextBlock(sentence, ui::FontRole::Tooltip, 120).y > oneLine * 1.5f);
+        const float chatOne = canvas.measureTextBlock("Hi", ui::FontRole::Chat, 120).y;
+        TEST_ASSERT(chatOne > oneLine && std::fabs(chatOne - 1.45f * theme::type::body.size) < 1.5f);
+        TEST_ASSERT(canvas.measureTextBlock(sentence, ui::FontRole::Chat, 120).y > chatOne * 1.5f);
+        TEST_ASSERT(std::fabs(canvas.measureTextWidth("Settings", ui::FontRole::Chat) - w) < 0.5f);
         TEST_ASSERT(canvas.measureTextBlock(sentence, ui::FontRole::Body, 120).y <
                     canvas.measureTextBlock("Hi", ui::FontRole::Body, 120).y * 1.5f);
     }
@@ -8219,6 +8228,8 @@ void testCairoCanvas() {
     checkBuiltInFont(canvas);
     const float twoLines = 2.0f * 1.33f * theme::type::tooltip.size;   // wrapped text has room between its lines
     TEST_ASSERT(std::fabs(canvas.measureTextBlock("nnnn nnnn", ui::FontRole::Tooltip, 40.0f).y - twoLines) < 0.5f);
+    const float twoChat = 2.0f * 1.45f * theme::type::body.size;
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("nnnn nnnn", ui::FontRole::Chat, 40.0f).y - twoChat) < 0.5f);
 }
 #endif
 
@@ -8256,6 +8267,7 @@ void testCgCanvas() {
     ui::CGCanvas canvas;
     checkBuiltInFont(canvas);
     TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Tooltip, 120).y - 1.33f * theme::type::tooltip.size) < 0.5f);
+    TEST_ASSERT(std::fabs(canvas.measureTextBlock("Hi", ui::FontRole::Chat, 120).y - 1.45f * theme::type::body.size) < 0.5f);
 }
 #endif
 
@@ -8375,6 +8387,20 @@ void testLinuxWindow() {
             TEST_ASSERT((corner & 0xFFFFFF) != 0);
             TEST_ASSERT(varied);
             XDestroyImage(img);
+        }
+
+        // The window's edge moves for the panel, step by step, and comes back to the pixel.
+        {
+            XWindowAttributes was{}, now{};
+            XGetWindowAttributes(peer, win, &was);
+            TEST_ASSERT(w.shell().planStretch(200.0f));
+            const float full = std::round(200.0f * was.width / wDip);   // in the pixels of this screen's scale
+            for (const float part : { 0.5f, 1.0f, 0.0f }) {
+                TEST_ASSERT(w.shell().stretchWindow(part, ui::Color{}));
+                XGetWindowAttributes(peer, win, &now);
+                TEST_ASSERT(now.width == was.width + static_cast<int>(std::lround(full * part)) && now.height == was.height);
+            }
+            pump(w, 100);
         }
 
         // Click the desk search box and type into it.
@@ -8591,6 +8617,23 @@ std::optional<std::string> requestClipboard(Display* d, Window requestor, Atom t
     return std::nullopt;
 }
 
+// The clipboard's own thread may be the one that finds the X server gone, at logout. Ending the usual way would have it wait for
+// itself and abort, and the core file of that would hold what was in memory.
+void testXServerGone() {
+    if (!std::getenv("DISPLAY")) return;
+    ClipboardManager::getClipboardUtf8();   // starts that thread
+    const pid_t child = fork();
+    if (child == 0) {
+        alarm(10);
+        Display* d = XOpenDisplay(nullptr);
+        if (d) shutdown(ConnectionNumber(d), SHUT_RDWR);
+        if (d) XSync(d, False);
+        _exit(2);
+    }
+    int status = 0;
+    TEST_ASSERT(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 1);
+}
+
 void testX11Clipboard() {
     std::cout << "[TEST 76] Clipboard text goes through the X11 CLIPBOARD selection..." << std::endl;
     Display* peer = XOpenDisplay(nullptr);
@@ -8631,15 +8674,24 @@ void testX11Clipboard() {
     // Another app copies; CppDesk reads its text.
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
     XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, password{false}, mute{false}, moveOwner{false}, longTime{false};
+    std::atomic<long> copiedAt{0};   // 0: this app does not say
+    const Window second = XCreateSimpleWindow(peer, DefaultRootWindow(peer), 0, 0, 1, 1, 0, 0, 0);
+    const Atom timestamp = XInternAtom(peer, "TIMESTAMP", False);
+    const Atom hint = XInternAtom(peer, "x-kde-passwordManagerHint", False);
     std::thread server([&] {
-        const std::string theirs = "from another app";
+        const std::string theirs = "from another app", secret = "secret";
         while (!stop.load()) {
+            if (moveOwner.exchange(false)) {
+                XSetSelectionOwner(peer, clip, XGetSelectionOwner(peer, clip) == pw ? second : pw, CurrentTime);
+                XSync(peer, False);
+            }
             XEvent ev;
-            if (!XCheckTypedWindowEvent(peer, pw, SelectionRequest, &ev)) {
+            if (!XCheckTypedEvent(peer, SelectionRequest, &ev)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            if (mute.load()) continue;
             XSelectionRequestEvent& req = ev.xselectionrequest;
             XEvent reply{};
             reply.xselection.type = SelectionNotify;
@@ -8648,9 +8700,23 @@ void testX11Clipboard() {
             reply.xselection.target = req.target;
             reply.xselection.time = req.time;
             reply.xselection.property = None;
-            if (req.target == utf8) {
+            if (req.target == timestamp && longTime.load()) {
+                const std::string at(24, '9');
+                XChangeProperty(peer, req.requestor, req.property, XA_STRING, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(at.data()), static_cast<int>(at.size()));
+                reply.xselection.property = req.property;
+            } else if (req.target == timestamp && copiedAt.load()) {
+                const long at = copiedAt.load();
+                XChangeProperty(peer, req.requestor, req.property, XA_INTEGER, 32, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(&at), 1);
+                reply.xselection.property = req.property;
+            } else if (req.target == utf8) {
                 XChangeProperty(peer, req.requestor, req.property, utf8, 8, PropModeReplace,
                                 reinterpret_cast<const unsigned char*>(theirs.data()), static_cast<int>(theirs.size()));
+                reply.xselection.property = req.property;
+            } else if (req.target == hint && password.load()) {
+                XChangeProperty(peer, req.requestor, req.property, hint, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(secret.data()), static_cast<int>(secret.size()));
                 reply.xselection.property = req.property;
             }
             XSendEvent(peer, req.requestor, False, NoEventMask, &reply);
@@ -8658,6 +8724,57 @@ void testX11Clipboard() {
         }
     });
     TEST_ASSERT(ClipboardManager::getClipboardUtf8() == "from another app");
+    // Text a password manager has marked is not sent by itself and not kept; the same text without the mark is.
+    {
+        std::string got;
+        password = true;
+        ClipboardManager marked;
+        TEST_ASSERT(!marked.pollLocalChange(got) && got.empty());
+        marked.noteSentByHand("from another app", ClipboardManager::holdsPassword());
+        TEST_ASSERT(marked.history().count() == 0);
+        password = false;
+        ClipboardManager plain;
+        TEST_ASSERT(plain.pollLocalChange(got) && got == "from another app" && plain.history().count() == 1);
+        ClipboardManager later;
+        later.startOfSession();
+        TEST_ASSERT(!later.pollLocalChange(got));
+    }
+    // The same text again: the same app says that it copied anew; another app may only keep what the first one left behind
+    {
+        auto passOn = [&] {
+            const uint64_t from = ClipboardCopy::current().owner;
+            moveOwner = true;
+            for (int i = 0; i < 400 && ClipboardCopy::current().owner == from; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            TEST_ASSERT(ClipboardCopy::current().owner != from);
+        };
+        std::string got;
+        ClipboardManager clipboard;
+        longTime = true;   // more digits than a number holds: it does not say when
+        TEST_ASSERT(ClipboardCopy::current().number == 0);
+        longTime = false;
+        copiedAt = 100;
+        clipboard.startOfSession();
+        TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::No);
+        copiedAt = 200;
+        TEST_ASSERT(clipboard.pollLocalChange(got) && got == "from another app");
+        TEST_ASSERT(!clipboard.pollLocalChange(got));
+        clipboard.startOfSession();
+        passOn();
+        TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::CopiedBefore);
+        TEST_ASSERT(!clipboard.pollLocalChange(got) && clipboard.takeTextNotSent() == TextNotSent::No);
+
+        // An app that did not answer at the start: its text is old, another app's is not
+        for (const bool another : { false, true }) {
+            mute = true;
+            ClipboardManager late;
+            late.startOfSession();
+            mute = false;
+            if (another) passOn();
+            TEST_ASSERT(late.pollLocalChange(got) == another);
+            TEST_ASSERT(!late.pollLocalChange(got));
+        }
+        if (ClipboardCopy::current().owner != pw) passOn();   // the rest of this test asks and answers with pw
+    }
     // A UI paste and a clipboard-sync poll can read at the same time; each must get the text.
     {
         std::atomic<int> wrong{0};
@@ -8778,22 +8895,25 @@ void testX11ClipboardFiles() {
     std::filesystem::create_directories(dir, ec);
     {
         std::ofstream(dir / "a b.txt") << "hello";
+        std::ofstream(dir / "second.txt") << "hello";
     }
     std::filesystem::create_directories(dir / "folder", ec);
 
     // A file manager copies a file and a folder; CppDesk offers the file to the peer (folders are not sent).
     XSetSelectionOwner(peer, clip, pw, CurrentTime);
     XSync(peer, False);   // the server must know the new owner before CppDesk asks on its own connection
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, mute{false}, two{false};
     std::thread server([&] {
-        const std::string list = "# copied\r\nfile://" + dir.string() + "/a%20b.txt\r\nfile://localhost" + dir.string() +
-                                 "/folder\r\n";
+        const std::string one = "# copied\r\nfile://" + dir.string() + "/a%20b.txt\r\nfile://localhost" + dir.string() +
+                                "/folder\r\n";
         while (!stop.load()) {
             XEvent ev;
             if (!XCheckTypedWindowEvent(peer, pw, SelectionRequest, &ev)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            if (mute.load()) continue;
+            const std::string list = two.load() ? one + "file://" + dir.string() + "/second.txt\r\n" : one;
             XSelectionRequestEvent& req = ev.xselectionrequest;
             XEvent reply{};
             reply.xselection.type = SelectionNotify;
@@ -8816,6 +8936,31 @@ void testX11ClipboardFiles() {
     TEST_ASSERT(ShellClipboard::getLocalClipboardFiles(files, paths));
     TEST_ASSERT(files.size() == 1 && files[0].fileName == L"a b.txt" && files[0].fileSize == 5);
     TEST_ASSERT(paths.size() == 1 && std::filesystem::path(paths[0]) == dir / "a b.txt");
+    {
+        int offers = 0;
+        auto send = [&](PacketType, const std::vector<uint8_t>&) { ++offers; return true; };
+        ClipboardFileTransferManager mgr;
+        mgr.startOfSession();   // what was copied before stays here, also when the session's own list is forgotten
+        TEST_ASSERT(!mgr.pollLocalClipboardFiles(send));
+        mgr.reset();
+        TEST_ASSERT(!mgr.pollLocalClipboardFiles(send) && offers == 0);
+        TEST_ASSERT(mgr.pollLocalClipboardFiles(send, SessionTarget::Auto, true) && offers == 1);   // by hand it goes
+
+        // The app did not answer at the start: its files are old all the same
+        mute = true;
+        ClipboardFileTransferManager late;
+        late.startOfSession();
+        mute = false;
+        TEST_ASSERT(!late.pollLocalClipboardFiles(send) && !late.pollLocalClipboardFiles(send) && offers == 1);
+
+        // One of two files from before is another selection, also from an app that does not say when it copied
+        two = true;
+        ClipboardFileTransferManager some;
+        some.startOfSession();
+        TEST_ASSERT(!some.pollLocalClipboardFiles(send));
+        two = false;
+        TEST_ASSERT(some.pollLocalClipboardFiles(send) && offers == 2);
+    }
     stop = true;
     server.join();
 
@@ -9257,6 +9402,34 @@ public:
     bool service = true, elevation = true, shortcut = true, actionCenter = true, tray = true, sessionLock = true;
     bool hostPermsCap = false, ownFrame = false, maximized = false;
     bool windowMaximized() const override { return maximized; }
+    bool widens = false;   // whether the window can get wider or narrower now
+    std::vector<float> widened;
+    bool widenWindow(float dips) override { widened.push_back(dips); return widens; }
+    bool stretches = false, follows = true;   // whether the width can change step by step, and whether the window then does
+    std::vector<float> parts;                 // of the width that was asked for, after each step
+    ui::Color behind{};
+    bool planStretch(float) override { return stretches; }
+    bool stretchWindow(float open, ui::Color c) override {
+        if (!follows) return false;
+        parts.push_back(open);
+        behind = c;
+        return true;
+    }
+    bool dictate = true, voiceOff = false;                // the system has dictation; switched off for this PC
+    ui::Dictation dictation = ui::Dictation::Started;     // what startDictation() gives
+    int dictations = 0;                                   // calls of it
+    std::function<void()> onDictate;
+    bool dictationOff() const override { return voiceOff; }
+    std::optional<ui::Rect> caret;                        // what setTextCaret() was last given
+    void setTextCaret(const std::optional<ui::Rect>& r) override { caret = r; }
+    ui::Dictation startDictation() override {
+        ++dictations;
+        if (onDictate) onDictate();
+        return dictation;
+    }
+    std::vector<uint8_t> clipPic;
+    std::function<std::vector<uint8_t>()> clipPicFn;
+    std::vector<uint8_t> clipboardPicture() override { return clipPicFn ? clipPicFn() : clipPic; }
     ui::HostPermissionStatus hostPerms;
     std::vector<ui::HostPermission> requestedPerms, openedPerms;
     ui::HostPermissionStatus hostPermissions() const override { return hostPerms; }
@@ -9270,10 +9443,17 @@ public:
     uint64_t clock = 10000;
     uint64_t nowMs() const override { return clock; }
     void setTextInputActive(bool) override {}
+    std::vector<std::string> clipFiles, pickPaths;   // files copied in the file manager; what the dialog for several "chooses"
+    std::vector<std::string> clipboardFiles() override { return clipFiles; }
+    void chooseOpenFiles(const std::string& title, const std::string& name, const std::string& pattern, ChosenPaths chosen) override {
+        if (pickPaths.empty()) ui::PlatformShell::chooseOpenFiles(title, name, pattern, chosen);
+        else chosen(pickPaths);
+    }
     std::optional<std::string> pickPath;   // what chooseOpenFile "chooses"; nullopt = the user cancels
     void chooseOpenFile(const std::string&, const std::string&, const std::string&, ChosenPath chosen) override { chosen(pickPath); }
     void chooseFolder(const std::string&, ChosenPath chosen) override { chosen(std::nullopt); }
-    std::vector<std::string> openedUrls, updateDownloads;
+    std::vector<std::string> openedUrls, updateDownloads, updateVersions;
+    std::function<void(bool, const std::string&)> updateDone;
     bool autoUpdate = true;
     void openUrl(const std::string& url) override { openedUrls.push_back(url); }
     std::vector<std::filesystem::path> openedFolders;
@@ -9316,8 +9496,12 @@ public:
     bool loadAppIcon(std::vector<uint8_t>&, int&, int&) override { return false; }
     int updateChecks = 0;
     void checkForUpdates(bool) override { ++updateChecks; }
-    void startUpdateDownload(const std::string& url, uint64_t, const std::string&,
-                             std::function<void(bool, const std::string&)>) override { updateDownloads.push_back(url); }
+    void startUpdateDownload(const std::string& url, uint64_t, const std::string&, const std::string& version,
+                             std::function<void(bool, const std::string&)> done) override {
+        updateDownloads.push_back(url);
+        updateVersions.push_back(version);
+        updateDone = std::move(done);
+    }
     ui::ServiceState serviceState() const override { return ui::ServiceState::NotInstalled; }
     bool runServiceAction(ui::ServiceAction) override { return false; }
     bool has(ui::Capability c) const override {
@@ -9332,6 +9516,7 @@ public:
             case ui::Capability::AutoUpdate: return autoUpdate;
             case ui::Capability::SessionEndLock: return sessionLock;
             case ui::Capability::OwnFrame: return ownFrame;
+            case ui::Capability::Dictation: return dictate;
         }
         return false;
     }
@@ -10490,7 +10675,7 @@ void testFleetManager() {
             TEST_ASSERT(!everLive && tile().statusMessage.find("identity") != std::string::npos);
             fleet.sendKeyToAll(0x43, 0x2E, true, false);
             fleet.sendKeyTo(pId.deskId(), 0x43, 0x2E, false, false);
-            fleet.pushClipboardToAll();
+            fleet.pasteToAll(0x2F, false);
             TEST_ASSERT(fleet.sendFileToAll(src.string()) == 0 && !fleet.sendFileTo(pId.deskId(), src.string()));
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             TEST_ASSERT(!imposter->hostSessionStatus().active);
@@ -10602,13 +10787,13 @@ void testFleetUi() {
             app.onKey({VK_SHIFT, 0x2A, true, false});
             app.onKey({0xBF, 0x35, true, false});   // Shift+/ is "?" on the PC
             app.onKey({0xBF, 0x35, false, false});
-            app.onKey({VK_F1, 0x3B, true, false});  // the help sheet opens while Shift is still held
+            app.onKey({VK_F1, 0x3B, true, false});  // the Help panel opens while Shift is still held
             for (int i = 0; i < 10; ++i) app.render(rc, 1280, 800, 1.0 / 60.0);
-            TEST_ASSERT(rc.serialize().find("|Keyboard shortcuts") != std::string::npos);   // a modal is up
+            TEST_ASSERT(rc.serialize().find("|Read the guide") != std::string::npos);   // a modal is up
             app.onKey({VK_F1, 0x3B, false, false});
             app.onKey({VK_SHIFT, 0x2A, false, false});
             TEST_ASSERT(waitFor([&] { return saw(VK_SHIFT, true) && saw(0xBF, true) && saw(0xBF, false) && saw(VK_SHIFT, false); }, 2000));
-            TEST_ASSERT(!saw(VK_F1, true));   // the app kept F1 for its help sheet
+            TEST_ASSERT(!saw(VK_F1, true));   // the app kept F1 for its Help panel
         }
         host.setHostKeySinkForTest(nullptr);
 
@@ -11627,7 +11812,13 @@ struct PrivateBus {
         if (const char* old = std::getenv("DBUS_SESSION_BUS_ADDRESS")) { saved = old; hadSaved = true; }
         if (const char* display = std::getenv("DISPLAY")) savedDisplay = display;
         bus = g_test_dbus_new(G_TEST_DBUS_NONE);
+        // The first one forks a watcher that ends with exit() after us. Our statics must not be taken down there: they would wait
+        // for threads that only we have, and the watcher would stay for ever.
+        static bool starting = false;
+        [[maybe_unused]] static const int once = pthread_atfork(nullptr, nullptr, [] { if (starting) std::atexit([] { _exit(0); }); });
+        starting = true;
         g_test_dbus_up(bus);
+        starting = false;
     }
     ~PrivateBus() {
         g_test_dbus_down(bus);
@@ -13294,6 +13485,12 @@ void testOsAssignedPorts() {
 #include "login_security_tests.inc"
 #include "minimal_ui_tests.inc"
 #include "tour_tests.inc"
+#if defined(__linux__)
+#undef None   // Xlib's, which collide with ai::AiFail::None, ai::Json::Kind::Bool and ai::NetError::BadRequest from here on
+#undef Bool
+#undef BadRequest
+#endif
+#include "ask_ai_help_tests.inc"
 #include "qol_home_tests.inc"
 #include "qol_session_tests.inc"
 #include "theme_circle_tests.inc"
@@ -13302,6 +13499,24 @@ void testOsAssignedPorts() {
 #include "qol_settings_tests.inc"
 #include "tile_tests.inc"
 #include "fps_tests.inc"
+#include "ask_ai_net_tests.inc"
+#include "ask_ai_api_tests.inc"
+#include "ask_ai_login_tests.inc"
+#include "ask_ai_claude_code_tests.inc"
+#include "ask_ai_service_tests.inc"
+#include "ask_ai_tests.inc"
+#include "update_signature_tests.inc"
+#include "ask_ai_settings_tests.inc"
+#include "ask_ai_account_tests.inc"
+#include "ask_ai_panel_tests.inc"
+#include "deskpal_window_tests.inc"
+#include "ask_ai_claude_code_ui_tests.inc"
+#include "attach_tests.inc"
+#include "deskpal_tests.inc"
+#include "deskpal_motion_tests.inc"
+#include "deskpal_check_tests.inc"
+#include "deskpal_mix_tests.inc"
+#include "deskpal_safety_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.
 void testProfileNames() {
@@ -13993,6 +14208,7 @@ void testAvatarFallbackAndSplitNames() {
 }
 
 int main(int argc, char** argv) {
+    if (playsClaudeCode()) return playClaudeCode(argc, argv);
     try {
         setOsAssignedPortsForTest(true);   // every listener binds an OS-assigned port; tests dial the port that was bound
 #if defined(__linux__)
@@ -14151,7 +14367,7 @@ int main(int argc, char** argv) {
 #endif
 #if defined(__linux__)
         testLinuxWindow(); std::cout << "Test 75 done\n" << std::flush;
-        testX11Clipboard(); std::cout << "Test 76 done\n" << std::flush;
+        testX11Clipboard(); testXServerGone(); std::cout << "Test 76 done\n" << std::flush;
         testX11ClipboardFiles(); std::cout << "Test 105 done\n" << std::flush;
         testXdndDrop(); std::cout << "Test 77 done\n" << std::flush;
         testLinuxTray(); std::cout << "Test 78 done\n" << std::flush;
@@ -14186,15 +14402,31 @@ int main(int argc, char** argv) {
         testLoginSecurity(); std::cout << "Login security tests done\n" << std::flush;
         testMinimalUi(); std::cout << "Minimal UI tests done\n" << std::flush;
         testFps(); std::cout << "FPS tests done\n" << std::flush;
+        testAskAiNet(); std::cout << "Ask AI network tests done\n" << std::flush;
+        testAskAiApi(); std::cout << "Ask AI request and answer tests done\n" << std::flush;
+        testAskAiLogin(); std::cout << "Ask AI sign-in tests done\n" << std::flush;
+        testAskAiClaudeCode(); std::cout << "Ask AI Claude Code tests done\n" << std::flush;
+        testAskAiService(); std::cout << "Deskpal service tests done\n" << std::flush;
         testNotificationName(); std::cout << "Notification name test done\n" << std::flush;
         testTour(); std::cout << "Tour tests done\n" << std::flush;
+        testAskAiHelp(); std::cout << "Help tests done\n" << std::flush;
+        testAskAiPanel(); std::cout << "Ask AI panel tests done\n" << std::flush;
+        testDeskpalWindow(); std::cout << "Deskpal window and picture tests done\n" << std::flush;
+        testDeskpal(); std::cout << "Deskpal tests done\n" << std::flush;
+        testDeskpalFiles(); std::cout << "Deskpal file tests done\n" << std::flush;
+        testDeskpalMotion(); std::cout << "Deskpal motion tests done\n" << std::flush;
         testQolHome(); std::cout << "Home extras tests done\n" << std::flush;
         testQolSession(); std::cout << "Session view tests done\n" << std::flush;
         testThemeCircle(); std::cout << "Theme circle tests done\n" << std::flush;
         testQolFiles(); std::cout << "Files, chat and tools tests done\n" << std::flush;
         testNotesPerDesk(); std::cout << "Notes tests done\n" << std::flush;
         testQolSettings(); std::cout << "Settings extras tests done\n" << std::flush;
+        testUpdateSignature(); testUnverifiedUpdateUi(); std::cout << "Update signature tests done\n" << std::flush;
         testSharedMonitorAfterChange(); std::cout << "Shared monitor test done\n" << std::flush;
+        testAskAi(); std::cout << "Ask AI tests done\n" << std::flush;
+        testAskAiSettings(); std::cout << "AI helper settings tests done\n" << std::flush;
+        testAskAiAccount(); std::cout << "AI helper account tests done\n" << std::flush;
+        testAskAiClaudeCodeUi(); std::cout << "AI helper Claude Code tests done\n" << std::flush;
 
         std::cout << "---------------------------------------------------------\n";
         std::cout << "Assertions Passed: " << g_passed << " | Failed: " << g_failed << "\n";

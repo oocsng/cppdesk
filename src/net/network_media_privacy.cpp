@@ -575,6 +575,7 @@ bool NetworkEngine::startVoiceIntercom(SessionTarget target) {
         else if (activeHostClientSock_.load() != ~uintptr_t(0)) resolved = SessionTarget::Host;
     }
     voiceIntercomTarget_.store(resolved);
+    if (!voiceIntercom_.isCapturing()) voiceIntercom_.setMicMuted(false);   // a new call, however the last one ended
     voiceIntercom_.startPlayback(48000, 1);
 
     return voiceIntercom_.startCapture([this, resolved](const uint8_t* pcm, size_t bytes, uint32_t sampleRate, uint8_t channels) {
@@ -615,6 +616,7 @@ void NetworkEngine::stopVoiceIntercom(SessionTarget target) {
 
     voiceIntercom_.stopCapture();
     voiceIntercom_.stopPlayback();
+    voiceIntercom_.setMicMuted(false);
     voiceIntercomTarget_.store(SessionTarget::Auto);
     hostMicLive_.store(false);
     voiceOpenFailed_.store(false);

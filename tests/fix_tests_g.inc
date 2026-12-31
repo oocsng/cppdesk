@@ -18,7 +18,7 @@ public:
         if (vk == VK_CONTROL) return ctrlDown;
         return false;
     }
-    void startUpdateDownload(const std::string&, uint64_t, const std::string&,
+    void startUpdateDownload(const std::string&, uint64_t, const std::string&, const std::string&,
                              std::function<void(bool, const std::string&)> done) override {
         capturedDownloadDone = std::move(done);
     }

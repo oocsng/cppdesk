@@ -64,6 +64,42 @@ bool macClipboardSetText(const std::string& utf8) {
     }
 }
 
+std::vector<uint8_t> macClipboardGetPicture() try {
+    constexpr size_t kMaxPictureBytes = 31u * 1024u * 1024u;   // as X11: capped before copying
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
+    @autoreleasepool {
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        if (pb.changeCount == g_offeredChangeCount.load()) return {};
+        NSData* data = [pb dataForType:NSPasteboardTypePNG];
+        if (!data) data = [pb dataForType:@"public.jpeg"];
+        if (!data) {
+            NSData* tiff = [pb dataForType:NSPasteboardTypeTIFF];   // what most Mac programs copy
+            if (tiff && tiff.length > kMaxPictureBytes) return {};
+            NSBitmapImageRep* rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+            data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        }
+        if (!data || data.length == 0 || data.length > kMaxPictureBytes) return {};
+        const auto* bytes = static_cast<const uint8_t*>(data.bytes);
+        return std::vector<uint8_t>(bytes, bytes + data.length);
+    }
+} catch (const std::bad_alloc&) {
+    return {};
+}
+
+uint64_t macClipboardChangeCount() {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
+    @autoreleasepool {
+        return static_cast<uint64_t>([NSPasteboard generalPasteboard].changeCount);
+    }
+}
+
+bool macClipboardHoldsPassword() {
+    std::lock_guard<std::mutex> lock(g_pasteboardMutex);
+    @autoreleasepool {
+        return [[NSPasteboard generalPasteboard].types containsObject:@"org.nspasteboard.ConcealedType"];
+    }
+}
+
 bool macClipboardGetFiles(std::vector<std::string>& paths) {
     std::lock_guard<std::mutex> lock(g_pasteboardMutex);
     @autoreleasepool {

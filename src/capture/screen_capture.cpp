@@ -1,4 +1,5 @@
 #include "screen_capture.hpp"
+#include "../ai/ai_types.hpp"   // before the X11 headers: their None breaks it
 #include <cstdlib>
 #include "../simd/simd_kernels.hpp"
 #if defined(__linux__)
@@ -65,6 +66,7 @@ extern "C" {
 #if defined(_WIN32) || ((defined(__linux__) || defined(__unix__)) && __has_include(<jpeglib.h>))
 #include <cstdio>
 #include <jpeglib.h>
+#include <jerror.h>
 #include <csetjmp>
 
 namespace {
@@ -284,18 +286,29 @@ bool encodeJpegLibjpeg(
 bool decodeJpegLibjpeg(
     const uint8_t* jpegData, size_t jpegLen,
     int expectW, int expectH,
-    uint8_t* rowBuffer, uint8_t* bgraDst, int dstStridePixels, int dstX, int dstY)
+    uint8_t* rowBuffer, uint8_t* bgraDst, int dstStridePixels, int dstX, int dstY, bool whole = false)
 {
     struct jpeg_decompress_struct cinfo{};
     SafeJpegErrorManager jerr{};
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = safeJpegErrorExit;
     jerr.pub.output_message = [](j_common_ptr) {};   // damaged tiles would fill stderr
+    if (whole) {
+        jerr.pub.emit_message = [](j_common_ptr c, int level) {
+            if (level < 0 && (c->err->msg_code == JWRN_JPEG_EOF || c->err->msg_code == JWRN_HIT_MARKER)) c->err->error_exit(c);
+        };
+    }
+    // Each scan is a walk over the whole picture and a prepared file holds thousands; a normal one has about 10
+    jpeg_progress_mgr progress{};
+    progress.progress_monitor = [](j_common_ptr c) {
+        if (ai::detail::readStopped() || reinterpret_cast<j_decompress_ptr>(c)->input_scan_number > 100) c->err->error_exit(c);
+    };
     if (setjmp(jerr.setjmp_buffer)) {
         jpeg_destroy_decompress(&cinfo);
         return false;
     }
     jpeg_create_decompress(&cinfo);
+    cinfo.progress = &progress;
     jpeg_mem_src(&cinfo, jpegData, static_cast<unsigned long>(jpegLen));
 
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
@@ -365,7 +378,7 @@ std::vector<uint8_t> TileCodec::encodeJpeg(const uint8_t* bgra, int width, int h
     return result;
 }
 
-bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH) {
+bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH, bool whole) {
     if (!jpegData || jpegLen == 0 || jpegLen > (std::numeric_limits<unsigned long>::max)()) return false;
 
     int hdrW = 0, hdrH = 0;
@@ -374,7 +387,7 @@ bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<
 
     std::vector<uint8_t> rowBuffer(static_cast<size_t>(hdrW) * 3);
     std::vector<uint8_t> decoded(static_cast<size_t>(hdrW) * hdrH * 4);
-    if (!decodeJpegLibjpeg(jpegData, jpegLen, hdrW, hdrH, rowBuffer.data(), decoded.data(), hdrW, 0, 0)) {
+    if (!decodeJpegLibjpeg(jpegData, jpegLen, hdrW, hdrH, rowBuffer.data(), decoded.data(), hdrW, 0, 0, whole)) {
         return false;
     }
     outW = hdrW;
@@ -446,7 +459,7 @@ namespace {
 // PSD ... parsers), and an image of another size than expectW x expectH (when given), or an absurd one, is refused
 // from its header, before any pixel memory is allocated.
 bool decodeJpegImageIO(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH,
-                       int expectW, int expectH) {
+                       int expectW, int expectH, bool whole = false) {
     constexpr size_t kMaxPixels = 100u * 1000 * 1000;
     if (!jpegData || jpegLen == 0) return false;
     CFDataRef data = CFDataCreate(kCFAllocatorDefault, jpegData, static_cast<CFIndex>(jpegLen));
@@ -458,7 +471,8 @@ bool decodeJpegImageIO(const uint8_t* jpegData, size_t jpegLen, std::vector<uint
         const int w = static_cast<int>(CGImageGetWidth(image)), h = static_cast<int>(CGImageGetHeight(image));
         const bool sizeOk = w > 0 && h > 0 && static_cast<size_t>(w) * static_cast<size_t>(h) <= kMaxPixels &&
                             (expectW == 0 || w == expectW) && (expectH == 0 || h == expectH);
-        if (sizeOk) {
+        const bool complete = !whole || CGImageSourceGetStatusAtIndex(source, 0) == kCGImageStatusComplete;
+        if (sizeOk && complete) {
             outBgra.assign(static_cast<size_t>(w) * h * 4, 0);
             CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
             CGContextRef ctx = CGBitmapContextCreate(outBgra.data(), w, h, 8, static_cast<size_t>(w) * 4, space,
@@ -482,8 +496,8 @@ bool decodeJpegImageIO(const uint8_t* jpegData, size_t jpegLen, std::vector<uint
 
 } // namespace
 
-bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH) {
-    return decodeJpegImageIO(jpegData, jpegLen, outBgra, outW, outH, 0, 0);
+bool TileCodec::decodeJpeg(const uint8_t* jpegData, size_t jpegLen, std::vector<uint8_t>& outBgra, int& outW, int& outH, bool whole) {
+    return decodeJpegImageIO(jpegData, jpegLen, outBgra, outW, outH, 0, 0, whole);
 }
 
 bool TileCodec::decodeJpegIntoCanvas(
@@ -509,7 +523,7 @@ std::vector<uint8_t> TileCodec::encodeJpeg(const uint8_t*, int, int, int) {
     return {};
 }
 
-bool TileCodec::decodeJpeg(const uint8_t*, size_t, std::vector<uint8_t>&, int&, int&) {
+bool TileCodec::decodeJpeg(const uint8_t*, size_t, std::vector<uint8_t>&, int&, int&, bool) {
     return false;
 }
 
