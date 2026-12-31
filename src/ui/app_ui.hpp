@@ -311,7 +311,7 @@ public:
         uint8_t frame = 0;                                // the red of the box's frozen frame
         UiRect shown{ 0.0f, 0.0f, 1.0f, 1.0f };           // of the whole screen, 0..1
         std::vector<UiRect> hidden;
-        std::string box, waiting, firstCard, all;
+        std::string box, waiting, mine, firstCard, all;   // mine: every word of this talk that is not in the box
     };
     AskPeek askPeekForTest() const {
         AskPeek p;
@@ -341,6 +341,9 @@ public:
         p.box = t.question;
         for (const AskQueued& q : t.queue) p.waiting += q.question + " ";
         if (t.sendNow) p.waiting += t.sendNow->question;
+        p.mine = p.waiting + " ";
+        if (t.pendingSend) p.mine += t.pendingSend->question + " ";
+        for (const AskTurn& a : t.turns) p.mine += a.question + " ";
         if (!t.queue.empty()) p.firstCard = t.queue.front().question;
         return p;
     }

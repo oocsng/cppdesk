@@ -446,10 +446,12 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         p.frameH = s.sourceH;
     };
     if (!q.shot.pic.png.empty()) {   // the one it was asked with
-        if (q.shot.black) q.shot = {};
-        else frameOf(q.shot);
-        AskShot ready = q.shot.forTurn();
-        if (p.mark || ready.chosen()) p.back = std::move(q.shot);
+        AskShot ready;   // a black one does not go, but still comes back with the words
+        if (!q.shot.black) {
+            frameOf(q.shot);
+            ready = q.shot.forTurn();
+        }
+        if (p.mark || q.shot.chosen()) p.back = std::move(q.shot);
         finishOrShrink(std::move(ready));
         return;
     }

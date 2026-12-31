@@ -89,6 +89,7 @@ struct MixRun {
             const int n = static_cast<int>(at / 4 - 1);
             const float left = px[at - 4] * (W - 1) / 255.0f - static_cast<float>(n % pic.w), top = px[at - 3] * (H - 1) / 255.0f - static_cast<float>(n / pic.w);
             const uint8_t frameOf = px[at - 2];
+            const bool black = frameOf == 0;   // the black screen says nothing about which place it was
             bool spotFits = false;
             for (const std::string& q : in) {
                 const auto k = seen.find(q);
@@ -97,10 +98,11 @@ struct MixRun {
                 spotFits |= e.spot && e.frame == frameOf;
                 if (!e.on) { fault = q + " was asked with the screen off, went with a picture"; return; }
                 constexpr float kOff = 8.0f;   // the colours say the place to a few pixels
-                if (left < e.shown.left * W - kOff || top < e.shown.top * H - kOff || left + pic.w > e.shown.right * W + kOff || top + pic.h > e.shown.bottom * H + kOff) {
+                if (!black && (left < e.shown.left * W - kOff || top < e.shown.top * H - kOff || left + pic.w > e.shown.right * W + kOff || top + pic.h > e.shown.bottom * H + kOff)) {
                     fault = q + " went with more of the screen than it was asked with, " + std::to_string(pic.w) + " wide";
                     return;
                 }
+                if (black) continue;
                 for (const UiRect& box : e.hidden) {
                     const float x0 = std::max(box.left * W - left, 0.0f), x1 = std::min(box.right * W - left, static_cast<float>(pic.w));
                     const float y0 = std::max(box.top * H - top, 0.0f), y1 = std::min(box.bottom * H - top, static_cast<float>(pic.h));
@@ -180,6 +182,8 @@ struct MixRun {
         // A box made now is added to everything that waits
         for (const UiRect& box : p.hidden) if (op == 4 && !holds(before.hidden, box))
             for (const std::string& q : words(p.waiting)) if (const auto k = seen.find(q); k != seen.end() && !holds(k->second.hidden, box)) k->second.hidden.push_back(box);
+        // Crossing the screen off takes it from everything of this talk that still waits or runs: the person changed those
+        if ((op == 13 || op == 14) && before.on && !p.on) for (const std::string& q : words(p.mine)) if (const auto k = seen.find(q); k != seen.end()) k->second.on = false;
         // Words that come back into the box bring what was chosen with them
         if (p.on && op != 13 && op != 14 && op != kMixTab && op != 1 && op != 2) for (const std::string& q : words(p.box)) {
             const auto k = seen.find(q);
@@ -225,6 +229,7 @@ bool mixSession(uint32_t seed, int number, int steps) {
     CheckSession s(6450 + static_cast<uint64_t>(number % 40));
     MixRun run{ s.b, s.ai, &s.hold, 640, 360 };
     run.frame();
+    run.settle();
     return mixPlay(run, "session", seed, number, steps, true);
 }
 
@@ -281,7 +286,8 @@ void mixKnown() {
     const std::vector<std::vector<const char*>> ways{
         { "enter", "hide", "enter", "part", "answer" },
         { "hide", "enter", "part", "enter", "fail" },
-        { "enter", "part", "spot", "enter", "view", "view", "card-edit" } };
+        { "enter", "part", "spot", "enter", "view", "view", "card-edit" },
+        { "black", "part", "enter", "fail" } };   // a part of a black screen never goes, but comes back with its words
     for (size_t i = 0; i < ways.size(); ++i) {
         AskBench s(6440 + i);
         MixRun run{ s.b, s.ai };
