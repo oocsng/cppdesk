@@ -1892,6 +1892,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
                     }
                 } catch (...) {}
             }
+            endSession();   // now, not after the next picture: the viewer may come straight back, and must not find itself in the way
         });
 
         ScopedThreadJoiner joinReader{readerThread, endSession};

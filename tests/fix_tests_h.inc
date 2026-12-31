@@ -1073,6 +1073,22 @@ void fixH_VanishedViewer() {
     }
 }
 
+// A viewer that left and comes straight back is let in, however slow this desk is at its next picture
+void fixH_BackAtOnce() {
+    std::cout << "[FIX-H] a viewer that comes straight back...\n" << std::flush;
+    FixHHost host(4971);
+    host.net->setHostLoopHookForTest([] { std::this_thread::sleep_for(std::chrono::milliseconds(1500)); });
+    TEST_ASSERT(host.net->start());
+    for (int i = 0; i < 3; ++i) {
+        FixHWire v;
+        TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+        TEST_ASSERT(v.waitFor(PacketType::VIDEO_CONFIG, 8000));   // the picture loop runs
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        v.close();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+}
+
 // net 15: the host's microphone closes with the permission that opened it
 void fixH_MicrophonePermission() {
     std::cout << "[FIX-H] net 15: microphone after input permission is removed...\n" << std::flush;
@@ -1298,6 +1314,7 @@ void testFixesH() {
     fixH_TunnelFlush();
     fixH_MonitorListAfterCommand();
     fixH_VanishedViewer();
+    fixH_BackAtOnce();
 #if defined(__linux__)
     fixH_SlowLinkPicture();
 #endif
