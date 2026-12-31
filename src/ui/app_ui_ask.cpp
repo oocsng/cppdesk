@@ -2178,7 +2178,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const bool ownReading = std::any_of(t.own.begin(), t.own.end(), [](const AskOwnPic& o) { return o.reading; });
     const bool busy = t.running || t.pendingSend.has_value();
     const bool showStop = busy && blank(t.question);
-    const bool canSend = aiReady() && !blank(t.question) && !ownReading && !waiting && (busy || !makingPart);
+    const bool canSend = aiReady() && !blank(t.question) && !ownReading && !waiting && !makingPart;
     const bool hasScreenChip = key != kHelpTalk && (t.screenOn || makingPart);
 
     std::vector<std::pair<std::string, ui::Color>> hints;

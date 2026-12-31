@@ -1245,6 +1245,39 @@ void testCheckSpotOtherPicture() {
     }
 }
 
+// "New picture" beside "The screen has changed since." asks before it shows hidden parts again, and Enter does not say yes
+void testCheckNewPictureAsks() {
+    for (int keys = 0; keys < 2; ++keys) {
+        AskBench s(6145 + keys);
+        checkFrame(s);
+        TEST_ASSERT(s.click("ask_open_picture"));
+        checkDrag(s);
+        TEST_ASSERT(s.click("ask_pic_done"));
+        s.tick();
+        s.tick();
+        s.b.net->injectViewerFrameForTest(flat(800, 600, 20, 200, 90), 800, 600);
+        s.b.app->onFrameReady();
+        for (int i = 0; i < 4; ++i) s.tick();
+        TEST_ASSERT(s.b.has("ask_new_picture"));
+        const auto enter = [&] {
+            s.b.app->onKey({ VK_RETURN, 0, true, false });
+            s.b.app->onKey({ VK_RETURN, 0, false, false });
+            s.b.settle();
+        };
+        if (keys) {
+            for (int i = 0; i < 40 && s.b.app->askFocusForTest() != "ask_new_picture"; ++i) tourKey(s.b, VK_TAB);
+            TEST_ASSERT(s.b.app->askFocusForTest() == "ask_new_picture");
+            enter();
+        } else {
+            TEST_ASSERT(s.click("ask_new_picture"));
+        }
+        TEST_ASSERT(drawsText(s.b.settle(), "This shows the hidden parts again.") && s.b.has("ask_pic_new_confirm") && s.b.app->askPeekForTest().grey);
+        enter();
+        enter();
+        TEST_ASSERT(s.b.has("ask_pic_new_confirm") && s.b.app->askPeekForTest().grey);
+    }
+}
+
 // PRIVACY.md: a waiting question never loses a grey box, and a box painted later covers it too
 void testCheckWaitingKeepsBoxes() {
     for (int before = 0; before < 2; ++before) {   // hidden before the question waits, or after
@@ -1364,6 +1397,7 @@ void testCheckPartOtherTab() {
 }
 
 void testDeskpalCheck() {
+    testCheckNewPictureAsks();
     testCheckWaitingKeepsBoxes();
         testCheckWaitingLeavesChoice();
         testCheckPartStillPacking();
