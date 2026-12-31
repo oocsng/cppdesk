@@ -8461,6 +8461,7 @@ void AppUi::onMouseMove(float x, float y) {
                 if (rewindFrozen_) {
                     uint64_t actualTs = 0;
                     rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                    ++rewindShown_;
                 }
                 shell_->invalidate();
                 return;
@@ -10089,6 +10090,7 @@ void AppUi::drawRewindScrubberBar(const UiRect& stage) {
             if (rewindFrozen_) {
                 uint64_t actualTs = 0;
                 rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                ++rewindShown_;
             }
             shell_->invalidate();
         }});
@@ -10106,6 +10108,7 @@ void AppUi::drawRewindScrubberBar(const UiRect& stage) {
                    rewindFrozen_ = true;
                    uint64_t actualTs = 0;
                    rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                   ++rewindShown_;
                    shell_->invalidate();
                }, ui::FontRole::Small);
 
@@ -10118,6 +10121,7 @@ void AppUi::drawRewindScrubberBar(const UiRect& stage) {
                    if (rewindFrozen_) {
                        uint64_t actualTs = 0;
                        rewindBuffer_.getFrameAtOffset(rewindOffsetMs_, rewindCachedFrameBgra_, rewindCachedW_, rewindCachedH_, actualTs);
+                       ++rewindShown_;
                    }
                    shell_->invalidate();
                }, ui::FontRole::Small);

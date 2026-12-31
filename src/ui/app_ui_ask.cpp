@@ -976,6 +976,10 @@ void AppUi::onAiUpdate(const ai::AiUpdate& u) {
 
 void AppUi::askTick() {
     if (!ai_) return;
+    if (askLiveDue_ && shell_->nowMs() - askLiveMs_ >= 500) {   // still the newest one: it is drawn now
+        askLiveDue_ = false;
+        shell_->invalidate();
+    }
     const bool ended = askEnded();
     if (askChoosing_ && (activeTab_ != ActiveTab::RemoteSession || !sessionTabs_.activeTab() || anyModalActive() || ended || askLocked())) endChoosing();
     askPictureMade();
@@ -1659,6 +1663,31 @@ AppUi::MenuEntry AppUi::askFixButton(AskFix fix) {
     return { "settings", "Open Settings", false, [this]() { openAiSettings(); } };
 }
 
+// Made only while the chip asks for it, at most twice a second
+const AppUi::AskShot* AppUi::askLiveShot(uint32_t key) {
+    const ViewerConnectionState state = snapshotViewerState_ ? *snapshotViewerState_ : network_.viewerStats().state;
+    if (key == kHelpTalk || key != sessionTabs_.activeTabId() || state != ViewerConnectionState::Connected || !askHasFrame() ||
+        shell_->windowPresence() == ui::WindowPresence::Minimized) return nullptr;
+    const bool old = showRewindScrubber_ && rewindFrozen_;
+    const std::vector<uint8_t>& px = old ? rewindCachedFrameBgra_ : frameBufferBgra_;
+    const int w = old ? rewindCachedW_ : frameBufferW_, h = old ? rewindCachedH_ : frameBufferH_;
+    const std::tuple of{ key, old, old ? uint64_t{ rewindShown_ } : displayedFrameSeq_, w, h };
+    if (of != askLiveOf_) {
+        if (key == std::get<0>(askLiveOf_) && shell_->nowMs() - askLiveMs_ < 500) {
+            askLiveDue_ = true;
+        } else {
+            askLiveOf_ = of;
+            askLiveMs_ = shell_->nowMs();
+            askLive_.what = AskWhat::Screen;
+            askLive_.no = ++askShots_;
+            askLive_.small = ai::glance(px.data(), w, h, kThumbSide, askLive_.smallW, askLive_.smallH);
+            if (ai::isBlack(askLive_.small)) askLive_.small.clear();   // no picture goes along
+            ++askLiveMade_;
+        }
+    }
+    return askLive_.small.empty() ? nullptr : &askLive_;
+}
+
 // The small picture of a shot; kept from frame to frame while it is on the page
 const ui::ImageId* AppUi::askSmall(const AskShot& s) {
     if (s.small.empty()) return nullptr;
@@ -2079,6 +2108,7 @@ void AppUi::drawAskPage(const UiRect& area) {
     const float x = area.left + 24.0f, rx = area.right - 24.0f, bottom = area.bottom - 14.0f;
     std::erase_if(askEases_, [this](const auto& e) { return e.second.frame != askEaseFrame_; });
     ++askEaseFrame_;
+    askChipPixel_ = 0;
     askFresh_ = askDownOf_ != t.number;
     askOnTop_ = {};
     if (askFresh_) {   // what was on its way in this talk is there
@@ -2350,8 +2380,15 @@ void AppUi::drawAskPage(const UiRect& area) {
     if (sizing) canvas_->pushClip(box);
     float y = box.bottom - boxH + 4.0f;
     if (chipH > 0.0f) {
-        const AskShot* shot = !t.shot.small.empty() ? &t.shot : (!t.lastShot.small.empty() && t.shot.what != AskWhat::Part ? &t.lastShot : &t.shot);
+        // A part, a marked spot and hidden parts go exactly as they are shown; else a new picture goes, so the screen as it is now
+        const bool asItIs = t.picViewOpen || !t.shot.hidden.empty() || t.shot.mark || t.shot.what == AskWhat::Part;
+        const AskShot* shot = making || asItIs ? nullptr : askLiveShot(key);
+        if (!shot) shot = !t.shot.small.empty() ? &t.shot : (!t.lastShot.small.empty() && t.shot.what != AskWhat::Part ? &t.lastShot : &t.shot);
         const ui::ImageId* small = making ? nullptr : askSmall(*shot);
+        if (small) {
+            const uint8_t* p = &shot->small[(static_cast<size_t>(shot->smallH / 2) * shot->smallW + shot->smallW / 2) * 4];
+            askChipPixel_ = uint32_t{ p[2] } << 16 | uint32_t{ p[1] } << 8 | p[0];
+        }
         const float iconW = 28.0f, iconH = 18.0f;
         const float s = small ? std::min(44.0f / static_cast<float>(shot->smallW), 26.0f / static_cast<float>(shot->smallH)) : 0.0f;
         const float iw = small ? static_cast<float>(shot->smallW) * s : iconW, ih = small ? static_cast<float>(shot->smallH) * s : iconH;

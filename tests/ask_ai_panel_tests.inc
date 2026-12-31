@@ -1071,6 +1071,7 @@ void testAskTwoSessions() {
     b.net->injectViewerFrameForTest(flat(3840, 2160, 90, 60, 30), 3840, 2160);
     b.app->onFrameReady();
     b.settle();
+    TEST_ASSERT(b.app->askChipPixelForTest() == 0x1E3C5A);
     const size_t askedBeforeSwitch = ai->asked.size();
     TEST_ASSERT(ask("Picture for B") && b.app->askMakingForTest());
 
@@ -1079,6 +1080,7 @@ void testAskTwoSessions() {
     if (!b.has("field_ask_question")) click("sess_deskpal");
     ops = b.settle();
     TEST_ASSERT(drawsPart(ops, "Question of A") && !drawsPart(ops, "of B"));
+    TEST_ASSERT(b.app->askChipPixelForTest() == 0);   // never the picture of the other computer
     TEST_ASSERT(fixHWait([&] { b.app->onTick(); return !b.app->askMakingForTest(); }, 3000) && ai->asked.size() == askedBeforeSwitch);
 
     // Closed while it waits
@@ -1104,6 +1106,101 @@ void testAskTwoSessions() {
     if (!b.has("field_ask_question")) click("sess_deskpal");
     TEST_ASSERT(b.has("field_ask_question") && !drawsPart(b.settle(), "of B"));
     b.net->disconnectViewer();
+}
+
+// The small picture in the chip is of the screen as it is now: it would go along if Send were pressed
+void testAskLiveChip() {
+    AskBench s(5731);
+    const auto chip = [&] { return s.b.app->askChipPixelForTest(); };
+    const auto made = [&] { return s.b.app->askLiveMadeForTest(); };
+    const auto look = [&] {
+        s.b.app->onTick();
+        s.b.settle();
+    };
+    const auto frame = [&](uint8_t r, uint8_t g, uint8_t b) {
+        s.b.net->injectViewerFrameForTest(flat(800, 600, b, g, r), 800, 600);
+        s.b.app->onFrameReady();
+        s.b.settle();
+    };
+    const auto drag = [&](const char* on, float u0, float v0, float u1, float v1) {
+        const UiRect p = s.b.app->regionRect(on).value_or(UiRect{});
+        s.b.app->onMouseButton(MouseButtonId::Left, true, p.left + u0 * p.width(), p.top + v0 * p.height());
+        s.b.moveTo(p.left + u1 * p.width(), p.top + v1 * p.height());
+        s.b.app->onMouseButton(MouseButtonId::Left, false, p.left + u1 * p.width(), p.top + v1 * p.height());
+        s.b.settle();
+    };
+
+    // From the first moment, and nothing is packed or sent for it
+    frame(200, 0, 0);
+    TEST_ASSERT(s.click("sess_deskpal") && chip() == 0xC80000 && made() == 1);
+    TEST_ASSERT(s.b.app->askPacksForTest() == 0 && s.ai->asked.empty());
+
+    // A screen that does not change costs nothing
+    s.b.shell.clock += 5000;
+    look();
+    look();
+    TEST_ASSERT(made() == 1);
+
+    // At most twice a second; the last change still arrives when no other frame comes
+    frame(0, 200, 0);
+    TEST_ASSERT(chip() == 0x00C800 && made() == 2);
+    frame(0, 0, 200);
+    s.b.shell.clock += 499;
+    look();
+    TEST_ASSERT(chip() == 0x00C800 && made() == 2);
+    s.b.shell.clock += 1;
+    const auto drawn = s.b.shell.redraws;
+    s.b.app->onTick();
+    TEST_ASSERT(s.b.shell.redraws > drawn);
+    s.b.settle();
+    TEST_ASSERT(chip() == 0x0000C8 && made() == 3);
+
+    // Nothing is made while the chip cannot be seen
+    TEST_ASSERT(s.click("sess_deskpal"));
+    s.b.shell.clock += 1000;
+    frame(10, 100, 10);
+    look();
+    TEST_ASSERT(made() == 3);
+    s.b.shell.presence = ui::WindowPresence::Minimized;
+    TEST_ASSERT(s.click("sess_deskpal"));
+    look();
+    TEST_ASSERT(made() == 3);
+    s.b.shell.presence = ui::WindowPresence::Shown;
+    look();
+    TEST_ASSERT(chip() == 0x0A640A && made() == 4);
+
+    // A black screen: the sign, as no picture goes along
+    s.b.shell.clock += 1000;
+    frame(0, 0, 0);
+    TEST_ASSERT(chip() == 0);
+
+    // A chosen part, a marked spot and hidden parts: exactly that picture goes, so it stays
+    for (const char* kind : { "part", "mark", "hide" }) {
+        s.b.shell.clock += 1000;
+        frame(200, 100, 0);
+        TEST_ASSERT(chip() == 0xC86400);
+        if (std::string(kind) == "part") {
+            TEST_ASSERT(addToAsk(s.b, "part"));
+            s.b.app->onMouseButton(MouseButtonId::Left, true, 300.0f, 200.0f);
+            s.b.moveTo(500.0f, 350.0f);
+            s.b.app->onMouseButton(MouseButtonId::Left, false, 500.0f, 350.0f);
+            TEST_ASSERT(picked(s.b));
+        } else {
+            TEST_ASSERT(s.click("ask_open_picture") && s.click(std::string("ask_pic_") + kind));
+            drag("ask_pic_canvas", 0.3f, 0.3f, 0.6f, 0.6f);
+            // The large view is open: the chip shows the same as it
+            const uint32_t open = chip();
+            s.b.shell.clock += 1000;
+            frame(1, 2, 250);
+            TEST_ASSERT(chip() == open && s.click("ask_pic_done"));
+        }
+        const uint32_t kept = chip(), count = made();
+        s.b.shell.clock += 1000;
+        frame(3, 220, 90);
+        look();
+        TEST_ASSERT(kept != 0 && kept != 0x03DC5A && chip() == kept && made() == count);
+        TEST_ASSERT(s.click("ask_drop_picture") && addToAsk(s.b, "screen") && s.click("ask_drop_picture") && addToAsk(s.b, "screen"));
+    }
 }
 
 void testAskInHelp() {
@@ -1622,6 +1719,7 @@ void testAskAiPanel() {
     testAskGuest();
     testAskNothingReachesThem();
     testAskTwoSessions();
+    testAskLiveChip();
     testAskInHelp();
     testAskWhoAnswers();
     testAskPlanLimit();

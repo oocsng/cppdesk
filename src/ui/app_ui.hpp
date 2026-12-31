@@ -24,6 +24,7 @@
 #include "../ai/ai_service.hpp"
 
 #include <string>
+#include <tuple>
 #include <vector>
 #include <deque>
 #include <array>
@@ -259,6 +260,8 @@ public:
     void setAskMakingHookForTest(std::function<void()> fn) { askMakingHookForTest_ = std::move(fn); }
     bool askOwnReadingForTest() const { return !askOwnReading_.empty(); }
     uint32_t askPacksForTest() const { return askPacks_; }
+    uint32_t askChipPixelForTest() const { return askChipPixel_; }   // 0xRRGGBB in the middle of the small picture; 0: the sign
+    uint32_t askLiveMadeForTest() const { return askLiveMade_; }
     std::optional<UiRect> askPointRectForTest() const { return lastPointOutline_; }
     UiRect renderedCanvasRectForTest() const { return renderedCanvasRect_; }
     UiRect stageRectForTest() const { return stageRect_; }
@@ -1404,6 +1407,14 @@ private:
     void onRemoteCanvasClickForPoint(float normX, float normY);
     void drawAskPointOverlay();
     void drawAskPage(const UiRect& area);
+    const AskShot* askLiveShot(uint32_t key);   // the small picture of the screen as it is now; null: none to show
+    AskShot                 askLive_;
+    std::tuple<uint32_t, bool, uint64_t, int, int> askLiveOf_{};   // tab, rewound, which picture, its size
+    uint64_t                askLiveMs_ = 0;
+    uint32_t                askLiveMade_ = 0;
+    bool                    askLiveDue_ = false;       // a newer picture came too soon after the last one
+    uint32_t                askChipPixel_ = 0;
+    uint32_t                rewindShown_ = 0;          // counts the pictures taken out of the rewind buffer
     const ui::ImageId* askSmall(const AskShot& s);
     std::string askShotName(const AskShot& s) const;
     void openAskMenu(AskMenu menu, const UiRect& at);

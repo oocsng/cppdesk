@@ -479,6 +479,31 @@ std::vector<uint8_t> smaller(const std::vector<uint8_t>& shown, int w, int h, in
     return std::move(px.bgra);
 }
 
+std::vector<uint8_t> glance(const uint8_t* bgra, int w, int h, int longSide, int& outW, int& outH) {
+    const double by = std::min(1.0, static_cast<double>(longSide) / std::max(w, h));
+    outW = std::max(1, static_cast<int>(std::lround(w * by)));
+    outH = std::max(1, static_cast<int>(std::lround(h * by)));
+    std::vector<uint8_t> out(static_cast<size_t>(outW) * outH * 4);
+    uint8_t* d = out.data();
+    for (int oy = 0; oy < outH; ++oy) {
+        const int top = oy * h / outH, ch = (oy + 1) * h / outH - top, ny = std::min(2, ch);
+        for (int ox = 0; ox < outW; ++ox, d += 4) {
+            const int left = ox * w / outW, cw = (ox + 1) * w / outW - left, nx = std::min(2, cw);
+            uint32_t sum[3] = {};
+            for (int j = 0; j < ny; ++j) {
+                const uint8_t* row = bgra + static_cast<size_t>(top + (2 * j + 1) * ch / (2 * ny)) * w * 4;
+                for (int i = 0; i < nx; ++i) {
+                    const uint8_t* p = row + static_cast<size_t>(left + (2 * i + 1) * cw / (2 * nx)) * 4;
+                    for (int c = 0; c < 3; ++c) sum[c] += p[c];
+                }
+            }
+            for (int c = 0; c < 3; ++c) d[c] = static_cast<uint8_t>((sum[c] + nx * ny / 2) / (nx * ny));
+            d[3] = 255;
+        }
+    }
+    return out;
+}
+
 bool looksLikePicture(const std::vector<uint8_t>& file) { return kindOf(file) != Kind::None; }
 
 AiPicture readPicture(const std::vector<uint8_t>& file, int longSide, std::string& why, std::vector<uint8_t>* shown) {

@@ -36,6 +36,9 @@ bool fitPictures(std::optional<AiPicture>& screen, std::vector<AiPicture>& own, 
 // A smaller copy of shown, for the previews: it is painted already, and nothing is packed
 std::vector<uint8_t> smaller(const std::vector<uint8_t>& shown, int w, int h, int longSide, int& outW, int& outH);
 
+// A rough small copy of a whole frame from a few of its pixels, cheap enough to follow the screen
+std::vector<uint8_t> glance(const uint8_t* bgra, int w, int h, int longSide, int& outW, int& outH);
+
 // Nothing to see on it: the screen is off, locked or hidden
 bool isBlack(const std::vector<uint8_t>& bgra);
 
