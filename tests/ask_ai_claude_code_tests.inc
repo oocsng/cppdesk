@@ -656,7 +656,7 @@ void testCodeEnds() {
         TEST_ASSERT(aiWait([&] { for (auto& n : d.ai->takeUpdates()) last = n; return last.done; }) && last.fail == AiFail::NoNetwork && last.unfinished && aiWait([&] { return d.running() == 0; }, 3000));
         waits(d);
         d.ai.reset();   // CppDesk closes
-        TEST_ASSERT(d.running() == 0);
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));   // Windows counts a program as gone a moment before it has ended
     }
     {
         CodeDesk d(CodePlay{ { "child", "1" } });   // its answer is there, but what it started is not at its end
