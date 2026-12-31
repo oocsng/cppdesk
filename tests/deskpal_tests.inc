@@ -1607,7 +1607,7 @@ void testDeskpalAsyncNoWait() {
         s.b.app->setAskMakingHookForTest([&]() {
             if (calls.fetch_add(1) == 0) {
                 started.store(true);
-                sf.wait_for(std::chrono::milliseconds(400));
+                sf.wait_for(std::chrono::seconds(10));   // until the gate opens, also on a slow PC
                 finished.store(true);
             }
         });
@@ -1655,7 +1655,7 @@ void testDeskpalAsyncNoWait() {
         s.b.app->setAskMakingHookForTest([&]() {
             if (calls.fetch_add(1) == 0) {
                 started.store(true);
-                sf.wait_for(std::chrono::milliseconds(400));
+                sf.wait_for(std::chrono::seconds(10));   // until the gate opens, also on a slow PC
                 finished.store(true);
             }
         });

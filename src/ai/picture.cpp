@@ -406,7 +406,7 @@ int orientationIn(const uint8_t* tiff, size_t size) {
 
 // ends: its end mark is there, so the file was not cut off
 int jpegOrientation(const std::vector<uint8_t>& file, bool& ends) {
-    int orientation = 1;
+    int orientation = 0;   // the first EXIF block counts: some programs put another one behind the camera's
     ends = false;
     for (size_t at = 2; at + 4 <= file.size() && file[at] == 0xFF;) {
         const uint8_t marker = file[at + 1];
@@ -419,10 +419,10 @@ int jpegOrientation(const std::vector<uint8_t>& file, bool& ends) {
         }
         const size_t len = static_cast<size_t>(file[at + 2]) << 8 | file[at + 3];
         if (len < 2 || len > file.size() - at - 2) break;
-        if (marker == 0xE1 && len > 8 && std::memcmp(&file[at + 4], "Exif\0", 6) == 0) orientation = orientationIn(&file[at + 10], len - 8);
+        if (marker == 0xE1 && orientation == 0 && len > 8 && std::memcmp(&file[at + 4], "Exif\0", 6) == 0) orientation = orientationIn(&file[at + 10], len - 8);
         at += 2 + len;
     }
-    return orientation;
+    return std::max(orientation, 1);
 }
 
 // Turned upright by its EXIF orientation

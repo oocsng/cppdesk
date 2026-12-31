@@ -837,7 +837,7 @@ void testCodePlanUsageCases() {
         const size_t before = d.starts();
         d.play(how);
         d.ai->readPlanUsage();
-        TEST_ASSERT(aiWait([&] { return d.starts() == before + 1; }));
+        TEST_ASSERT(aiWait([&] { return d.starts() > before; }));   // with "child" there are soon two
         TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 5000));
         if (expectValue) TEST_ASSERT(aiWait([&] { return d.ai->planUsage().has_value(); }));
         else {

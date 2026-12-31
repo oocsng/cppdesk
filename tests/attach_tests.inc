@@ -23,7 +23,7 @@ struct ZipPart {
 
 Bytes zipOf(const std::vector<ZipPart>& parts) {
     Bytes out, central;
-    const auto put = [](Bytes& to, uint64_t v, int n) { for (int i = 0; i < n; ++i) to.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    const auto put = [](Bytes& to, uint64_t v, int n) { for (int i = 0; i < n; ++i) to.push_back(static_cast<uint8_t>(i < 8 ? v >> (8 * i) : 0)); };
     for (const ZipPart& p : parts) {
         const size_t at = out.size();
         const uint64_t packed = p.saysPacked < 0 ? p.data.size() : static_cast<uint64_t>(p.saysPacked), size = p.saysSize < 0 ? p.data.size() : static_cast<uint64_t>(p.saysSize);

@@ -36,6 +36,13 @@ struct Shared {
     completionHandler(nil);   // never: the answer is the redirect itself
 }
 
+// The certificate is looked at as always; nobody is signed in by a stored name or ticket, so the answer is the 401 itself
+- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didReceiveChallenge:(NSURLAuthenticationChallenge*)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential*))completionHandler {
+    const bool certificate = [challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust];
+    completionHandler(certificate ? NSURLSessionAuthChallengePerformDefaultHandling : NSURLSessionAuthChallengeRejectProtectionSpace, nil);
+}
+
 - (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task didReceiveResponse:(NSURLResponse*)response
  completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
     if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
