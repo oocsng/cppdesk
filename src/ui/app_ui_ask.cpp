@@ -249,6 +249,12 @@ void AppUi::cancelPendingSend(AskTalk& t) {
     }
     giveBackFiles(t, p.own);
     markBack(t, std::move(p.back), p.mark);
+    partBack(t, std::move(p.back));
+}
+
+// A chosen part comes back with its words: without it the whole screen would go
+void AppUi::partBack(AskTalk& t, AskShot&& shot) {
+    if (shot.what == AskWhat::Part && t.screenOn && !t.shot.chosen()) t.shot = std::move(shot);
 }
 
 // A marked spot comes back to the box on the picture it was marked on. What was chosen there since stays.
@@ -438,7 +444,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
             p.frameH = q.shot.sourceH;
         }
         AskShot ready = q.shot.forTurn();
-        if (p.mark) p.back = std::move(q.shot);
+        if (p.mark || ready.what == AskWhat::Part) p.back = std::move(q.shot);
         finishOrShrink(std::move(ready));
         return;
     }
@@ -616,8 +622,9 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
         t.question = std::move(q.question);
         if (key != kHelpTalk) t.screenOn = q.screenOn;
         if (q.shot.what == AskWhat::Part && t.shot.hidden.empty() && (!q.mark || t.shot.what == AskWhat::Text)) t.shot = std::move(q.shot);
-    } else if (putBack(t.question, std::move(q.question), kMaxQuestion)) {
-        t.joinCut = true;
+    } else {
+        if (putBack(t.question, std::move(q.question), kMaxQuestion)) t.joinCut = true;
+        partBack(t, std::move(q.shot));
     }
     if (!blank(q.message)) t.messageOpen = true;
     if (putBack(t.message, std::move(q.message), kMaxMessage)) t.joinCut = true;
@@ -639,6 +646,8 @@ void AppUi::drainQueueToBox(AskTalk& t) {
     std::string question, message, details;
     bool wantsDetails = false;
     std::vector<AskOwnPic> files;
+    AskShot part;   // of what waited, the first chosen one
+    const auto keep = [&](AskShot& s) { if (part.what != AskWhat::Part && s.what == AskWhat::Part) part = std::move(s); };
     const auto take = [&](std::string& words, std::string& pasted, bool hasDetails, std::string& told, std::vector<AskOwnPic>& own) {
         const auto add = [](std::string& to, const std::string& from) {
             if (blank(from)) return;
@@ -654,15 +663,21 @@ void AppUi::drainQueueToBox(AskTalk& t) {
     if (t.pendingSend && !t.pendingSend->again) {
         AskPending& p = *t.pendingSend;
         take(p.question, p.message, !p.details.empty(), p.details, p.own);
+        keep(p.back);
         t.pendingSend.reset();
         cancelAskMaking(t.number, true);
     }
     if (t.sendNow) {
         take(t.sendNow->question, t.sendNow->message, t.sendNow->details, t.sendNow->detailsText, t.sendNow->own);
+        keep(t.sendNow->shot);
         t.sendNow.reset();
     }
-    for (AskQueued& q : t.queue) take(q.question, q.message, q.details, q.detailsText, q.own);
+    for (AskQueued& q : t.queue) {
+        take(q.question, q.message, q.details, q.detailsText, q.own);
+        keep(q.shot);
+    }
     t.queue.clear();
+    partBack(t, std::move(part));
     giveBackFiles(t, files);
     t.queueFull = false;
     if (putBack(t.question, std::move(question), kMaxQuestion)) t.joinCut = true;

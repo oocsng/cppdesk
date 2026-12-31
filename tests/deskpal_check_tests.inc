@@ -1074,8 +1074,72 @@ void testCheckWaitingLeavesChoice() {
     }
 }
 
+// B2: the part of a waiting question comes back into the box with its words
+void testCheckPartComesBack() {
+    for (int how = 0; how < 6; ++how) {   // one waiting; two; "Send now"; a part in the box already; screen off; a looked-at picture in the box
+        AskBench s(6120 + how);
+        checkFrame(s);
+        TEST_ASSERT(s.ask("first"));
+        checkPick(s, 350.0f, 350.0f);
+        checkSay(s, "about this");
+        int want = 0;
+        if (how == 1) {
+            checkPick(s, 500.0f, 450.0f);
+            checkSay(s, "and this");
+        }
+        if (how == 2) TEST_ASSERT(s.click("queue_now_0"));
+        if (how == 3) checkPick(s, 500.0f, 450.0f);
+        if (how == 4) TEST_ASSERT(s.click("ask_drop_picture"));
+        if (how == 5) TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_done"));
+        s.b.app->showGuestForTest("Visitor");
+        s.tick();
+        s.ai->say("", true, ai::AiFail::Stopped);
+        s.tick();
+        s.b.app->showGuestForTest("");
+        s.tick();
+        checkSay(s, "");
+        TEST_ASSERT(s.ai->asked.size() == 2);
+        if (s.ai->asked.size() != 2) continue;
+        want = checkWide(s);
+        const bool right = how == 4 ? want == 0 : how == 3 ? want > 250 && want < 700 : want > 0 && want < 250;
+        if (!right) std::cerr << "  got: how " << how << " width " << want << "\n";
+        TEST_ASSERT(right && s.ai->asked.back().turns.back().question.find("about this") != std::string::npos);
+    }
+    {   // Edit on it while something else is written in the box
+        AskBench s(6126);
+        checkFrame(s);
+        TEST_ASSERT(s.ask("first"));
+        checkPick(s);
+        checkSay(s, "about this");
+        TEST_ASSERT(s.click("field_ask_question"));
+        s.type("typed since");
+        TEST_ASSERT(s.click("queue_edit_0"));
+        s.ai->say("A.", true);
+        s.tick();
+        checkSay(s, "");
+        TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) > 0 && checkWide(s) < 700);
+    }
+    {   // its turn comes and nothing may be handed to the AI
+        AskBench s(6127);
+        checkFrame(s);
+        TEST_ASSERT(s.ask("first"));
+        checkPick(s);
+        checkSay(s, "about this");
+        AppSettings st = s.b.id.settings();
+        st.aiNoteSeen = false;
+        s.b.id.updateSettings(st);
+        s.ai->say("A.", true);
+        s.tick();
+        AskBench::sayAll(s.b);
+        TEST_ASSERT(s.ai->asked.size() == 1);
+        checkSay(s, "");
+        TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) > 0 && checkWide(s) < 700);
+    }
+}
+
 void testDeskpalCheck() {
         testCheckWaitingLeavesChoice();
+        testCheckPartComesBack();
         testCheckSettingsRoom();
         testCheckCardWidths();
         testCheckDrawerWidth();

@@ -1351,6 +1351,7 @@ private:
     void drainQueueToBox(AskTalk& t);
     void finishSendAsk(uint32_t key, AskPending p, AskShot shot);
     void cancelPendingSend(AskTalk& t);
+    void partBack(AskTalk& t, AskShot&& shot);
     void markBack(AskTalk& t, AskShot&& shot, const std::optional<AskMark>& mark);
     void drawAskSpot(const UiRect& pic, const AskShot& s);
     bool askHasFrame() const;
