@@ -47,6 +47,9 @@ void AppUi::refreshAskPicture(AskTalk& t) {
     }
     t.shot.hidden.clear();
     t.shot.mark.reset();
+    // Nor do waiting spots stay that were marked on the picture that is replaced here
+    for (AskQueued& q : t.queue) if (q.shot.pic.png.empty()) q.mark.reset();
+    if (t.sendNow && t.sendNow->shot.pic.png.empty()) t.sendNow->mark.reset();
     t.picUndoMark.clear();
     t.picNewConfirm = false;
     t.shot.sourceBgra = px;

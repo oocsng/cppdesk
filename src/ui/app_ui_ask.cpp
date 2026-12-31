@@ -430,6 +430,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
     }
     // Once something was hidden, no new picture is taken by itself in that talk: exactly this picture goes, with later questions too
     if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) {
+        if (!q.shot.pic.png.empty()) p.mark.reset();   // the spot is on another picture
         p.frameBgra = t.shot.sourceBgra;
         p.frameW = t.shot.sourceW;
         p.frameH = t.shot.sourceH;
@@ -455,6 +456,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         return;
     }
 
+    p.mark.reset();   // a new picture is never the one a spot was marked on
     const bool old = showRewindScrubber_ && rewindFrozen_;
     const std::vector<uint8_t>& px = old ? rewindCachedFrameBgra_ : frameBufferBgra_;
     const int w = old ? rewindCachedW_ : frameBufferW_, h = old ? rewindCachedH_ : frameBufferH_;
@@ -2315,7 +2317,9 @@ void AppUi::drawAskPage(const UiRect& area) {
                 else if (askHasFrame()) goes = "A new picture of " + askName() + "'s screen goes along";
             }
             const size_t with = q.own.size();
-            const bool spot = !goes.empty() && q.mark && !spotHidden(q.mark->box, t.shot.hidden);
+            // Only on the picture it was marked on
+            const bool marked = !t.shot.hidden.empty() && !t.shot.pic.png.empty() ? q.shot.pic.png.empty() : !q.shot.pic.png.empty();
+            const bool spot = !goes.empty() && q.mark && marked && !spotHidden(q.mark->box, t.shot.hidden);
             if (spot) goes += ", with your marked spot";
             askSoft(soft, [=, this]() {
             fillRoundRect(card, 10.0f, COL_BG_CARD);

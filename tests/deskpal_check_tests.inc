@@ -1210,6 +1210,41 @@ void testCheckScreenOffWhilePacking() {
     for (const auto& turn : s.ai->asked.back().turns) TEST_ASSERT(!turn.picture);
 }
 
+// C3: a spot is dropped when the picture that goes is not the one it was marked on
+void testCheckSpotOtherPicture() {
+    for (int how = 0; how < 3; ++how) {   // hidden since; a new picture and hidden again; hidden then, not any more
+        AskBench s(6132 + how);
+        checkFrame(s);
+        TEST_ASSERT(s.ask("first"));
+        if (how > 0) {
+            TEST_ASSERT(s.click("ask_open_picture"));
+            checkDrag(s);
+            TEST_ASSERT(s.click("ask_pic_done"));
+        }
+        TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_mark"));   // beside the hidden box, or it would win
+        const ui::Point from = checkAt(s, 0.05f, 0.05f), to = checkAt(s, 0.2f, 0.2f);
+        s.b.app->onMouseButton(MouseButtonId::Left, true, from.x, from.y);
+        s.b.moveTo(to.x, to.y);
+        s.b.app->onMouseButton(MouseButtonId::Left, false, to.x, to.y);
+        s.b.settle();
+        TEST_ASSERT(s.click("ask_pic_done"));
+        checkSay(s, "look there");
+        TEST_ASSERT(s.click("ask_open_picture"));
+        if (how == 1) TEST_ASSERT(s.click("ask_pic_new") && s.click("ask_pic_new_confirm"));
+        TEST_ASSERT(s.click("ask_pic_hide"));
+        if (how == 2) TEST_ASSERT(s.click("ask_pic_undo"));
+        else checkDrag(s);
+        TEST_ASSERT(s.click("ask_pic_done"));
+        const UiRect sign = s.b.app->regionRect("queue_screen_0").value_or(UiRect{});
+        s.b.moveTo(sign.centerX(), sign.centerY());
+        s.b.shell.clock += 2000;
+        TEST_ASSERT(!drawsPart(s.b.settle(), "with your marked spot"));
+        s.ai->say("A.", true);
+        s.tick();
+        TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) == 800 && !s.ai->asked.back().turns.back().mark);
+    }
+}
+
 // Another tab is in use while the part is being packed, and a part is chosen there too
 void testCheckPartOtherTab() {
     UiBench b(6140);
@@ -1296,6 +1331,7 @@ void testDeskpalCheck() {
         testCheckPartComesBack();
         testCheckBlackChip();
         testCheckScreenOffWhilePacking();
+        testCheckSpotOtherPicture();
         testCheckPartOtherTab();
         testCheckSettingsRoom();
         testCheckCardWidths();
