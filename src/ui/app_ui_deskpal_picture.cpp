@@ -16,19 +16,53 @@ constexpr int kThumbSide = 264;
 constexpr ui::Color kHiddenFill{ ai::kHiddenBgr[2] / 255.0f, ai::kHiddenBgr[1] / 255.0f, ai::kHiddenBgr[0] / 255.0f, 1.0f };
 constexpr ui::Color kHiddenInk{ 0.10f, 0.10f, 0.10f, 1.0f };
 
+bool sameRect(const UiRect& a, const UiRect& b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; }
+
 } // namespace
 
-void AppUi::rebuildAskShot(AskTalk& t) {
-    if (t.shot.sourceBgra.empty() || t.shot.sourceW <= 0 || t.shot.sourceH <= 0) return;
+void AppUi::paintAskShot(AskShot& shot) {
+    if (!shot.sourceBgra || shot.sourceW <= 0 || shot.sourceH <= 0) return;
     std::vector<uint8_t> shown;
-    t.shot.pic = ai::makePicture(t.shot.sourceBgra.data(), t.shot.sourceW, t.shot.sourceH, t.shot.part, ai::kPictureLongSide, &shown, t.shot.hidden);
+    shot.pic = ai::makePicture(shot.sourceBgra->data(), shot.sourceW, shot.sourceH, shot.part, ai::kPictureLongSide, &shown, shot.hidden);
     // The two previews come from the painted picture and are not packed: only the first one is sent
-    t.shot.large = ai::smaller(shown, t.shot.pic.w, t.shot.pic.h, kLargeSide, t.shot.largeW, t.shot.largeH);
-    t.shot.small = ai::smaller(shown, t.shot.pic.w, t.shot.pic.h, kThumbSide, t.shot.smallW, t.shot.smallH);
-    t.shot.black = ai::isBlack(shown);
-    t.shot.changed = false;
-    t.shot.no = ++askShots_;
+    shot.large = ai::smaller(shown, shot.pic.w, shot.pic.h, kLargeSide, shot.largeW, shot.largeH);
+    shot.small = ai::smaller(shown, shot.pic.w, shot.pic.h, kThumbSide, shot.smallW, shot.smallH);
+    shot.black = ai::isBlack(shown);
+    shot.changed = false;
+    shot.no = ++askShots_;
     ++askPacks_;
+}
+
+void AppUi::alsoHide(AskShot& shot, const std::vector<UiRect>& boxes) {
+    const size_t had = shot.hidden.size();
+    for (const UiRect& box : boxes)
+        if (std::none_of(shot.hidden.begin(), shot.hidden.end(), [&](const UiRect& r) { return sameRect(r, box); })) shot.hidden.push_back(box);
+    if (shot.hidden.size() != had) paintAskShot(shot);
+}
+
+// A box made now is hidden from what already waits as well. It is never taken off there again.
+void AppUi::hideInWaiting(AskTalk& t, const UiRect& box) {
+    const auto hide = [&](AskQueued& q) {
+        if (!q.screenOn) return;
+        AskShot& s = q.shot;
+        // Without a picture of its own, or with the same one as the box: the box's, painted only once
+        const bool asBox = s.pic.png.empty() || (s.sourceBgra == t.shot.sourceBgra && sameRect(s.part, t.shot.part) && s.hidden.size() + 1 == t.shot.hidden.size() &&
+                                                 std::equal(s.hidden.begin(), s.hidden.end(), t.shot.hidden.begin(), sameRect));
+        if (asBox) {
+            s = t.shot;
+            s.mark.reset();
+        } else {
+            alsoHide(s, { box });
+        }
+        if (q.mark) q.mark->on = s.no;
+    };
+    for (AskQueued& q : t.queue) hide(q);
+    if (t.sendNow) hide(*t.sendNow);
+}
+
+void AppUi::rebuildAskShot(AskTalk& t) {
+    if (!t.shot.sourceBgra) return;
+    paintAskShot(t.shot);
     if (t.shot.hidden.empty() && t.shot.what == AskWhat::Screen && !t.shot.black && !t.shot.pic.png.empty()) t.lastShot = t.shot.forTurn();
     shell_->invalidate();
 }
@@ -47,12 +81,9 @@ void AppUi::refreshAskPicture(AskTalk& t) {
     }
     t.shot.hidden.clear();
     t.shot.mark.reset();
-    // Nor do waiting spots stay that were marked on the picture that is replaced here
-    for (AskQueued& q : t.queue) if (q.shot.pic.png.empty()) q.mark.reset();
-    if (t.sendNow && t.sendNow->shot.pic.png.empty()) t.sendNow->mark.reset();
     t.picUndoMark.clear();
     t.picNewConfirm = false;
-    t.shot.sourceBgra = px;
+    t.shot.sourceBgra = std::make_shared<const std::vector<uint8_t>>(px);
     t.shot.sourceW = w;
     t.shot.sourceH = h;
     t.shot.sample = askSample(t.shot.part);
@@ -66,7 +97,7 @@ void AppUi::openAskPicture() {
     t->picMarkMode = false;
     t->picNewConfirm = false;
     t->picDrag = false;
-    if ((!t->shot.hidden.empty() || t->shot.mark.has_value() || t->shot.what == AskWhat::Part) && !t->shot.sourceBgra.empty()) {
+    if ((!t->shot.hidden.empty() || t->shot.mark.has_value() || t->shot.what == AskWhat::Part) && t->shot.sourceBgra) {
         if (t->shot.large.empty()) rebuildAskShot(*t);
         t->picViewOpen = true;
         shell_->invalidate();
@@ -333,6 +364,7 @@ bool AppUi::askPictureMouse(MouseButtonId btn, bool down, float x, float y) {
             t->picUndoMark.push_back(false);
             t->picNewConfirm = false;
             rebuildAskShot(*t);
+            hideInWaiting(*t, wholeBox);
         }
     }
     if (const int how = std::exchange(t->dragSend, 0)) {   // Send waited for the end of the drag

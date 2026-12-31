@@ -30,7 +30,7 @@ These send nothing and only put words into the message box: the suggested next q
 - A message from that computer, if you pasted one.
 - Its system version, memory, disk space and running time, if you added them. You see the text first.
 
-**Hidden parts.** Click the small picture to see it large. **Hide a part** paints a grey box over what you drag across. This happens on your PC, before the picture leaves it. After that, CppDesk takes no new picture by itself in that talk: exactly that picture goes with this and later questions. **New picture** takes a new one without the boxes, after it asks you. If you cross the screen off, pictures of earlier questions are not sent again. A screen you add again after that, or a part you choose, is a new picture without the boxes.
+**Hidden parts.** Click the small picture to see it large. **Hide a part** paints a grey box over what you drag across. This happens on your PC, before the picture leaves it. After that, CppDesk takes no new picture by itself in that talk: exactly that picture goes with this and later questions. **New picture** takes a new one without the boxes, after it asks you. A waiting question never loses a box: a box you paint later is painted over its picture too (a question that waited for a new picture of the whole screen goes with your painted picture instead), and **New picture**, **Undo** and a part you choose change only what goes with the question you write next. If you cross the screen off, pictures of earlier questions are not sent again. A screen you add again after that, or a part you choose, is a new picture without the boxes.
 
 **At home**, about CppDesk or anything else:
 

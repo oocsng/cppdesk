@@ -335,7 +335,7 @@ public:
         p.pending = t.pendingSend.has_value();
         p.now = t.sendNow.has_value();
         p.queue = static_cast<int>(t.queue.size());
-        if (p.spot && t.shot.sourceBgra.size() > 2) p.frame = t.shot.sourceBgra[2];
+        if (p.spot && t.shot.sourceBgra) p.frame = (*t.shot.sourceBgra)[2];
         if (p.part) p.shown = t.shot.part;
         p.hidden = t.shot.hidden;
         p.box = t.question;
@@ -1175,7 +1175,7 @@ private:
         bool                 black = false, changed = false;
         std::vector<UiRect>  hidden;                     // 0..1 of the WHOLE source picture, painted over in makePicture
         std::optional<AskMark> mark;                     // at most one marked spot; goes with the next question only
-        std::vector<uint8_t> sourceBgra;                 // frozen whole frame while hiding or viewing large
+        std::shared_ptr<const std::vector<uint8_t>> sourceBgra;   // frozen whole frame to paint from; waiting questions share it
         int                  sourceW = 0, sourceH = 0;
         std::vector<uint8_t> large;                      // BGRA for the large view
         int                  largeW = 0, largeH = 0;
@@ -1240,7 +1240,7 @@ private:
     struct AskQueued {                                   // a question waiting in the queue above the box
         std::string question, message, detailsText;
         bool        messageOpen = false, details = false, screenOn = false;
-        AskShot     shot;                                // chosen part if any; whole screen is taken when it goes
+        AskShot     shot;                                // what was chosen or hidden when it was asked; else the whole screen is taken when it goes
         std::optional<AskMark> mark;
         std::vector<AskOwnPic> own;
         uint32_t    no = 0;                              // of its card, once it was drawn
@@ -1391,7 +1391,11 @@ private:
     void drainQueueToBox(AskTalk& t);
     void finishSendAsk(uint32_t key, AskPending p, AskShot shot);
     void cancelPendingSend(AskTalk& t);
-    void partBack(AskTalk& t, AskShot&& shot);
+    void partBack(AskTalk& t, AskShot&& shot, bool marked = false);
+    void askTakeShot(AskTalk& t, AskQueued& q);
+    void hideInWaiting(AskTalk& t, const UiRect& box);
+    void alsoHide(AskShot& shot, const std::vector<UiRect>& boxes);
+    void paintAskShot(AskShot& shot);
     void markBack(AskTalk& t, AskShot&& shot, const std::optional<AskMark>& mark);
     void drawAskSpot(const UiRect& pic, const AskShot& s);
     bool askHasFrame() const;

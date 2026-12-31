@@ -249,23 +249,35 @@ void AppUi::cancelPendingSend(AskTalk& t) {
     }
     giveBackFiles(t, p.own);
     markBack(t, std::move(p.back), p.mark);
-    partBack(t, std::move(p.back));
 }
 
-// A chosen part comes back with its words: without it the whole screen would go
-void AppUi::partBack(AskTalk& t, AskShot&& shot) {
-    if (shot.what == AskWhat::Part && t.screenOn && !t.shot.chosen()) t.shot = std::move(shot);
+// What was chosen comes back with its words. What was chosen in the box since stays, and what either of them hid stays hidden.
+void AppUi::partBack(AskTalk& t, AskShot&& shot, bool marked) {
+    if (!t.screenOn || shot.pic.png.empty()) return;
+    if (t.shot.chosen()) {
+        alsoHide(t.shot, shot.hidden);
+    } else if (shot.chosen() || (marked && t.shot.what == AskWhat::Text)) {   // a spot alone does not replace one that was looked at since
+        cancelAskMaking(t.number, false);
+        t.shot = std::move(shot);
+    }
+}
+
+// The question takes what it shows along, so that nothing done to the box later changes it.
+// A part and a marked spot are used up; a picture with hidden parts stays in the box as well.
+void AppUi::askTakeShot(AskTalk& t, AskQueued& q) {
+    if (t.shot.pic.png.empty()) return;
+    if (!t.shot.hidden.empty()) {
+        if (q.screenOn) q.shot = t.shot;
+    } else if (t.shot.what == AskWhat::Part || q.mark) {
+        q.shot = std::exchange(t.shot, {});
+    }
 }
 
 // A marked spot comes back to the box on the picture it was marked on. What was chosen there since stays.
 void AppUi::markBack(AskTalk& t, AskShot&& shot, const std::optional<AskMark>& mark) {
-    if (!mark || !t.screenOn || t.shot.mark) return;
-    if (!shot.pic.png.empty()) {
-        if (t.shot.what != AskWhat::Text) return;
-        t.shot = std::move(shot);
-    } else if (t.shot.no != mark->on) {   // with hidden parts the picture never left the box
-        return;
-    }
+    const bool there = mark && t.shot.no == mark->on;   // before the box is painted again
+    partBack(t, std::move(shot), mark.has_value());
+    if (!mark || !t.screenOn || t.shot.mark || (!there && t.shot.no != mark->on)) return;
     t.shot.mark = mark;
     t.picUndoMark.push_back(true);
 }
@@ -307,7 +319,7 @@ void AppUi::sendAsk(uint32_t key, bool again) {
     if (q.mark) q.mark->on = t.shot.no;
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
     const bool c = q.mark && takeKeysOut(q.mark->note);
-    if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
+    askTakeShot(t, q);
     q.own = std::exchange(t.own, {});
     t.details = t.messageOpen = false;   // they are in the talk now
     t.keyOut = a || b || c;
@@ -428,25 +440,23 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         finishOrShrink({});
         return;
     }
-    // Once something was hidden, no new picture is taken by itself in that talk: exactly this picture goes, with later questions too
-    if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) {
-        if (!q.shot.pic.png.empty()) p.mark.reset();   // the spot is on another picture
-        p.frameBgra = t.shot.sourceBgra;
-        p.frameW = t.shot.sourceW;
-        p.frameH = t.shot.sourceH;
-        finishOrShrink(t.shot.forTurn());
+    const auto frameOf = [&p](const AskShot& s) {
+        if (s.sourceBgra) p.frameBgra = *s.sourceBgra;
+        p.frameW = s.sourceW;
+        p.frameH = s.sourceH;
+    };
+    if (!q.shot.pic.png.empty()) {   // the one it was asked with
+        if (q.shot.black) q.shot = {};
+        else frameOf(q.shot);
+        AskShot ready = q.shot.forTurn();
+        if (p.mark || ready.chosen()) p.back = std::move(q.shot);
+        finishOrShrink(std::move(ready));
         return;
     }
-    if (!q.shot.pic.png.empty()) {
-        if (q.shot.black) q.shot = {};
-        else {
-            p.frameBgra = q.shot.sourceBgra;
-            p.frameW = q.shot.sourceW;
-            p.frameH = q.shot.sourceH;
-        }
-        AskShot ready = q.shot.forTurn();
-        if (p.mark || ready.what == AskWhat::Part) p.back = std::move(q.shot);
-        finishOrShrink(std::move(ready));
+    // Once something was hidden, no new picture is taken by itself in that talk: exactly this picture goes, with later questions too
+    if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) {
+        frameOf(t.shot);
+        finishOrShrink(t.shot.forTurn());
         return;
     }
     if (!t.shot.chosen()) t.shot = {};   // what was chosen for the next question stays
@@ -517,7 +527,7 @@ void AppUi::enqueueAsk(uint32_t key) {
     q.mark = std::exchange(t.shot.mark, std::nullopt);
     if (q.mark) q.mark->on = t.shot.no;
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
-    if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
+    askTakeShot(t, q);
     q.own = std::exchange(t.own, {});
     t.queue.push_back(std::move(q));
     t.joinCut = false;
@@ -587,7 +597,7 @@ void AppUi::sendNowFromBox(uint32_t key) {
     q.mark = std::exchange(t.shot.mark, std::nullopt);
     if (q.mark) q.mark->on = t.shot.no;
     t.picUndoMark.erase(std::remove(t.picUndoMark.begin(), t.picUndoMark.end(), true), t.picUndoMark.end());
-    if (t.shot.hidden.empty() && !t.shot.pic.png.empty() && (t.shot.what == AskWhat::Part || q.mark.has_value())) q.shot = std::exchange(t.shot, {});
+    askTakeShot(t, q);
     q.own = std::exchange(t.own, {});
     t.queueFull = t.joinCut = false;
     t.ownSay.clear();
@@ -623,10 +633,9 @@ void AppUi::editQueuedItem(uint32_t key, size_t index) {
     if (blank(t.question)) {
         t.question = std::move(q.question);
         if (key != kHelpTalk) t.screenOn = q.screenOn;
-        if (q.shot.what == AskWhat::Part && t.shot.hidden.empty() && (!q.mark || t.shot.what == AskWhat::Text)) t.shot = std::move(q.shot);
-    } else {
-        if (putBack(t.question, std::move(q.question), kMaxQuestion)) t.joinCut = true;
-        partBack(t, std::move(q.shot));
+        if (q.shot.what == AskWhat::Part && !q.mark && t.shot.hidden.empty()) t.shot = {};   // the box is this question now
+    } else if (putBack(t.question, std::move(q.question), kMaxQuestion)) {
+        t.joinCut = true;
     }
     if (!blank(q.message)) t.messageOpen = true;
     if (putBack(t.message, std::move(q.message), kMaxMessage)) t.joinCut = true;
@@ -648,8 +657,12 @@ void AppUi::drainQueueToBox(AskTalk& t) {
     std::string question, message, details;
     bool wantsDetails = false;
     std::vector<AskOwnPic> files;
-    AskShot part;   // of what waited, the first chosen one
-    const auto keep = [&](AskShot& s) { if (part.what != AskWhat::Part && s.what == AskWhat::Part) part = std::move(s); };
+    AskShot part;   // of what waited, the first chosen part, else the first with hidden parts
+    std::vector<UiRect> hidden;   // and all that any of them hid
+    const auto keep = [&](AskShot& s) {
+        hidden.insert(hidden.end(), s.hidden.begin(), s.hidden.end());
+        if (part.what != AskWhat::Part && (s.what == AskWhat::Part || (!part.chosen() && s.chosen()))) part = std::move(s);
+    };
     const auto take = [&](std::string& words, std::string& pasted, bool hasDetails, std::string& told, std::vector<AskOwnPic>& own) {
         const auto add = [](std::string& to, const std::string& from) {
             if (blank(from)) return;
@@ -680,6 +693,7 @@ void AppUi::drainQueueToBox(AskTalk& t) {
     }
     t.queue.clear();
     partBack(t, std::move(part));
+    if (t.shot.chosen()) alsoHide(t.shot, hidden);
     giveBackFiles(t, files);
     t.queueFull = false;
     if (putBack(t.question, std::move(question), kMaxQuestion)) t.joinCut = true;
@@ -716,6 +730,7 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
         turn.picW = turn.shot.pic.w;
         turn.picH = turn.shot.pic.h;
         turn.own = std::move(p.own);
+        turn.back = std::move(p.back);   // what was chosen, until it is answered: it returns with the question
         const std::vector<bool> cut = onlyBeginning(turn.own);
         for (size_t i = 0; i < turn.own.size(); ++i) turn.own[i].cut = cut[i];
         if (!turn.shot.pic.png.empty() && p.mouseNorm) {
@@ -748,7 +763,6 @@ void AppUi::finishSendAsk(uint32_t key, AskPending p, AskShot shot) {
                     takeKeysOut(note);
                     turn.mark = ai::AiPoint{ x0, y0, x1 - x0, y1 - y0, ai::cleanText(note, 200) };
                     turn.shot.mark = p.mark;   // to be seen on its small picture
-                    turn.back = std::move(p.back);
                 }
             }
         }
@@ -878,10 +892,6 @@ void AppUi::takeBack(AskTalk& t) {
     t.message = std::move(last.message);
     t.messageOpen = !t.message.empty();
     markBack(t, std::move(last.back), last.shot.mark);
-    if (last.shot.what == AskWhat::Part && t.shot.what == AskWhat::Text) {
-        t.shot = std::move(last.shot);
-        t.shot.mark.reset();
-    }
     t.own = std::move(last.own);
     if (!last.details.empty()) {
         t.details = true;
@@ -1259,7 +1269,7 @@ void AppUi::takeAskPicture(AskWhat what, const UiRect& part) {
         shot.smallW = small.w;
         shot.smallH = small.h;
         shot.black = ai::isBlack(shown);
-        shot.sourceBgra = std::move(bgra);
+        shot.sourceBgra = std::make_shared<const std::vector<uint8_t>>(std::move(bgra));
         shot.sourceW = w;
         shot.sourceH = h;
         return AskPrepared{ std::move(shot), {} };
@@ -1302,6 +1312,7 @@ void AppUi::askPictureMade() {
             finishSendAsk(at->first, std::move(p), std::move(shot));
             continue;
         }
+        const std::vector<UiRect> hidden = std::move(at->second.shot.hidden);   // added to it while it was made
         at->second.shot = {};
         // Left in the meantime, as with an answer. A chosen part stays: without it the whole screen would go.
         if (at->first != sessionTabs_.activeTabId() && shot.what != AskWhat::Part) continue;
@@ -1310,6 +1321,7 @@ void AppUi::askPictureMade() {
             continue;
         }
         at->second.shot = std::move(shot);
+        alsoHide(at->second.shot, hidden);
         askLookMs_ = shell_->nowMs();
     }
 }
@@ -2312,14 +2324,14 @@ void AppUi::drawAskPage(const UiRect& area) {
             // Which picture of the other screen goes with it, as sendQueuedItem will choose
             std::string goes;
             if (key != kHelpTalk && q.screenOn) {
-                if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) goes = "The picture with your hidden parts goes along";
-                else if (!q.shot.pic.png.empty()) goes = q.shot.black ? "" : "The picture you chose goes along";
+                const char* const covered = "The picture with your hidden parts goes along";
+                if (!q.shot.pic.png.empty()) goes = q.shot.black ? "" : q.shot.hidden.empty() ? "The picture you chose goes along" : covered;
+                else if (!t.shot.hidden.empty() && !t.shot.pic.png.empty()) goes = covered;
                 else if (askHasFrame()) goes = "A new picture of " + askName() + "'s screen goes along";
             }
             const size_t with = q.own.size();
             // Only on the picture it was marked on
-            const bool marked = !t.shot.hidden.empty() && !t.shot.pic.png.empty() ? q.shot.pic.png.empty() : !q.shot.pic.png.empty();
-            const bool spot = !goes.empty() && q.mark && marked && !spotHidden(q.mark->box, t.shot.hidden);
+            const bool spot = !goes.empty() && q.mark && !q.shot.pic.png.empty() && !spotHidden(q.mark->box, q.shot.hidden);
             if (spot) goes += ", with your marked spot";
             askSoft(soft, [=, this]() {
             fillRoundRect(card, 10.0f, COL_BG_CARD);

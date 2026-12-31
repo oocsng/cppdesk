@@ -1210,7 +1210,7 @@ void testCheckScreenOffWhilePacking() {
     for (const auto& turn : s.ai->asked.back().turns) TEST_ASSERT(!turn.picture);
 }
 
-// C3: a spot is dropped when the picture that goes is not the one it was marked on
+// C3: a waiting question keeps the picture its spot was marked on, with what was hidden since: the spot never lies on another one
 void testCheckSpotOtherPicture() {
     for (int how = 0; how < 3; ++how) {   // hidden since; a new picture and hidden again; hidden then, not any more
         AskBench s(6132 + how);
@@ -1238,11 +1238,49 @@ void testCheckSpotOtherPicture() {
         const UiRect sign = s.b.app->regionRect("queue_screen_0").value_or(UiRect{});
         s.b.moveTo(sign.centerX(), sign.centerY());
         s.b.shell.clock += 2000;
-        TEST_ASSERT(!drawsPart(s.b.settle(), "with your marked spot"));
+        TEST_ASSERT(drawsPart(s.b.settle(), "with your marked spot"));
         s.ai->say("A.", true);
         s.tick();
-        TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) == 800 && !s.ai->asked.back().turns.back().mark);
+        TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) == 800 && s.ai->asked.back().turns.back().mark && checkGrey(s.ai->asked.back().turns.back().picture));
     }
+}
+
+// PRIVACY.md: a waiting question never loses a grey box, and a box painted later covers it too
+void testCheckWaitingKeepsBoxes() {
+    for (int before = 0; before < 2; ++before) {   // hidden before the question waits, or after
+        for (int then = 0; then < 4; ++then) {     // nothing, a part for the next one, New picture, Undo
+            AskBench s(6148 + before * 4 + then);
+            checkFrame(s);
+            TEST_ASSERT(s.ask("first"));
+            const auto hide = [&] {
+                TEST_ASSERT(s.click("ask_open_picture"));
+                checkDrag(s);
+                TEST_ASSERT(s.click("ask_pic_done"));
+            };
+            if (before) hide();
+            checkSay(s, "second");
+            if (!before) hide();
+            if (then == 1) checkPick(s);
+            if (then == 2) TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_new") && s.click("ask_pic_new_confirm") && s.click("ask_pic_done"));
+            if (then == 3) TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_undo") && s.click("ask_pic_done"));
+            s.ai->say("A.", true);
+            s.tick();
+            const bool right = s.ai->asked.size() == 2 && checkWide(s) == 800 && checkGrey(s.ai->asked.back().turns.back().picture);
+            if (!right) std::cerr << "  got: before " << before << " then " << then << "\n";
+            TEST_ASSERT(right);
+        }
+    }
+    AskBench s(6156);   // a part waits, then a box on the whole picture: the part stays one
+    checkFrame(s);
+    TEST_ASSERT(s.ask("first"));
+    checkPick(s, 350.0f, 350.0f);
+    checkSay(s, "second");
+    TEST_ASSERT(s.click("ask_open_picture"));
+    checkDrag(s);
+    TEST_ASSERT(s.click("ask_pic_done"));
+    s.ai->say("A.", true);
+    s.tick();
+    TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) < 700);
 }
 
 // Another tab is in use while the part is being packed, and a part is chosen there too
@@ -1326,6 +1364,7 @@ void testCheckPartOtherTab() {
 }
 
 void testDeskpalCheck() {
+    testCheckWaitingKeepsBoxes();
         testCheckWaitingLeavesChoice();
         testCheckPartStillPacking();
         testCheckPartComesBack();
