@@ -13515,6 +13515,7 @@ void testOsAssignedPorts() {
 #include "deskpal_tests.inc"
 #include "deskpal_motion_tests.inc"
 #include "deskpal_check_tests.inc"
+#include "deskpal_mix_tests.inc"
 #include "deskpal_safety_tests.inc"
 
 // Username helpers: normalising, the "Name \xC2\xB7 HOST" wire form, and the setting's round trip through the config file.

@@ -304,6 +304,46 @@ public:
     size_t tooltipsForTest() const { return activeTooltips_.size(); }
     size_t rewindPicturesForTest() const { return rewindBuffer_.size(); }
     void switchTabForTest(ActiveTab t) { switchTab(t); }
+    // What the Deskpal of the computer in use shows, and every word it still holds
+    struct AskPeek {
+        bool on = false, part = false, grey = false, spot = false, view = false, running = false, anyRunning = false, pending = false, now = false;
+        int queue = 0;
+        uint8_t frame = 0;                                // the red of the box's frozen frame
+        UiRect shown{ 0.0f, 0.0f, 1.0f, 1.0f };           // of the whole screen, 0..1
+        std::vector<UiRect> hidden;
+        std::string box, waiting, firstCard, all;
+    };
+    AskPeek askPeekForTest() const {
+        AskPeek p;
+        for (const auto& [key, t] : askTalks_) {
+            p.anyRunning |= t.running;
+            p.all += t.question + ";";
+            for (const AskQueued& q : t.queue) p.all += q.question + ";";
+            if (t.sendNow) p.all += t.sendNow->question + ";";
+            if (t.pendingSend) p.all += t.pendingSend->question + ";";
+            for (const AskTurn& a : t.turns) p.all += a.question + ";";
+        }
+        const auto at = askTalks_.find(panelKey());
+        if (at == askTalks_.end()) return p;
+        const AskTalk& t = at->second;
+        p.on = t.screenOn;
+        p.part = t.shot.what == AskWhat::Part;
+        p.grey = !t.shot.hidden.empty();
+        p.spot = t.shot.mark.has_value();
+        p.view = t.picViewOpen;
+        p.running = t.running;
+        p.pending = t.pendingSend.has_value();
+        p.now = t.sendNow.has_value();
+        p.queue = static_cast<int>(t.queue.size());
+        if (p.spot && t.shot.sourceBgra.size() > 2) p.frame = t.shot.sourceBgra[2];
+        if (p.part) p.shown = t.shot.part;
+        p.hidden = t.shot.hidden;
+        p.box = t.question;
+        for (const AskQueued& q : t.queue) p.waiting += q.question + " ";
+        if (t.sendNow) p.waiting += t.sendNow->question;
+        if (!t.queue.empty()) p.firstCard = t.queue.front().question;
+        return p;
+    }
     bool clipboardHeldForTest() const { return aiClipHold_.has_value(); }
     const std::string& keyOffClipboardForTest() const { return aiKeyHash_; }
     static bool takeOffClipboardForTest(const std::string& text) { return takeOffClipboard(text); }

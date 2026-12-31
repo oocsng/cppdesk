@@ -3022,9 +3022,11 @@ void testDeskpalCaret() {
 }
 
 void testDeskpalCheck();   // deskpal_check_tests.inc
+void testDeskpalMix();     // deskpal_mix_tests.inc
 
 void testDeskpal() {
     testDeskpalCheck();
+    testDeskpalMix();
     testDeskpalPlace();
     testDeskpalPicture();
     testDeskpalPlusOff();
