@@ -1278,6 +1278,40 @@ void testCheckNewPictureAsks() {
     }
 }
 
+// C2: Send does not look ready while the part is packed, also while an answer is written
+void testCheckSendWhilePacking() {
+    CheckSession s(6147);
+    const auto paint = [&] {   // of the Send button
+        const std::string ops = s.b.settle();
+        const UiRect at = s.b.app->regionRect("ask_send").value_or(UiRect{});
+        std::istringstream lines(ops);
+        for (std::string line; std::getline(lines, line);) {
+            float l = 0, t = 0, r = 0, b = 0, radius = 0;
+            int end = 0;
+            if (std::sscanf(line.c_str(), "fillRoundRect %f %f %f %f r%f%n", &l, &t, &r, &b, &radius, &end) == 5 && std::fabs(l - at.left) < 1.0f && std::fabs(t - at.top) < 1.0f && std::fabs(r - at.right) < 1.0f) return line.substr(static_cast<size_t>(end));
+        }
+        return std::string();
+    };
+    const std::string greyed = paint();
+    checkEnter(s.b, "first");
+    checkMade(s);
+    s.b.app->onText("about this");
+    s.b.settle();
+    const std::string ready = paint();
+    TEST_ASSERT(!greyed.empty() && !ready.empty() && ready != greyed);
+    s.hold = true;
+    TEST_ASSERT(addToAsk(s.b, "part"));
+    const UiRect on = s.b.app->renderedCanvasRectForTest();
+    s.b.app->onMouseButton(MouseButtonId::Left, true, on.left + on.width() * 0.1f, on.top + on.height() * 0.1f);
+    s.b.moveTo(on.left + on.width() * 0.4f, on.top + on.height() * 0.4f);
+    s.b.app->onMouseButton(MouseButtonId::Left, false, on.left + on.width() * 0.4f, on.top + on.height() * 0.4f);
+    s.b.settle();
+    TEST_ASSERT(s.b.app->askMakingForTest() && paint() == greyed);
+    s.hold = false;
+    checkMade(s);
+    TEST_ASSERT(paint() == ready);
+}
+
 // PRIVACY.md: a waiting question never loses a grey box, and a box painted later covers it too
 void testCheckWaitingKeepsBoxes() {
     for (int before = 0; before < 2; ++before) {   // hidden before the question waits, or after
@@ -1398,6 +1432,7 @@ void testCheckPartOtherTab() {
 
 void testDeskpalCheck() {
     testCheckNewPictureAsks();
+    testCheckSendWhilePacking();
     testCheckWaitingKeepsBoxes();
         testCheckWaitingLeavesChoice();
         testCheckPartStillPacking();

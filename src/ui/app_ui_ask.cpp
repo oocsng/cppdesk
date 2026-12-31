@@ -2401,7 +2401,12 @@ void AppUi::drawAskPage(const UiRect& area) {
         cy += h + 5.0f;
     }
     if (renew) drawButton("ask_new_picture", { x, cy, x + 104.0f, cy + 26.0f }, "New picture", COL_SEC_BTN_BG, COL_SEC_BTN_HV, COL_TEXT_PRIMARY, 7.0f,
-                          [this, what = t.shot.what, part = t.shot.part]() { takeAskPicture(what, part); }, ui::FontRole::Small);
+                          [this, what = t.shot.what, part = t.shot.part]() {
+                              AskTalk* talk = sessionTalk();
+                              if (!talk || talk->shot.hidden.empty()) return takeAskPicture(what, part);
+                              openAskPicture();   // it asks first, there
+                              talk->picNewConfirm = true;
+                          }, ui::FontRole::Small);
 
     const bool focused = focusedField_ == FocusedField::AiQuestion || focusedField_ == FocusedField::AiMessage;
     if (focused) fillRoundRect(box.inflate(3.0f, 3.0f), 17.0f, withAlpha(COL_PRIMARY_ACCENT, 0.22f));
