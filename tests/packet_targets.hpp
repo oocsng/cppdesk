@@ -19,7 +19,7 @@ inline std::vector<uint8_t> officeAround(const uint8_t* d, size_t n, int kind) {
     else if (kind == 1) parts = { { "xl/workbook.xml", "<workbook><sheet name=\"a\" r:id=\"r\"/></workbook>" }, { "xl/_rels/workbook.xml.rels", "<Relationship Id=\"r\" Target=\"s.xml\"/>" }, { "xl/s.xml", in }, { "xl/sharedStrings.xml", in } };
     else parts = { { "ppt/presentation.xml", "<p><sldId r:id=\"r\"/></p>" }, { "ppt/_rels/presentation.xml.rels", "<Relationship Id=\"r\" Target=\"s.xml\"/>" }, { "ppt/s.xml", in } };
     std::vector<uint8_t> out, list;
-    const auto put = [](std::vector<uint8_t>& to, uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) to.push_back(static_cast<uint8_t>(v >> (8 * i))); };
+    const auto put = [](std::vector<uint8_t>& to, uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) to.push_back(static_cast<uint8_t>(i < 8 ? v >> (8 * i) : 0)); };
     for (const auto& [name, text] : parts) {
         const size_t at = out.size();
         put(out, 0x04034B50, 4); put(out, 0, 22); put(out, name.size(), 2); put(out, 0, 2);
