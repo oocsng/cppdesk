@@ -442,7 +442,7 @@ void AppUi::sendQueuedItem(uint32_t key, AskQueued q) {
         finishOrShrink(std::move(ready));
         return;
     }
-    if (t.shot.hidden.empty()) t.shot = {};
+    if (!t.shot.chosen()) t.shot = {};   // what was chosen for the next question stays
     const UiRect whole{ 0.0f, 0.0f, 1.0f, 1.0f };
     if (!askHasFrame()) {
         finishOrShrink({});

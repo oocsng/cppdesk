@@ -1013,7 +1013,69 @@ void testCheckSyncLine() {
     TEST_ASSERT(line.found && line.r.height() > 24.0f);
 }
 
+// ---- Deskpal 22: a chosen part or spot never turns into the whole screen by itself
+
+void checkPick(AskBench& s, float x = 500.0f, float y = 450.0f) {   // "Choose a part of the screen"
+    TEST_ASSERT(s.click("ask_plus") && s.click("askm_part"));
+    s.b.app->onMouseButton(MouseButtonId::Left, true, 200.0f, 250.0f);
+    s.b.moveTo(x, y);
+    s.b.app->onMouseButton(MouseButtonId::Left, false, x, y);
+    s.b.settle();
+}
+
+void checkSay(AskBench& s, const std::string& words) {
+    TEST_ASSERT(s.click("field_ask_question"));
+    checkEnter(s.b, words);
+}
+
+int checkWide(const AskBench& s) {   // of the newest question's picture; 0: none
+    const auto& pic = s.ai->asked.back().turns.back().picture;
+    return pic ? pic->w : 0;
+}
+
+void checkMarkSpot(AskBench& s) {
+    TEST_ASSERT(s.click("ask_open_picture") && s.click("ask_pic_mark"));
+    checkDrag(s);
+}
+
+// A1: a waiting question that goes leaves what was chosen for the next one
+void testCheckWaitingLeavesChoice() {
+    for (const bool spot : { false, true }) {
+        for (int way = 0; way < 3; ++way) {   // by itself; "Send now"; with the large picture and Done
+            AskBench s(6100 + way + spot * 3);
+            checkFrame(s);
+            TEST_ASSERT(s.ask("first"));
+            checkSay(s, "second");
+            if (spot) checkMarkSpot(s);
+            else checkPick(s);
+            if (way < 2 && spot) TEST_ASSERT(s.click("ask_pic_done"));
+            if (way == 2 && !spot) TEST_ASSERT(s.click("ask_open_picture"));
+            if (way == 1) {
+                TEST_ASSERT(s.click("queue_now_0"));
+                s.ai->say("", true, ai::AiFail::Stopped);
+            } else {
+                s.ai->say("A.", true);
+            }
+            s.tick();
+            if (way == 2) {
+                TEST_ASSERT(s.ai->asked.size() == 1 && s.click("ask_pic_done"));
+                s.tick();
+            }
+            TEST_ASSERT(s.ai->asked.size() == 2 && checkWide(s) == 800 && !s.ai->asked.back().turns.back().mark);
+            s.answer("B.");
+            checkSay(s, "about this");
+            const bool right = s.ai->asked.size() == 3 && (spot ? s.ai->asked.back().turns.back().mark.has_value() : checkWide(s) > 0 && checkWide(s) < 700);
+            if (!right) std::cerr << "  got: spot " << spot << " way " << way << " width " << checkWide(s) << "\n";
+            TEST_ASSERT(right);
+            s.answer("C.");
+            checkSay(s, "and now");   // the chip is back at the whole screen
+            TEST_ASSERT(s.ai->asked.size() == 4 && checkWide(s) == 800 && !s.ai->asked.back().turns.back().mark);
+        }
+    }
+}
+
 void testDeskpalCheck() {
+        testCheckWaitingLeavesChoice();
         testCheckSettingsRoom();
         testCheckCardWidths();
         testCheckDrawerWidth();

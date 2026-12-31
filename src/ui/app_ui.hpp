@@ -1139,6 +1139,7 @@ private:
         int                  sourceW = 0, sourceH = 0;
         std::vector<uint8_t> large;                      // BGRA for the large view
         int                  largeW = 0, largeH = 0;
+        bool chosen() const { return what == AskWhat::Part || !hidden.empty() || mark.has_value(); }   // by the person
         AskShot forTurn() const {
             AskShot s;
             s.what = what; s.part = part; s.pic = pic; s.small = small;
