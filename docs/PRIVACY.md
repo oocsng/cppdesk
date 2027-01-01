@@ -1,6 +1,6 @@
 # Deskpal and your privacy
 
-Deskpal is the AI chat panel of CppDesk. It is optional. It answers only after you add your own key from OpenAI or Anthropic (the maker of Claude). Without a key nothing on this page happens, and the rest of CppDesk works as before.
+Deskpal is the AI chat panel of CppDesk. It is optional. It answers only after you connect it to an AI: with your own key from OpenAI or Anthropic (the maker of Claude), with your ChatGPT plan, or through Claude Code on this PC with your own account. Until then nothing on this page happens, and the rest of CppDesk works as before.
 
 **Find in CppDesk**, the search in Help, is not an AI. It works on your computer and sends nothing.
 
@@ -50,7 +50,7 @@ Other kinds and folders are not taken. When you paste, only files of this PC are
 
 **Sum up this session** sends the questions and answers of the talk, with the messages and details you added. It sends no pictures and no files.
 
-**Without a question:** **Test and save** sends your key to ask which models it can use. Opening the list of models does the same if CppDesk does not have the list yet.
+**Without a question:** **Test and save** sends your key to ask which models it can use. **Check** asks Claude Code one short test question. Opening the list of models does the same if CppDesk does not have the list yet.
 
 CppDesk takes words that look like an API key out of the text before it is sent, also out of the text of files you add. It cannot do that in a picture or a PDF, and it does not find other secrets. Look at the picture before you send it.
 
@@ -75,7 +75,9 @@ If a voice call of CppDesk is on, pressing this microphone mutes your microphone
 Only the maker of the AI you chose:
 
 - **OpenAI**, with an OpenAI key. With **Europe** on, it goes to OpenAI's European address.
+- **OpenAI**, with your ChatGPT plan.
 - **Anthropic**, with a Claude key.
+- **Anthropic**, through Claude Code on this PC, with your own account. If you or your employer set up another address or rules in Claude Code, they hold here too, and others may see your questions.
 
 CppDesk never changes from one maker to the other by itself.
 
@@ -101,10 +103,29 @@ This is what the makers' public pages said on **31 December 2026**. They can cha
 - What you send is not used to train its models, unless you agree to that.
 - Read more: [how long data is kept](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [training](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training), [the same for developers](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
 
+## If you use your ChatGPT plan
+
+- You sign in at OpenAI in your browser. CppDesk never sees your password. It gets a login that lets it ask with your ChatGPT plan, and your e-mail address to show whose account it is.
+- The same things are sent as with an OpenAI key, with the login in place of the key. They go to OpenAI under your ChatGPT plan and count against it. OpenAI also gets a random number for this PC. The **Europe** switch does not apply.
+- **Training:** with a personal plan OpenAI may use what you send, unless you turn off **Improve the model for everyone** in ChatGPT under **Settings > Data controls** ([how data is used](https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance)). That page does not name other apps that use your plan, so take it that this applies.
+- **How long:** we found no page of OpenAI that says how long it keeps questions sent in this way.
+- For other people's screens an API key is the better choice.
+- **To stop:** press **Sign out** in **Settings > Deskpal**. CppDesk asks OpenAI to end the login and deletes it from this PC. If OpenAI does not confirm it, CppDesk says so. Then disconnect CppDesk in ChatGPT: **Settings > Security and login > Sign in with ChatGPT**.
+- After signing out, a small file with three identifiers stays on this PC (`chatgpt-app.json`). They do not sign anybody in.
+
+## If you use Claude Code on this PC
+
+- CppDesk starts the Claude Code you installed and signed in to yourself, and only the program from Anthropic. It never sees or keeps your sign-in, and it gives Claude Code no tools: it can only answer.
+- The same things are sent as with a Claude key. They go to Anthropic under your own account and count against your plan.
+- **Training and how long:** on a personal plan your Claude setting decides if they may be used for training and kept for up to 5 years.
+- A ring beside the model name shows how much of your plan is used. CppDesk asks Claude Code for these numbers. No question is sent for this.
+- For other people's screens an API key is the better choice.
+- **To stop:** press **Turn off** in **Settings > Deskpal**. Your sign-in in Claude Code stays. To end that too, open Claude Code and type `/logout`.
+
 ## What stays on your computer
 
-- **Your key.** On Windows it is encrypted for your Windows account, in `%LOCALAPPDATA%\CppDesk\ai`. On Linux it is in the system's keyring. On macOS, or on Linux without a keyring, CppDesk forgets it when it closes. **Settings > Deskpal** says which one applies.
-- **Your choices** (which AI, which model, which notes you have seen, how wide the panel is) are in CppDesk's settings file. The key is not.
+- **Your key or ChatGPT login.** On Windows it is encrypted for your Windows account, in `%LOCALAPPDATA%\CppDesk\ai`. On Linux it is in the system's keyring. On macOS, or on Linux without a keyring, CppDesk forgets it when it closes. **Settings > Deskpal** says which one applies.
+- **Your choices** (which AI, which model, which notes you have seen, how wide the panel is) are in CppDesk's settings file. The key and the login are not.
 - **Questions, answers, pictures, files you added, waiting questions and the session note** are kept only in memory. CppDesk does not write them to a file. A talk about another computer is gone when its session ends, its tab is closed or CppDesk closes. The talk at home is gone when CppDesk closes. **New chat** removes the talk that is open.
 - **Copy** puts text on your clipboard. If the clipboard is shared, the other computer gets it too.
 
@@ -112,15 +133,15 @@ This is what the makers' public pages said on **31 December 2026**. They can cha
 
 - **One question:** press **Stop**, or **Remove** on a waiting one. What was already sent cannot be called back.
 - **The picture of the other screen:** cross it off with ×.
-- **For good:** open **Settings > Deskpal** and press **Remove**, or choose **Disconnect** under the name at the top of the panel.
-- **Then delete the key at its maker:** [OpenAI](https://platform.openai.com/api-keys) or [Claude](https://platform.claude.com/keys/api-keys). This is the only sure way to turn a key off, because a copy may be in a backup or in your clipboard history.
+- **For good:** open **Settings > Deskpal** and press **Remove**, **Sign out** or **Turn off**, or choose **Disconnect** under the name at the top of the panel.
+- **Then, if you used a key, delete it at its maker:** [OpenAI](https://platform.openai.com/api-keys) or [Claude](https://platform.claude.com/keys/api-keys). This is the only sure way to turn a key off, because a copy may be in a backup or in your clipboard history.
 
-Remove the key before you delete CppDesk. Deleting the program, or **Reset all settings**, does not remove it.
+Remove the key or sign out before you delete CppDesk. Deleting the program, or **Reset all settings**, does not remove it.
 
 While somebody is connected to this PC, Deskpal is off.
 
 ## What CppDesk cannot protect
 
-A program or a visitor that controls your PC can read what you can read, and that includes the key. [SECURITY.md](../SECURITY.md#deskpal-what-is-protected-and-what-is-not) explains this and what you can do.
+A program or a visitor that controls your PC can read what you can read, and that includes the key and the login. [SECURITY.md](../SECURITY.md#deskpal-what-is-protected-and-what-is-not) explains this and what you can do.
 
 AI answers can be wrong. Check before you act. CppDesk is not made or approved by OpenAI or Anthropic.

@@ -55,7 +55,7 @@ bool codeRuns(long pid) {
     std::ifstream in("/proc/" + std::to_string(pid) + "/stat");   // one that has ended may wait to be collected
     std::string id, name, state;
     in >> id >> name >> state;
-    return state != "Z";
+    return !state.empty() && state != "Z" && state != "X";   // empty or X: collected since the line above
 #endif
 }
 
@@ -271,7 +271,6 @@ void codeSetEnv(const char* name, const char* value) {
 }
 
 void testCodeOff() {
-    static_assert(!ai::kClaudeCodeAllowed);
     ai::AiChoice c;
     c.maker = AiMaker::Claude;
     c.way = AiWay::Account;

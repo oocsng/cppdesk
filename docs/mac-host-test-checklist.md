@@ -36,14 +36,15 @@ Linux or another Mac) as the viewer. Note the macOS version and whether the Mac 
 - [ ] Pausing the viewer's network for a few seconds and resuming does not leave the sound seconds behind.
 
 ## Deskpal (on the Mac as viewer)
-Needs an OpenAI or Claude API key, which costs a little at its maker.
-- [ ] Settings > Deskpal: **Test and save** accepts a good key and says what is wrong with a bad one.
+Needs an OpenAI or Claude API key, which costs a little at its maker.- [ ] Settings > Deskpal: **Test and save** accepts a good key and says what is wrong with a bad one.
 - [ ] In a session, the small picture in the message box follows the other screen, and a question about it gets a fitting answer.
 - [ ] A part you hide is grey in the picture that goes along.
 - [ ] The pointer lands on the right place, also on a Retina screen, and the other computer does not see it.
 - [ ] The microphone beside Send starts Apple's dictation, and the words land in the message box.
 - [ ] Opening the panel makes the window wider to the right; closing it goes back the same way.
 - [ ] After CppDesk was closed and opened again, it asks for the key again (on a Mac it is kept in memory only).
+- [ ] **Continue with ChatGPT** (needs a Plus or Pro plan): sign in, ask a question, sign out.
+- [ ] **Run AI assistant on this PC** (needs Claude Code): **Check** works, and a question gets an answer.
 
 ## Report
 Send the macOS version, hardware, what failed and, if the app crashed, the crash report from Console.app.

@@ -34,7 +34,7 @@ CppDesk is a remote desktop client and host built with modern C++ and native ren
 
 It is built for devices on the same network: two machines on one LAN connect directly, with no server and no account. A self-hosted relay can connect machines across networks, but it is optional.
 
-If you want help along the way, [Deskpal](#deskpal) is an optional AI chat panel that can look at the other screen with you and tell you what to do. It stays off until you add your own OpenAI or Claude API key.
+If you want help along the way, [Deskpal](#deskpal) is an optional AI chat panel that can look at the other screen with you and tell you what to do. It stays off until you connect it to an AI: with your ChatGPT plan, with Claude Code on your PC, or with your own OpenAI or Claude API key.
 
 Each machine has a 9-digit desk ID (`XXX XXX XXX`). Access is granted with a password or by interactive approval on the host.
 
@@ -88,18 +88,20 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 - Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, password login with CPace (nothing sent can be used to guess the password offline), optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
 - Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (what was copied before the session is not sent by itself; text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
 - Find in CppDesk: Press `F1` or open Help (in the menu at the bottom left) and type what you want to do, such as "send a file". **Show me** opens the right page and points at the button. This is a plain search on your computer, not an AI, and works without internet.
-- Deskpal (optional): An AI chat panel at home and in a session, with your own OpenAI or Claude API key. See [Deskpal](#deskpal).
+- Deskpal (optional): An AI chat panel at home and in a session, with your ChatGPT plan, Claude Code on your PC, or your own OpenAI or Claude API key. See [Deskpal](#deskpal).
 - Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
 
 ## Deskpal
 
-Deskpal is an AI chat panel beside the page, at home and in a session. Ask how something works in CppDesk, or what an error on the other computer means. It is optional: without a key CppDesk works the same and sends nothing to an AI.
+Deskpal is an AI chat panel beside the page, at home and in a session. Ask how something works in CppDesk, or what an error on the other computer means. It is optional: until you connect an AI, CppDesk works the same and sends nothing to one.
 
 **Set it up**
 
-1. Get an API key from [OpenAI](https://platform.openai.com/api-keys) or [Claude](https://platform.claude.com/keys/api-keys). You pay the maker for what you use, so set a spending limit there. A ChatGPT or Claude subscription is not an API key.
-2. Open **Settings > Deskpal**, choose the AI, paste the key and press **Test and save**.
-3. Press **Deskpal** at the top of the side menu, or in the bar at the top of a session.
+1. Open **Settings > Deskpal** and choose one of these:
+   - **Your ChatGPT plan:** press **Continue with ChatGPT** and sign in with your browser. Questions count against your plan. OpenAI decides which plans and countries can use this.
+   - **Claude Code on this PC:** install [Claude Code](https://code.claude.com/docs) from Anthropic and sign in there. Then press **Check** beside **Run AI assistant on this PC**. CppDesk runs Claude Code with your own account and never sees your sign-in.
+   - **An API key** from [OpenAI](https://platform.openai.com/api-keys) or [Claude](https://platform.claude.com/keys/api-keys): choose the AI, paste the key and press **Test and save**. You pay the maker for what you use, so set a spending limit there. For other people's screens this is the better choice.
+2. Press **Deskpal** at the top of the side menu, or in the bar at the top of a session.
 
 **What it can do**
 
@@ -117,9 +119,9 @@ Deskpal is an AI chat panel beside the page, at home and in a session. Ask how s
 - It is off while somebody is connected to your PC.
 - AI answers can be wrong, and text on the other screen can mislead it. Check before you act.
 
-Your key is encrypted for your Windows account, or kept in the keyring on Linux. On macOS, and on Linux without a keyring, CppDesk forgets it when it closes. Questions go straight to the maker you chose; the people who make CppDesk get nothing. What is sent, and how long the makers keep it, is in [Deskpal and your privacy](docs/PRIVACY.md).
+Your key or ChatGPT login is encrypted for your Windows account, or kept in the keyring on Linux. On macOS, and on Linux without a keyring, CppDesk forgets it when it closes. Questions go straight to the maker you chose; the people who make CppDesk get nothing. What is sent, and how long the makers keep it, is in [Deskpal and your privacy](docs/PRIVACY.md).
 
-It was tested with stand-ins for both makers, **not with real answers yet**. CppDesk is not made or approved by OpenAI or Anthropic.
+Claude Code was tried with real answers. API keys and the ChatGPT sign-in were tested with stand-ins for both makers, **not with real answers yet**. CppDesk is not made or approved by OpenAI or Anthropic.
 
 ## Quick start
 
@@ -210,7 +212,7 @@ programs when they are installed and works without them:
 - `zenity` or `kdialog` for open-file and choose-folder dialogs
 - `xdg-open` for links and "show in folder"
 - `notify-send` for desktop notifications
-- `libcurl` 7.66 or newer for Deskpal, and a keyring (Secret Service) to keep its key after CppDesk closes
+- `libcurl` 7.66 or newer for Deskpal, and a keyring (Secret Service) to keep its key or login after CppDesk closes
 - `fonts-noto-cjk` and `fonts-noto-color-emoji` to show Chinese, Japanese, Korean and emoji text
 
 The tray icon needs a panel with a system tray. GNOME has none without the AppIndicator extension; there the
@@ -279,7 +281,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ├── build.sh                      # Linux and macOS build and test script
 ├── CMakeLists.txt                # Cross-platform CMake build configuration
 ├── src/
-│   ├── ai/                       # Deskpal: keys and requests to OpenAI and Anthropic
+│   ├── ai/                       # Deskpal: keys, sign-in and requests to OpenAI and Anthropic
 │   ├── capture/                  # Screen capture (DXGI, GDI, ScreenCaptureKit, X11 SHM), display management, rewind buffer
 │   ├── control/                  # Input injection (SendInput, CGEvent, XTest), session tabs, whiteboard, scratchpad
 │   ├── core/                     # Protocol definitions, crypto identity, and TOTP 2FA

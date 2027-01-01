@@ -366,6 +366,7 @@ void testAiKeyTakenBackReal() {
         {
             const PrivateClipboard clipboard;
             UiBench b(5624, "dashboard_light");
+            b.h = 1600.0f;   // the key box is below the two plans
             auto own = cppdesk::ai::systemAiService({}, keys.path);
             cppdesk::ai::AiService* const ai = own.get();
             b.app->setAiService(std::move(own));
@@ -667,6 +668,7 @@ void testAiKeyNowhereReal() {
             const Redirect redirect(log.rdbuf());
             const PrivateClipboard clipboard;
             UiBench b(5629, "dashboard_light");
+            b.h = 1600.0f;   // the key box is below the two plans
             auto own = cppdesk::ai::systemAiService({}, keys.path);
             cppdesk::ai::AiService* const ai = own.get();
             b.app->setAiService(std::move(own));
