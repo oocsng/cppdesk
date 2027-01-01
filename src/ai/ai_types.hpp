@@ -16,10 +16,10 @@ inline constexpr const char* kDeskpal = "Deskpal";   // what people read
 enum class Maker : uint8_t { OpenAI, Claude };
 enum class Way : uint8_t { Key, Account };
 
-// "Continue with ChatGPT" is off until the owner of CppDesk has accepted OpenAI's "Sign in with ChatGPT Terms"
-inline constexpr bool kChatGptSignInAllowed = false;
-// "Run AI assistant on this PC" is off until the owner of CppDesk has decided what Anthropic's terms mean for it
-inline constexpr bool kClaudeCodeAllowed = false;
+// "Continue with ChatGPT": false switches it off (the owner of CppDesk has accepted OpenAI's "Sign in with ChatGPT Terms")
+inline constexpr bool kChatGptSignInAllowed = true;
+// "Run AI assistant on this PC", which starts the person's own Claude Code: false switches it off
+inline constexpr bool kClaudeCodeAllowed = true;
 // Pointing at one place on the other computer's screen; false switches the whole feature off
 inline constexpr bool kPointingAllowed = true;
 

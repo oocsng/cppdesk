@@ -183,48 +183,32 @@ void X11Clipboard::runFetchWorker() {
 
 bool X11Clipboard::setText(const std::string& utf8) {
     if (!dpy_) return false;
-    {
-        std::lock_guard<std::mutex> lock(m_);
-        ours_ = utf8;
-        ++copies_;
-        files_ = nullptr;
-        owned_ = true;
-    }
+    std::lock_guard<std::mutex> lock(m_);   // until the server knows: see SelectionClear in run()
+    ours_ = utf8;
+    ++copies_;
+    files_ = nullptr;
     XSetSelectionOwner(dpy_, clip_, win_, CurrentTime);
-    const bool owner = XGetSelectionOwner(dpy_, clip_) == win_;
-    if (!owner) {
-        std::lock_guard<std::mutex> lock(m_);
-        owned_ = false;
-    }
-    return owner;
+    owned_ = XGetSelectionOwner(dpy_, clip_) == win_;
+    return owned_;
 }
 
 bool X11Clipboard::setFiles(FetchFiles fetch) {
     if (!dpy_) return false;
-    {
-        std::lock_guard<std::mutex> lock(m_);
-        ours_.clear();
-        files_ = std::move(fetch);
-        owned_ = true;
-    }
+    std::lock_guard<std::mutex> lock(m_);
+    ours_.clear();
+    files_ = std::move(fetch);
     XSetSelectionOwner(dpy_, clip_, win_, CurrentTime);
-    const bool owner = XGetSelectionOwner(dpy_, clip_) == win_;
-    if (!owner) {
-        std::lock_guard<std::mutex> lock(m_);
-        owned_ = false;
-        files_ = nullptr;
-    }
-    return owner;
+    owned_ = XGetSelectionOwner(dpy_, clip_) == win_;
+    if (!owned_) files_ = nullptr;
+    return owned_;
 }
 
 void X11Clipboard::clearFiles() {
     if (!dpy_) return;
-    {
-        std::lock_guard<std::mutex> lock(m_);
-        if (!owned_ || !files_) return;
-        owned_ = false;
-        files_ = nullptr;
-    }
+    std::lock_guard<std::mutex> lock(m_);
+    if (!owned_ || !files_) return;
+    owned_ = false;
+    files_ = nullptr;
     if (XGetSelectionOwner(dpy_, clip_) == win_) XSetSelectionOwner(dpy_, clip_, None, CurrentTime);
     XFlush(dpy_);
 }
@@ -447,6 +431,7 @@ void X11Clipboard::run() {
             }
         } else if (ev.type == SelectionClear) {
             std::lock_guard<std::mutex> lock(m_);
+            if (XGetSelectionOwner(dpy_, clip_) == win_) continue;   // about an earlier copy: there is a newer one of ours
             owned_ = false;
             files_ = nullptr;
         } else if (ev.type == SelectionNotify) {

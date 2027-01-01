@@ -1384,7 +1384,7 @@ void testAutoUpdaterAndProtocolV3() {
     TEST_ASSERT(PROTOCOL_MAGIC == 0x43505044); // "CPPD"
     TEST_ASSERT(RELAY_MAGIC == 0x4344534B);    // "CDSK"
     TEST_ASSERT(PROTOCOL_VERSION == 5);
-    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.3.0");
+    TEST_ASSERT(std::string(CPP_DESK_VERSION) == "1.3.1");
     TEST_ASSERT(CPP_DESK_VERSION_NUM == 0x010300);
 
     // 2. Semantic Version Triad Parsing
@@ -7697,7 +7697,7 @@ void testRelayDeskOwnership() {
         NetworkEngine engine(idMgr);
         TEST_ASSERT(engine.start());
         engine.setRelayAddressAndReconnect("127.0.0.1:" + std::to_string(port));
-        for (int i = 0; i < 80 && lookup(idMgr.deskId()).empty(); ++i) {
+        for (int i = 0; i < 80 && lookup(idMgr.deskId()) != idMgr.hostname(); ++i) {   // a busy PC can refuse one connection
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         TEST_ASSERT(lookup(idMgr.deskId()) == idMgr.hostname());
@@ -9023,6 +9023,18 @@ void testX11ClipboardFiles() {
     // Withdrawn (the transfer was cancelled): the clipboard no longer offers them.
     ShellClipboard::clearClipboard();
     TEST_ASSERT(!requestClipboard(peer, pw, uriList).has_value());
+
+    // Text copied right after that stays, although the server's word that the files are gone may come after the copy
+    const Atom utf8 = XInternAtom(peer, "UTF8_STRING", False);
+    int lost = 0;
+    for (int i = 0; i < 50; ++i) {
+        const std::string text = "copy " + std::to_string(i);
+        TEST_ASSERT(ShellClipboard::setVirtualClipboardFiles(offered, [](uint32_t, uint64_t, uint32_t, std::vector<uint8_t>&) { return false; }));
+        ShellClipboard::clearClipboard();
+        TEST_ASSERT(ClipboardManager::setClipboardUtf8(text));
+        lost += requestClipboard(peer, pw, utf8) != text || ClipboardManager::getClipboardUtf8() != text;
+    }
+    TEST_ASSERT(lost == 0);
 
     XDestroyWindow(peer, pw);
     XCloseDisplay(peer);
