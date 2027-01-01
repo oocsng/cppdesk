@@ -1,26 +1,6 @@
 version: 2
 
 updates:
-  - package-ecosystem: npm
-    directory: /video
-    schedule:
-      interval: monthly
-    groups:
-      # Remotion refuses to mix versions of its packages, so they move together, major and security updates included.
-      # A dependency joins the first group it matches: keep these above npm.
-      remotion:
-        patterns: ["remotion", "@remotion/*"]
-      remotion-security:
-        applies-to: security-updates
-        patterns: ["remotion", "@remotion/*"]
-      npm:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    # Major versions of the video tooling are upgraded by hand; security updates still come.
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

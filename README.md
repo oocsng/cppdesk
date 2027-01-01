@@ -292,7 +292,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ├── platform/                     # Linux desktop entry and packaging files, macOS Info.plist
 ├── docs/                         # Privacy page, and hand-test checklists for sound, Mac and Wayland hosts
 ├── site/                         # The landing page published to GitHub Pages
-├── video/                        # The source of the promo video (Remotion); not part of the app
+├── video/                        # The promo film, drawn by its own code; not part of the app
 └── tests/                        # Automated unit and integration tests, and the UI golden files
 ```
 

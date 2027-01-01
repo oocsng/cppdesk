@@ -1,26 +1,18 @@
-# CppDesk promo video
+# CppDesk promo film
 
-The source of the 30-second CppDesk video (1920 × 1080, 60 FPS), made with [Remotion](https://www.remotion.dev/docs/the-fundamentals). It is not part of the app, and nothing here ends up in a CppDesk download.
+A 38-second motion graphics film (1920 × 1080, 60 FPS) with its own music. It is not part of the app, and nothing here ends up in a CppDesk download.
 
-You need Node.js. Run everything in this folder.
+You need Node.js 22 or newer, [ffmpeg](https://ffmpeg.org/) and Edge or Chrome. There are no packages to install. Run everything in this folder.
 
-```console
-npm ci                                   # install exactly what package-lock.json says
-npm run dev                              # open the preview
-npx remotion render CppDeskShowcase      # render the video into out/
-npm run lint                             # check the code
+```bash
+node sound.mjs            # make the music and the sounds: out/sound.wav
+node render.mjs           # draw the film: out/cppdesk.mp4 (about 15 minutes)
+node render.mjs 8.2 27.4  # draw only these moments, as pictures in out/
 ```
 
-## What is where
+To watch it while you work, open `index.html` in a browser. Click to start it with sound.
 
-- `src/Root.tsx`: the whole video (`CppDeskShowcase`) and each scene by itself.
-- `src/MainVideo.tsx`: the order of the scenes, the music and when each voice starts.
-- `src/scenes/`: the five scenes. `src/theme.ts` and `src/Icons.tsx` hold the colours and icons.
-- `public/audio/`: the music and the voices.
-- `scripts/generate_bgm.js` makes the music on your PC. `scripts/generate_voiceover.js` makes the voices and sends their text to Microsoft's speech service for it.
-
-The video shows CppDesk from before 1.3.0, so Deskpal is not in it.
-
-## License
-
-Some companies need a license to use Remotion: [read the terms](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md).
+- `film.js`: all the movement. `render(t)` draws the picture at `t` seconds and remembers nothing, so every frame can be drawn on its own.
+- `film.css` and `index.html`: the look. The fonts come from `site/` and `assets/`.
+- `sound.mjs`: the music and sounds, worked out by the script itself. Its times match `film.js`: 120 beats a minute, one beat is half a second.
+- `render.mjs`: takes the pictures with the browser and averages 8 or 16 of them into each frame for motion blur.
