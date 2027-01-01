@@ -455,6 +455,19 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             viewerSock_.store(~uintptr_t(0));
         };
 
+        // On Windows a shutdown does not wake a thread that is receiving: leaving would wait for a desk that says nothing more
+        int answerLimitMs = 8000;
+        auto answerCame = [&]() {
+            pollfd_t pfd{};
+            pfd.fd = toWinSock(vSock);
+            pfd.events = POLLIN;
+            const uint64_t end = nowTickMs() + answerLimitMs;
+            while (viewerActive_.load() && nowTickMs() < end) {
+                if (socketPoll(&pfd, 1, 100) != 0) return true;
+            }
+            return false;
+        };
+
         try {
             if (!isReconnecting) {
                 setStatus(ViewerConnectionState::Authenticating, "Securing the connection...");
@@ -506,7 +519,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
             // 2. Receive AUTH_CHALLENGE
             FrameHeader hdr{};
             std::vector<uint8_t> payload;
-            if (!recvFrame(vSock, hdr, payload)) {
+            if (!answerCame() || !recvFrame(vSock, hdr, payload)) {
                 if (!isReconnecting) {
                     setStatus(ViewerConnectionState::Error, std::string("The remote desk didn't respond. If it has an older version, update CppDesk there to ") + CPP_DESK_VERSION + ".");
                 }
@@ -757,7 +770,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
 
             // 4. Receive AUTH_WAITING and/or AUTH_RESULT (encrypted)
             while (viewerActive_.load()) {
-                if (!recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq)) {
+                if (!answerCame() || !recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq)) {
                     if (!isReconnecting) {
                         setStatus(ViewerConnectionState::Error, "The connection closed before access was granted.");
                     }
@@ -766,7 +779,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                 }
                 PacketType pt = static_cast<PacketType>(hdr.type);
                 if (pt == PacketType::AUTH_WAITING) {
-                    setSocketTimeoutMs(toWinSock(vSock), 50000);
+                    setSocketTimeoutMs(toWinSock(vSock), answerLimitMs = 50000);
                     setStatus(ViewerConnectionState::WaitingApproval,
                               "Waiting for " + remoteHost + " (" + CryptoUtils::formatDeskId(remoteId) + ") to click Accept...");
                     continue;
@@ -802,7 +815,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
 
                     if (code == AuthResultCode::TotpRequired || code == AuthResultCode::TotpInvalid) {
-                        setSocketTimeoutMs(toWinSock(vSock), 50000);
+                        setSocketTimeoutMs(toWinSock(vSock), answerLimitMs = 50000);
                         while (viewerActive_.load()) {
                             {   // before the dialog can answer
                                 std::lock_guard<std::mutex> lock(viewerTotpMutex_);
@@ -842,7 +855,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                             }
 
                             // Receive next result packet (encrypted)
-                            const bool answered = recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq);
+                            const bool answered = answerCame() && recvFrame(vSock, hdr, payload, &viewerRecvCipher_, &viewerRecvSeq);
                             {   // cancelled while the code was checked: a right code no longer lets them in
                                 std::lock_guard<std::mutex> lock(viewerTotpMutex_);
                                 refused = viewerTotpCancelled_;
@@ -902,7 +915,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     }
                     // Clear handshake timeout once connected; AES-256-GCM cipher is already active.
                     setSocketTimeoutMs(toWinSock(vSock), 0);
-                    setSocketSendTimeoutMs(toWinSock(vSock), 10000);
+                    setSocketSendTimeoutMs(toWinSock(vSock), static_cast<int>(viewerSendTimeoutMs_.load()));
 
                     // Before "Connected" shows: what is typed from then on is for this host
                     setNotesDesk(SessionTarget::Viewer, remoteId,
@@ -1062,7 +1075,7 @@ void NetworkEngine::runViewerSession(std::string targetInput, std::string passwo
                     sendViewerEncryptedPacket(PacketType::PING, 0, &pp, sizeof(pp));
                 }
 
-                if (now - lastClipboardTick >= 1000) {
+                if (now - lastClipboardTick >= viewerClipboardLookMs_.load()) {
                     lastClipboardTick = now;
                     std::string newClip;
                     if (clipboardSyncEnabled_.load() && clipboardManager_.pollLocalChange(newClip) &&

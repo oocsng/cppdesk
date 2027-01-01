@@ -2091,7 +2091,7 @@ void NetworkEngine::runHostSession(uintptr_t clientSock, std::string clientIp) {
             if (maySendFiles && hostSyncMgr.pumpOutgoingSync(sendPacketHelper, pieces)) filesSent = true;
             if (filesSent) lastFileTick = frameStart;
 
-            if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= 400)) {
+            if (clipboardSyncEnabled_.load() && (hostLivePermissions_.load() & PERM_CLIPBOARD) && (frameStart - lastClipboardCheck >= hostClipboardLookMs_.load())) {
                 lastClipboardCheck = frameStart;
                 std::string newClip;
                 if (clipboardManager_.pollLocalChange(newClip) && peerCanTakeText(newClip, viewerTakesLongText_)) {

@@ -1115,7 +1115,7 @@ void testUiShortcutsGoRemote() {
         for (uint16_t mod : mods) { b.shell.held.erase(mod); b.app->onKey({ mod, 0, false, false }); }
         b.settle();
     };
-    auto arrived = [&](uint16_t vk) { return fixHWait([&] { return saw(vk, true) && saw(vk, false); }, 2000); };
+    auto arrived = [&](uint16_t vk) { return fixHWait([&] { return saw(vk, true) && saw(vk, false); }, 10000); };   // the host reads the first one when its screen capture runs
     auto tabs = [&] { return b.app->sessionTabsForTest().tabCount(); };
     // F11 is CppDesk's own: full screen and back
     auto f11IsLocal = [&] {

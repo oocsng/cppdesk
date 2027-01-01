@@ -427,19 +427,33 @@ void testRecorderStopsQuicklyK(const std::filesystem::path& dir) {
         constexpr int W = 3840, H = 2160;
         const auto a = busyFrameK(W, H, 1), b = busyFrameK(W, H, 2);
         TileCodec::encodeJpeg(a.data(), W, H, 90);
+        std::vector<long long> encodes;   // before and after the stop, as other programs may slow this PC down for a while
+        auto measure = [&] {
+            for (int i = 0; i < 5; ++i) {
+                const auto t = Clock::now();
+                TileCodec::encodeJpeg(b.data(), W, H, 90);
+                encodes.push_back(msSince(t));
+            }
+        };
+        measure();
         auto t = Clock::now();
-        TileCodec::encodeJpeg(b.data(), W, H, 90);
-        const auto one = msSince(t);
+        uint64_t now = 1000;
         SessionRecorder rec;
-        TEST_ASSERT(rec.startRecording((dir / "uhd.avi").string(), W, H, 30, &SessionRecorder::steadyNowMs));
-        for (t = Clock::now(); rec.droppedFrames() == 0 && msSince(t) < 5000;) {   // until no more fit
+        TEST_ASSERT(rec.startRecording((dir / "uhd.avi").string(), W, H, 30, [&now] { return now; }));
+        for (t = Clock::now(); rec.droppedFrames() == 0 && msSince(t) < 5000; now += 34) {   // every picture is new, until no more fit
             rec.pushFrame((rec.recordedFrames() % 2 ? a : b).data(), W, H);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        TEST_ASSERT(rec.droppedFrames() > 0);
+        const auto before = rec.recordedFrames();
         t = Clock::now();
         rec.stopRecording();
         const auto ms = msSince(t);
-        std::cout << "[FIX-K] 4K: one picture " << one << " ms, stop with a full queue " << ms << " ms\n";
+        const auto written = rec.recordedFrames() - before;
+        measure();
+        std::nth_element(encodes.begin(), encodes.begin() + 5, encodes.end());
+        const auto one = encodes[5];
+        std::cout << "[FIX-K] 4K: one picture " << one << " ms, stop with a full queue " << ms << " ms for " << written << " pictures\n";
+        TEST_ASSERT(written <= 5);   // the one in work, two in the queue, one that found no room, and its repeat until now
         TEST_ASSERT(ms < one * 5 + 50);
         SessionRecordingPlayer player;
         TEST_ASSERT(player.open((dir / "uhd.avi").string()));

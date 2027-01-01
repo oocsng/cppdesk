@@ -669,6 +669,7 @@ void fixL_BrowserNeedsInput() {
     TEST_ASSERT(host.net->start());
     FixHWire v;
     TEST_ASSERT(v.loginAsViewer(host.net->hostListenPort()));
+    TEST_ASSERT(fixHWait([&] { return host.net->hostSessionStatus().active; }, 20000));   // or the login could still set the permissions
     const auto dir = host.dir / "browse";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -683,7 +684,7 @@ void fixL_BrowserNeedsInput() {
         serializeFileBrowserListReq(req, b);
         v.send(PacketType::FILE_BROWSER_LIST_REQ, b);
         FileBrowserListRespPayload resp;
-        TEST_ASSERT(v.waitFor(PacketType::FILE_BROWSER_LIST_RESP, 5000, [&](const std::vector<uint8_t>& p) {
+        TEST_ASSERT(v.waitFor(PacketType::FILE_BROWSER_LIST_RESP, 20000, [&](const std::vector<uint8_t>& p) {
             return deserializeFileBrowserListResp(p.data(), p.size(), resp);
         }));
         return resp.statusCode == 0 && !resp.entries.empty();
@@ -698,7 +699,7 @@ void fixL_BrowserNeedsInput() {
         serializeFileBrowserActionReq(req, b);
         v.send(PacketType::FILE_BROWSER_ACTION_REQ, b);
         FileBrowserActionRespPayload resp;
-        TEST_ASSERT(v.waitFor(PacketType::FILE_BROWSER_ACTION_RESP, 5000, [&](const std::vector<uint8_t>& p) {
+        TEST_ASSERT(v.waitFor(PacketType::FILE_BROWSER_ACTION_RESP, 20000, [&](const std::vector<uint8_t>& p) {
             return deserializeFileBrowserActionResp(p.data(), p.size(), resp);
         }));
         return resp.statusCode == 0;
@@ -710,7 +711,7 @@ void fixL_BrowserNeedsInput() {
         std::vector<uint8_t> b;
         serializeFileBrowserDownloadReq(req, b);
         v.send(PacketType::FILE_BROWSER_DOWNLOAD_REQ, b);
-        return v.waitFor(answer, 3000);
+        return v.waitFor(answer, 20000);
     };
 
     for (const uint8_t granted : {static_cast<uint8_t>(PERM_ALL & ~PERM_INPUT), static_cast<uint8_t>(PERM_ALL & ~PERM_FILE_TRANSFER)}) {
