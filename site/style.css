@@ -48,7 +48,7 @@ section { padding-block: clamp(3rem, 6vw, 6rem); }
 .more { padding-block: 10px; }
 .more::after { content: " ›"; }
 .card { border-radius: 28px; background: var(--mist); padding: var(--pad); }
-.card p { color: var(--grey); }
+.card p { color: var(--grey); text-wrap: pretty; }
 .card h3 + p { margin-top: .75rem; }
 .window { border-radius: 12px; overflow: hidden; box-shadow: 0 0 35px 20px rgba(0, 0, 0, .05); }
 
@@ -75,18 +75,20 @@ section { padding-block: clamp(3rem, 6vw, 6rem); }
 .absent span { display: block; padding-block: .09em; }
 
 /* Connect */
-.steps { display: grid; grid-template: auto 1fr / 5fr 7fr; gap: 1.75rem var(--gap); margin-top: clamp(2rem, 4vw, 3.5rem); }
+.steps { display: grid; grid-template: auto 1fr / 1fr 1fr; gap: 1.75rem var(--gap); margin-top: clamp(2rem, 4vw, 3.5rem); }
 .steps .card { position: relative; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 .steps strong, .steps .id, .steps .ready { color: var(--ink); }
 .machine { display: flex; flex-direction: column; border-radius: 12px; background: #fff; padding: clamp(1.25rem, 2.2vw, 1.75rem); }
 .machine h3 { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 1rem; border-bottom: 1px solid var(--hairline); font-size: 1.0625rem; letter-spacing: -.37px; }
 .machine h3 span, .label { font-size: .875rem; font-weight: 400; letter-spacing: -.22px; color: var(--grey); }
 .label { margin-top: 1.25rem; }
-.id + .label { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--hairline); }
+/* On the host the password sits in the middle of the space that is left. */
+.id + .label { flex: 1 0 auto; display: flex; align-items: end; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--hairline); }
+.label ~ .label + .id { flex: 1 0 auto; margin-bottom: 1.5rem; }
 .id { white-space: nowrap; font-size: var(--t40); font-weight: 600; line-height: 1.1; letter-spacing: -.12px; font-feature-settings: "tnum"; }
-.ready { display: flex; align-items: center; gap: .5rem; margin-top: auto; padding-top: 1.5rem; font-size: .875rem; letter-spacing: -.22px; }
+.ready { display: flex; align-items: center; gap: .5rem; padding-top: 1.25rem; border-top: 1px solid var(--hairline); font-size: .875rem; letter-spacing: -.22px; }
 .ready::before { content: ""; width: 8px; height: 8px; border-radius: 980px; background: var(--orange); }
-.session { width: 100%; max-width: 640px; aspect-ratio: 2; margin-top: 1.5rem; border-radius: 12px; object-fit: cover; object-position: top; }
+.session { width: 100%; max-width: 640px; aspect-ratio: 2.4; margin-top: 1.5rem; border-radius: 12px; object-fit: cover; object-position: top; }
 /* The cord runs from the host's ID to the viewer's. Its box is the second row of the card. */
 .cord { position: absolute; grid-row: 2; top: 7rem; right: calc(100% - var(--pad) - 6px); width: calc(2 * var(--pad) + var(--gap) + 12px); height: 12px; }
 .cord, .cord::before { border-radius: 980px; }
@@ -98,8 +100,14 @@ section { padding-block: clamp(3rem, 6vw, 6rem); }
 .grid .card { grid-column: span 12; display: flex; flex-direction: column; overflow: hidden; }
 .grid img { border-radius: 12px; }
 .third .actions { margin-top: auto; padding-top: 1.5rem; }
-.rates { display: flex; justify-content: space-between; margin-top: auto; padding-top: 1.5rem; font-size: var(--t40); font-weight: 600; line-height: 1.1; }
-.card > .rates { color: var(--ink); }
+.rates { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; }
+.rates h3 + p { display: flex; gap: .5rem; margin: 0; font-size: 1.75rem; font-weight: 600; line-height: 1.14; letter-spacing: .2px; }
+.rates + p { margin-top: .75rem; }
+/* Cut between two rows of the panel, on the card's lower edge. */
+.panel { width: 100%; margin: auto 0 calc(-1 * var(--pad)); aspect-ratio: 573 / 331; object-fit: cover; object-position: top; }
+.half p { margin-bottom: 2rem; }
+.grid .panel { border-radius: 12px 12px 0 0; }
+.recordings img { margin-top: 2rem; }
 
 /* Deskpal */
 .deskpal .window { margin-top: clamp(2rem, 4vw, 3.5rem); }
@@ -128,23 +136,18 @@ footer a { padding-block: .25rem; color: inherit; }
 
 @media (min-width: 640px) {
   .security dl, .security ul, .notes { grid-template-columns: 1fr 1fr; }
-  .grid .files, .grid .terminal, .grid .tabs { flex-direction: row; gap: var(--pad); }
-  .files > *, .terminal > *, .tabs > * { flex: 1; min-width: 0; }
+  .grid .half { grid-column: span 6; }
 }
 @media (min-width: 1000px) {
   .security ul { grid-template-columns: repeat(4, 1fr); }
-  .grid .files, .grid .recordings { grid-column: 1 / span 7; }
-  .grid .terminal { grid-column: 8 / -1; grid-row: 1 / span 2; flex-direction: column; justify-content: space-between; }
   .grid .third { grid-column: span 4; }
+  .grid .text { grid-column: span 6; }
+  /* The player hangs from the card's upper edge: its picture area goes on above. */
+  .grid .recordings { flex-direction: row; align-items: center; gap: clamp(2rem, 5vw, 4rem); }
+  .recordings div { flex: 1; }
+  .recordings img { flex: none; align-self: start; width: 62%; margin-top: calc(-1 * var(--pad)); }
+  .grid .recordings img { border-radius: 0 0 12px 12px; }
 }
-/* Panel pictures stand on the card's lower edge and are cut by it. */
-.files img, .terminal img, .recordings img, .tabs img { margin-bottom: calc(-1 * var(--pad)); border-radius: 12px 12px 0 0; }
-.files img, .terminal img { width: 100%; height: 23rem; object-fit: cover; object-position: top; }
-.recordings img { margin-top: 2rem; }
-.grid .tabs > div { align-self: center; }
-.tabs img { max-width: 640px; height: 23rem; margin-bottom: calc(-1 * var(--pad) - 1rem); object-fit: cover; object-position: top left; }   /* 1rem: the grey strip under the session stays out of sight */
-@media (min-width: 1000px) { .terminal img { flex: none; height: auto; margin-bottom: 0; border-radius: 12px; } }
-
 @media (max-width: 899px) {
   .steps { display: block; }
   .steps .card { display: block; }
@@ -156,8 +159,6 @@ footer a { padding-block: .25rem; color: inherit; }
 }
 @media (max-width: 639px) {
   .lede { font-size: 1.0625rem; line-height: 1.47; letter-spacing: -.37px; }
-  .files img, .terminal img, .tabs img { margin-top: 2rem; }
-  .files img { height: 19rem; }
   /* A whole window is too small to read here: show a part of it. */
   .recordings img { width: 36rem; max-width: none; }
   .hero .window { margin-right: calc(-1 * var(--edge)); border-radius: 12px 0 0 12px; }

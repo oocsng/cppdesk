@@ -10,7 +10,7 @@ node render.mjs           # draw the film: out/cppdesk.mp4 (about 15 minutes)
 node render.mjs 8.2 27.4  # draw only these moments, as pictures in out/
 ```
 
-The website shows a smaller copy. After a change, make it again:
+The website hosts a smaller copy, and the main README links to it. After a change, make it again:
 
 ```bash
 ffmpeg -i out/cppdesk.mp4 -c:v libx264 -preset veryslow -crf 24 -c:a aac -b:a 160k -movflags +faststart ../site/film.mp4
