@@ -104,7 +104,7 @@ section { padding-block: clamp(4rem, 9vw, 9rem); }
 
 /* Highlights */
 .slides { display: grid; gap: var(--gap); width: var(--w); margin: clamp(2.5rem, 5vw, 4.5rem) auto 0; }
-.slide { display: grid; gap: 2rem var(--gap); padding-bottom: 0; overflow: hidden; }
+.slide { display: grid; gap: 2rem var(--gap); padding-bottom: 0; }
 .slide h3 { font-size: var(--t40); line-height: 1.1; }
 .slide p { margin-top: .75rem; font-size: 1.3125rem; line-height: 1.38; letter-spacing: 0; }
 .slide img { width: 100%; height: 26rem; object-fit: cover; object-position: 0 0; border-radius: 12px 12px 0 0; }
@@ -116,7 +116,7 @@ section { padding-block: clamp(4rem, 9vw, 9rem); }
   .slide > div { align-self: center; padding-bottom: var(--pad); }
   .player > div { padding-bottom: 0; }
   .slide img { height: 100%; min-height: 0; }
-  .tabs img { width: calc(100% + var(--pad)); max-width: none; border-radius: 12px 0 0; }
+  .tabs img { width: calc(100% + var(--pad)); max-width: none; border-radius: 12px 0 28px; }   /* it ends in the slide's corner: clipping the slide is slow to draw */
   .player img { height: auto; }
 }
 .controls { display: none; }
@@ -128,6 +128,7 @@ section { padding-block: clamp(4rem, 9vw, 9rem); }
 
 /* Deskpal */
 .hero .window img, .deskpal .window img { object-position: 0 0; }
+.deskpal .answer { display: none; }
 .deskpal .window { width: min(var(--w), 1312px); margin: clamp(2rem, 4vw, 3.5rem) auto 0; }
 .points { display: grid; gap: 2rem clamp(2rem, 4vw, 4rem); margin-top: clamp(2.5rem, 5vw, 5rem); }
 .points h3 { font-size: 1.3125rem; line-height: 1.38; letter-spacing: 0; }
@@ -165,6 +166,9 @@ footer a { padding-block: .25rem; color: inherit; }
   /* A whole window is too small to read here: show a part of it. */
   .hero .window, .deskpal .window { aspect-ratio: .75; }
   .hero .window img, .deskpal .window img { width: 100%; height: 100%; object-fit: cover; }
+  /* ... and then the answer panel, the right 30 % of the same picture */
+  html:not(.live) .deskpal .answer { display: block; width: max(var(--w), 296px); aspect-ratio: .95; margin-top: 1.5rem; }
+  .deskpal .answer img { width: 333.4%; max-width: none; height: auto; margin-left: -233.4%; }
   .slide p { font-size: 1.0625rem; line-height: 1.47; letter-spacing: -.37px; }
   .slide img { height: 21rem; }
   .player img { height: auto; }
@@ -187,13 +191,17 @@ footer a { padding-block: .25rem; color: inherit; }
 .live .hero .window { top: 64px; transform-origin: 50% 0; will-change: transform; opacity: 0; transition: opacity 700ms cubic-bezier(.33, 1, .68, 1); }
 .live.drawn .hero .window { opacity: 1; }
 .live .copy { position: absolute; inset: clamp(5.5rem, 13svh, 8.5rem) 0 auto; will-change: transform, opacity; }
+.live .copy > * { animation: rise 700ms cubic-bezier(.33, 1, .68, 1) both; }
+.live .copy > :nth-child(2) { animation-delay: 80ms; }
+.live .copy > :nth-child(3) { animation-delay: 160ms; }
+.live .copy > :nth-child(4) { animation-delay: 240ms; }
+@keyframes rise { from { opacity: 0; transform: translateY(32px); } }
 .live .hero .window img, .live .scene .window img { width: 100%; height: 100%; object-fit: cover; }
 .live .scene .window { top: calc((100svh + 56px - var(--fw) / var(--ar)) / 2); }
-.live .scene .window img { transform-origin: var(--at); will-change: transform; }
-.live .scene { --at: 19% 40%; }
+.live .scene .window img { width: auto; max-width: none; aspect-ratio: 1.6; transform-origin: 0 0; will-change: transform; }
 @media (orientation: portrait) {   /* an upright screen gets an upright part of the window */
   .live .hero, .live .scene { --ar: .9; --fw: min(92vw, .9 * (100svh - 104px)); }
-  .live .scene { --at: 34% 40%; }
+  .live .scene { --hold: 340vh; }
 }
 
 .live .absent .stage { display: grid; align-content: center; }
@@ -230,6 +238,14 @@ footer a { padding-block: .25rem; color: inherit; }
 .auto .i-play, .gallery:not(.auto) .i-pause { display: none; }
 .i-play { fill: currentColor; }
 
+/* See warm() in main.js. */
+.warm { position: fixed; z-index: -1; top: 70px; left: 20px; width: 60px; height: 60px; opacity: .002; pointer-events: none; }
+.warm p { overflow: hidden; width: 50.5px; height: 50.5px; border-radius: 12px; transform: translate(.3px, .3px) scale(.97); will-change: transform; }
+.warm img { float: left; width: 14px; height: 35px; border-radius: 6px 6px 0 0; }
+.warm img:nth-child(2) { border-radius: 0; transform: translate(.3px, .4px); }
+.warm b, .warm i { position: absolute; width: 20px; height: 3px; background: var(--orange); transform: translate(.3px, .4px) scaleX(.53); will-change: transform; }
+.warm b { border-radius: 980px; }
+
 /* Entrances: once, when a thing comes into view. */
 .live [data-in] { opacity: 0; transform: translateY(32px); will-change: transform, opacity; }
 .live .gallery[data-in] { opacity: 1; }   /* it only rises: fading four large pictures is slow */
@@ -237,13 +253,17 @@ footer a { padding-block: .25rem; color: inherit; }
 
 .live .bar { position: fixed; inset: 0 0 auto; background: none; transition: transform 320ms cubic-bezier(.4, 0, .6, 1); }
 .live .bar .wrap { --pill: min(var(--w), 1000px); --in: calc((var(--w) - var(--pill)) / 2 + 18px); height: 48px; }
-.live .bar .wrap::before { content: ""; position: absolute; z-index: -1; inset: 0 calc((var(--w) - var(--pill)) / 2); border-radius: 980px; background: rgba(255, 255, 255, .72); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); opacity: .01; /* not 0: the first blur is slow, so it is drawn at load */ transition: opacity 320ms cubic-bezier(.4, 0, .6, 1); }
+.live .bar .wrap::before { content: ""; position: absolute; z-index: -1; inset: 0 calc((var(--w) - var(--pill)) / 2); border-radius: 980px; background: rgba(255, 255, 255, .72); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); opacity: .01; /* not 0: the first blur is slow, so it is drawn at load */ transition: opacity 320ms cubic-bezier(.4, 0, .6, 1), background-color 320ms cubic-bezier(.4, 0, .6, 1); }
 .live .brand, .live .bar nav, .live .pill { transition: transform 320ms cubic-bezier(.4, 0, .6, 1), background-color 320ms, color 320ms, border-color 320ms; }
 .live .float { transform: translateY(12px); }
 .live .float .wrap::before { opacity: 1; }
 .live .float .brand { transform: translateX(var(--in)); }
 .live .float nav, .live .float .pill { transform: translateX(calc(-1 * var(--in) + 8px)); }
 .live .float .pill { background: var(--orange); border-color: var(--orange); color: #fff; }
+.live .bar a { transition-property: transform, background-color, color, border-color; transition-duration: 320ms; transition-timing-function: cubic-bezier(.4, 0, .6, 1); }
+.live .bar.dark .wrap::before { background: rgba(58, 58, 60, .8); }   /* over Security; readable on white too, at the section's edges */
+.live .bar.dark a { color: #fff; }
+.live .bar.dark a:focus-visible { outline-color: #fff; }
 .live .float .pill:hover { background: var(--orange-text); border-color: var(--orange-text); }
 
 .live .btn, .live .round { transition: background-color 240ms, transform 240ms; }
@@ -253,7 +273,7 @@ footer a { padding-block: .25rem; color: inherit; }
   .live .hero, .live .scene { --ar: .66; --fw: min(92vw, .66 * (100svh - 104px)); }
   .live .connect { --fw: 92vw; --hold: 420vh; }
   .live .hero { --hold: 200vh; }
-  .live .absent, .live .scene { --hold: 220vh; }
+  .live .absent { --hold: 220vh; }
+  .live .scene { --hold: 320vh; }
   .live .slides { --s: 86vw; }
-  .live .scene { --at: 46% 40%; }
 }

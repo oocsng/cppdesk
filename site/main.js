@@ -87,12 +87,28 @@
       };
     },
     deskpal(el) {
-      const img = $("img", el);
-      return { measure() {}, draw(p) { const t = seg(p, .06, .8); put(img, img.offsetWidth * mix(W < H ? 0 : .26, 0, t), 0, mix(W < H ? 1.7 : 2.4, 1.0005, t)); } };
+      const win = $(".window", el), img = $("img", win); let close, whole, answer;
+      // Puts a point of the picture at a point of the window, but never lets the picture's edge in.
+      const view = (s, fx, fy, x, y) => {
+        const w = win.offsetWidth, h = win.offsetHeight, iw = img.offsetWidth * s, ih = img.offsetHeight * s;
+        return { s, x: Math.min(0, Math.max(w - iw, x * w - fx * iw)), y: Math.min(0, Math.max(h - ih, y * h - fy * ih)) };
+      };
+      return {
+        measure() {
+          const tall = W < H;
+          close = view(tall ? 1.7 : 2.4, .19, .4, .45, .4); whole = view(1.0005, .5, .5, .5, .5);
+          answer = tall && view(Math.min(1.4, win.offsetWidth / (.3 * img.offsetWidth)), 1, .05, 1, 0);   // the panel is the right 30 % of the picture
+        },
+        draw(p) {
+          const t = seg(p, .05, answer ? .42 : .8), u = answer ? seg(p, .56, .88) : 0, to = answer || whole;
+          const at = (k) => mix(mix(close[k], whole[k], t), to[k], u);
+          put(img, at("x"), at("y"), at("s"));
+        },
+      };
     },
   };
   const all = $$("[data-scene]").map((el) => ({ el, now: 0, seen: false, ...scenes[el.dataset.scene](el) }));
-  const bar = $(".bar");
+  const bar = $(".bar"), night = $("#security"); let dusk, dawn;
 
   // One loop, asleep while nothing moves. Scrolling is the browser's own; the scenes follow it a little softened.
   let frame = 0, last = 0;
@@ -106,6 +122,7 @@
       s.now = next; s.seen = seen;
     }
     bar.classList.toggle("float", y > all[0].height - H * 1.1);
+    bar.classList.toggle("dark", y + 36 > dusk && y + 36 < dawn);   // 36px: the middle of the floating bar
     frame = moving ? requestAnimationFrame(step) : 0; if (!frame) last = 0;
   };
   const wake = () => { if (!frame && root.classList.contains("live")) frame = requestAnimationFrame(step); };
@@ -113,6 +130,7 @@
     if (!root.classList.contains("live")) return;
     const stage = $(".stage"); W = root.clientWidth; H = stage.offsetHeight;
     for (const s of all) { s.top = s.el.getBoundingClientRect().top + scrollY; s.height = s.el.offsetHeight; s.measure(); s.seen = false; s.drawn = undefined; }
+    dusk = night.getBoundingClientRect().top + scrollY; dawn = dusk + night.offsetHeight;
     cancelAnimationFrame(frame); frame = 0; last = 0; step(performance.now()); root.classList.add("drawn");
   };
 
@@ -131,6 +149,16 @@
     }
   }, { rootMargin: "0px 0px -8% 0px" });
 
+  // A new kind of drawing makes the graphics card compile a shader, and the frame waits for it (30 to 130 ms on Windows).
+  // So the kinds this page uses are drawn once, tiny and unseen, right after loading. A WebP can arrive there as
+  // YUV or as RGB, a PNG is always RGB, and each needs its own shader.
+  const warm = async () => {
+    const box = document.createElement("div"); box.className = "warm"; box.ariaHidden = "true";
+    box.innerHTML = '<p><img src="img/terminal.webp" alt=""><img src="img/files.webp" alt=""><img src="assets/icon.png" alt="">o</p><b></b><i></i>';
+    await Promise.all([...box.querySelectorAll("img")].map((i) => i.decode())).catch(() => {});
+    document.body.append(box); setTimeout(() => box.remove(), 1000);
+  };
+
   const motion = matchMedia("(prefers-reduced-motion: no-preference) and (min-height: 540px)");
   const setup = () => {
     root.classList.toggle("live", motion.matches);
@@ -143,6 +171,7 @@
   addEventListener("pageshow", measure);
   new ResizeObserver(measure).observe(document.body);
   setup();
+  if (motion.matches) warm();
   $$("[data-scene], .gallery").forEach((e) => early.observe(e));
   $$("[data-in]").forEach((e) => enter.observe(e));
 
