@@ -9024,6 +9024,18 @@ void testX11ClipboardFiles() {
     ShellClipboard::clearClipboard();
     TEST_ASSERT(!requestClipboard(peer, pw, uriList).has_value());
 
+    // Text copied right after that stays, although the server's word that the files are gone may come after the copy
+    const Atom utf8 = XInternAtom(peer, "UTF8_STRING", False);
+    int lost = 0;
+    for (int i = 0; i < 50; ++i) {
+        const std::string text = "copy " + std::to_string(i);
+        TEST_ASSERT(ShellClipboard::setVirtualClipboardFiles(offered, [](uint32_t, uint64_t, uint32_t, std::vector<uint8_t>&) { return false; }));
+        ShellClipboard::clearClipboard();
+        TEST_ASSERT(ClipboardManager::setClipboardUtf8(text));
+        lost += requestClipboard(peer, pw, utf8) != text || ClipboardManager::getClipboardUtf8() != text;
+    }
+    TEST_ASSERT(lost == 0);
+
     XDestroyWindow(peer, pw);
     XCloseDisplay(peer);
     std::filesystem::remove_all(dir, ec);
