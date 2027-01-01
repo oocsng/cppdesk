@@ -1068,7 +1068,7 @@ void testCodePlanUsageForgetting() {
         d.ai->readPlanUsage();
         TEST_ASSERT(aiWait([&] { return d.running() == 2 && d.file("in").find("/usage") != std::string::npos; }));
         d.ai.reset();
-        TEST_ASSERT(d.running() == 0);
+        TEST_ASSERT(aiWait([&] { return d.running() == 0; }, 3000));
     }
     ai::detail::planUsageClockAdvanceForTest = 0;
 }

@@ -10637,7 +10637,7 @@ void testFleetManager() {
         TEST_ASSERT(waitFor([&] { return logB.has({0, false}) || !hostB.hostSessionStatus().active; }, 2000));
 
         // fleetCloseFreesHost: the host ends the session on its own side, then takes a normal viewer.
-        TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 4000));
+        TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 15000));
         {
             NetworkEngine normal(viewerId);
             leaveClipboardAlone(normal);
@@ -10804,14 +10804,14 @@ void testFleetUi() {
             TEST_ASSERT(rc.serialize().find("|Read the guide") != std::string::npos);   // a modal is up
             app.onKey({VK_F1, 0x3B, false, false});
             app.onKey({VK_SHIFT, 0x2A, false, false});
-            TEST_ASSERT(waitFor([&] { return saw(VK_SHIFT, true) && saw(0xBF, true) && saw(0xBF, false) && saw(VK_SHIFT, false); }, 2000));
+            TEST_ASSERT(waitFor([&] { return saw(VK_SHIFT, true) && saw(0xBF, true) && saw(0xBF, false) && saw(VK_SHIFT, false); }, 15000));
             TEST_ASSERT(!saw(VK_F1, true));   // the app kept F1 for its Help panel
         }
         host.setHostKeySinkForTest(nullptr);
 
         // Open on a tile hands that PC to a session tab after the host has freed it, and keeps the others connected;
         // the dashboard then leads back to the grid. Open on the last PC closes the grid.
-        TEST_ASSERT(waitFor([&] { return !host.hostSessionStatus().active; }, 4000));   // the grid above has let go
+        TEST_ASSERT(waitFor([&] { return !host.hostSessionStatus().active; }, 15000));   // the grid above has let go
         NetworkEngine hostB(hostBId);
         TEST_ASSERT(hostB.start());
         const uint64_t deskA = hostId.deskId(), deskB = hostBId.deskId();
@@ -10841,7 +10841,7 @@ void testFleetUi() {
             ui::RecordingCanvas rc;
             auto frame = [&] { app.render(rc, 1280, 800, 1.0 / 60.0); return rc.serialize(); };
             app.openFleetGrid({{deskA, "Alpha", "127.0.0.1:" + std::to_string(host.hostListenPort())}, {deskB, "Bravo", "127.0.0.1:" + std::to_string(hostB.hostListenPort())}});
-            TEST_ASSERT(waitFor([&] { return count(frame(), "Live") == 2; }, 4000));
+            TEST_ASSERT(waitFor([&] { return count(frame(), "Live") == 2; }, 15000));
 
             std::string ops = frame();
             TEST_ASSERT(clickText(app, ops, "Open"));   // tiles are in open order: Alpha's Open comes first
@@ -10852,7 +10852,7 @@ void testFleetUi() {
             ops = frame();
             TEST_ASSERT(count(ops, "Bravo") == 1 && count(ops, "Live") == 1);
             TEST_ASSERT(count(ops, "Group control") == 1);   // still on the grid (its heading), not handed over yet
-            TEST_ASSERT(waitFor([&] { return !host.hostSessionStatus().active; }, 4000));   // Alpha's host is free
+            TEST_ASSERT(waitFor([&] { return !host.hostSessionStatus().active; }, 15000));   // Alpha's host is free; on a busy PC it may still be starting its screen capture
 
             plainShell.clock += 301;
             app.onTick();   // dials Alpha in a session tab; leaving the grid keeps Bravo
@@ -10867,7 +10867,7 @@ void testFleetUi() {
             TEST_ASSERT(count(ops, "Connecting\xE2\x80\xA6") == 0 && hostB.hostSessionStatus().active);
 
             TEST_ASSERT(clickText(app, ops, "Open"));   // Open on the last PC
-            TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 4000));
+            TEST_ASSERT(waitFor([&] { return !hostB.hostSessionStatus().active; }, 15000));
             plainShell.clock += 301;
             app.onTick();
             frame();

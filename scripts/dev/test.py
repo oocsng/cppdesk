@@ -52,7 +52,7 @@ def folder_name(unit):
 def run(unit, keep=False):
     home = RUN / folder_name(unit)
     tmp = home / "tmp"
-    for d in (tmp, home / "AppData/Roaming", home / "AppData/Local", home / "Desktop"): d.mkdir(parents=True)
+    for d in (tmp, home / "AppData/Roaming", home / "AppData/Local", home / "Desktop"): d.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PATH": f"C:\\msys64\\ucrt64\\bin;{os.environ['PATH']}", "TEMP": windows_path(tmp), "TMP": windows_path(tmp),
            "USERPROFILE": windows_path(home), "APPDATA": windows_path(home / "AppData/Roaming"), "LOCALAPPDATA": windows_path(home / "AppData/Local")}
     if COVER: env["GCOV_PREFIX"] = windows_path(COVER / home.name)
@@ -98,6 +98,7 @@ def main(args):
     units.sort(key=lambda u: -times.get(u, 1e9))        # the longest first, the unknown before them
     clip = set(times.get("clipboard", []))
     shutil.rmtree(RUN, ignore_errors=True)
+    if RUN.exists(): sys.exit(f"{RUN} is in use: a program that a test started is still running, or a window shows that folder")
     RUN.mkdir(parents=True)
     not_run = [u for u in units if u.split("/")[0] == "testFps"] if screen_covered() else []
     for u in not_run:
