@@ -1,4 +1,4 @@
-/* Paper, ink and one orange wire: the look of the website. */
+/* Paper, ink and one orange wire. */
 @font-face { font-family: Young; src: url(fonts/young-serif-latin-400-normal.woff2); }
 @font-face { font-family: Inter; src: url(../assets/fonts/InterVariable.ttf); font-weight: 100 900; }
 :root { --paper: #EEE8DE; --paper2: #E4DCCD; --cream: #FBF8F2; --ink: #1B1714; --orange: #C4542E; --lit: #E8683A; }
