@@ -23,6 +23,7 @@
     <nav aria-label="Page">
       <a class="hide-sm" href="#connect">How it works</a>
       <a href="#features">Features</a>
+      <a class="hide-sm" href="#deskpal">Deskpal</a>
       <a href="#download">Download</a>
       <a class="hide-sm" href="https://github.com/oocsng/cppdesk">GitHub</a>
     </nav>
@@ -183,7 +184,7 @@
     </article>
     <article class="win f w4">
       <div class="win-bar"><h3 class="win-name">Move files</h3><span class="win-id">SHA-256</span></div>
-      <div class="win-body"><p>Drag and drop with progress for each file. Folders can mirror both ways in the background. Every file is checked with SHA-256.</p></div>
+      <div class="win-body"><p>Drag and drop with progress for each file. Folders can be pushed, pulled or merged, with a preview before anything changes. Every file is checked with SHA-256.</p></div>
     </article>
     <article class="win f w4">
       <div class="win-bar"><h3 class="win-name">Fix things</h3><span class="win-id">Terminal</span></div>
@@ -191,7 +192,7 @@
     </article>
     <article class="win f w6">
       <div class="win-bar"><h3 class="win-name">Record and rewind</h3><span class="win-id">Record</span></div>
-      <div class="win-body"><p>Record a session to an uncompressed AVI file with a built-in player (best for short clips), or scrub back through recent frames without dropping the connection.</p></div>
+      <div class="win-body"><p>Record a session to an AVI file and watch it in the built-in player, or scrub back through recent frames without dropping the connection.</p></div>
     </article>
     <article class="win f w6">
       <div class="win-bar"><h3 class="win-name">Talk and point</h3><span class="win-id">Voice</span></div>
@@ -209,7 +210,34 @@
   </div>
 </section>
 
-<!-- 6. Security -->
+<!-- 6. Deskpal -->
+<section class="section deskpal" id="deskpal" aria-labelledby="h-deskpal">
+  <div class="wrap">
+    <h2 id="h-deskpal">Stuck? Ask Deskpal.</h2>
+    <p class="section-lede">Deskpal is an optional AI chat panel inside CppDesk. Ask how something works, or what an error on the other screen means. It works with your own OpenAI or Claude API key. Without a key it stays off.</p>
+    <div class="win shot">
+      <div class="win-bar"><span class="win-name">Deskpal</span><span class="win-id">Optional</span></div>
+      <img src="assets/screenshot-deskpal.png" width="1280" height="800" loading="lazy" alt="Deskpal open beside the list of desks, asking: How can I help, Jane?">
+    </div>
+    <div class="deck">
+      <article class="win f w4">
+        <div class="win-bar"><h3 class="win-name">It sees the other screen</h3></div>
+        <div class="win-body"><p>In a session, a picture of that screen goes along with your question. Cross it off, or hide parts of it, before you send. You can add files and pictures too.</p></div>
+      </article>
+      <article class="win f w4">
+        <div class="win-bar"><h3 class="win-name">It points, you click</h3></div>
+        <div class="win-body"><p>Deskpal answers in words and can point at a place on the screen. Only you see the pointer. It cannot click, type or run anything.</p></div>
+      </article>
+      <article class="win f w4">
+        <div class="win-bar"><h3 class="win-name">Your key, your choice</h3></div>
+        <div class="win-body"><p>Questions go straight to OpenAI or Anthropic, and you pay them for what you use. We get nothing. <a href="https://github.com/oocsng/cppdesk/blob/main/docs/PRIVACY.md">What is sent, and for how long it is kept</a>.</p></div>
+      </article>
+    </div>
+    <p class="section-lede small">AI answers can be wrong, so check before you act. CppDesk is not made or approved by OpenAI or Anthropic.</p>
+  </div>
+</section>
+
+<!-- 7. Security -->
 <section class="section security" id="security" aria-labelledby="h-security">
   <div class="wrap">
     <h2 id="h-security">Locked down.</h2>
@@ -224,7 +252,7 @@
   </div>
 </section>
 
-<!-- 7. Download -->
+<!-- 8. Download -->
 <section class="section download" id="download" aria-labelledby="h-download">
   <div class="wrap">
     <h2 id="h-download">Get it.</h2>
