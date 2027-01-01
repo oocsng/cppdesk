@@ -52,10 +52,14 @@ bool codeRuns(long pid) {
     return runs;
 #else
     if (kill(static_cast<pid_t>(pid), 0) != 0) return false;
+#if defined(__linux__)
     std::ifstream in("/proc/" + std::to_string(pid) + "/stat");   // one that has ended may wait to be collected
     std::string id, name, state;
     in >> id >> name >> state;
     return !state.empty() && state != "Z" && state != "X";   // empty or X: collected since the line above
+#else
+    return true;
+#endif
 #endif
 }
 

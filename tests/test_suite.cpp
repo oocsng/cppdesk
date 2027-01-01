@@ -7697,7 +7697,7 @@ void testRelayDeskOwnership() {
         NetworkEngine engine(idMgr);
         TEST_ASSERT(engine.start());
         engine.setRelayAddressAndReconnect("127.0.0.1:" + std::to_string(port));
-        for (int i = 0; i < 80 && lookup(idMgr.deskId()).empty(); ++i) {
+        for (int i = 0; i < 80 && lookup(idMgr.deskId()) != idMgr.hostname(); ++i) {   // a busy PC can refuse one connection
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         TEST_ASSERT(lookup(idMgr.deskId()) == idMgr.hostname());
