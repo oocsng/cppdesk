@@ -6,7 +6,7 @@ test; only the lists of tests ("testFixesI() { testA(); testB(); }") get a switc
 
 If a rule here does not fit new code, the compiler or this script stops: what is not understood is kept in every part.
 """
-import re, zlib
+import hashlib, json, re, zlib
 from pathlib import Path
 
 MAIN_PARTS = 6
@@ -35,12 +35,16 @@ struct DevStep {
     size_t was = path.size();
     bool on;
     explicit DevStep(const char* name) { path += (was ? "/" : "") + std::string(name); on = wanted(path); }
-    ~DevStep() { path.resize(was); }
+    ~DevStep() { left(); path.resize(was); }
+    static void left();
     explicit operator bool() const { return on; }
 };
 """
 STEP_MAIN = """
 static std::vector<std::string> devPick;
+void DevStep::left() {   // in a run of everything: how many checks there were so far, to compare it with the runs side by side
+    if (devPick.empty()) std::cerr << "[COUNT] " << path << " " << g_passed << std::endl;
+}
 static std::set<std::string> devRan;
 bool DevStep::wanted(const std::string& p) {
     if (devPick.empty()) return true;
@@ -146,9 +150,16 @@ def generate(root, out_dir):
         lists[id(item)] = steps if simple and len(steps) > 1 else {}
         return lists[id(item)]
 
-    def units(path, name):
-        inner = [u for p in by_name[name] for label, callee, live in steps_of(p).values() if live for u in units(f"{path}/{label}", callee)]
-        return inner or [path]
+    def units(path, name, around=()):
+        """[(path, the names its code uses, the text of the lists it is in)]"""
+        inner = []
+        for p in by_name[name]:
+            steps = steps_of(p)
+            if not any(live for _, _, live in steps.values()): continue
+            frame = [t for k, (_, _, t) in enumerate(p.lines) if k and k not in steps]
+            for k, (label, callee, live) in steps.items():
+                if live: inner += units(f"{path}/{label}", callee, (*around, *frame, p.lines[k][2]))
+        return inner or [(path, {name}.union(*map(words, around)), around)]
 
     # What lies outside every unnamed namespace would be there once per part, so it becomes static
     inside = []                                        # the open namespaces: is it an unnamed one?
@@ -237,7 +248,19 @@ def generate(root, out_dir):
             text += STEP_MAIN.split("\n") + [f"void run_{g}();" for g in groups] + main_text
         files[out_name] = '#include "head.hpp"\n' + "\n".join(text) + "\n"
         wheres[out_name] = where
-    files["units.txt"] = "".join(u + "\n" for g in groups for u in units(g, g))
+    all_units = [u for g in groups for u in units(g, g)]
+    files["units.txt"] = "".join(path + "\n" for path, _, _ in all_units)
+
+    def digest(texts):
+        return hashlib.sha256("\n".join(texts).encode()).hexdigest()
+    def own(names, around):                                # None: it reads the source files itself
+        kept = closure(names)
+        used = [p for p in pieces if isinstance(p, Item) and id(p) in kept]
+        if any("CPPDESK_SOURCE_DIR" in p.words for p in used): return None
+        return digest([*around, *(t for p in used for _, _, t in p.lines)])
+    plain = [p[2] for p in pieces if not isinstance(p, Item) and p[2].strip() and not p[2].lstrip().startswith("//")]
+    hashes = {path: own(names, around) for path, names, around in all_units}
+    files["units.json"] = json.dumps({"": digest([head_text, *plain, *(t for t in main_text if "run_test" not in t)]), **hashes}, indent=0)
 
     for old in out_dir.glob("part_*.cpp"):
         if old.name not in files: old.unlink()

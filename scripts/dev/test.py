@@ -1,5 +1,6 @@
 """Runs the tests of the program that build.py made, many at once: python scripts/dev/test.py [group or group/test ...]
-(default: all). P=<n>: how many at once. --keep: keep the folders of the runs.
+(default: all). affected: only what the changes since the last map can touch, see affected.py. P=<n>: how many at once.
+--keep: keep the folders of the runs.
 
 Every test runs in a process of its own with a folder of its own for its temporary files and for what CppDesk keeps for the user
 (Windows builds the paths of AppData and the desktop from USERPROFILE), so none sees another's files or the user's.
@@ -9,6 +10,8 @@ While a Windows dialog darkens the screen the testFps tests cannot run: they are
 import contextlib, ctypes, json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import affected
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build" / "dev"
@@ -16,11 +19,12 @@ RUN = OUT / "run"
 TIMES = OUT / "times.json"
 EXE = Path(os.environ.get("EXE", OUT / "DevSuite.exe"))
 LIMIT = 900   # seconds for one test
+COVER = None  # affected.py: where each run notes the functions it ran
 
 
 LANES = {"testFps": threading.Lock()}   # groups whose tests take turns: they look at one place of the screen
 # Tests that hold a real time against a limit, which a full CPU can break: when all others are done, few at a time
-QUIET = {"testDeskpalFiles/testDeskpalSafety/testSafetyJpegScans", "testFixesK/testRecorderStopsQuicklyK", "testTour/testTourKeepsGlideHome", "testGlideHome",
+QUIET = {"testDeskpalFiles/testDeskpalSafety/testSafetyJpegScans", "testFixesK/testRecorderStopsQuicklyK", "testTour/testTourKeepsGlideHome", "testGlideHome", "testFixesH/fixH_PressDuringRevoke",
          "testAskAiClaudeCode/testCodeFaults", "testAskAiClaudeCode/testCodeEnds", "testAskAiClaudeCode/testCodePlanUsageTiming"}
 
 
@@ -41,12 +45,17 @@ def cpu_seconds(process):
     return (t[2].value + t[3].value) / 1e7
 
 
+def folder_name(unit):
+    return unit.replace("/", "-").replace("#", "-")
+
+
 def run(unit, keep=False):
-    home = RUN / unit.replace("/", "-").replace("#", "-")
+    home = RUN / folder_name(unit)
     tmp = home / "tmp"
     for d in (tmp, home / "AppData/Roaming", home / "AppData/Local", home / "Desktop"): d.mkdir(parents=True)
     env = {**os.environ, "PATH": f"C:\\msys64\\ucrt64\\bin;{os.environ['PATH']}", "TEMP": windows_path(tmp), "TMP": windows_path(tmp),
            "USERPROFILE": windows_path(home), "APPDATA": windows_path(home / "AppData/Roaming"), "LOCALAPPDATA": windows_path(home / "AppData/Local")}
+    if COVER: env["GCOV_PREFIX"] = windows_path(COVER / home.name)
     log = RUN / (home.name + ".log")
     lane = LANES.get(unit.split("/")[0]) or contextlib.nullcontext()
     with lane, open(log, "wb") as f:
@@ -78,6 +87,10 @@ def main(args):
     keep = "--keep" in args
     args = [a for a in args if a != "--keep"]
     every = (OUT / "parts/units.txt").read_text().split()
+    if args == ["affected"]:
+        args, why = affected.pick(every, json.loads((OUT / "parts/units.json").read_text()))
+        print(f"{len(args)} of {len(every)} tests; {why}")
+        if not args: return 0
     units = [u for u in every if not args or any(u == a or u.startswith(a + "/") for a in args)]
     wrong = [a for a in args if not any(u == a or u.startswith(a + "/") for u in every)]
     if wrong or not units: sys.exit(f"no such test: {' '.join(wrong)}")
@@ -124,8 +137,8 @@ def main(args):
 
 
 def run_alone(unit):
-    shutil.rmtree(RUN / unit.replace("/", "-").replace("#", "-"), ignore_errors=True)
-    log = RUN / (unit.replace("/", "-").replace("#", "-") + ".log")
+    shutil.rmtree(RUN / folder_name(unit), ignore_errors=True)
+    log = RUN / (folder_name(unit) + ".log")
     log.replace(log.with_suffix(".first.log"))
     return run(unit)
 

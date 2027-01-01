@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import suite
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "build" / "dev"
+OUT = Path(os.environ.get("DEV_OUT", ROOT / "build" / "dev"))
 BIN = Path("C:/msys64/ucrt64/bin")
 FLAGS = os.environ.get("DBG", "-O1")
 ENV = {**os.environ, "PATH": f"{BIN}{os.pathsep}{os.environ['PATH']}"}
