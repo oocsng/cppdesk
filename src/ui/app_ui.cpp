@@ -8901,7 +8901,7 @@ void AppUi::onMouseWheel(int delta) {
                 if (chatScrollOffset_ < 0) chatScrollOffset_ = 0;
                 shell_->invalidate();
             } else if (drawerTab_ == DrawerTab::RemoteTerminal) {
-                terminalScrollOffset_ += (delta > 0 ? -1.0f : 1.0f);
+                terminalScrollOffset_ += (delta > 0 ? 1.0f : -1.0f);
                 if (terminalScrollOffset_ < 0.0f) terminalScrollOffset_ = 0.0f;
                 shell_->invalidate();
             } else if (drawerTab_ == DrawerTab::Diagnostics) {

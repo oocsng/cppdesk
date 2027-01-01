@@ -432,14 +432,16 @@ void testQolTerminalWrapScrolls() {
     };
     TEST_ASSERT(rows.size() > 10 && rows.back().empty() && joined(rows).ends_with("-end39"));   // the newest is in view
     const auto newest = rows;
-    rows = wheel(-120.0f);   // one row at a time
+    rows = wheel(120.0f);   // up to older output, one row at a time
     TEST_ASSERT(rows.size() == newest.size() && std::equal(rows.begin() + 1, rows.end(), newest.begin()));
-    for (int i = 0; i < 400; ++i) rows = wheel(-120.0f);
-    TEST_ASSERT(rows.front().starts_with("> line0-") && rows.size() == newest.size());   // the first row of the oldest, and no further
-    rows = wheel(120.0f);
-    TEST_ASSERT(!rows.front().starts_with("> line0-"));
     for (int i = 0; i < 400; ++i) rows = wheel(120.0f);
+    TEST_ASSERT(rows.front().starts_with("> line0-") && rows.size() == newest.size());   // the first row of the oldest, and no further
+    rows = wheel(-120.0f);
+    TEST_ASSERT(!rows.front().starts_with("> line0-"));
+    for (int i = 0; i < 400; ++i) rows = wheel(-120.0f);
     TEST_ASSERT(rows == newest);
+    b.net->sendTerminalCommand("later");   // back at the newest row, the view follows new output
+    TEST_ASSERT(joined(terminalRows(b.frame(), b.rc)).ends_with("> later"));
 }
 
 // As much output as is kept, in the longest lines: a frame measures next to nothing, at the newest line and at the oldest
@@ -461,7 +463,7 @@ void testQolTerminalWrapIsCheap() {
     TEST_ASSERT(field.has_value());
     if (!field) return;
     for (const int notches : { 0, 60000 }) {
-        for (int i = 0; i < notches; ++i) b.app->onWheel(0.0f, -120.0f, field->centerX(), field->top - 60.0f);
+        for (int i = 0; i < notches; ++i) b.app->onWheel(0.0f, 120.0f, field->centerX(), field->top - 60.0f);
         counts.measured = 0;
         b.app->render(counts, b.w, b.h, 1.0 / 60.0);
         TEST_ASSERT(counts.measured < 100);
