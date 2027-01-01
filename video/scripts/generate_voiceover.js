@@ -5,29 +5,33 @@ const path = require("path");
 const clips = [
   {
     filename: "voice_scene1.mp3",
-    text: "CppDesk. Standalone remote desktop for Windows. Zero setup. Just connect.",
+    text: "CppDesk. Remote desktop for Windows and Linux. Just connect.",
   },
   {
     filename: "voice_scene2.mp3",
-    text: "Connect in three seconds. Enter a nine-digit ID, and you're in.",
+    text: "Enter the nine-digit ID and the code, and you're in.",
   },
   {
     filename: "voice_scene3.mp3",
-    text: "Fluid sixty frames per second control. Smooth, responsive, multi-monitor freedom.",
+    text: "Up to sixty frames per second. Smooth and responsive, on every monitor.",
   },
   {
     filename: "voice_scene4.mp3",
-    text: "Drag and drop file sharing, remote terminal, screen privacy, and live voice chat.",
+    text: "Send files, open a terminal, hide the screen, and talk while you work.",
   },
   {
     filename: "voice_scene5.mp3",
-    text: "You're always in full control. Fast, secure, and open source. Get CppDesk today.",
+    text: "Stuck? Ask Deskpal. It sees the screen, and points the way.",
+  },
+  {
+    filename: "voice_scene6.mp3",
+    text: "You are always in control. Free and open source. Get CppDesk today.",
   },
 ];
 
 async function generateAll() {
   const tts = new MsEdgeTTS();
-  // Using en-US-AvaNeural with subtle pitch reduction and calm pacing for a sultry, warm, intimate tone
+  // Using en-US-AvaNeural with subtle pitch reduction for a warm tone, at a pace that fits the scenes
   await tts.setMetadata("en-US-AvaNeural", OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
   const outDir = path.join(__dirname, "..", "public", "audio");
@@ -41,7 +45,7 @@ async function generateAll() {
     await new Promise((resolve, reject) => {
       const { audioStream } = tts.toStream(clip.text, {
         pitch: "-4Hz",
-        rate: "-3%",
+        rate: "+4%",
       });
       const out = fs.createWriteStream(targetPath);
       audioStream.pipe(out);

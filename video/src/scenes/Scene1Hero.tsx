@@ -134,7 +134,7 @@ export const Scene1Hero: React.FC = () => {
               textTransform: "uppercase",
             }}
           >
-            Standalone Windows Remote Desktop
+            Portable Remote Desktop for Windows and Linux
           </span>
         </div>
 
@@ -215,9 +215,9 @@ export const Scene1Hero: React.FC = () => {
               transform: `translateY(${interpolate(subtitleProgress, [0, 1], [20, 0], { extrapolateRight: "clamp" })}px)`,
             }}
           >
-            Instant remote access to any PC, anywhere.
+            Connects the computers on your network directly.
             <br />
-            No installation required. Just download and connect.
+            No installer, no server, no account.
           </p>
 
           {/* 3 User-Centric Value Cards */}
@@ -230,7 +230,7 @@ export const Scene1Hero: React.FC = () => {
             }}
           >
             {[
-              { label: "Zero Setup (Single 6 MB File)", Icon: ZapIcon },
+              { label: "Zero Setup (One Portable File)", Icon: ZapIcon },
               { label: "Fluid Real-Time Screen Control", Icon: MonitorIcon },
               { label: "Private & Fully Encrypted", Icon: LockIcon },
             ].map((pill, idx) => (

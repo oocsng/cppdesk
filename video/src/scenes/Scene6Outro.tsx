@@ -18,7 +18,7 @@ import {
   DownloadIcon,
 } from "../Icons";
 
-export const Scene5Outro: React.FC = () => {
+export const Scene6Outro: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -332,7 +332,7 @@ export const Scene5Outro: React.FC = () => {
               textAlign: "center",
             }}
           >
-            Single portable file. Zero installation. Fast, secure Windows control.
+            One portable file for Windows and Linux. Free and open source.
           </p>
 
           {/* Download CTA Button */}
@@ -357,7 +357,7 @@ export const Scene5Outro: React.FC = () => {
 
           {/* Badges Bar */}
           <div style={{ display: "flex", gap: 16 }}>
-            {["Windows 10 / 11", "Free & Open Source", "No Setup Required"].map(
+            {["Windows 10 / 11", "Linux", "Apache 2.0", "No Installer"].map(
               (badge, idx) => (
                 <div
                   key={idx}

@@ -360,7 +360,7 @@ export const Scene4PowerTools: React.FC = () => {
               </span>
             </div>
             <p style={{ margin: 0, fontSize: 14, color: THEME.textSecondary, lineHeight: 1.5 }}>
-              Black out the physical monitor to protect sensitive work, lock local input, or restart and reconnect seamlessly.
+              On Windows, black out the other monitor while you work, lock its input, or restart it and reconnect.
             </p>
           </div>
 

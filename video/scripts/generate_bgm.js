@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const sampleRate = 44100;
-const durationSeconds = 30;
+const durationSeconds = 35.75;   // as long as the video
 const totalSamples = sampleRate * durationSeconds;
 const numChannels = 2;
 const bytesPerSample = 2; // 16-bit
@@ -24,7 +24,8 @@ buffer.writeUInt16LE(bytesPerSample * 8, 34); // BitsPerSample
 buffer.write("data", 36);
 buffer.writeUInt32LE(totalSamples * numChannels * bytesPerSample, 40);
 
-// Chord progression: 4 chords of 7.5 seconds each
+// Chord progression: 4 chords of the same length
+const chordSeconds = durationSeconds / 4;
 const chords = [
   // Fmaj9: F2, C3, A3, C4, E4, G4
   [87.31, 130.81, 220.00, 261.63, 329.63, 392.00],
@@ -52,17 +53,17 @@ for (let i = 0; i < totalSamples; i++) {
   let masterEnv = 1;
   if (t < 1.5) {
     masterEnv = t / 1.5;
-  } else if (t > 27.0) {
-    masterEnv = Math.max(0, (30.0 - t) / 3.0);
+  } else if (t > durationSeconds - 3) {
+    masterEnv = Math.max(0, (durationSeconds - t) / 3.0);
   }
 
   // Chord index
-  const chordIdx = Math.min(3, Math.floor(t / 7.5));
+  const chordIdx = Math.min(3, Math.floor(t / chordSeconds));
   const chordNotes = chords[chordIdx];
-  const tChord = t % 7.5;
+  const tChord = t % chordSeconds;
 
   // Chord envelope: gentle swell
-  const chordEnv = Math.sin((tChord / 7.5) * Math.PI) * 0.4 + 0.6;
+  const chordEnv = Math.sin((tChord / chordSeconds) * Math.PI) * 0.4 + 0.6;
 
   // Synthesize chord pad
   let padLeft = 0;

@@ -5,16 +5,17 @@ import { Scene1Hero } from "./scenes/Scene1Hero";
 import { Scene2Connect } from "./scenes/Scene2Connect";
 import { Scene3Performance } from "./scenes/Scene3Performance";
 import { Scene4PowerTools } from "./scenes/Scene4PowerTools";
-import { Scene5Outro } from "./scenes/Scene5Outro";
+import { Scene5Deskpal } from "./scenes/Scene5Deskpal";
+import { Scene6Outro } from "./scenes/Scene6Outro";
 
 export const RemotionRoot: React.FC = () => {
   return (
     <>
-      {/* Main 30-Second 60 FPS Showcase Video */}
+      {/* Main 36-Second 60 FPS Showcase Video */}
       <Composition
         id="CppDeskShowcase"
         component={MainVideo}
-        durationInFrames={1800}
+        durationInFrames={2145}
         fps={60}
         width={1920}
         height={1080}
@@ -55,8 +56,16 @@ export const RemotionRoot: React.FC = () => {
           height={1080}
         />
         <Composition
-          id="Scene5-Outro"
-          component={Scene5Outro}
+          id="Scene5-Deskpal"
+          component={Scene5Deskpal}
+          durationInFrames={375}
+          fps={60}
+          width={1920}
+          height={1080}
+        />
+        <Composition
+          id="Scene6-Outro"
+          component={Scene6Outro}
           durationInFrames={420}
           fps={60}
           width={1920}

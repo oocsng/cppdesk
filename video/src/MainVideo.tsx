@@ -7,12 +7,13 @@ import { Scene1Hero } from "./scenes/Scene1Hero";
 import { Scene2Connect } from "./scenes/Scene2Connect";
 import { Scene3Performance } from "./scenes/Scene3Performance";
 import { Scene4PowerTools } from "./scenes/Scene4PowerTools";
-import { Scene5Outro } from "./scenes/Scene5Outro";
+import { Scene5Deskpal } from "./scenes/Scene5Deskpal";
+import { Scene6Outro } from "./scenes/Scene6Outro";
 
 export const MainVideo: React.FC = () => {
   const { fps } = useVideoConfig();
 
-  // Total duration: 375 + 375 + 375 + 375 + 420 - (4 * 30) = 1800 frames (30.00 seconds at 60 FPS)
+  // Total duration: 5 * 375 + 420 - (5 * 30) = 2145 frames (35.75 seconds at 60 FPS)
   return (
     <>
       {/* Background ambient music track */}
@@ -20,28 +21,33 @@ export const MainVideo: React.FC = () => {
 
       {/* Voiceover Tracks (Strictly timed after transitions have settled, zero overlap) */}
       {/* Voiceover 1 (Scene 1: 0 - 375) */}
-      <Sequence from={20} durationInFrames={310}>
+      <Sequence from={20} durationInFrames={335}>
         <Audio src={staticFile("audio/voice_scene1.mp3")} volume={1.0} />
       </Sequence>
 
       {/* Voiceover 2 (Scene 2: 375 - 720, starts after Transition 1 finishes) */}
-      <Sequence from={385} durationInFrames={200}>
+      <Sequence from={385} durationInFrames={335}>
         <Audio src={staticFile("audio/voice_scene2.mp3")} volume={1.0} />
       </Sequence>
 
       {/* Voiceover 3 (Scene 3: 720 - 1065, starts after Transition 2 finishes) */}
-      <Sequence from={730} durationInFrames={235}>
+      <Sequence from={730} durationInFrames={335}>
         <Audio src={staticFile("audio/voice_scene3.mp3")} volume={1.0} />
       </Sequence>
 
       {/* Voiceover 4 (Scene 4: 1065 - 1410, starts after Transition 3 finishes) */}
-      <Sequence from={1075} durationInFrames={245}>
+      <Sequence from={1075} durationInFrames={335}>
         <Audio src={staticFile("audio/voice_scene4.mp3")} volume={1.0} />
       </Sequence>
 
-      {/* Voiceover 5 (Scene 5: 1410 - 1800, starts after Transition 4 finishes) */}
-      <Sequence from={1425} durationInFrames={255}>
+      {/* Voiceover 5 (Scene 5: 1410 - 1755, starts after Transition 4 finishes) */}
+      <Sequence from={1420} durationInFrames={335}>
         <Audio src={staticFile("audio/voice_scene5.mp3")} volume={1.0} />
+      </Sequence>
+
+      {/* Voiceover 6 (Scene 6: 1755 - 2145, starts after Transition 5 finishes) */}
+      <Sequence from={1770} durationInFrames={335}>
+        <Audio src={staticFile("audio/voice_scene6.mp3")} volume={1.0} />
       </Sequence>
 
       <TransitionSeries>
@@ -55,7 +61,7 @@ export const MainVideo: React.FC = () => {
         timing={linearTiming({ durationInFrames: 30, easing: Easing.inOut(Easing.quad) })}
       />
 
-      {/* Scene 2: 3-Second Pairing & Direct Link (~6s - ~12.2s) */}
+      {/* Scene 2: Pairing & Direct Link (~6s - ~12.2s) */}
       <TransitionSeries.Sequence durationInFrames={375} premountFor={fps}>
         <Scene2Connect />
       </TransitionSeries.Sequence>
@@ -85,9 +91,19 @@ export const MainVideo: React.FC = () => {
         timing={linearTiming({ durationInFrames: 30, easing: Easing.inOut(Easing.quad) })}
       />
 
-      {/* Scene 5: Security Permissions & Outro CTA (~24s - 30.0s) */}
+      {/* Scene 5: Deskpal (~23s - ~29.2s) */}
+      <TransitionSeries.Sequence durationInFrames={375} premountFor={fps}>
+        <Scene5Deskpal />
+      </TransitionSeries.Sequence>
+
+      <TransitionSeries.Transition
+        presentation={fade()}
+        timing={linearTiming({ durationInFrames: 30, easing: Easing.inOut(Easing.quad) })}
+      />
+
+      {/* Scene 6: Security Permissions & Outro CTA (~29s - 35.75s) */}
       <TransitionSeries.Sequence durationInFrames={420} premountFor={fps}>
-        <Scene5Outro />
+        <Scene6Outro />
       </TransitionSeries.Sequence>
     </TransitionSeries>
     </>

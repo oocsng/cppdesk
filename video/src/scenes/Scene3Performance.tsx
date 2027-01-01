@@ -101,7 +101,7 @@ export const Scene3Performance: React.FC = () => {
             color: THEME.textPrimary,
           }}
         >
-          Feels Like You're Sitting Right in Front of It.
+          Almost Like Sitting in Front of It.
         </h2>
       </div>
 
@@ -250,11 +250,11 @@ export const Scene3Performance: React.FC = () => {
             }}
           >
             <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8, color: "#FFF" }}>
-              Work Anywhere Without Boundaries
+              Your Other Computer, on This Screen
             </div>
             <div style={{ fontSize: 14, color: "#CCC", lineHeight: 1.5 }}>
               Responsive keyboard input, smooth pointer movements, and crisp multi-monitor switching.
-              Enjoy lag-free remote computing from home, the office, or on the go.
+              Up to 60 frames per second on your own network.
             </div>
           </div>
 
@@ -307,7 +307,7 @@ export const Scene3Performance: React.FC = () => {
       >
         {[
           { Icon: MonitorIcon, title: "Multi-Monitor Switching", desc: "Toggle between displays with 1 click" },
-          { Icon: ZapIcon, title: "Instant Response", desc: "No noticeable delay while typing or clicking" },
+          { Icon: ZapIcon, title: "Instant Response", desc: "Made for fast local networks" },
           { Icon: VolumeIcon, title: "Full Audio Streaming", desc: "Hear system sounds and voice communication" },
         ].map((feat, idx) => (
           <div

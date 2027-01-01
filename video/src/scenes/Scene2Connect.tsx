@@ -100,7 +100,7 @@ export const Scene2Connect: React.FC = () => {
             textTransform: "uppercase",
           }}
         >
-          Fast & Intuitive Pairing
+          Simple to Connect
         </span>
         <h2
           style={{
@@ -111,7 +111,7 @@ export const Scene2Connect: React.FC = () => {
             color: THEME.textPrimary,
           }}
         >
-          Connect to Any Computer in 3 Seconds.
+          Enter the ID. Enter the Code. Connect.
         </h2>
       </div>
 
@@ -188,7 +188,7 @@ export const Scene2Connect: React.FC = () => {
                 color: THEME.textPrimary,
               }}
             >
-              8K9M-2X4L
+              k7m2qpx4
             </span>
           </div>
         </div>
@@ -317,7 +317,7 @@ export const Scene2Connect: React.FC = () => {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <CheckIcon size={14} color={THEME.success} strokeWidth={2.5} />
           <span style={{ fontSize: 15, fontWeight: 600, color: THEME.textSecondary }}>
-            Works Through Firewalls & NAT
+            No Server, No Account
           </span>
         </div>
       </div>
