@@ -543,6 +543,7 @@ private:
     void setOwnPicture(const std::string& path);    // picks, normalises and stores the own picture, then tells peers
     std::string ownAvatarName() const;              // the username, else the computer name
     void drawFileTransferDrawer(const UiRect& bounds, float slideProgress);
+    std::vector<std::string_view> wrapTerminalLine(std::string_view line, float room);
     void drawFileManagerDrawer(const UiRect& contentRect);
     void drawSyncDrawer(const UiRect& contentRect);
     void drawIncomingApprovalModal(float width, float height, float modalProgress);
@@ -900,7 +901,9 @@ private:
 
     // Remote Terminal UI state (v2.1.0)
     std::string             terminalInputText_;
-    float                   terminalScrollOffset_ = 0.0f;
+    float                   terminalScrollOffset_ = 0.0f;   // in rows, from the newest
+    float                   terminalCharW_ = 0.0f;
+    std::unordered_map<uint32_t, float> terminalWideW_;      // widths of the characters that are not plain ASCII, by their bytes
 
     // Remote Hardware Diagnostics & Process Telemetry UI state (Feature 1)
     float                   diagnosticsScrollOffset_ = 0.0f;

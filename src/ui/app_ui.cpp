@@ -4289,6 +4289,47 @@ void AppUi::drawSettingsView(const UiRect& bounds, float alpha) {
     });
 }
 
+// The line cut into rows no wider than the room: after a space if the row has one behind a word, else between two characters.
+// Spaces at the end of a row may reach past it. Widths are kept, as measuring is slow.
+std::vector<std::string_view> AppUi::wrapTerminalLine(std::string_view line, float room) {
+    std::vector<std::string_view> rows;
+    size_t start = 0, cut = 0;   // cut: where the row can end after a space; 0 = nowhere
+    float w = 0.0f, wCut = 0.0f;
+    bool word = false;
+    for (size_t i = 0; i < line.size();) {
+        const auto lead = static_cast<unsigned char>(line[i]);
+        size_t n = 1;
+        float cw = terminalCharW_;
+        if (lead < 0x20 || lead > 0x7E) {   // not plain ASCII: of any width
+            uint32_t key = lead;
+            for (; n < 4 && i + n < line.size() && (static_cast<unsigned char>(line[i + n]) & 0xC0) == 0x80; ++n)
+                key = key << 8 | static_cast<unsigned char>(line[i + n]);
+            const auto [it, isNew] = terminalWideW_.try_emplace(key, 0.0f);
+            if (isNew) it->second = canvas_->measureTextWidth(line.substr(i, n), ui::FontRole::Mono);
+            cw = it->second;
+        }
+        if (lead != ' ' && w + cw > room && i > start) {
+            const size_t end = cut ? cut : i;
+            rows.push_back(line.substr(start, end - start));
+            w -= cut ? wCut : w;
+            start = end;
+            cut = 0;
+            word = start < i;
+            continue;   // the same character again, in the new row
+        }
+        w += cw;
+        i += n;
+        if (lead != ' ') {
+            word = word || i > n || lead != '>';   // the mark of a command stays with it
+        } else if (word) {
+            cut = i;
+            wCut = w;
+        }
+    }
+    rows.push_back(line.substr(start));
+    return rows;
+}
+
 void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
     float slideOffsetX = (bounds.width() + 24.0f) * (1.0f - slideProgress);
     UiRect r = bounds.offset(slideOffsetX, 0.0f);
@@ -4636,20 +4677,29 @@ void AppUi::drawFileTransferDrawer(const UiRect& bounds, float slideProgress) {
         } else {
             float lineH = 18.0f;
             int maxVisible = std::max(1, static_cast<int>((termBox.height() - 16.0f) / lineH));
-            int totalLines = static_cast<int>(lines.size());
-            int maxOffset = std::max(0, totalLines - maxVisible);
+            const float charW = canvas_->measureTextWidth("0", ui::FontRole::Mono);
+            if (charW != terminalCharW_) {
+                terminalCharW_ = charW;
+                terminalWideW_.clear();
+            }
+            // The rows from the newest back, only as far as the view reaches: (line, its words)
+            const size_t reach = static_cast<size_t>(maxVisible) + static_cast<size_t>(terminalScrollOffset_);
+            std::vector<std::pair<size_t, std::string_view>> rows;
+            for (size_t i = lines.size(); i-- > 0 && rows.size() < reach;) {
+                const auto wrapped = wrapTerminalLine(lines[i], termBox.width() - 20.0f);
+                for (auto row = wrapped.rbegin(); row != wrapped.rend(); ++row) rows.emplace_back(i, *row);
+            }
+            int maxOffset = std::max(0, static_cast<int>(rows.size()) - maxVisible);
             terminalScrollOffset_ = std::clamp(terminalScrollOffset_, 0.0f, static_cast<float>(maxOffset));
-            int scroll = static_cast<int>(terminalScrollOffset_);
-            size_t startIdx = static_cast<size_t>(std::max(0, totalLines - maxVisible - scroll));
-            size_t endIdx = std::min(lines.size(), startIdx + static_cast<size_t>(maxVisible));
+            const size_t scroll = static_cast<size_t>(terminalScrollOffset_);
             float ly = termBox.top + 8.0f;
 
-            for (size_t i = startIdx; i < endIdx; ++i) {
+            for (size_t n = std::min(rows.size(), scroll + static_cast<size_t>(maxVisible)); n-- > scroll;) {
                 UiRect lr = { termBox.left + 10.0f, ly, termBox.right - 10.0f, ly + lineH };
-                ui::Color lineCol = (lines[i].rfind("> ", 0) == 0)
+                ui::Color lineCol = (lines[rows[n].first].rfind("> ", 0) == 0)
                     ? COL_PRIMARY_ACCENT
                     : rgba(229, 229, 234, 0.95f);
-                drawText(lines[i], lr, ui::FontRole::Mono, lineCol, ui::HAlign::Leading);
+                drawText(std::string(rows[n].second), lr, ui::FontRole::Mono, lineCol, ui::HAlign::Leading);
                 ly += lineH;
             }
         }
@@ -8851,7 +8901,7 @@ void AppUi::onMouseWheel(int delta) {
                 if (chatScrollOffset_ < 0) chatScrollOffset_ = 0;
                 shell_->invalidate();
             } else if (drawerTab_ == DrawerTab::RemoteTerminal) {
-                terminalScrollOffset_ += (delta > 0 ? -1.0f : 1.0f);
+                terminalScrollOffset_ += (delta > 0 ? 1.0f : -1.0f);
                 if (terminalScrollOffset_ < 0.0f) terminalScrollOffset_ = 0.0f;
                 shell_->invalidate();
             } else if (drawerTab_ == DrawerTab::Diagnostics) {

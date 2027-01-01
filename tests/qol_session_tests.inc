@@ -360,6 +360,118 @@ void testQolTerminalHistoryEnds() {
     TEST_ASSERT(b.app->terminalTextForTest().empty());
 }
 
+// The rows of the terminal as drawn: the words of each, which must fit the room it has
+std::vector<std::string> terminalRows(const std::string& ops, ui::Canvas& measure) {
+    std::vector<std::string> rows;
+    std::istringstream in(ops);
+    for (std::string line; std::getline(in, line);) {
+        ui::Rect r{};
+        if (line.find(" Mono LC ") == std::string::npos ||
+            std::sscanf(line.c_str(), "drawText %f %f %f %f", &r.left, &r.top, &r.right, &r.bottom) != 4) continue;
+        rows.push_back(line.substr(line.find('|') + 1));
+        const std::string words = rows.back().substr(0, rows.back().find_last_not_of(' ') + 1);
+        TEST_ASSERT(measure.measureTextWidth(words, ui::FontRole::Mono) <= r.width());
+    }
+    return rows;
+}
+
+std::string joined(const std::vector<std::string>& rows) {
+    std::string all;
+    for (const auto& r : rows) all += r;
+    return all;
+}
+
+void testQolTerminalWraps() {
+    UiBench b(5523, "session_tabs_3");
+    openTerminal(b);
+    const std::string address = "   IPv4 Address. . . . . . . . . . . : 192.168.100.200";
+    b.net->sendTerminalCommand(address);
+    auto rows = terminalRows(b.settle(), b.rc);
+    TEST_ASSERT(joined(rows) == "> " + address);
+    TEST_ASSERT(std::find(rows.begin(), rows.end(), "192.168.100.200") != rows.end());   // whole, on a row of its own
+
+    // No spaces: cut where the row is full, never inside a character, also when the letters are wider
+    std::string word;
+    for (int i = 0; i < 120; ++i) word += i % 3 ? "x" : "\xE6\x97\xA5";
+    b.net->clearTerminalScrollback();
+    b.net->sendTerminalCommand(word);
+    struct Wider : ui::RecordingCanvas {
+        float measureTextWidth(std::string_view t, ui::FontRole f) override {
+            float w = 0.0f;
+            for (unsigned char c : t) w += c < 0x80 ? 9.0f : c >= 0xC0 ? 17.0f : 0.0f;
+            return f == ui::FontRole::Mono ? w : ui::RecordingCanvas::measureTextWidth(t, f);
+        }
+    } wide;
+    const auto narrow = terminalRows(b.settle(), b.rc);
+    b.app->render(wide, b.w, b.h, 1.0 / 60.0);
+    rows = terminalRows(wide.serialize(), wide);
+    TEST_ASSERT(rows.size() > narrow.size() && narrow.size() > 2);
+    for (const auto& all : { narrow, rows }) {
+        TEST_ASSERT(joined(all) == "> " + word);
+        for (const auto& r : all) TEST_ASSERT(r.empty() || (static_cast<unsigned char>(r[0]) & 0xC0) != 0x80);
+    }
+
+    // A wider drawer needs fewer rows
+    b.w = 640.0f;
+    const size_t small = terminalRows(b.settle(), b.rc).size();
+    b.w = 1280.0f;
+    TEST_ASSERT(small >= narrow.size());
+}
+
+void testQolTerminalWrapScrolls() {
+    UiBench b(5524, "session_tabs_3");
+    openTerminal(b);
+    for (int i = 0; i < 40; ++i) b.net->sendTerminalCommand("line" + std::to_string(i) + "-" + std::string(200, 'x') + "-end" + std::to_string(i));
+    auto rows = terminalRows(b.settle(), b.rc);
+    auto wheel = [&](float dy) {
+        const auto field = b.app->regionRect("field_term_input");
+        TEST_ASSERT(field.has_value());
+        if (field) b.app->onWheel(0.0f, dy, field->centerX(), field->top - 60.0f);
+        b.frame();
+        return terminalRows(b.frame(), b.rc);
+    };
+    TEST_ASSERT(rows.size() > 10 && rows.back().empty() && joined(rows).ends_with("-end39"));   // the newest is in view
+    const auto newest = rows;
+    rows = wheel(120.0f);   // up to older output, one row at a time
+    TEST_ASSERT(rows.size() == newest.size() && std::equal(rows.begin() + 1, rows.end(), newest.begin()));
+    for (int i = 0; i < 400; ++i) rows = wheel(120.0f);
+    TEST_ASSERT(rows.front().starts_with("> line0-") && rows.size() == newest.size());   // the first row of the oldest, and no further
+    rows = wheel(-120.0f);
+    TEST_ASSERT(!rows.front().starts_with("> line0-"));
+    for (int i = 0; i < 400; ++i) rows = wheel(-120.0f);
+    TEST_ASSERT(rows == newest);
+    b.net->sendTerminalCommand("later");   // back at the newest row, the view follows new output
+    TEST_ASSERT(joined(terminalRows(b.frame(), b.rc)).ends_with("> later"));
+}
+
+// As much output as is kept, in the longest lines: a frame measures next to nothing, at the newest line and at the oldest
+void testQolTerminalWrapIsCheap() {
+    UiBench b(5525, "session_tabs_3");
+    openTerminal(b);
+    std::string line;
+    while (line.size() < 4000) line += "0123456789 \xE6\x97\xA5 ";
+    for (int i = 0; i < 500; ++i) b.net->sendTerminalCommand(line);
+    struct Counts : ui::RecordingCanvas {
+        size_t measured = 0;
+        float measureTextWidth(std::string_view t, ui::FontRole f) override {
+            if (f == ui::FontRole::Mono) measured += t.size();
+            return ui::RecordingCanvas::measureTextWidth(t, f);
+        }
+    } counts;
+    for (int i = 0; i < 90; ++i) b.app->render(counts, b.w, b.h, 1.0 / 60.0);
+    const auto field = b.app->regionRect("field_term_input");
+    TEST_ASSERT(field.has_value());
+    if (!field) return;
+    for (const int notches : { 0, 60000 }) {
+        for (int i = 0; i < notches; ++i) b.app->onWheel(0.0f, 120.0f, field->centerX(), field->top - 60.0f);
+        counts.measured = 0;
+        b.app->render(counts, b.w, b.h, 1.0 / 60.0);
+        TEST_ASSERT(counts.measured < 100);
+        const auto rows = terminalRows(counts.serialize(), b.rc);
+        TEST_ASSERT(rows.size() > 10 && rows.size() < 60);
+    }
+}
+
 void testQolCopyMessage() {
     const QolClipboard clipboard;   // the copy below leaves the real clipboard alone
     QolSession s(5511, 5512);
@@ -383,5 +495,8 @@ void testQolSession() {
     testQolMiddleClickClosesTab();
     testQolTerminalHistory();
     testQolTerminalHistoryEnds();
+    testQolTerminalWraps();
+    testQolTerminalWrapScrolls();
+    testQolTerminalWrapIsCheap();
     testQolCopyMessage();
 }
