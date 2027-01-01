@@ -14,7 +14,9 @@
 <meta property="og:url" content="https://oocsng.github.io/cppdesk/">
 <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
-<script src="main.js" defer></script>
+<!-- "live" turns the held scenes on. Without JS or with reduced motion the page is a plain one. -->
+<script>if (matchMedia("(prefers-reduced-motion: no-preference) and (min-height: 540px)").matches) document.documentElement.classList.add("live")</script>
+<script src="main.js" defer onerror="document.documentElement.classList.remove('live')"></script>
 </head>
 <body>
 
@@ -34,159 +36,205 @@
 
 <main>
 
-<section class="hero" id="top" aria-labelledby="h-top">
-  <div class="wrap">
-    <h1 id="h-top">Two machines.<br>Nothing between.</h1>
-    <p class="sub">CppDesk connects computers on your network directly.</p>
-    <p class="actions">
-      <a class="btn" href="https://github.com/oocsng/cppdesk/releases/latest/download/CppDesk.exe" data-primary><span data-primary-label>Download for Windows</span></a>
-      <a class="more" href="#connect">See how it works</a>
-    </p>
-    <p class="small">Also for <a href="https://github.com/oocsng/cppdesk/releases/latest/download/CppDesk-x86_64.AppImage">Linux (AppImage)</a> and <a href="https://github.com/oocsng/cppdesk/releases/latest" class="keep">Ubuntu / Debian</a>. <a href="#macos">macOS: not yet</a>. <span class="keep">Free, Apache 2.0.</span></p>
-    <div class="window"><img src="img/home.webp" width="1920" height="1200" fetchpriority="high" alt="CppDesk home screen: a list of saved desks, with this desk's ID and code at the bottom left"></div>
+<section class="hero" id="top" data-scene="hero" aria-labelledby="h-top">
+  <div class="stage">
+    <div class="copy wrap">
+      <h1 id="h-top">Two machines.<br>Nothing between.</h1>
+      <p class="sub">CppDesk connects computers on your network directly.</p>
+      <p class="actions">
+        <a class="btn" href="https://github.com/oocsng/cppdesk/releases/latest/download/CppDesk.exe" data-primary><span data-primary-label>Download for Windows</span></a>
+        <a class="more" href="#connect">See how it works</a>
+      </p>
+      <p class="small">Also for <a href="https://github.com/oocsng/cppdesk/releases/latest/download/CppDesk-x86_64.AppImage">Linux (AppImage)</a> and <a href="https://github.com/oocsng/cppdesk/releases/latest" class="keep">Ubuntu / Debian</a>. <a href="#macos">macOS: not yet</a>. <span class="keep">Free, Apache 2.0.</span></p>
+    </div>
+    <div class="window"><img src="img/home.webp" srcset="img/home-s.webp 1280w, img/home.webp 2560w" sizes="(max-width: 639px) 100vw, 94vw" width="2560" height="1600" fetchpriority="high" decoding="async" alt="CppDesk home screen: a list of saved desks, with this desk's ID and code at the bottom left"></div>
   </div>
 </section>
 
-<section class="absent" id="absent" aria-labelledby="h-absent">
-  <h2 id="h-absent" class="wrap"><span>No server.</span> <span>No account.</span> <span>No installer.</span></h2>
+<section class="absent" id="absent" data-scene="absent" aria-labelledby="h-absent">
+  <div class="stage">
+    <h2 id="h-absent" class="wrap"><span>No server.</span> <span>No account.</span> <span>No installer.</span></h2>
+  </div>
 </section>
 
-<section class="connect" id="connect" aria-labelledby="h-connect">
-  <div class="wrap">
-    <h2 id="h-connect">Connect in two steps.</h2>
+<section class="connect" id="connect" data-scene="connect" aria-labelledby="h-connect">
+  <div class="stage wrap">
+    <div class="head">
+      <p class="eyebrow">How it works</p>
+      <h2 id="h-connect">Connect in two steps.</h2>
+    </div>
     <ol class="steps">
-      <li class="card">
-        <p><strong>1.</strong> On the machine you want to control, note its 9-digit ID and <span class="keep">one-time</span> password.</p>
-        <div class="machine">
-          <h3>Office <span>Host</span></h3>
-          <p class="label">Your desk ID</p>
-          <p class="id">555 000 401</p>
-          <p class="label">One-time password</p>
-          <p class="id">p4x7mk2q</p>
-          <p class="ready">Ready for connections</p>
+      <li>
+        <p class="step"><strong>1.</strong> On the machine you want to control, note its <strong><span class="keep">9-digit</span> ID</strong> and <strong><span class="keep">one-time</span> password</strong>.</p>
+        <div class="machine office">
+          <img src="img/remote.webp" srcset="img/remote-s.webp 1280w, img/remote.webp 2560w" sizes="(max-width: 639px) 94vw, 62vw" width="2560" height="1600" loading="lazy" decoding="async" alt="">
+          <div class="sheet">
+            <h3>Office <span>Host</span></h3>
+            <p class="label">Your desk ID</p>
+            <p class="id">555 000 401</p>
+            <p class="label">One-time password</p>
+            <p class="id">p4x7mk2q</p>
+            <p class="ready">Ready for connections</p>
+          </div>
         </div>
       </li>
-      <li class="card">
-        <p><strong>2.</strong> On the other machine, enter the ID and password and press Connect. Leave the password blank to ask the person at the host to approve on screen.</p>
-        <div class="cord" aria-hidden="true"></div>
-        <div class="machine">
-          <h3>Studio PC <span>Viewer</span></h3>
-          <p class="label">Connect to a desk</p>
-          <p class="id typed" role="img" aria-label="555 000 401"><span class="dg" style="--i:0">5</span><span class="dg" style="--i:1">5</span><span class="dg" style="--i:2">5</span> <span class="dg" style="--i:3">0</span><span class="dg" style="--i:4">0</span><span class="dg" style="--i:5">0</span> <span class="dg" style="--i:6">4</span><span class="dg" style="--i:7">0</span><span class="dg" style="--i:8">1</span></p>
-          <img class="session" src="img/session.webp" width="1280" height="800" loading="lazy" alt="A session in CppDesk: the other computer's screen fills the window under one thin bar">
+      <li>
+        <p class="step"><strong>2.</strong> On the other machine, <strong>enter the ID and password and press Connect.</strong> Leave the password blank to ask the person at the host to approve on screen.</p>
+        <div class="cord" aria-hidden="true"><i></i><b></b></div>
+        <div class="machine studio">
+          <div class="sheet">
+            <h3>Studio PC <span>Viewer</span></h3>
+            <p class="label">Connect to a desk</p>
+            <p class="id field typed" role="img" aria-label="555 000 401"><span class="dg">5</span><span class="dg">5</span><span class="dg">5</span> <span class="dg">0</span><span class="dg">0</span><span class="dg">0</span> <span class="dg">4</span><span class="dg">0</span><span class="dg">1</span></p>
+            <p class="label">Password</p>
+            <p class="id field secret" role="img" aria-label="p4x7mk2q, hidden as dots"><span>••••••••</span></p>
+          </div>
         </div>
       </li>
     </ol>
+    <p class="step result">You see the other screen and control it, <strong>directly, over your own network.</strong></p>
+    <div class="machine session"><img src="img/session.webp" srcset="img/session-s.webp 1280w, img/session.webp 2560w" sizes="(max-width: 639px) 120vw, 94vw" width="2560" height="1600" loading="lazy" decoding="async" alt="A session in CppDesk: Office's screen fills the window under one thin bar"></div>
   </div>
 </section>
 
 <section class="features" id="features" aria-labelledby="h-features">
-  <div class="wrap">
-    <h2 id="h-features">One file does the whole job.</h2>
-    <p class="lede">Everything below ships in the same portable app, on the host and on the viewer.</p>
-    <div class="grid">
-      <article class="card half">
-        <h3>Move files</h3>
-        <p>Drag and drop with progress for each file. Folders can be pushed, pulled or merged, with a preview before anything changes. Every file is checked with <span class="keep">SHA-256</span>.</p>
-        <img class="panel" src="img/files.webp" width="573" height="1076" loading="lazy" alt="The Files panel, with a place to drop files">
+  <div class="wrap head">
+    <p class="eyebrow" data-in>Features</p>
+    <h2 id="h-features" data-in>One file does the whole job.</h2>
+    <p class="lede" data-in>Everything below ships in <strong>the same portable app</strong>, on the host and on the viewer.</p>
+  </div>
+  <div class="gallery" role="group" aria-label="Highlights" data-in>
+    <div class="slides" tabindex="0" role="group" aria-label="Four features, scroll sideways">
+      <article class="card slide files">
+        <div>
+          <h3>Move files</h3>
+          <p>Drag and drop with progress for each file. <strong>Folders can be pushed, pulled or merged</strong>, with a preview before anything changes. Every file is checked with <span class="keep">SHA-256</span>.</p>
+        </div>
+        <img src="img/files.webp" width="766" height="1436" loading="lazy" decoding="async" alt="The Files panel open in CppDesk">
       </article>
-      <article class="card half">
-        <h3>Fix things</h3>
-        <p>Remote command prompt, PowerShell or bash, and a task manager that can end processes. The command palette is under More &gt; Commands.</p>
-        <img class="panel" src="img/terminal.webp" width="573" height="1076" loading="lazy" alt="The Terminal panel, with ready-made commands above the output">
+      <article class="card slide tabs">
+        <div>
+          <h3>Every machine in a tab</h3>
+          <p><strong>Control several machines at once.</strong> Each tab shows a live ping and an unread chat count. An address book with quick tags keeps the list tidy.</p>
+        </div>
+        <img src="img/tabs.webp" srcset="img/tabs-s.webp 1280w, img/tabs.webp 2560w" sizes="(max-width: 899px) 120vw, 1000px" width="2560" height="1600" loading="lazy" decoding="async" alt="Sessions open in tabs at the top of the CppDesk window">
       </article>
-      <article class="card recordings">
+      <article class="card slide terminal">
+        <div>
+          <h3>Fix things</h3>
+          <p><strong>Remote command prompt, PowerShell or bash</strong>, and a task manager that can end processes. The command palette is under More &gt; Commands.</p>
+        </div>
+        <img src="img/terminal.webp" width="766" height="1436" loading="lazy" decoding="async" alt="The Terminal panel open in CppDesk">
+      </article>
+      <article class="card slide player">
         <div>
           <h3>Record and rewind</h3>
-          <p>Record a session to an AVI file and watch it in the built-in player, or scrub back through recent frames without dropping the connection.</p>
+          <p><strong>Record a session to an AVI file</strong> and watch it in the built-in player, or scrub back through recent frames without dropping the connection.</p>
         </div>
-        <img src="img/recordings.webp" width="1272" height="331" loading="lazy" alt="The controls of the recordings player: timeline, play, speed, snapshot and save clip">
-      </article>
-      <article class="card text">
-        <h3>Every machine in a tab</h3>
-        <p>Control several machines at once. Each tab shows a live ping and an unread chat count. An address book with quick tags keeps the list tidy.</p>
-      </article>
-      <article class="card text">
-        <h3>Talk and point</h3>
-        <p>Voice chat, shared clipboard, a shared scratchpad, and pens and pointers to draw on the remote screen.</p>
-      </article>
-      <article class="card text">
-        <div class="rates">
-          <h3>Pick the quality</h3>
-          <p role="img" aria-label="15, 30, 45 or 60 frames per second"><span>15</span><span>30</span><span>45</span><span>60</span></p>
-        </div>
-        <p>Four presets in frames per second, plus multi-monitor selection and automatic resolution matching.</p>
-      </article>
-      <article class="card text">
-        <h3>Forward ports</h3>
-        <p>One-click presets for RDP, SSH, VNC and the web, plus diagnostics for the connection.</p>
+        <img src="img/player.webp" srcset="img/player-s.webp 848w, img/player.webp 1696w" sizes="(max-width: 899px) 80vw, 660px" width="1696" height="1256" loading="lazy" decoding="async" alt="The recordings player in CppDesk">
       </article>
     </div>
+    <div class="controls">
+      <div class="dots">
+        <button type="button" aria-label="Move files"><span></span></button>
+        <button type="button" aria-label="Every machine in a tab"><span></span></button>
+        <button type="button" aria-label="Fix things"><span></span></button>
+        <button type="button" aria-label="Record and rewind"><span></span></button>
+      </div>
+      <button type="button" class="round play" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-pause" d="M8 6v12M16 6v12"/><path class="i-play" d="M8 5.5v13l11-6.5z"/></svg></button>
+      <button type="button" class="round prev" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg></button>
+      <button type="button" class="round next" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg></button>
+    </div>
+  </div>
+  <div class="wrap grid">
+    <article class="card third" data-in>
+      <h3>Talk and point</h3>
+      <p>Voice chat, shared clipboard, a shared scratchpad, and pens and pointers to draw on the remote screen.</p>
+    </article>
+    <article class="card third" data-in>
+      <h3>Pick the quality</h3>
+      <p>Four presets in frames per second, 15, 30, 45 or 60, plus multi-monitor selection and automatic resolution matching.</p>
+    </article>
+    <article class="card third" data-in>
+      <h3>Forward ports</h3>
+      <p>One-click presets for RDP, SSH, VNC and the web, plus diagnostics for the connection.</p>
+    </article>
   </div>
 </section>
 
 <section class="deskpal" id="deskpal" aria-labelledby="h-deskpal">
+  <div class="wrap head">
+    <p class="eyebrow" data-in>Deskpal</p>
+    <h2 id="h-deskpal" data-in>Stuck? Ask Deskpal.</h2>
+    <p class="lede" data-in>Deskpal is <strong>an optional AI chat panel</strong> inside CppDesk. Ask how something works, or <strong>what an error on the other screen means</strong>. It works with your ChatGPT plan, with Claude Code on your PC, or with your own OpenAI or Claude API key. Until you connect one it stays off.</p>
+  </div>
+  <div class="scene" data-scene="deskpal">
+    <div class="stage"><div class="window"><img src="img/deskpal.webp" srcset="img/deskpal-s.webp 1280w, img/deskpal.webp 2560w" sizes="(max-width: 639px) 200vw, 180vw" width="2560" height="1600" loading="lazy" decoding="async" alt="Deskpal beside a session: it answers a question about the other screen and points at Start the service"></div></div>
+  </div>
   <div class="wrap">
-    <h2 id="h-deskpal">Stuck? Ask Deskpal.</h2>
-    <p class="lede">Deskpal is an optional AI chat panel inside CppDesk. Ask how something works, or what an error on the other screen means. It works with your ChatGPT plan, with Claude Code on your PC, or with your own OpenAI or Claude API key. Until you connect one it stays off.</p>
-    <div class="window"><img src="img/deskpal.webp" width="1920" height="1200" loading="lazy" alt="Deskpal open beside the list of desks, asking: How can I help, Jane?"></div>
     <div class="points">
-      <div>
+      <div data-in>
         <h3>It sees the other screen</h3>
         <p>In a session, a picture of that screen goes along with your question. Cross it off, or hide parts of it, before you send. You can add files and pictures too.</p>
       </div>
-      <div>
+      <div data-in>
         <h3>It points, you click</h3>
         <p>Deskpal answers in words and can point at a place on the screen. Only you see the pointer. It cannot click, type or run anything.</p>
       </div>
-      <div>
+      <div data-in>
         <h3>Your key, your choice</h3>
-        <p>Questions go straight to OpenAI or Anthropic, and you pay them for what you use. We get nothing. <a href="https://github.com/oocsng/cppdesk/blob/main/docs/PRIVACY.md">What is sent, and for how long it is kept</a>.</p>
+        <p>Questions go straight to OpenAI or Anthropic. They count against your plan, or you pay for what your key uses. We get nothing. <a href="https://github.com/oocsng/cppdesk/blob/main/docs/PRIVACY.md">What is sent, and for how long it is kept</a>.</p>
       </div>
     </div>
-    <p class="small">AI answers can be wrong, so check before you act. CppDesk is not made or approved by OpenAI or Anthropic.</p>
+    <p class="small" data-in>AI answers can be wrong, so check before you act. Tried with real answers through Claude Code; API keys and the ChatGPT sign-in have only been tested with stand-ins so far. CppDesk is not made or approved by OpenAI or Anthropic.</p>
   </div>
 </section>
 
 <section class="security" id="security" aria-labelledby="h-security">
   <div class="wrap">
-    <h2 id="h-security">Locked down.</h2>
-    <p class="lede">Every session is encrypted end to end.</p>
+    <div class="head">
+      <p class="eyebrow" data-in>Security</p>
+      <h2 id="h-security" data-in>Locked down.</h2>
+      <p class="lede" data-in>Every session is <strong>encrypted end to end</strong>.</p>
+    </div>
     <dl>
-      <div><dt>Keys are exchanged with</dt><dd>ECDH on <span class="keep">NIST P-256</span></dd></div>
-      <div><dt>The session is encrypted with</dt><dd><span class="keep">AES-256-GCM</span></dd></div>
+      <div data-in><dt>Keys are exchanged with</dt><dd>ECDH on <span class="keep">NIST P-256</span></dd></div>
+      <div data-in><dt>The session is encrypted with</dt><dd><span class="keep">AES-256-GCM</span></dd></div>
     </dl>
     <ul>
-      <li>Optional TOTP two-factor (RFC 6238) with QR setup</li>
-      <li>Brute-force rate limiting</li>
-      <li>On Windows hosts, a curtain mode that blanks the host screen</li>
-      <li>On Windows hosts, privacy zones that hide parts of the host screen</li>
+      <li data-in>Optional TOTP two-factor (RFC 6238) with QR setup</li>
+      <li data-in>Brute-force rate limiting</li>
+      <li data-in>On Windows hosts, a curtain mode that blanks the host screen</li>
+      <li data-in>On Windows hosts, privacy zones that hide parts of the host screen</li>
     </ul>
   </div>
 </section>
 
 <section class="download" id="download" aria-labelledby="h-download">
   <div class="wrap">
-    <h2 id="h-download">Get CppDesk.</h2>
-    <p class="lede">Free and open source under the Apache 2.0 licence. Each download is the latest release on GitHub.</p>
+    <div class="head">
+      <p class="eyebrow" data-in>Download</p>
+      <h2 id="h-download" data-in>Get CppDesk.</h2>
+      <p class="lede" data-in><strong>Free and open source</strong> under the Apache 2.0 licence. Each download is the latest release on GitHub.</p>
+    </div>
     <div class="grid">
-      <article class="card third">
+      <article class="card third" data-in>
         <h3>Windows</h3>
-        <p>Portable. Double-click <code>CppDesk.exe</code>. No installer and no registry changes. Windows 10 or 11, 64-bit.</p>
+        <p>Portable. Double-click <code>CppDesk.exe</code>. No installer, no registry clutter. Windows 10 or 11, 64-bit.</p>
         <p class="actions"><a class="btn" href="https://github.com/oocsng/cppdesk/releases/latest/download/CppDesk.exe">Download .exe</a></p>
       </article>
-      <article class="card third">
+      <article class="card third" data-in>
         <h3>Linux, any distro</h3>
         <p>The AppImage runs on an X11 desktop. Allow it to run once (<code>chmod +x</code>), then double-click. Wayland screen sharing is experimental.</p>
         <p class="actions"><a class="more" href="https://github.com/oocsng/cppdesk/releases/latest/download/CppDesk-x86_64.AppImage">Download AppImage</a></p>
       </article>
-      <article class="card third">
+      <article class="card third" data-in>
         <h3>Ubuntu / Debian</h3>
         <p>Install the <code>.deb</code> from the release page. CppDesk then appears in the app menu.</p>
         <p class="actions"><a class="more" href="https://github.com/oocsng/cppdesk/releases/latest">Open latest release</a></p>
       </article>
     </div>
-    <div class="notes">
+    <div class="notes" data-in>
       <p id="macos"><strong>macOS: no download yet.</strong> The Mac build is tested in CI but has not been run on a real Mac. You can <a href="https://github.com/oocsng/cppdesk#building-from-source">build it from source</a>.</p>
       <p><strong>Relay: optional.</strong> A self-hosted relay can connect machines across networks. You do not need it on one LAN.</p>
     </div>
