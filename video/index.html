@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>CppDesk film</title>
+<link rel="stylesheet" href="film.css">
+<div id="stage">
+  <div id="paperA" class="bg"></div>
+
+  <!-- The two machines and the wire, one long world under one camera -->
+  <div id="world">
+    <h1 class="say" id="here" style="left:-640px;top:-760px">You are here.</h1>
+    <h1 class="say" id="there" style="left:9360px;top:-760px">Your work is there.</h1>
+    <h1 class="say route" style="left:2300px">No server.</h1>
+    <h1 class="say route" style="left:4800px">No account.</h1>
+    <h1 class="say route" style="left:7500px">No installer.</h1>
+    <svg id="wire" width="9400" height="1400" viewBox="0 -700 9400 1400"><path class="w0"/><path class="w1"/></svg>
+    <div id="plug"><i></i><i></i></div>
+    <div id="home" class="window">
+      <div class="side">
+        <div class="pal"><svg viewBox="0 0 24 24"><use href="#ptr"/></svg>Deskpal</div>
+        <small>Desks</small><b class="on">All<u>3</u></b><b>Favorites<u>1</u></b><b>Nearby</b><b>Work<u>1</u></b><b>Servers<u>1</u></b>
+        <small>Tools</small><b>Files</b><b>Recordings</b><b>Group control</b>
+        <div class="me"><em>This desk is ready</em><strong>482 910 375</strong><span>Code k7m2qpx4</span></div>
+      </div>
+      <div class="main">
+        <h2>Desks</h2>
+        <div class="field"><span id="digits"></span><i id="caret"></i><span id="hint">Desk ID or name</span></div>
+        <div class="go" id="go">Connect</div>
+        <div class="row r0"><i style="background:#5F574F">O</i><b>Office</b><span>555 000 401 · OFFICE-PC</span></div>
+        <div class="row r1"><i style="background:#A0522D">B</i><b>build-01</b><span>555 000 402</span></div>
+        <div class="row r2"><i style="background:#2D6E5E">M</i><b>Mum's laptop</b><span>555 000 403 · mums-laptop</span></div>
+      </div>
+    </div>
+    <div id="far" class="window">
+      <div class="wall"></div>
+      <div class="doc d1"><h3>Plan</h3><p></p><p></p><p></p><p></p></div>
+      <div class="doc d2"><div class="bars"><i></i><i></i><i></i><i></i><i></i></div></div>
+      <div class="task"><i></i><i></i><i></i><i></i></div>
+      <div id="sleep"></div>
+    </div>
+    <svg class="hand" id="handA" viewBox="0 0 24 24"><use href="#hand"/></svg>
+  </div>
+  <div id="dot"></div>
+  <h1 class="big" id="onewire">One wire.</h1>
+  <h1 class="big" id="type">Type its number.</h1>
+
+  <!-- Connected -->
+  <div id="flood" class="bg"></div>
+  <h1 class="big" id="in">You’re in.</h1>
+
+  <!-- Six things in six beats -->
+  <div id="feat">
+    <div class="bg f0"></div><div class="bg f1"></div><div class="bg f2"></div><div class="bg f3"></div><div class="bg f4"></div><div class="bg f5"></div>
+    <svg id="fwire" width="1920" height="1080"><path/></svg>
+    <div class="slot"><h1>Every screen.</h1></div><div class="slot"><h1>Every file.</h1></div><div class="slot"><h1>A terminal.</h1></div>
+    <div class="slot"><h1>Your voice.</h1></div><div class="slot"><h1>A pen.</h1></div><div class="slot"><h1>A curtain.</h1></div>
+    <div id="obj">
+      <div class="mon m1"><div class="wall"><div class="mini" style="left:12%;top:18%;width:56%;height:58%;background:#1B1714"></div><div class="mini" style="left:48%;top:36%;width:38%;height:46%;background:#C4542E"></div></div></div><div class="mon m2"><div class="wall"><div class="mini" style="left:14%;top:16%;width:34%;height:64%"></div><div class="mini" style="left:56%;top:26%;width:32%;height:44%;background:#2D6E5E"></div></div></div>
+      <div class="sheet"></div><div class="sheet"></div><div class="sheet"></div><div class="sheet"></div><div class="sheet"></div><div class="sheet"></div>
+      <div id="tab"></div>
+      <div id="core">
+        <div class="wall"><div class="mini" style="left:9%;top:13%;width:42%;height:66%"></div><div class="mini" style="left:46%;top:30%;width:44%;height:54%;padding:24px 28px 0"><div class="bars"><i></i><i></i><i></i><i></i><i></i></div></div></div>
+        <pre id="term"></pre>
+        <div id="board"><div class="bars"><i></i><i></i><i></i><i></i><i></i></div></div>
+        <div id="curtain"></div>
+      </div>
+      <div id="bars"></div>
+      <svg id="ink" viewBox="0 0 900 560"><path d="M470 300C455 190 560 92 690 110C810 128 850 250 800 350C745 455 560 470 490 385C455 340 455 290 478 250"/><path d="M215 130C300 105 385 130 448 205M448 205L440 138M448 205L384 190"/></svg>
+      <svg id="pen" viewBox="0 0 24 24"><path d="M2 22L4.5 14.5L17 2L22 7L9.5 19.5Z"/></svg>
+    </div>
+    <svg class="hand" id="handF" viewBox="0 0 24 24"><use href="#hand"/></svg>
+    <div id="drop" class="bg"></div>
+    <p id="winonly">The other monitor goes black. On Windows.</p>
+  </div>
+
+  <!-- Deskpal -->
+  <div id="pal">
+    <div id="light" class="bg"></div>
+    <h1 class="big" id="stuck">Stuck?</h1>
+    <h1 class="big" id="ask">Ask Deskpal.</h1>
+    <h1 class="big" id="points">It points.</h1><h1 class="big" id="click">You click.</h1>
+    <div id="sess">
+      <div id="frame" class="window">
+        <div id="desk"><div class="bar"><b>Office</b><span>60 FPS</span><em><svg viewBox="0 0 24 24"><use href="#ptr"/></svg>Deskpal</em><u>End</u></div><div class="wall"></div></div>
+        <div id="panel">
+          <div class="maker">ChatGPT</div>
+          <div class="q" id="q"><small>Office's screen</small><span>What does this mean?</span></div>
+          <div id="ans"></div>
+          <div id="link"><svg viewBox="0 0 24 24"><use href="#ptr"/></svg>Start the service</div>
+          <div id="warn">AI answers can be wrong. Check before you act.</div>
+          <div class="box"><div id="chip"><i class="wall"><s></s></i>Office's screen</div><span id="typed"></span><i id="caret2"></i><div id="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11L12 5L18 11"/></svg></div></div>
+        </div>
+      </div>
+      <div id="sheets"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div id="dlg" class="window"><div class="ask"><h3>The printer does not respond</h3><p>The Print Spooler service is not running.</p><div class="ok" id="ok">Start the service</div><div class="no">Close</div></div>
+        <div class="done"><svg viewBox="0 0 24 24"><path d="M4 12.5L10 18.5L20 6.5"/></svg><h3>Printing</h3></div></div>
+      <div id="shot" class="wall"><s></s></div>
+      <div id="ring"></div>
+      <svg id="trail" width="1700" height="900"><path/></svg>
+      <div id="guide"><svg viewBox="0 0 24 24"><use href="#ptr"/></svg><span>Deskpal</span></div>
+      <svg class="hand" id="handP" viewBox="0 0 24 24"><use href="#hand"/></svg>
+    </div>
+    <p id="own">Optional. It uses your own OpenAI or Claude API key.</p>
+  </div>
+
+  <!-- Many machines, then the name -->
+  <canvas id="net" width="1920" height="1080"></canvas>
+  <h1 class="big" id="n0">Encrypted.</h1><h1 class="big" id="n1">Open source.</h1><h1 class="big" id="n2">Free.</h1>
+  <div id="end">
+    <div id="paperE" class="bg"></div>
+    <svg id="logo" viewBox="0 0 400 300">
+      <g class="a"><path d="M30 40H236V172H30ZM133 172V206M92 208H174"/></g>
+      <g class="b"><path class="mask" d="M164 104H370V236H164Z"/><path d="M164 104H370V236H164ZM267 236V270M226 272H308"/><path class="arrow" d="M96 138H238M204 104L238 138L204 172"/></g>
+    </svg>
+    <h1 id="name">CppDesk</h1>
+    <svg id="ewire" width="1920" height="1080"><path/></svg>
+    <p id="os">Remote desktop for Windows and Linux</p>
+    <p id="url">github.com/oocsng/cppdesk</p>
+  </div>
+  <canvas id="fx" width="1920" height="1080"></canvas>
+</div>
+<svg width="0" height="0"><symbol id="ptr" viewBox="0 0 24 24"><path d="M3.5 3.5L21 10L13.2 13.2L10 21Z" stroke-linejoin="round" stroke-width="2"/></symbol>
+<symbol id="hand" viewBox="0 0 24 24"><path d="M5 2V19L9.4 14.9L12.2 21.3L15.2 20L12.4 13.8H18.4Z" fill="#1B1714" stroke="#FBF8F2" stroke-width="1.5" stroke-linejoin="round"/></symbol></svg>
+<script src="film.js"></script>
+</html>
