@@ -6,8 +6,8 @@ We provide security updates and patches for the following versions:
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.2.x   | Yes                |
-| 1.1.x and older | No, update to 1.2.x |
+| 1.3.x   | Yes                |
+| 1.2.x and older | No, update to 1.3.x |
 
 We strongly recommend always running the latest stable release to receive security enhancements, crypto hardening, and critical protocol updates.
 

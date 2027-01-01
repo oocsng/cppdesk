@@ -1,54 +1,26 @@
-# Remotion video
+# CppDesk promo video
 
-<p align="center">
-  <a href="https://github.com/remotion-dev/logo">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://github.com/remotion-dev/logo/raw/main/animated-logo-banner-dark.apng">
-      <img alt="Animated Remotion Logo" src="https://github.com/remotion-dev/logo/raw/main/animated-logo-banner-light.gif">
-    </picture>
-  </a>
-</p>
+The source of the 30-second CppDesk video (1920 × 1080, 60 FPS), made with [Remotion](https://www.remotion.dev/docs/the-fundamentals). It is not part of the app, and nothing here ends up in a CppDesk download.
 
-Welcome to your Remotion project!
-
-## Commands
-
-**Install Dependencies**
+You need Node.js. Run everything in this folder.
 
 ```console
-npm i --loglevel=error
+npm ci                                   # install exactly what package-lock.json says
+npm run dev                              # open the preview
+npx remotion render CppDeskShowcase      # render the video into out/
+npm run lint                             # check the code
 ```
 
-**Start Preview**
+## What is where
 
-```console
-npm run dev
-```
+- `src/Root.tsx`: the whole video (`CppDeskShowcase`) and each scene by itself.
+- `src/MainVideo.tsx`: the order of the scenes, the music and when each voice starts.
+- `src/scenes/`: the five scenes. `src/theme.ts` and `src/Icons.tsx` hold the colours and icons.
+- `public/audio/`: the music and the voices.
+- `scripts/generate_bgm.js` makes the music on your PC. `scripts/generate_voiceover.js` makes the voices and sends their text to Microsoft's speech service for it.
 
-**Render video**
-
-```console
-npx remotion render
-```
-
-**Upgrade Remotion**
-
-```console
-npx remotion upgrade
-```
-
-## Docs
-
-Get started with Remotion by reading the [fundamentals page](https://www.remotion.dev/docs/the-fundamentals).
-
-## Help
-
-We provide help on our [Discord server](https://discord.gg/6VzzNDwUwV).
-
-## Issues
-
-Found an issue with Remotion? [File an issue here](https://github.com/remotion-dev/remotion/issues/new).
+The video shows CppDesk from before 1.3.0, so Deskpal is not in it.
 
 ## License
 
-Note that for some entities a company license is needed. [Read the terms here](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md).
+Some companies need a license to use Remotion: [read the terms](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md).

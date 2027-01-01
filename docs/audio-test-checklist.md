@@ -29,6 +29,13 @@ headphones were used. Headphones avoid echo; skip them for the echo item below.
       second is kept).
 - [ ] Closing the session while sound is playing leaves nothing playing and nothing frozen.
 
+## Speaking to Deskpal (Windows and macOS)
+Needs an API key in Settings > Deskpal. Speaking by itself sends nothing to the AI.
+- [ ] Press the microphone beside Send and talk: the words appear in the message box, and nothing is sent until you press Send.
+- [ ] Windows: before the first time, CppDesk says that Windows may send the sound to Microsoft.
+- [ ] During a voice call, pressing this microphone mutes you in the call until you unmute.
+- [ ] Linux: there is no microphone button in Deskpal.
+
 ## Without sound
 - [ ] A Linux machine with no PulseAudio or PipeWire: the app starts, a session shows the screen, and sound is simply absent.
 - [ ] A host with no sound device (a headless server): the same.

@@ -36,4 +36,4 @@ Results:
 - [ ] I have commented complex logic or wire protocol layouts
 - [ ] My changes generate no new compiler warnings
 - [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] Documentation has been updated accordingly
+- [ ] Documentation has been updated accordingly (`docs/PRIVACY.md` too, if this changes what Deskpal sends or keeps)

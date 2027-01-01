@@ -5,6 +5,7 @@
   <a href="https://oocsng.github.io/cppdesk/">Website</a> •
   <a href="#download">Download</a> •
   <a href="#features">Features</a> •
+  <a href="#deskpal">Deskpal</a> •
   <a href="#quick-start">Quick start</a> •
   <a href="#building-from-source">Build</a> •
   <a href="#documentation">Docs</a> •
@@ -33,6 +34,8 @@ CppDesk is a remote desktop client and host built with modern C++ and native ren
 
 It is built for devices on the same network: two machines on one LAN connect directly, with no server and no account. A self-hosted relay can connect machines across networks, but it is optional.
 
+If you want help along the way, [Deskpal](#deskpal) is an optional AI chat panel that can look at the other screen with you and tell you what to do. It stays off until you add your own OpenAI or Claude API key.
+
 Each machine has a 9-digit desk ID (`XXX XXX XXX`). Access is granted with a password or by interactive approval on the host.
 
 > [!CAUTION]
@@ -44,8 +47,9 @@ Each machine has a 9-digit desk ID (`XXX XXX XXX`). Access is granted with a pas
 | --- | --- |
 | ![Home screen in the dark theme with a saved desk's menu open](assets/screenshot-home-dark.png)<br>Saved desks, dark theme | ![Controlling another computer: its screen fills the window under one thin bar](assets/screenshot-active-session.png)<br>Controlling another computer |
 | ![Files panel with a drop area and a transfer list](assets/screenshot-files.png)<br>File transfer, explorer and folder sync | ![Picture and sound settings: presets, frame rate and scaling](assets/screenshot-settings.png)<br>Picture and sound settings |
+| ![Deskpal, the AI chat panel, open beside the list of desks with an empty message box](assets/screenshot-deskpal.png)<br>Deskpal, the optional AI chat panel | ![Help with "send a file" typed in and four places to choose from, each with a Show me button](assets/screenshot-help.png)<br>Find in CppDesk: type what you want to do |
 
-These are drawn by the app itself with sample data (`CppDesk.exe --ui-snapshot <folder>`).
+These are drawn by the app itself with sample data (`CppDesk.exe --ui-snapshot <folder>`); the other computer's screen is a sample picture.
 
 ## Download
 
@@ -74,8 +78,7 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 ## Features
 
 - Screen streaming: Low-latency desktop capture using DXGI Desktop Duplication on Windows (Windows Graphics Capture, then GDI, where that is refused), ScreenCaptureKit / CoreGraphics on macOS, and MIT-SHM / X11 on Linux; multi-monitor selection, dynamic resolution matching, and 4 quality presets (Low bandwidth 15 FPS, Balanced 30 FPS, High 45 FPS, Very high 60 FPS).
-- Help: `F1`, or Help in the menu at the bottom left, finds a page, tool or setting by what you call it and shows you where it is. It works without internet.
-- Guided tour: A welcome card on first start offers a short tour of the app; Settings > General > About > Show tutorial plays it again.
+- Guided tour: A welcome card on first start offers a short tour of the app, Deskpal included; Settings > General > About > Show tutorial plays it again.
 - Multi-session management: Tabbed interface for controlling multiple remote machines at once, with live ping indicators and unread chat counters.
 - Shortcuts: While you control a remote PC, `Ctrl+W`, `Ctrl+Tab`, `F11` and the like go to that PC; `Ctrl+Alt+Enter` switches full screen.
 - File transfer and folder sync: Drag-and-drop file delivery with chunked progress tracking and SHA-256 integrity checks. Folder sync pushes, pulls or merges both ways, and shows every copy and delete in a preview before you start. It is off until the other desk chooses a shared sync folder under Settings > Access, and it needs CppDesk v1.0.3 or newer on both desks.
@@ -84,9 +87,39 @@ The Windows and Linux files are not code-signed, so Windows SmartScreen may warn
 - Terminal, process control, and command palette: Built-in remote command prompt, PowerShell / bash execution, live task manager with process killing, and an omnibar command palette (More > Commands, or `Ctrl+Shift+P` when you are not controlling).
 - Security and privacy: ECDH (NIST P-256) key exchange, AES-256-GCM AEAD authenticated encryption, password login with CPace (nothing sent can be used to guess the password offline), optional TOTP 2FA (RFC 6238) with QR setup, brute-force rate limiting, and, on Windows hosts only, curtain screen privacy mode and privacy cloak redaction zones.
 - Collaboration tools: In-session screen drawing tools (pens, highlighters, pointers), shared clipboard sync (what was copied before the session is not sent by itself; text up to 1 MB, or 64 KB if either desk is older than v1.0.4, and files: copy them on one computer and paste them on the other, where they are fetched when you paste), and a real-time collaborative scratchpad.
-- Find in CppDesk: press F1 or open Help and type what you want to do, such as "send a file". "Show me" opens the right page and points at the button. This is a plain search on your computer, not an AI.
-- Deskpal (optional): an AI chat panel, at home and in a session. You need your own OpenAI or Claude API key (Settings > Deskpal) and pay the maker for it. In a session a picture of the other screen goes along with your question until you cross it off, and you can hide parts of it first. You can also add files and pictures from your PC (PDF, Word, Excel, PowerPoint and text files), mark a spot, queue the next question and, on Windows and macOS, speak. It answers in words and can point at a place on your screen. It cannot control anything. What is sent, and how long it is kept: [Deskpal and your privacy](docs/PRIVACY.md). AI answers can be wrong. CppDesk is not made or approved by OpenAI or Anthropic.
+- Find in CppDesk: Press `F1` or open Help (in the menu at the bottom left) and type what you want to do, such as "send a file". **Show me** opens the right page and points at the button. This is a plain search on your computer, not an AI, and works without internet.
+- Deskpal (optional): An AI chat panel at home and in a session, with your own OpenAI or Claude API key. See [Deskpal](#deskpal).
 - Built-in networking tools: Port forwarding presets (RDP, SSH, VNC, web), STUN and relay connection tests, and address book with quick tags.
+
+## Deskpal
+
+Deskpal is an AI chat panel beside the page, at home and in a session. Ask how something works in CppDesk, or what an error on the other computer means. It is optional: without a key CppDesk works the same and sends nothing to an AI.
+
+**Set it up**
+
+1. Get an API key from [OpenAI](https://platform.openai.com/api-keys) or [Claude](https://platform.claude.com/keys/api-keys). You pay the maker for what you use, so set a spending limit there. A ChatGPT or Claude subscription is not an API key.
+2. Open **Settings > Deskpal**, choose the AI, paste the key and press **Test and save**.
+3. Press **Deskpal** at the top of the side menu, or in the bar at the top of a session.
+
+**What it can do**
+
+- **See the other screen.** In a session a new picture of that screen goes along with each question. You see it in the message box and can cross it off.
+- **Keep parts private.** Click the small picture to hide a part under a grey box before it leaves your PC, or to mark a spot and say what it is. With **+** you can send only a part of the screen.
+- **Point.** It can show a place on the other screen with a pointer that only you see.
+- **Read your files.** Add up to 10 with **+**, paste or drop: PDF, Word, Excel, PowerPoint, text files and up to 4 pictures.
+- **Queue.** Type the next question while it answers, or press **Send now**.
+- **Listen.** Speak your question with the microphone on Windows and macOS. CppDesk records nothing; Windows may send the sound to Microsoft.
+- **Notes.** Copy an answer, make a note of it, or sum up the session.
+
+**What it cannot do**
+
+- It answers in words only. It cannot click, type or run anything, here or on the other computer.
+- It is off while somebody is connected to your PC.
+- AI answers can be wrong, and text on the other screen can mislead it. Check before you act.
+
+Your key is encrypted for your Windows account, or kept in the keyring on Linux. On macOS, and on Linux without a keyring, CppDesk forgets it when it closes. Questions go straight to the maker you chose; the people who make CppDesk get nothing. What is sent, and how long the makers keep it, is in [Deskpal and your privacy](docs/PRIVACY.md).
+
+It was tested with stand-ins for both makers, **not with real answers yet**. CppDesk is not made or approved by OpenAI or Anthropic.
 
 ## Quick start
 
@@ -165,6 +198,8 @@ cmake --build build --config Release
 ./build/CppDeskTests
 ```
 
+If you work on CppDesk on Windows, `scripts/dev` builds and tests much faster; see [CONTRIBUTING.md](CONTRIBUTING.md#faster-builds-and-tests-on-windows).
+
 ## Platform notes
 
 <details>
@@ -241,6 +276,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ```text
 ├── CppDesk.exe                   # Windows build output of build.ps1 (not in git; download it from Releases)
 ├── build.ps1                     # Windows build and test automation script
+├── build.sh                      # Linux and macOS build and test script
 ├── CMakeLists.txt                # Cross-platform CMake build configuration
 ├── src/
 │   ├── ai/                       # Deskpal: keys and requests to OpenAI and Anthropic
@@ -252,10 +288,11 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 │   ├── simd/                     # Vectorized image conversion and diffing (AVX2 & scalar fallback)
 │   └── ui/                       # Shared screens with Direct2D (Windows) and Cairo/X11 (Linux) backends; Cocoa (macOS)
 ├── relay-dotnet/                 # Optional self-hosted relay server (.NET 10)
-├── scripts/                      # Verification and benchmark utilities
+├── scripts/                      # CI checks, packaging, release signing and benchmark; dev/ has the fast local build and tests
 ├── platform/                     # Linux desktop entry and packaging files, macOS Info.plist
 ├── docs/                         # Privacy page, and hand-test checklists for sound, Mac and Wayland hosts
 ├── site/                         # The landing page published to GitHub Pages
+├── video/                        # The source of the promo video (Remotion); not part of the app
 └── tests/                        # Automated unit and integration tests, and the UI golden files
 ```
 

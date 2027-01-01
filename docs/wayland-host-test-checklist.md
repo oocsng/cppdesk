@@ -30,6 +30,12 @@ make sure the session really is Wayland: `echo $XDG_SESSION_TYPE` prints `waylan
 - [ ] Typing letters, digits, symbols, Return, Backspace, Tab and Escape works; Ctrl+C / Ctrl+V / Ctrl+A act in the focused application.
 - [ ] Ending the session while holding a key or button leaves nothing stuck.
 
+## Deskpal (on a Wayland desktop as viewer)
+Needs an OpenAI or Claude API key, which costs a little at its maker, and `libcurl` 7.66 or newer.
+- [ ] Settings > Deskpal: **Test and save** accepts a good key. With a keyring (GNOME Keyring, KWallet) the key is still there after a restart; without one, CppDesk says that it keeps the key only until it closes.
+- [ ] In a session, a question about the other screen gets a fitting answer, and the pointer lands on the right place, also on a scaled screen.
+- [ ] Files from the file manager can be added with **+** and by dropping them on the panel.
+
 ## Fallbacks
 - [ ] With the portal service stopped (or on a desktop without one), the host falls back to the X11 picture and the dashboard explains that only X applications are shown.
 - [ ] In an Xorg session nothing changes: the same picture and control as before, no question asked.
