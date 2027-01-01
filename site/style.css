@@ -238,9 +238,10 @@ footer a { padding-block: .25rem; color: inherit; }
 .auto .i-play, .gallery:not(.auto) .i-pause { display: none; }
 .i-play { fill: currentColor; }
 
-/* See warm() in main.js. */
+/* See warm() in main.js. Nothing clips here: with a clip it would be another shader than the page needs. */
 .warm { position: fixed; z-index: -1; top: 70px; left: 20px; width: 60px; height: 60px; opacity: .002; pointer-events: none; }
-.warm p { overflow: hidden; width: 50.5px; height: 50.5px; border-radius: 12px; transform: translate(.3px, .3px) scale(.97); will-change: transform; }
+.fade { width: 256px; height: 256px; transform: translate(.3px, .3px) scale(.97); will-change: transform, opacity; }   /* a layer that fades; under 128px it is drawn with another shader */
+.warm p { width: 50.5px; height: 50.5px; transform: translate(.3px, .3px) scale(.97); will-change: transform; }
 .warm img { float: left; width: 14px; height: 35px; border-radius: 6px 6px 0 0; }
 .warm img:nth-child(2) { border-radius: 0; transform: translate(.3px, .4px); }
 .warm b, .warm i { position: absolute; width: 20px; height: 3px; background: var(--orange); transform: translate(.3px, .4px) scaleX(.53); will-change: transform; }
@@ -276,4 +277,12 @@ footer a { padding-block: .25rem; color: inherit; }
   .live .absent { --hold: 220vh; }
   .live .scene { --hold: 320vh; }
   .live .slides { --s: 86vw; }
+}
+
+@media print {
+  .bar { position: static; }
+  .security, .btn { print-color-adjust: exact; -webkit-print-color-adjust: exact; }   /* white text needs its ground */
+  .card, .machine, .window, .slide, .points > div, li { break-inside: avoid; }
+  p { break-inside: avoid; }
+  .head, .head h2, .step, .eyebrow { break-after: avoid; }
 }

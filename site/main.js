@@ -31,7 +31,7 @@
   const scenes = {
     hero(el) {
       const copy = $(".copy", el), win = $(".window", el); let from, small;
-      copy.addEventListener("focusin", () => { if (scrollY > H * .1) scrollTo({ top: 0, behavior: "instant" }); });
+      copy.addEventListener("focusin", (e) => { if (scrollY > H * .1 && e.target.matches(":focus-visible")) scrollTo({ top: 0, behavior: "instant" }); });
       return {
         measure() { from = copy.offsetTop + copy.offsetHeight + Math.min(56, H * .05) - win.offsetTop; small = Math.min(1, W * .8 / win.offsetWidth); },
         draw(p) {
@@ -156,17 +156,24 @@
     const box = document.createElement("div"); box.className = "warm"; box.ariaHidden = "true";
     box.innerHTML = '<p><img src="img/terminal.webp" alt=""><img src="img/files.webp" alt=""><img src="assets/icon.png" alt="">o</p><b></b><i></i>';
     await Promise.all([...box.querySelectorAll("img")].map((i) => i.decode())).catch(() => {});
-    document.body.append(box); setTimeout(() => box.remove(), 1000);
+    const fade = document.createElement("div"); fade.className = "warm fade"; fade.ariaHidden = "true"; fade.textContent = "o";
+    document.body.append(box, fade); setTimeout(() => { box.remove(); fade.remove(); }, 1000);
   };
 
-  const motion = matchMedia("(prefers-reduced-motion: no-preference) and (min-height: 540px)");
+  const motion = matchMedia("(prefers-reduced-motion: no-preference) and (min-height: 33.75em)");
+  let printed = -1;   // where the page stood when printing began
   const setup = () => {
-    root.classList.toggle("live", motion.matches);
-    if (motion.matches) return measure();
+    const live = motion.matches && printed < 0, slides = $(".slides");
+    root.classList.toggle("live", live);
+    slides.toggleAttribute("tabindex", live); if (live) slides.tabIndex = 0;
+    slides.setAttribute("aria-label", live ? "Four features, scroll sideways" : "Four features");
+    if (live) return measure();
     cancelAnimationFrame(frame); frame = 0;
     for (const el of $$("[data-scene] *")) el.removeAttribute("style");
   };
   motion.addEventListener("change", setup);
+  addEventListener("beforeprint", () => { printed = scrollY; setup(); });
+  addEventListener("afterprint", () => { const y = printed; printed = -1; setup(); scrollTo({ top: y, behavior: "instant" }); });
   addEventListener("scroll", wake, { passive: true });
   addEventListener("pageshow", measure);
   new ResizeObserver(measure).observe(document.body);

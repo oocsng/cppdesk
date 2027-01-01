@@ -14,9 +14,16 @@
 <meta property="og:url" content="https://oocsng.github.io/cppdesk/">
 <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
-<!-- "live" turns the held scenes on. Without JS or with reduced motion the page is a plain one. -->
-<script>if (matchMedia("(prefers-reduced-motion: no-preference) and (min-height: 540px)").matches) document.documentElement.classList.add("live")</script>
-<script src="main.js" defer onerror="document.documentElement.classList.remove('live')"></script>
+<!-- "live" turns the held scenes on. Without JS, with reduced motion, on a very low screen, or when main.js is missing or stops with an error, the page is a plain one. -->
+<script>
+if (matchMedia("(prefers-reduced-motion: no-preference) and (min-height: 33.75em)").matches) document.documentElement.classList.add("live");
+addEventListener("error", (e) => {
+  if (!/main\.js/.test(e.error ? e.filename : e.target.src)) return;
+  document.documentElement.classList.remove("live");
+  document.querySelectorAll("main [style]").forEach((el) => el.removeAttribute("style"));
+}, true);
+</script>
+<script src="main.js" defer></script>
 </head>
 <body>
 
@@ -104,7 +111,7 @@
     <p class="lede" data-in>Everything below ships in <strong>the same portable app</strong>, on the host and on the viewer.</p>
   </div>
   <div class="gallery" role="group" aria-label="Highlights" data-in>
-    <div class="slides" tabindex="0" role="group" aria-label="Four features, scroll sideways">
+    <div class="slides" role="group" aria-label="Four features">
       <article class="card slide files">
         <div>
           <h3>Move files</h3>
@@ -115,7 +122,7 @@
       <article class="card slide tabs">
         <div>
           <h3>Every machine in a tab</h3>
-          <p><strong>Control several machines at once.</strong> Each tab shows a live ping and an unread chat count. An address book with quick tags keeps the list tidy.</p>
+          <p><strong>Control several machines at once.</strong> An address book with quick tags keeps the list tidy.</p>
         </div>
         <img src="img/tabs.webp" srcset="img/tabs-s.webp 1280w, img/tabs.webp 2560w" sizes="(max-width: 899px) 120vw, 1000px" width="2560" height="1600" loading="lazy" decoding="async" alt="Sessions open in tabs at the top of the CppDesk window">
       </article>
@@ -187,7 +194,7 @@
         <p>Questions go straight to OpenAI or Anthropic. They count against your plan, or you pay for what your key uses. We get nothing. <a href="https://github.com/oocsng/cppdesk/blob/main/docs/PRIVACY.md">What is sent, and for how long it is kept</a>.</p>
       </div>
     </div>
-    <p class="small" data-in>AI answers can be wrong, so check before you act. Tried with real answers through Claude Code; API keys and the ChatGPT sign-in have only been tested with stand-ins so far. CppDesk is not made or approved by OpenAI or Anthropic.</p>
+    <p class="small" data-in>AI answers can be wrong, so check before you act. Tried with real answers through Claude Code; API keys and the ChatGPT sign-in have only been tested with stand-ins so far. The pictures show sample data. CppDesk is not made or approved by OpenAI or Anthropic.</p>
   </div>
 </section>
 
