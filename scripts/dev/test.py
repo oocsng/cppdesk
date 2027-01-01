@@ -24,7 +24,7 @@ COVER = None  # affected.py: where each run notes the functions it ran
 
 LANES = {"testFps": threading.Lock()}   # groups whose tests take turns: they look at one place of the screen
 # Tests that hold a real time against a limit, which a full CPU can break: when all others are done, few at a time
-QUIET = {"testDeskpalFiles/testDeskpalSafety/testSafetyJpegScans", "testFixesK/testRecorderStopsQuicklyK", "testTour/testTourKeepsGlideHome", "testGlideHome", "testFixesH/fixH_PressDuringRevoke",
+QUIET = {"testDeskpalFiles/testDeskpalSafety/testSafetyJpegScans", "testFixesK/testRecorderStopsQuicklyK", "testTour/testTourKeepsGlideHome", "testGlideHome", "testFixesH/fixH_PressDuringRevoke", "testFixesL/fixL_DisconnectSaysGoodbye",
          "testAskAiClaudeCode/testCodeFaults", "testAskAiClaudeCode/testCodeEnds", "testAskAiClaudeCode/testCodePlanUsageTiming"}
 
 

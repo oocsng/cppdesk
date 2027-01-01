@@ -73,8 +73,10 @@ try:
     expect("a changed font: its object", code == 0 and any("ui_font" in k for k in changed), str(changed))
 finally:
     font.write_bytes(was)
+times = {p: p.stat().st_mtime_ns for p in (ROOT / "build/dev/CMakeFiles").rglob("*.cpp.obj")}
 code, _, n = build(DBG="-O1 -DSTALE_CHECK")
-expect("a changed flag: everything", code == 0 and n >= len(before), f"{n} built, {len(before)} objects")
+kept = [p.name for p, t in times.items() if p.exists() and p.stat().st_mtime_ns == t]
+expect("a changed flag: every C++ object", code == 0 and times and not kept, f"{len(times)} objects, not made again: {kept}")
 code, _, _ = build()
 expect("flag undone: the same objects", code == 0 and programs() == before)
 code, _, n = build()
