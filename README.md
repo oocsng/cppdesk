@@ -30,6 +30,10 @@
   <img src="assets/screenshot-home.png" alt="CppDesk home screen: a list of saved desks, with this desk's ID and session code at the bottom left" width="860">
 </p>
 
+<p align="center">
+  <a href="https://oocsng.github.io/cppdesk/#film"><b>▶ Watch the film (38 seconds, with music)</b></a>
+</p>
+
 CppDesk is a remote desktop client and host built with modern C++ and native rendering (Direct2D on Windows, CoreGraphics on macOS, Cairo/Pango on X11 on Linux). It runs standalone, with no installer, registry clutter or external runtime. Sessions authenticate with ephemeral or permanent keys and are end-to-end encrypted.
 
 It is built for devices on the same network: two machines on one LAN connect directly, with no server and no account. A self-hosted relay can connect machines across networks, but it is optional.

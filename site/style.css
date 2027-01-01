@@ -114,6 +114,11 @@ nav a:hover { text-decoration: underline; text-decoration-color: var(--orange); 
 }
 @media (prefers-reduced-motion: reduce) { .cable-pulse { display: none; } }
 
+/* ---- The film ---- */
+.film { padding-top: 0; }
+.film .win { margin-top: clamp(1.5rem, 3vw, 2.5rem); }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: var(--ink); }
+
 /* ---- 2. What isn't there ---- */
 .gone { display: grid; gap: clamp(1rem, 3vw, 2.5rem); }
 .gone li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 2rem; }
