@@ -194,7 +194,7 @@ nav a:hover { text-decoration: underline; text-decoration-color: var(--orange); 
   }
 }
 
-/* ---- 5 / 7. Window decks ---- */
+/* ---- 5 / 6 / 8. Window decks ---- */
 .deck { margin-top: clamp(2rem, 4vw, 3rem); display: grid; gap: clamp(1.25rem, 2.5vw, 2rem); grid-template-columns: repeat(12, 1fr); }
 .f { grid-column: span 12; }
 .numerals { display: flex; gap: 1.25rem; font: 400 2.4rem/1 var(--serif); }
@@ -216,7 +216,11 @@ nav a:hover { text-decoration: underline; text-decoration-color: var(--orange); 
 .hot .win-id { color: var(--cream); }
 .notes { margin-top: 2.5rem; display: grid; gap: 1rem; max-width: 44rem; }
 
-/* ---- 6. Security: the ink band ---- */
+/* ---- 6. Deskpal ---- */
+.deskpal .shot { margin-top: clamp(2rem, 4vw, 3rem); }
+.deskpal .small { margin-top: 2rem; font-size: 1rem; color: var(--ink-2); }
+
+/* ---- 7. Security: the ink band ---- */
 .security { background: var(--ink); color: var(--paper); --ring: var(--paper); }
 .security .section-lede { color: var(--paper); }
 .stamp { display: inline-block; rotate: -2deg; margin-top: 1.75rem; padding: 0.4rem 1.1rem; border: 3px solid var(--orange-lit); border-radius: 8px; color: var(--orange-lit); font: 400 clamp(1.5rem, 1rem + 1.6vw, 2.2rem)/1.2 var(--serif); }
