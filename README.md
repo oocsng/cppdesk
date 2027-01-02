@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <a href="https://oocsng.github.io/cppdesk/film.mp4"><b>▶ Watch the film (38 seconds, with music)</b></a>
+  <a href="https://oocsng.github.io/cppdesk/film.mp4"><b>▶ Watch the film (59 seconds, with music)</b></a>
 </p>
 
 CppDesk is a remote desktop client and host built with modern C++ and native rendering (Direct2D on Windows, CoreGraphics on macOS, Cairo/Pango on X11 on Linux). It runs standalone, with no installer, registry clutter or external runtime. Sessions authenticate with ephemeral or permanent keys and are end-to-end encrypted.
@@ -298,7 +298,7 @@ cannot send a real Control key. What to check by hand is in [docs/mac-host-test-
 ├── platform/                     # Linux desktop entry and packaging files, macOS Info.plist
 ├── docs/                         # Privacy page, and hand-test checklists for sound, Mac and Wayland hosts
 ├── site/                         # The landing page published to GitHub Pages
-├── video/                        # The promo film, drawn by its own code; not part of the app
+├── video/                        # The promo film, built and rendered by its own code; not part of the app
 └── tests/                        # Automated unit and integration tests, and the UI golden files
 ```
 

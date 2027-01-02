@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CppDesk film: what the screens show</title>
+<style>@font-face { font-family: Inter; src: url(../site/fonts/inter-latin.woff2) format('woff2'); font-weight: 100 900; } body { margin: 0; background: #000; } canvas { width: 100vw; }</style>
+<canvas id="page"></canvas>
+<script>
+// Paints what the laptops show, from the real pictures of the app in site/img. paint(name, t) is exact for any t: seconds of the film.
+const ORANGE = '#C4542E', INK = '#1d1d1f', g = page.getContext('2d'), pics = {};
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, k) => a + (b - a) * k, out = (x) => 1 - (1 - x) ** 4, linear = (x) => x;
+const P = (t, a, b, ease = out) => ease(clamp((t - a) / (b - a)));
+const box = (x, y, w, h, r, fill) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+const say = (text, x, y, size, fill, weight = 400) => { g.font = weight + ' ' + size + 'px Inter'; g.fillStyle = fill; g.fillText(text, x, y); };
+const ID = '555 000 401', typed = [19.25, 19.41, 19.57, 0, 19.8, 19.95, 20.1, 0, 20.4, 20.58, 20.76];   // the same times as the keys in film.py
+const drawer = (pic, paint) => {
+  g.drawImage(pics.session, 0, 0); g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, 88, 2560, 1512);
+  g.save(); g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 40; g.shadowOffsetY = 8; box(1742, 112, 790, 1460, 32, '#fff'); g.restore();
+  g.drawImage(pic, 1754, 124); g.save(); g.translate(1754, 124); paint(); g.restore();
+};
+const show = {
+  type(t) {
+    g.drawImage(pics.home, 0, 0);
+    const n = typed.filter((a) => a && t >= a).length, s = ID.slice(0, n + (n > 6 ? 2 : n > 3 ? 1 : 0));
+    if (n) {
+      g.fillStyle = '#fff'; g.fillRect(862, 250, 400, 44); say(s, 867, 282, 28, INK);
+      g.fillStyle = ORANGE; g.fillRect(867 + g.measureText(s).width + 3, 256, 3, 32);
+    }
+    const press = P(t, 21.44, 21.5, linear) - P(t, 21.6, 21.75, linear);
+    if (press > 0) { g.fillStyle = 'rgba(90,30,10,' + 0.35 * press + ')'; g.beginPath(); g.roundRect(1972, 232, 184, 80, 16); g.fill(); }
+  },
+  files(t) { drawer(pics.files, () => {
+    const p = 0.6 + 0.34 * P(t, 30, 33.5, linear);   // the real picture stands at 60%
+    g.fillStyle = '#fff'; g.fillRect(104, 618, 526, 40); g.fillRect(104, 654, 640, 16);
+    say('Sending (' + Math.floor(p * 100) + '%) • 11.4 MB/s • ETA ' + Math.ceil(412 * (1 - p) / 11.4) + 's', 111, 645, 26, '#55555a');
+    box(111, 660, 626, 6, 3, '#e8e8ed'); box(111, 660, 626 * p, 6, 3, ORANGE);
+  }); },
+  term(t) { drawer(pics.terminal, () => {
+    // The lines of the real picture come one after the other
+    const rows = [[282, 37.5], [318, 37.8], [354, 37.95], [390, 38.25], [426, 38.4], [462, 38.8], [498, 38.8], [570, 38.95], [606, 38.95]];
+    for (const [y, a] of rows) { const k = P(t, a, a + (y === 282 || y === 354 || y === 426 ? 0.25 : 0.01), linear); g.fillStyle = '#1b1a1e'; g.fillRect(40 + 640 * k, y - 1, 640 * (1 - k), 37); }
+  }); },
+  pal(t) {
+    const d = pics.deskpal, s = 0.7407; g.drawImage(d, 0, 0);
+    // Before Deskpal points: the same place from the picture without the pointer
+    g.save(); g.beginPath(); g.rect(266, 578, 429, 122); g.clip(); g.drawImage(pics.session, -52.3, 218.6, 2560 * s, 1600 * s);
+    const ring = P(t, 43.6, 43.82), tag = P(t, 43.74, 44);
+    if (ring > 0) { const k = mix(1.25, 1, ring); g.globalAlpha = clamp(ring * 2); g.beginPath(); g.rect(266, 578, 187, 62); g.clip(); g.translate(361, 609); g.scale(k, k); g.drawImage(d, 266, 578, 187, 62, -95, -31, 187, 62); }
+    g.restore();
+    if (tag > 0) { g.save(); g.beginPath(); g.moveTo(453, 619); g.lineTo(695, 619); g.lineTo(695, 700); g.lineTo(440, 700); g.lineTo(440, 632); g.lineTo(453, 632); g.clip(); g.globalAlpha = clamp(tag * 2); g.translate(442, 624); g.scale(mix(0.5, 1, tag), mix(0.5, 1, tag)); g.drawImage(d, 440, 619, 255, 81, -2, -5, 255, 81); g.restore(); }
+    // The talk on the right comes step by step
+    g.fillStyle = '#fff';
+    const q = P(t, 40.3, 40.8), a = P(t, 41.25, 42.2, linear);
+    if (q < 1) { g.fillRect(1796, 170, 760, 320); g.globalAlpha = q; g.drawImage(d, 2000, 170, 560, 320, 2000, 170 + 60 * (1 - q), 560, 320); g.globalAlpha = 1; }
+    g.fillStyle = '#fff'; g.fillRect(1830 + 560 * a, 495, 560 * (1 - a), 50);
+    if (t < 42.3) g.fillRect(1830, 560, 700, 240);
+  },
+  home() { g.drawImage(pics.home, 0, 0); }, session() { g.drawImage(pics.session, 0, 0); }, office() { g.drawImage(pics.remote, 0, 0); },
+  tabs() { g.drawImage(pics.tabs, 0, 0); }, deskpal() { g.drawImage(pics.deskpal, 0, 0); }, filesdone() { show.files(33.5); }, termdone() { show.term(40); },
+};
+// The sheets that fly from one machine to the other, each 600 x 776
+const sheets = {
+  text() { say('Quarterly report', 56, 120, 46, INK, 650); for (let i = 0; i < 13; i++) box(56, 180 + i * 42, [488, 470, 480, 300, 0, 488, 455, 484, 210, 0, 476, 488, 260][i], 12, 6, '#c9c9cf'); },
+  table() { say('Price list', 56, 120, 46, INK, 650); box(56, 168, 488, 52, 8, '#dcece6'); for (let i = 0; i < 11; i++) { box(56, 250 + i * 44, 150 + 40 * Math.sin(i * 2.1), 12, 6, '#b9b9c0'); box(290, 250 + i * 44, 80, 12, 6, '#d2d2d8'); box(470 - 20 * Math.cos(i), 250 + i * 44, 74 + 20 * Math.cos(i), 12, 6, '#2c7a5f'); } },
+  photo() { const s = g.createLinearGradient(0, 40, 0, 560); s.addColorStop(0, '#5b6fa8'); s.addColorStop(.55, '#e2a58d'); s.addColorStop(1, '#f6d7ac'); g.save(); g.beginPath(); g.roundRect(40, 40, 520, 560, 18); g.clip(); g.fillStyle = s; g.fillRect(40, 40, 520, 560); g.fillStyle = '#fff3d6'; g.beginPath(); g.arc(392, 330, 44, 0, 7); g.fill();
+    for (const [c, y, a, b] of [['#6c6a92', 400, 60, .011], ['#45466d', 470, 46, .017], ['#25284a', 530, 30, .026]]) { g.fillStyle = c; g.beginPath(); g.moveTo(40, 600); for (let x = 40; x <= 560; x += 4) g.lineTo(x, y - a * Math.sin(x * b + y) - a * .5 * Math.sin(x * b * 2.3)); g.lineTo(560, 600); g.fill(); } g.restore(); say('Site photos', 56, 690, 42, INK, 600); },
+  zip() { box(150, 190, 300, 240, 34, '#d7c2a4'); box(150, 160, 130, 80, 22, '#b9a184'); box(150, 210, 300, 220, 34, '#d7c2a4'); for (let i = 0; i < 7; i++) box(286 + (i % 2) * 16, 210 + i * 28, 16, 20, 3, '#8d7757'); say('Invoices.zip', 168, 520, 44, INK, 600); },
+};
+const notes = { deskpal: 'Deskpal is optional. It uses your own ChatGPT plan, Claude Code or API key. AI answers can be wrong.', name: 'The pictures show sample data. Some sequences are sped up.' };
+window.ready = (async () => {
+  await Promise.all(['home', 'session', 'remote', 'tabs', 'deskpal', 'files', 'terminal'].map((n) => new Promise((ok, no) => { const i = new Image(); i.onload = () => { pics[n] = i; ok(); }; i.onerror = () => no(new Error('no picture ' + n)); i.src = '../site/img/' + n + '.webp'; })));
+  await Promise.all([400, 600, 650].map((w) => document.fonts.load(w + ' 30px Inter')));
+})();
+function size(w, h) { page.width = w; page.height = h; g.clearRect(0, 0, w, h); g.textAlign = 'left'; }
+const paint = {
+  screen(name, t) { size(2560, 1600); show[name](t); },
+  sheet(name) { size(600, 776); g.fillStyle = '#fbfbfd'; g.fillRect(0, 0, 600, 776); sheets[name](); },
+  note(name) { size(3840, 100); g.textAlign = 'center'; say(notes[name], 1920, 66, 44, '#fff', 400); },   // the small print, for 3840 x 2160
+};
+</script>
