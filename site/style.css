@@ -51,6 +51,12 @@ section { padding-block: clamp(4rem, 9vw, 9rem); }
 .btn:focus-visible { border-radius: 980px; }
 .more { padding-block: 10px; }
 .more::after { content: " ›"; }
+.film { padding-block: 10px; }
+.film::after { content: ""; display: inline-block; margin-left: .45em; border: solid transparent; border-width: .3em 0 .3em .5em; border-left-color: currentColor; }
+.cinema { width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: #000; touch-action: none; }
+.cinema video { display: block; width: 100%; height: 100%; }
+.cinema button { position: absolute; top: 16px; right: 16px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(66, 66, 69, .72); color: #fff; font-family: inherit; font-size: 26px; line-height: 1; cursor: pointer; }
+.cinema button:focus-visible { border-radius: 50%; outline-color: #fff; }
 .card { border-radius: 28px; background: var(--mist); padding: var(--pad); }
 .card p { color: var(--grey); text-wrap-style: pretty; }
 .card h3 + p { margin-top: .75rem; }

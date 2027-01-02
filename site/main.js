@@ -15,6 +15,25 @@
   }
 })();
 
+// The film opens out of its link and goes back into it. Nothing of it is loaded before the click; without this file the link opens the video itself.
+document.querySelector("[data-film]")?.addEventListener("click", (e) => {
+  const link = e.currentTarget;
+  if (e.ctrlKey || e.metaKey || e.shiftKey || !window.HTMLDialogElement) return;
+  e.preventDefault();
+  const box = document.createElement("dialog"), at = link.getBoundingClientRect();
+  box.className = "cinema"; box.setAttribute("aria-label", "The CppDesk film");
+  box.innerHTML = '<video controls autoplay playsinline></video><button type="button" aria-label="Close">×</button>';
+  const film = box.firstChild; film.src = link.href;
+  document.body.append(box); box.showModal(); film.focus();
+  const grow = box.animate([{ transform: `translate(${at.x + at.width / 2 - innerWidth / 2}px, ${at.y + at.height / 2 - innerHeight / 2}px) scale(.08)`, opacity: 0, borderRadius: "28px" }, { opacity: 1, offset: .3 }, { transform: "none", borderRadius: 0 }],
+    { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 560, easing: "cubic-bezier(.32, .72, 0, 1)" });
+  const shut = (e) => { e.preventDefault(); film.pause(); grow.onfinish = () => box.close(); if (grow.playbackRate > 0) grow.reverse(); };
+  box.addEventListener("cancel", shut);
+  box.addEventListener("close", () => { film.removeAttribute("src"); film.load(); box.remove(); link.focus({ preventScroll: true }); });
+  box.lastChild.addEventListener("click", shut);
+  box.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
+});
+
 (() => {
   const root = document.documentElement, $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
   const seg = (p, a, b) => { const t = Math.min(1, Math.max(0, (p - a) / (b - a))); return t * t * (3 - 2 * t); };
